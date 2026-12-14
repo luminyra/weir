@@ -97,6 +97,17 @@ async function login(auth) {
 async function run() {
   const hooks = await load()
   const { auth } = hooks
+  if (mode === "check") {
+    if (builtin) {
+      const cwd = mkdtempSync(join(tmpdir(), "weir-check-"))
+      try {
+        if (!loggedIn(file, cwd)) process.exitCode = 1
+      } finally {
+        rmSync(cwd, { recursive: true, force: true })
+      }
+    } else if (!(await getAuth())) process.exitCode = 1
+    return
+  }
   if (mode === "login") return login(auth)
   if (mode === "status") {
     console.error(id, (await getAuth())?.type ?? "not signed in")

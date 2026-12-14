@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 )
 
 //go:embed worker.mjs
@@ -51,10 +52,25 @@ type plugin struct {
 	file, dialect string
 	home, profile string
 	slot          chan struct{}
+	ids           map[string]uuid.UUID
 }
 
 func newPlugin(file, dialect string) *plugin {
 	return &plugin{file: file, dialect: dialect, profile: defaultProfile, slot: make(chan struct{}, 1)}
+}
+
+// Only the serialized snapshot builder accesses ids. Reuse provider
+// identities so existing accounts retain their quota across pool edits.
+func (p *plugin) providerID(model string) uuid.UUID {
+	if p.ids == nil {
+		p.ids = make(map[string]uuid.UUID)
+	}
+	if id, ok := p.ids[model]; ok {
+		return id
+	}
+	id := uuid.NewV7()
+	p.ids[model] = id
+	return id
 }
 
 func inspect(ctx context.Context, file string) (string, *plugin, error) {

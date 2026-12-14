@@ -99,6 +99,12 @@ func listAccounts(env cli.Env) error {
 // Auth delegates sign-in and token storage to the CLI or plugin. Creating
 // a profile does not make it eligible for requests until explicitly mounted.
 func Auth(ctx context.Context, args []string, env cli.Env) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "mounted", "add", "remove", "models":
+			return control(ctx, args, env)
+		}
+	}
 	if len(args) == 1 && args[0] == "list" {
 		return listAccounts(env)
 	}
@@ -106,7 +112,7 @@ func Auth(ctx context.Context, args []string, env cli.Env) error {
 		return usage(ctx, args[1:], env)
 	}
 	if len(args) < 2 || len(args) > 3 || (args[0] != "login" && args[0] != "status") {
-		return fmt.Errorf("%w: weir auth list | usage [REF ...] | login|status REF [method-index], REF is codex, claude or FILE.mjs with optional :profile", cli.ErrUsage)
+		return fmt.Errorf("%w: weir auth list | mounted | add|remove provider:profile | usage [REF ...] | login|status REF [method-index], REF is codex, claude or FILE.mjs with optional :profile", cli.ErrUsage)
 	}
 	action := args[0]
 	p, err := account(env.Home, args[1])
@@ -165,36 +171,4 @@ func (p *plugin) checkProfile() error {
 		return fmt.Errorf("expected a private profile directory (0700), run weir auth login %s:%s", p.file, p.profile)
 	}
 	return nil
-}
-
-func pools(home string, plugins map[string]*plugin, refs []string) (map[string][]*plugin, error) {
-	out := map[string][]*plugin{}
-	seen := map[string]bool{}
-	for _, ref := range refs {
-		id, name, err := splitProfile(ref)
-		if err != nil {
-			return nil, err
-		}
-		base := plugins[id]
-		if base == nil {
-			return nil, fmt.Errorf("unknown account provider %q", id)
-		}
-		key := id + ":" + name
-		if seen[key] {
-			return nil, fmt.Errorf("duplicate account %q", key)
-		}
-		seen[key] = true
-		p := newPlugin(base.file, base.dialect)
-		p.home, p.profile = home, name
-		if err := p.checkProfile(); err != nil {
-			return nil, err
-		}
-		out[id] = append(out[id], p)
-	}
-	for id, p := range plugins {
-		if len(out[id]) == 0 {
-			out[id] = []*plugin{p}
-		}
-	}
-	return out, nil
 }

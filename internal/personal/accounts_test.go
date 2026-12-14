@@ -9,11 +9,45 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/luminyra/seal"
 	"github.com/luminyra/weir/internal/port/cli"
 )
+
+func TestRefreshConcurrency(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Occupy every worker as if it were serving a generation. Reads
+		// time out in batches of four without launching a real CLI.
+		s := &server{}
+		for range 9 {
+			p := newPlugin("codex", "openai")
+			p.slot <- struct{}{}
+			s.accounts = append(s.accounts, &subscription{worker: p})
+		}
+		go s.refresh(t.Context())
+		synctest.Wait()
+		if s.refresh(t.Context()) {
+			t.Fatal("concurrent refresh started")
+		}
+		for _, want := range []int{4, 8, 9} {
+			time.Sleep(quotaReadTimeout)
+			synctest.Wait()
+			got := 0
+			s.mu.RLock()
+			for _, sub := range s.accounts {
+				if sub.report.Error != "" {
+					got++
+				}
+			}
+			s.mu.RUnlock()
+			if got != want {
+				t.Fatalf("completed reads = %d, want %d", got, want)
+			}
+		}
+	})
+}
 
 func TestAccountPool(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -79,21 +113,24 @@ esac
 	check(t, s, raw, "/v1/quotas", "{}", 200, "codex:work", `"used":100`, `"used":95`)
 	const path = "/v1/chat/completions"
 	const body = `{"model":"a","messages":[{"role":"user","content":"hi"}]}`
-	check(t, s, raw, path, body, 200, `"content":"work"`)
+	checkAccount(t, s, raw, "pool", path, body, 200, `"content":"work"`)
+	check(t, s, raw, path, body, 400, "X-Weir-Account")
+	checkAccount(t, s, raw, "codex:default", path, body, 429)
+	checkAccount(t, s, raw, "codex:unknown", path, body, 400)
 	put(t, filepath.Join(home, "work.used"), "100")
 	s.refresh(t.Context())
-	check(t, s, raw, path, body, 429)
+	checkAccount(t, s, raw, "pool", path, body, 429)
 	// A failed poll leaves a spent account out until its reset.
 	put(t, filepath.Join(home, "work.used"), "invalid")
 	s.refresh(t.Context())
 	check(t, s, raw, "/v1/quotas", "", 200, "quota unavailable")
-	check(t, s, raw, path, body, 429)
+	checkAccount(t, s, raw, "pool", path, body, 429)
 	put(t, filepath.Join(home, "original.used"), "10")
 	put(t, filepath.Join(home, "work.used"), "95")
 	put(t, filepath.Join(home, "original.limited"), "")
 	s.refresh(t.Context())
-	check(t, s, raw, path, body, 200, `"content":"work"`)
-	check(t, s, raw, path, body, 200, `"content":"work"`)
+	checkAccount(t, s, raw, "pool", path, body, 200, `"content":"work"`)
+	checkAccount(t, s, raw, "pool", path, body, 200, `"content":"work"`)
 	calls, err := os.ReadFile(filepath.Join(home, "calls"))
 	if err != nil || string(calls) != "work\noriginal\nwork\nwork\n" {
 		t.Fatalf("account choices: %q %v", calls, err)

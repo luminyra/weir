@@ -6,6 +6,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/luminyra/cask v0.3.0
 	github.com/luminyra/codec v0.3.0
+	github.com/luminyra/conc v0.3.0
 	github.com/luminyra/conf v0.3.0
 	github.com/luminyra/errs v0.2.0
 	github.com/luminyra/hail v0.2.0
@@ -17,6 +18,7 @@ require (
 	github.com/luminyra/seal v0.3.0
 	github.com/luminyra/sl v0.3.0
 	github.com/luminyra/srv v0.4.0
+	github.com/luminyra/tick v0.2.0
 	github.com/luminyra/toll v0.1.0
 	github.com/luminyra/trans v0.5.0
 	go.opentelemetry.io/otel v1.48.0
@@ -38,7 +40,6 @@ require (
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	github.com/luminyra/coll v0.1.2 // indirect
-	github.com/luminyra/conc v0.3.0 // indirect
 	github.com/luminyra/fp v0.3.0 // indirect
 	github.com/luminyra/obs v0.1.2 // indirect
 	github.com/luminyra/trans/sse v0.3.0 // indirect

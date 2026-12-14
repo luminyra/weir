@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -12,28 +13,21 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/conc"
+	poolapp "github.com/luminyra/weir/internal/application/pools"
 	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/pool"
 	"github.com/luminyra/weir/internal/port/cli"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
 
-type window struct {
-	core.QuotaWindow
-	Model     string  `json:"model,omitempty"`
-	Remaining float64 `json:"remaining"`
-}
+type window = pool.Window
+type allowance pool.Reading
 
-type allowance struct {
-	Account     string     `json:"account"`
-	Plan        string     `json:"plan,omitempty"`
-	Windows     []window   `json:"windows,omitempty"`
-	ReadAt      *time.Time `json:"read_at,omitzero"`
-	Error       string     `json:"error,omitempty"`
-	Unsupported bool       `json:"unsupported,omitzero"`
-}
+const quotaReadTimeout = 25 * time.Second
 
 func (p *plugin) read(ctx context.Context) (allowance, error) {
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, quotaReadTimeout)
 	defer cancel()
 	select {
 	case p.slot <- struct{}{}:
@@ -109,16 +103,20 @@ func (a *allowance) quota(id uuid.UUID, model string) core.Quota {
 }
 
 type server struct {
+	bootstrapID string
+	quotas      poolapp.Quotas
+	reports     sync.Map
 	*gateway.Gateway
+	member     core.Member
 	accounts   []*subscription
 	refreshing sync.Mutex
 	mu         sync.RWMutex
 }
 
-func newServer(g *gateway.Gateway, active transport) *server {
-	s := &server{Gateway: g}
+func subscriptions(st *gateway.State, active transport) []*subscription {
+	var accounts []*subscription
 	byWorker := map[*plugin]*subscription{}
-	for _, rt := range g.State().Routes() {
+	for _, rt := range st.Routes() {
 		for _, target := range rt.Targets {
 			p := active[target.Provider]
 			sub := byWorker[p]
@@ -126,14 +124,23 @@ func newServer(g *gateway.Gateway, active transport) *server {
 				id, _, _ := strings.Cut(target.Provider, ".")
 				sub = &subscription{worker: p, targets: map[uuid.UUID]string{}, report: allowance{Account: id + ":" + p.profile}}
 				byWorker[p] = sub
-				s.accounts = append(s.accounts, sub)
+				accounts = append(accounts, sub)
 			}
-			up, _ := g.State().Upstream(target.Provider)
+			up, _ := st.Upstream(target.Provider)
 			sub.targets[up.ID] = target.Model
 		}
 	}
-	slices.SortFunc(s.accounts, func(a, b *subscription) int { return strings.Compare(a.report.Account, b.report.Account) })
-	return s
+	slices.SortFunc(accounts, func(a, b *subscription) int { return strings.Compare(a.report.Account, b.report.Account) })
+	return accounts
+}
+
+func (s *server) saveReading(ctx context.Context, a allowance) {
+	s.reports.Store(a.Account, a)
+	if s.quotas != nil {
+		if err := s.quotas.SaveReading(ctx, s.member, pool.Reading(a)); err != nil {
+			slog.WarnContext(ctx, "cannot persist quota reading")
+		}
+	}
 }
 
 func (s *server) refresh(ctx context.Context) bool {
@@ -141,49 +148,52 @@ func (s *server) refresh(ctx context.Context) bool {
 		return false
 	}
 	defer s.refreshing.Unlock()
-	var wg sync.WaitGroup
-	for _, sub := range s.accounts {
-		wg.Go(func() {
-			a, err := sub.worker.read(ctx)
-			if ctx.Err() != nil {
-				return
-			}
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if err != nil {
-				a = sub.report
-				a.Error = err.Error()
-			}
-			a.Account = sub.report.Account
-			sub.report = a
-			for id, model := range sub.targets {
-				q := a.quota(id, model)
-				// An unavailable reader should never put a known depleted window
-				// back in rotation before its advertised reset.
-				if err != nil {
-					q.Error = ""
-					if spent, until := q.Exhausted(time.Now()); !spent || until.IsZero() {
-						q.Error = a.Error
-					}
-				}
-				s.ApplyQuotas(q)
-			}
-		})
-	}
-	wg.Wait()
+	s.mu.RLock()
+	accounts := s.accounts
+	s.mu.RUnlock()
+	// Each read can start Node and a vendor CLI. Bound the number of
+	// simultaneous processes and keep an individual failure local to its account.
+	_ = (conc.Parallel{Limit: 4}).ForEach(ctx, accounts, func(ctx context.Context, sub *subscription) error {
+		a, err := sub.worker.read(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		s.mu.Lock()
+		if slices.Contains(s.accounts, sub) {
+			s.applyReport(sub, a, err)
+			a = sub.report
+		} else {
+			s.mu.Unlock()
+			return nil
+		}
+		s.mu.Unlock()
+		if err == nil {
+			s.saveReading(ctx, a)
+		}
+		return nil
+	})
 	return true
 }
 
-func (s *server) poll(ctx context.Context, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			s.refresh(ctx)
+// applyReport runs under mu before the corresponding state is published.
+func (s *server) applyReport(sub *subscription, a allowance, err error) {
+	if err != nil {
+		a = sub.report
+		a.Error = err.Error()
+	}
+	a.Account = sub.report.Account
+	sub.report = a
+	for id, model := range sub.targets {
+		q := a.quota(id, model)
+		// An unavailable reader should never put a known depleted window
+		// back in rotation before its advertised reset.
+		if a.Error != "" {
+			q.Error = ""
+			if spent, until := q.Exhausted(time.Now()); !spent || until.IsZero() {
+				q.Error = a.Error
+			}
 		}
+		s.ApplyQuotas(q)
 	}
 }
 
@@ -193,7 +203,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	if _, err := s.Authenticate(r); err != nil {
+	if p, err := s.Authenticate(r); err != nil || (s.bootstrapID != "" && p.Key.ID != s.bootstrapID) {
 		http.Error(w, "invalid API key", http.StatusUnauthorized)
 		return
 	}

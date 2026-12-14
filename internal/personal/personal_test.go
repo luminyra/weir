@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/port/cli"
 )
 
@@ -65,6 +66,10 @@ func gatewayFor(t *testing.T, plugins map[string]*plugin, models ...string) (htt
 
 func check(t *testing.T, g http.Handler, key, path, body string, status int, wants ...string) {
 	t.Helper()
+	checkAccount(t, g, key, "", path, body, status, wants...)
+}
+func checkAccount(t *testing.T, g http.Handler, key, account, path, body string, status int, wants ...string) {
+	t.Helper()
 	method := "POST"
 	if body == "" {
 		method = "GET"
@@ -73,6 +78,9 @@ func check(t *testing.T, g http.Handler, key, path, body string, status int, wan
 	defer cancel()
 	r := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer "+key)
+	if account != "" {
+		r.Header.Set("X-Weir-Account", account)
+	}
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	g.ServeHTTP(w, r)
@@ -163,13 +171,32 @@ func TestPersonalServer(t *testing.T) {
 	defer cancel()
 	r, w := io.Pipe()
 	defer r.Close()
-	env := cli.Env{Home: home, Stderr: w}
+	dsn := dbtest.URL(t)
+	env := cli.Env{Home: home, Stderr: w, Lookup: func(k string) (string, bool) {
+		if k == "WEIR_DATABASE_URL" {
+			return dsn, true
+		}
+		return "", false
+	}}
 	done := make(chan error, 1)
 	go func() { done <- Serve(ctx, []string{"-port", "0", "-quota-refresh", "0"}, env); w.Close() }()
 	buf := make([]byte, 4096)
 	n, err := r.Read(buf)
 	if err != nil || !strings.Contains(string(buf[:n]), "http://127.0.0.1:") {
 		t.Fatalf("start: %v %s", err, buf[:n])
+	}
+	base := strings.TrimSuffix(strings.Fields(string(buf[:n]))[2], "/v1")
+	client := http.Client{Timeout: 3 * time.Second}
+	for _, path := range []string{"/livez", "/readyz"} {
+		resp, err := client.Get(base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK || string(body) != "ok" {
+			t.Errorf("%s: %s %q %v", path, resp.Status, body, err)
+		}
 	}
 	cancel()
 	if err := <-done; err != nil {

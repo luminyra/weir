@@ -82,6 +82,7 @@ const help = `usage: weir <command> [flags]
   serve      serve the model and admin APIs (the default)
   personal   serve local subscriptions and OpenCode providers on loopback
   auth       list | usage [REF ...] | login|status REF [method-index]
+             mounted | add|remove provider:profile [-port N]
              REF is codex, claude or FILE.mjs, optionally followed by :profile
   migrate    apply the database schema
   keygen     print a new key for secrets.key

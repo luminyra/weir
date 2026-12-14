@@ -18,25 +18,14 @@ import (
 	"uuid"
 
 	"github.com/luminyra/seal"
-	"github.com/luminyra/weir/internal/domain/app"
+	"github.com/luminyra/srv"
+	"github.com/luminyra/tick"
 	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/port/cli"
 	"github.com/luminyra/weir/internal/port/gateway"
+	auditusage "github.com/luminyra/weir/internal/usage"
+	"github.com/luminyra/weir/internal/weir"
 )
-
-func (k localKey) Access(ctx context.Context, id string) (gateway.Principal, error) {
-	key, err := k.Key(ctx, id)
-	return gateway.Principal{Key: &key, Member: core.Member{ID: key.MemberID, Name: "local", Role: core.RoleMember}, Application: app.Application{Allowed: []string{"*"}}}, err
-}
-
-type localKey struct{ key core.Key }
-
-func (k localKey) Key(_ context.Context, id string) (core.Key, error) {
-	if k.key.ID != id {
-		return core.Key{}, core.ErrNotFound
-	}
-	return k.key, nil
-}
 
 // Persist the personal API key separately from the CLI and plugin logins.
 func keyFile(path string) (seal.APIKey, error) {
@@ -81,27 +70,25 @@ func keyFile(path string) (seal.APIKey, error) {
 	return record, nil
 }
 
-func build(key seal.APIKey, models []string, plugins map[string][]*plugin) (*server, error) {
+func snapshot(member core.Member, models []string, plugins map[string][]*plugin) (*gateway.State, transport, error) {
 	active := transport{}
-	attempts := 1
 	modelIDs := map[string]int{}
-	member := core.Member{ID: uuid.NewV7(), Name: "local", Role: core.RoleMember}
-	d := gateway.Data{Members: []core.Member{member}}
+	d := gateway.Data{Accounts: map[string]string{}, Members: []core.Member{member}}
 	seen := map[string]bool{}
 	routes := map[string]bool{}
 	for _, spec := range models {
 		alias, ref, ok := strings.Cut(spec, "=")
 		id, model, found := strings.Cut(ref, "/")
-		pool := plugins[id]
-		if !ok || !found || len(pool) == 0 || model == "" || strings.HasPrefix(model, "-") || strings.ContainsAny(model, " \n\r\t\x00") {
-			return nil, fmt.Errorf("expected alias=provider/model with a loaded provider, got %q", spec)
+		pool, known := plugins[id]
+		if !ok || !found || !known || model == "" || strings.HasPrefix(model, "-") || strings.ContainsAny(model, " \n\r\t\x00") {
+			return nil, nil, fmt.Errorf("expected alias=provider/model with a loaded provider, got %q", spec)
 		}
 		if routes[strings.ToLower(alias)] {
-			return nil, fmt.Errorf("duplicate alias %q", alias)
+			return nil, nil, fmt.Errorf("duplicate alias %q", alias)
 		}
 		routes[strings.ToLower(alias)] = true
 		rt := core.Route{ID: uuid.NewV7(), Name: alias, CreatedAt: time.Now(), Strategy: core.StrategyQuota}
-		attempts = max(attempts, len(pool))
+
 		if modelIDs[ref] == 0 {
 			modelIDs[ref] = len(modelIDs) + 1
 		}
@@ -109,48 +96,55 @@ func build(key seal.APIKey, models []string, plugins map[string][]*plugin) (*ser
 			// Give each profile a distinct health, cooldown and quota record.
 			name := fmt.Sprintf("%s.%s.%d", id, p.profile, modelIDs[ref])
 			if active[name] == nil {
-				prov := core.Provider{ID: uuid.NewV7(), Name: name, Endpoints: map[string]string{p.dialect: "https://" + name + ".invalid"}}
+				prov := core.Provider{ID: p.providerID(model), Name: name, Endpoints: map[string]string{p.dialect: "https://" + name + ".invalid"}}
 				if err := prov.Validate(); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				active[name] = p
+				d.Accounts[name] = id + ":" + p.profile
 				d.Providers = append(d.Providers, prov)
 			}
 			rt.Targets = append(rt.Targets, core.Target{Provider: name, Model: model})
 		}
 		seen[id] = true
-		if err := rt.Validate(); err != nil {
-			return nil, err
+		// Validate the alias even when its last profile has been removed.
+		// A route without real targets stays out of the published state.
+		if len(pool) == 0 {
+			rt.Targets = []core.Target{{Provider: id, Model: model}}
 		}
-		d.Routes = append(d.Routes, rt)
+		if err := rt.Validate(); err != nil {
+			return nil, nil, err
+		}
+		if len(pool) > 0 {
+			d.Routes = append(d.Routes, rt)
+		}
 	}
 	for id := range plugins {
-		if !seen[id] && (id != "codex" && id != "claude" || len(plugins[id]) > 1 || plugins[id][0].profile != defaultProfile) {
-			return nil, fmt.Errorf("plugin %q has no route, add -model alias=%s/model", id, id)
+		if !seen[id] && (id != "codex" && id != "claude" || len(plugins[id]) != 1 || plugins[id][0].profile != defaultProfile) {
+			return nil, nil, fmt.Errorf("plugin %q has no route, add -model alias=%s/model", id, id)
 		}
 	}
 	st := gateway.Build(d, func(string) (*http.Client, error) {
 		return &http.Client{Transport: active, Timeout: 10 * time.Minute}, nil
 	})
 	if len(st.Problems) > 0 {
-		return nil, errors.New(strings.Join(st.Problems, ", "))
+		return nil, nil, errors.New(strings.Join(st.Problems, ", "))
 	}
-	g, err := gateway.New(st, gateway.Options{Keys: localKey{core.Key{ID: key.ID, Hash: key.Hash, MemberID: member.ID}}, MaxAttempts: attempts, Version: "personal"})
-	if err != nil {
-		return nil, err
-	}
-	return newServer(g, active), nil
+	return st, active, nil
 }
 
-// Serve starts the loopback-only gateway. No PostgreSQL or admin API.
+// Serve starts the loopback-only gateway. It uses a private PostgreSQL workspace.
 func Serve(ctx context.Context, args []string, env cli.Env) error {
 	fs := flag.NewFlagSet("weir personal", flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)
 	port := fs.Int("port", 8787, "loopback port")
 	var models, files, refs []string
-	fs.Func("account", "provider:profile to mount (repeat to pool, replaces this provider’s default)", func(s string) error { refs = append(refs, s); return nil })
+	legacy := fs.String("import-pool", "", "explicitly import a legacy pool JSON file on first start")
+	preview := fs.Bool("preview", false, "preview the initial selection without saving it")
+	configFile := fs.String("config", "", "configuration file")
+	fs.Func("account", "initial provider:profile selection, repeat to seed a pool", func(s string) error { refs = append(refs, s); return nil })
 	interval := fs.Duration("quota-refresh", 5*time.Minute, "refresh subscription windows (0 disables polling)")
-	fs.Func("model", "alias=provider/model (repeatable, defaults to codex=codex/default and claude=claude/sonnet)", func(s string) error { models = append(models, s); return nil })
+	fs.Func("model", "initial alias=provider/model (repeatable, defaults to codex=codex/default and claude=claude/sonnet)", func(s string) error { models = append(models, s); return nil })
 	fs.Func("plugin", "trusted OpenCode provider module FILE.mjs (repeatable)", func(s string) error { files = append(files, s); return nil })
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -169,12 +163,36 @@ func Serve(ctx context.Context, args []string, env cli.Env) error {
 	if err := node.Run(); err != nil {
 		return errors.New("weir personal requires Node.js 22 or newer")
 	}
-	if len(models) == 0 && len(files) > 0 {
+	if len(models) == 0 && len(files) > 0 && *legacy != "" {
 		return fmt.Errorf("%w: use -model alias=provider/model with -plugin", cli.ErrUsage)
 	}
-	if len(models) == 0 {
-		models = []string{"codex=codex/default", "claude=claude/sonnet"}
+	seed, err := seedSelection(refs, *legacy)
+	if err != nil {
+		return err
 	}
+	var confArgs []string
+	if *configFile != "" {
+		confArgs = []string{"-config", *configFile}
+	}
+	cfg, err := weir.Load(confArgs, env.Lookup, env.Stderr)
+	if err != nil {
+		return err
+	}
+	if cfg.Database.URL == "" {
+		return errors.New("personal mode requires PostgreSQL, set WEIR_DATABASE_URL")
+	}
+	db, st, err := weir.Open(&cfg, nil, nil)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if cfg.Migrate {
+		if err := weir.Migrate(ctx, db, st); err != nil {
+			return err
+		}
+	}
+	writer := auditusage.New(st, auditusage.Config{})
+	boot := startup{trustedWard: cfg.TrustedWard, st: st, seed: seed, recorder: writer}
 	plugins := map[string]*plugin{"codex": newPlugin("codex", "openai"), "claude": newPlugin("claude", "openai")}
 	for _, file := range files {
 		id, p, err := inspect(ctx, file)
@@ -186,16 +204,28 @@ func Serve(ctx context.Context, args []string, env cli.Env) error {
 		}
 		plugins[id] = p
 	}
-	mounted, err := pools(env.Home, plugins, refs)
-	if err != nil {
-		return err
-	}
 	path := filepath.Join(env.Home, ".weir", "personal.key")
-	key, err := keyFile(path)
+	if *preview {
+		boot.preview = env.Stdout
+		var key core.Key
+		if _, err := os.Lstat(path); err == nil {
+			rec, err := keyFile(path)
+			if err != nil {
+				return err
+			}
+			key.ID, key.Hash = rec.ID, rec.Hash
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		_, _, err := boot.prepare(ctx, env.Home, key, models, plugins)
+		return err
+	}
+	executor, err := st.LockExecutor(ctx)
 	if err != nil {
 		return err
 	}
-	g, err := build(key, models, mounted)
+	defer executor.Close()
+	key, err := keyFile(path)
 	if err != nil {
 		return err
 	}
@@ -203,19 +233,54 @@ func Serve(ctx context.Context, args []string, env cli.Env) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	defer l.Close()
+	m, err := openManager(ctx, boot, env.Home, l.Addr().(*net.TCPAddr).Port, key, models, plugins, *interval > 0)
+	if err != nil {
+		return err
+	}
+	defer m.close()
+	m.executor = executor
+	startupModels := m.models
+	service := srv.New(srv.Config{OnEvent: func(e srv.Event) {
+		if e.Kind == srv.EventReady {
+			fmt.Fprintf(env.Stderr, "Weir personal http://%s/v1  key file %s  models %s\n", l.Addr(), path, strings.Join(startupModels, ", "))
+		}
+	}})
+	mux := http.NewServeMux()
+	mux.Handle("GET /livez", srv.LiveHandler())
+	ready := service.ReadyHandler()
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if !executor.Active(r.Context()) {
+			http.Error(w, "workspace unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		ready.ServeHTTP(w, r)
+	})
+	mux.Handle("/", m)
+	endpoint := srv.HTTP(l.Addr().String(), &http.Server{
+		Handler: mux, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute, IdleTimeout: time.Minute,
+	}).Bind(boundListener{l})
+	service.Add(srv.Worker("usage", writer.Run))
+	service.Add(srv.Serve("personal", endpoint))
 	if *interval > 0 {
-		g.refresh(ctx)
-		go g.poll(ctx, *interval)
+		m.refresh(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		var scheduler tick.Scheduler
+		scheduler.Add(tick.Job{Name: "subscription-quotas", Schedule: tick.Every(*interval), Overlap: tick.Skip,
+			Run: func(ctx context.Context) error { m.refresh(ctx); return ctx.Err() },
+		})
+		// Cancel reads immediately so they don't use the HTTP drain budget.
+		service.Add(srv.Hook("quotas", scheduler.Start, func(context.Context) error { return scheduler.Close() }))
 	}
-	srv := &http.Server{Handler: g, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute, IdleTimeout: time.Minute, BaseContext: func(net.Listener) context.Context { return ctx }}
-	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
-	defer stop()
-	fmt.Fprintf(env.Stderr, "Weir personal http://%s/v1  key file %s  models %s\n", l.Addr(), path, strings.Join(models, ", "))
-	err = srv.Serve(l)
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
-	}
-	return err
+	return service.Run(ctx)
+}
+
+// Resolve -port 0 before loading the pool and its per-port control key.
+// srv takes over the already bound listener and drains streams at shutdown.
+type boundListener struct{ net.Listener }
+
+func (l boundListener) Listen(context.Context, string, string) (net.Listener, error) {
+	return l.Listener, nil
 }
