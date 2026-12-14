@@ -1,0 +1,84 @@
+# Built-in provider presets: the base URL of each dialect a provider speaks.
+# A provider can override any endpoint. Check a vendor's documentation when
+# a preset stops working; base URLs change.
+#
+# auth: how the credential is sent to anthropic endpoints. "x-api-key" is
+# Anthropic's own; "both" also sends it as a Bearer token, as
+# Anthropic-compatible endpoints of other vendors accept.
+- id: anthropic
+  name: Anthropic
+  endpoints:
+    anthropic: https://api.anthropic.com
+- id: openai
+  name: OpenAI
+  endpoints:
+    openai: https://api.openai.com/v1
+    responses: https://api.openai.com/v1
+- id: gemini
+  name: Google Gemini (AI Studio)
+  endpoints:
+    gemini: https://generativelanguage.googleapis.com/v1beta
+- id: deepseek
+  name: DeepSeek
+  auth: both
+  endpoints:
+    openai: https://api.deepseek.com/v1
+    anthropic: https://api.deepseek.com/anthropic
+- id: moonshot
+  name: Moonshot (Kimi)
+  auth: both
+  endpoints:
+    openai: https://api.moonshot.cn/v1
+    anthropic: https://api.moonshot.cn/anthropic
+- id: zhipu
+  name: Zhipu (GLM)
+  auth: both
+  endpoints:
+    openai: https://open.bigmodel.cn/api/paas/v4
+    anthropic: https://open.bigmodel.cn/api/anthropic
+- id: bailian
+  name: Alibaba Cloud Bailian (DashScope)
+  auth: both
+  endpoints:
+    openai: https://dashscope.aliyuncs.com/compatible-mode/v1
+    anthropic: https://dashscope.aliyuncs.com/apps/anthropic
+- id: volcengine
+  name: Volcengine Ark
+  endpoints:
+    openai: https://ark.cn-beijing.volces.com/api/v3
+- id: minimax
+  name: MiniMax
+  auth: both
+  endpoints:
+    openai: https://api.minimaxi.com/v1
+    anthropic: https://api.minimaxi.com/anthropic
+- id: siliconflow
+  name: SiliconFlow
+  endpoints:
+    openai: https://api.siliconflow.cn/v1
+- id: openrouter
+  name: OpenRouter
+  endpoints:
+    openai: https://openrouter.ai/api/v1
+- id: xai
+  name: xAI
+  endpoints:
+    openai: https://api.x.ai/v1
+    responses: https://api.x.ai/v1
+- id: mistral
+  name: Mistral AI
+  endpoints:
+    openai: https://api.mistral.ai/v1
+- id: groq
+  name: Groq
+  endpoints:
+    openai: https://api.groq.com/openai/v1
+- id: ollama
+  name: Ollama
+  endpoints:
+    openai: http://127.0.0.1:11434/v1
+- id: openai-compatible
+  name: Any OpenAI-compatible server
+- id: anthropic-compatible
+  name: Any Anthropic-compatible server
+  auth: both

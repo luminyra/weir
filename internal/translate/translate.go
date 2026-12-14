@@ -1,0 +1,135 @@
+// Package translate is weir's only door to loom. Every conversion between
+// the client's dialect and the upstream's goes through it, so a change in
+// loom's API stays in this file.
+package translate
+
+import (
+	"context"
+	"errors"
+	"io"
+
+	"github.com/luminyra/loom"
+	"github.com/luminyra/loom/anthropic"
+	"github.com/luminyra/loom/gemini"
+	"github.com/luminyra/loom/openai"
+	"github.com/luminyra/loom/responses"
+	"github.com/luminyra/weir/internal/core"
+)
+
+// Dialect is a provider API format.
+type Dialect = loom.Dialect
+
+// Usage is a request's token counts, in loom's convention: the input
+// buckets do not overlap and Output includes Reasoning.
+type Usage = loom.Usage
+
+// Info is what [Peek] reads from a request body.
+type Info = loom.Info
+
+// Kind classifies an error the same way for every dialect.
+type Kind = loom.ErrorKind
+
+// The error kinds weir answers with.
+const (
+	KindServer         = loom.ErrorServer
+	KindInvalidRequest = loom.ErrorInvalidRequest
+	KindAuthentication = loom.ErrorAuthentication
+	KindPermission     = loom.ErrorPermission
+	KindNotFound       = loom.ErrorNotFound
+	KindTooLarge       = loom.ErrorTooLarge
+	KindRateLimit      = loom.ErrorRateLimit
+	KindOverloaded     = loom.ErrorOverloaded
+	KindTimeout        = loom.ErrorTimeout
+)
+
+// For returns the dialect of a name. compat selects the conventions of
+// OpenAI-compatible providers for the openai dialect.
+func For(name string, compat bool) Dialect {
+	switch name {
+	case core.DialectOpenAI:
+		if compat {
+			return openai.Compat
+		}
+		return openai.Dialect
+	case core.DialectResponses:
+		return responses.Dialect
+	case core.DialectAnthropic:
+		return anthropic.Dialect
+	case core.DialectGemini:
+		return gemini.Dialect
+	}
+	return nil
+}
+
+// Peek reads the members of a request body that routing needs.
+func Peek(body []byte) (Info, error) { return loom.Peek(body) }
+
+// Request turns a client's request body into the upstream's, naming the
+// upstream model. maxTokens is the output limit for an upstream that
+// requires one when the request has none. stream matters for a Gemini
+// client, which asks for a stream in its URL rather than its body.
+func Request(body []byte, from, to Dialect, model string, maxTokens int, stream bool) ([]byte, error) {
+	opts := loom.Options{Model: model, MaxTokens: maxTokens}
+	if from.Name() != core.DialectGemini || loom.Same(from, to) {
+		return loom.TranslateRequest(body, from, to, opts)
+	}
+	req, err := from.DecodeRequest(body)
+	if err != nil {
+		return nil, err
+	}
+	req.Model, req.Stream = model, stream
+	req.Messages = loom.PairToolCalls(req.Messages)
+	return to.EncodeRequest(req, &opts)
+}
+
+// Response turns an upstream's response body into the client's, naming
+// the model the client asked for, and returns its usage.
+func Response(body []byte, from, to Dialect, clientModel string) ([]byte, Usage, error) {
+	return loom.TranslateResponse(body, from, to, loom.Options{Model: clientModel})
+}
+
+// Stream copies an upstream event stream to w in the client's dialect and
+// returns the usage it reported, also when it fails part way.
+func Stream(ctx context.Context, r io.Reader, from, to Dialect, w io.Writer, clientModel string, includeUsage bool) (Usage, error) {
+	return loom.TranslateStream(ctx, r, from, to, w, loom.Options{Model: clientModel, IncludeUsage: includeUsage})
+}
+
+// UpstreamError turns an upstream error response into the client's
+// dialect, with the status to send.
+func UpstreamError(status int, body []byte, from, to Dialect) (int, []byte) {
+	return loom.TranslateError(status, body, from, to)
+}
+
+// Classify reads the kind and message of an upstream error response.
+func Classify(status int, body []byte, from Dialect) (Kind, string) {
+	e := from.DecodeError(status, body)
+	if e == nil {
+		return loom.KindOf(status), ""
+	}
+	return e.Kind, e.Message
+}
+
+// Error renders weir's own error in a dialect, with its status. A zero
+// status uses the kind's usual one.
+func Error(to Dialect, kind Kind, status int, message string) (int, []byte) {
+	if status == 0 {
+		status = loom.StatusOf(kind)
+	}
+	return to.EncodeError(&loom.Error{Kind: kind, Status: status, Message: message})
+}
+
+// StatusOf returns the usual HTTP status of an error kind.
+func StatusOf(kind Kind) int { return loom.StatusOf(kind) }
+
+// IsMalformed reports a body that is not valid JSON of the expected shape.
+func IsMalformed(err error) bool { return errors.Is(err, loom.ErrMalformed) }
+
+// IsStateful reports a request that depends on provider-side state.
+func IsStateful(err error) bool { return errors.Is(err, loom.ErrStateful) }
+
+// IsLossy reports a feature the target dialect cannot express.
+func IsLossy(err error) bool { return errors.Is(err, loom.ErrLossy) }
+
+// RewriteModel replaces the model member of a request body, for endpoints
+// that pass through without translation.
+func RewriteModel(body []byte, model string) ([]byte, error) { return loom.RewriteModel(body, model) }
