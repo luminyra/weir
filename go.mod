@@ -9,7 +9,7 @@ require (
 	github.com/luminyra/conc v0.3.0
 	github.com/luminyra/conf v0.3.0
 	github.com/luminyra/errs v0.2.0
-	github.com/luminyra/hail v0.2.0
+	github.com/luminyra/hail v0.5.0
 	github.com/luminyra/loom v0.1.0
 	github.com/luminyra/memo v0.3.0
 	github.com/luminyra/obs/otelcask v0.1.1

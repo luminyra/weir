@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Chat alerts are rendered by hail/bot (hail v0.5.0): Feishu interactive cards with a header colored by severity, WeCom and DingTalk markdown, and Slack Block Kit with a plain text fallback, each titled `[weir]` and the alert's kind, instead of plain text messages. Standard Webhooks payloads are unchanged. The admin API shows an endpoint URL that does not parse as `(invalid URL)`.
+
 - Personal mode now requires a dedicated PostgreSQL schema. Use `weir personal -preview -import-pool FILE` before migrating old selections. Multiple mounted profiles require an explicit account or pool choice on each model call.
 - An explicit empty key allowlist denies all models. Existing unrestricted keys keep their permissions. New keys inherit when the field is omitted.
 

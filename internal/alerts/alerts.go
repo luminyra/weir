@@ -1,29 +1,21 @@
 // Package alerts sends weir's alerts, such as a provider turned off or a
 // budget nearly spent, to webhooks through hail's PostgreSQL queue: as
-// Standard Webhooks JSON or as the text message of a Feishu, WeCom,
-// DingTalk or Slack bot.
+// Standard Webhooks JSON or as the message of a Feishu, WeCom, DingTalk or
+// Slack bot, which hail/bot renders, signs and checks.
 package alerts
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"uuid"
 
 	"github.com/luminyra/hail"
+	"github.com/luminyra/hail/bot"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/trans"
 	"github.com/luminyra/weir/internal/domain/core"
@@ -56,8 +48,15 @@ const (
 type Event struct {
 	// Type is one of the alert types.
 	Type string
+	// Title is the headline the chat formats show. Empty means the
+	// type's title.
+	Title string
 	// Text is a one-line summary for people, which the chat formats send.
 	Text string
+	// Severity colors the chat message. Empty means warning.
+	Severity bot.Severity
+	// Resolved marks an alert that something is fine again.
+	Resolved bool
 	// Data is the alert's detail, which the standard format sends.
 	Data map[string]any
 	// Once, when set, sends the alert only the first time an alert with
@@ -102,10 +101,7 @@ type Notifier struct {
 	cfg        Config
 	queue      *hail.Queue
 	dispatcher *hail.Dispatcher
-	sender     *hail.Sender
-	chat       *hail.Sender // sender with chatAccept, for Feishu, WeCom and DingTalk bots
-	filler     hail.Secret  // signs chat bot requests, whose receivers ignore it
-	seen       sync.Map     // tenant -> core.AlertEndpoint, from the last Resolve
+	sender     *bot.Sender
 	tracer     trace.Tracer
 }
 
@@ -121,8 +117,8 @@ func New(db *sql.DB, st Store, cfg Config) (*Notifier, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := &Notifier{store: st, cfg: cfg, queue: q, filler: hail.NewSecret(), tracer: noop.NewTracerProvider().Tracer(""),
-		sender: &hail.Sender{UserAgent: "weir", Client: cfg.Client}}
+	n := &Notifier{store: st, cfg: cfg, queue: q, tracer: noop.NewTracerProvider().Tracer(""),
+		sender: &bot.Sender{UserAgent: "weir", Client: cfg.Client, Now: cfg.now}}
 	if cfg.Client == nil {
 		n.sender.Client = client(cfg.AllowPrivateNetworks)
 		if ins := cfg.Telemetry; ins != nil {
@@ -132,9 +128,6 @@ func New(db *sql.DB, st Store, cfg Config) (*Notifier, error) {
 	if cfg.Telemetry != nil {
 		n.tracer = cfg.Telemetry.TracerProvider().Tracer(instrumentation)
 	}
-	chat := *n.sender
-	chat.Accept = chatAccept
-	n.chat = &chat
 	n.dispatcher, err = hail.NewDispatcher(q, hail.ResolverFunc(n.resolve), hail.DispatcherConfig{
 		Lifetime: cfg.Lifetime, Send: n.send, Logger: cfg.Logger,
 		DeadLetter: func(ctx context.Context, e hail.Event, err error) error {
@@ -199,11 +192,11 @@ func (n *Notifier) Emit(ctx context.Context, e Event) error {
 		if ep.Disabled || !accepts(ep.Events, e.Type) {
 			continue
 		}
-		payload, err := Render(ep.Format, e, at)
+		ev, err := bot.Event(tenant(ep), bot.Format(ep.Format), e.alert(at))
 		if err != nil {
 			return err
 		}
-		events = append(events, hail.Event{Tenant: tenant(ep), Type: e.Type, Payload: payload})
+		events = append(events, ev)
 	}
 	if len(events) == 0 {
 		return nil
@@ -222,17 +215,17 @@ func (n *Notifier) Emit(ctx context.Context, e Event) error {
 // SendTest delivers a test alert to one endpoint at once and returns what
 // came of it.
 func (n *Notifier) SendTest(ctx context.Context, ep core.AlertEndpoint) error {
-	e := Event{Type: Test, Text: "weir test alert to " + ep.Name, Data: map[string]any{"endpoint": ep.Name}}
-	payload, err := Render(ep.Format, e, n.cfg.now().UTC())
+	e := Event{Type: Test, Text: "weir test alert to " + ep.Name, Severity: bot.Info, Data: map[string]any{"endpoint": ep.Name}}
+	ev, err := bot.Event(tenant(ep), bot.Format(ep.Format), e.alert(n.cfg.now().UTC()))
 	if err != nil {
 		return err
 	}
-	t := tenant(ep)
-	n.seen.Store(t, ep)
-	return n.send(ctx, hail.Delivery{
-		Event:    hail.Event{ID: uuid.NewV7().String(), Tenant: t, Type: Test, Payload: payload},
-		Endpoint: n.endpoint(ep), Attempt: 1,
-	})
+	ev.ID = uuid.NewV7().String()
+	target, err := n.endpoint(ep)
+	if err != nil {
+		return err
+	}
+	return n.send(ctx, hail.Delivery{Event: ev, Endpoint: target, Attempt: 1})
 }
 
 func accepts(patterns []string, t string) bool {
@@ -268,22 +261,22 @@ func (n *Notifier) resolve(ctx context.Context, t string) (hail.Endpoint, error)
 	if ep.Disabled {
 		return hail.Endpoint{}, hail.ErrNoEndpoint
 	}
-	n.seen.Store(t, ep)
-	return n.endpoint(ep), nil
+	return n.endpoint(ep)
 }
 
-func (n *Notifier) endpoint(ep core.AlertEndpoint) hail.Endpoint {
-	out := hail.Endpoint{URL: ep.URL, Secrets: []hail.Secret{n.filler}}
-	if ep.Format == core.FormatStandard {
-		if s, err := hail.ParseSecret(ep.Secret); err == nil {
-			out.Secrets = []hail.Secret{s}
-		}
+// endpoint is where an endpoint's alerts go, with the secret that signs
+// them. An endpoint whose URL or secret is unusable, which validation keeps
+// out, has its alerts dropped.
+func (n *Notifier) endpoint(ep core.AlertEndpoint) (hail.Endpoint, error) {
+	out, err := bot.Endpoint(ep.URL, bot.Format(ep.Format), ep.Secret)
+	if err != nil {
+		n.cfg.Logger.Warn("unusable alert endpoint", slog.String("endpoint", ep.Name), slog.String("url", bot.Redact(ep.URL)), slog.Any("error", err))
+		return hail.Endpoint{}, errors.Join(hail.ErrNoEndpoint, err)
 	}
-	return out
+	return out, nil
 }
 
-// send signs a chat bot's request as the bot asks, at the time it is sent,
-// and posts it.
+// send posts a delivery, signed as its bot asks at the time it is sent.
 func (n *Notifier) send(ctx context.Context, d hail.Delivery) (err error) {
 	ctx, span := n.tracer.Start(ctx, "alert.deliver", trace.WithAttributes(
 		attribute.String("weir.alert.type", d.Event.Type), attribute.String("weir.alert.endpoint", d.Event.Tenant)))
@@ -293,111 +286,29 @@ func (n *Notifier) send(ctx context.Context, d hail.Delivery) (err error) {
 		}
 		span.End()
 	}()
-	v, ok := n.seen.Load(d.Event.Tenant)
-	if !ok {
-		return n.sender.Send(ctx, d)
-	}
-	ep := v.(core.AlertEndpoint)
-	now := n.cfg.now()
-	if ep.Secret != "" {
-		switch ep.Format {
-		case core.FormatDingTalk:
-			d.Endpoint.URL = signDingTalk(d.Endpoint.URL, ep.Secret, now)
-		case core.FormatFeishu:
-			payload, err := signFeishu(d.Event.Payload, ep.Secret, now)
-			if err != nil {
-				return err
-			}
-			d.Event.Payload = payload
-		}
-	}
-	switch ep.Format {
-	case core.FormatFeishu, core.FormatWeCom, core.FormatDingTalk:
-		return n.chat.Send(ctx, d)
-	}
 	return n.sender.Send(ctx, d)
 }
 
-// chatAccept refuses a 200 from a Feishu, WeCom or DingTalk bot whose body
-// carries an error code: Feishu answers {"code":N,"msg":...} (or the older
-// {"StatusCode":N,"StatusMessage":...}), WeCom and DingTalk
-// {"errcode":N,"errmsg":...}, with N zero on success. A body that is not
-// such JSON is accepted.
-func chatAccept(_ *http.Response, body []byte) error {
-	var r struct {
-		Code          *int64 `json:"code"`
-		Msg           string `json:"msg"`
-		StatusCode    *int64 `json:"StatusCode"`
-		StatusMessage string `json:"StatusMessage"`
-		ErrCode       *int64 `json:"errcode"`
-		ErrMsg        string `json:"errmsg"`
-	}
-	if json.Unmarshal(body, &r) != nil {
-		return nil
-	}
-	for _, c := range []struct {
-		code *int64
-		msg  string
-	}{{r.Code, r.Msg}, {r.StatusCode, r.StatusMessage}, {r.ErrCode, r.ErrMsg}} {
-		if c.code != nil && *c.code != 0 {
-			return fmt.Errorf("bot answered code %d: %s", *c.code, c.msg)
-		}
-	}
-	return nil
+// titles are the headlines of the alert types.
+var titles = map[string]string{
+	ProviderDisabled:    "Provider disabled",
+	ProviderRecovered:   "Provider enabled again",
+	CredentialDisabled:  "Credential disabled",
+	CredentialRecovered: "Credential enabled again",
+	BudgetThreshold:     "Budget threshold reached",
+	KeyExpiring:         "Key expiring",
+	CatalogChanged:      "Model catalog changed",
+	QuotaLow:            "Allowance running low",
+	BalanceLow:          "Balance low",
+	Test:                "Test alert",
 }
 
-// Render builds an alert's payload in a format.
-func Render(f core.AlertFormat, e Event, at time.Time) ([]byte, error) {
-	text := "[weir] " + e.Text
-	var v any
-	switch f {
-	case core.FormatStandard:
-		data := e.Data
-		if data == nil {
-			data = map[string]any{}
-		}
-		v = map[string]any{"type": e.Type, "timestamp": at.UTC().Format(time.RFC3339), "data": data}
-	case core.FormatFeishu:
-		v = map[string]any{"msg_type": "text", "content": map[string]string{"text": text}}
-	case core.FormatWeCom, core.FormatDingTalk:
-		v = map[string]any{"msgtype": "text", "text": map[string]string{"content": text}}
-	case core.FormatSlack:
-		v = map[string]string{"text": text}
-	default:
-		return nil, fmt.Errorf("alerts: unknown format %q", f)
+// alert is the event as hail/bot renders it, from weir, at a time.
+func (e Event) alert(at time.Time) bot.Alert {
+	title := e.Title
+	if title == "" {
+		title = titles[e.Type]
 	}
-	return json.Marshal(v, json.Deterministic(true))
-}
-
-// signDingTalk adds the timestamp and signature a DingTalk bot with a
-// signing secret checks to its URL.
-func signDingTalk(raw, secret string, now time.Time) string {
-	ts := strconv.FormatInt(now.UnixMilli(), 10)
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(ts + "\n" + secret))
-	sign := base64.StdEncoding.EncodeToString(mac.Sum(nil))
-	u, err := url.Parse(raw)
-	if err != nil {
-		return raw
-	}
-	q := u.Query()
-	q.Set("timestamp", ts)
-	q.Set("sign", sign)
-	u.RawQuery = q.Encode()
-	return u.String()
-}
-
-// signFeishu adds the timestamp and signature a Feishu bot with a signing
-// secret checks to the message.
-func signFeishu(payload []byte, secret string, now time.Time) ([]byte, error) {
-	ts := strconv.FormatInt(now.Unix(), 10)
-	mac := hmac.New(sha256.New, []byte(ts+"\n"+secret))
-	sign := base64.StdEncoding.EncodeToString(mac.Sum(nil))
-	var m map[string]jsontext.Value
-	if err := json.Unmarshal(payload, &m); err != nil {
-		return nil, err
-	}
-	m["timestamp"], _ = json.Marshal(ts)
-	m["sign"], _ = json.Marshal(sign)
-	return json.Marshal(m, json.Deterministic(true))
+	return bot.Alert{Type: e.Type, Source: "weir", Title: title, Text: e.Text, Severity: e.Severity,
+		Resolved: e.Resolved, Time: at, Data: e.Data}
 }

@@ -1,15 +1,11 @@
 package alerts
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
-	"encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +14,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/luminyra/hail"
+	"github.com/luminyra/hail/bot"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/weir/internal/domain/core"
 )
@@ -27,20 +24,29 @@ func TestRender(t *testing.T) {
 	e := ProviderDisabledEvent("anthropic", "401")
 	for f, want := range map[core.AlertFormat]string{
 		core.FormatStandard: `{"data":{"provider":"anthropic","reason":"401"},"timestamp":"2026-12-14T10:00:00Z","type":"provider.disabled"}`,
-		core.FormatFeishu:   `{"content":{"text":"[weir] provider anthropic disabled: 401"},"msg_type":"text"}`,
-		core.FormatWeCom:    `{"msgtype":"text","text":{"content":"[weir] provider anthropic disabled: 401"}}`,
-		core.FormatDingTalk: `{"msgtype":"text","text":{"content":"[weir] provider anthropic disabled: 401"}}`,
-		core.FormatSlack:    `{"text":"[weir] provider anthropic disabled: 401"}`,
+		core.FormatFeishu:   `"title":{"content":"[weir] Provider disabled","tag":"plain_text"}`,
+		core.FormatWeCom:    `"content":"**[weir] Provider disabled**`,
+		core.FormatDingTalk: `"title":"[weir] Provider disabled"`,
+		core.FormatSlack:    `"text":"[weir] Provider disabled: provider anthropic disabled: 401"`,
 	} {
-		got, err := Render(f, e, at)
-		if err != nil || string(got) != want {
-			t.Errorf("%s: %s %v", f, got, err)
+		ev, err := bot.Event("t", bot.Format(f), e.alert(at))
+		if err != nil || !strings.Contains(string(ev.Payload), want) || ev.Type != ProviderDisabled {
+			t.Errorf("%s: %s %v", f, ev.Payload, err)
+		}
+		if f != core.FormatStandard && !strings.Contains(string(ev.Payload), "provider anthropic disabled: 401") {
+			t.Errorf("%s: no text: %s", f, ev.Payload)
 		}
 	}
-	if _, err := Render("fax", e, at); err == nil {
-		t.Error("unknown format rendered")
+	if got, _ := bot.Render(bot.Feishu, e.alert(at)); !strings.Contains(string(got), `"template":"red"`) {
+		t.Errorf("severity: %s", got)
 	}
-	if got, _ := Render(core.FormatStandard, Event{Type: Test}, at); !strings.Contains(string(got), `"data":{}`) {
+	if got, _ := bot.Render(bot.Feishu, ProviderRecoveredEvent("a").alert(at)); !strings.Contains(string(got), `"template":"green"`) {
+		t.Errorf("resolved: %s", got)
+	}
+	if got := (Event{Type: "x", Title: "Custom"}).alert(at); got.Title != "Custom" || got.Source != "weir" {
+		t.Errorf("%+v", got)
+	}
+	if got, _ := bot.Render(bot.Standard, Event{Type: Test}.alert(at)); !strings.Contains(string(got), `"data":{}`) {
 		t.Errorf("empty data: %s", got)
 	}
 }
@@ -76,35 +82,6 @@ func TestEvents(t *testing.T) {
 	}
 	if b := BalanceLowEvent("ds", "default", 1.5, 10, "CNY", "2026-12-16"); b.Type != BalanceLow || b.Once != "balance|ds|default|2026-12-16" {
 		t.Errorf("%+v", b)
-	}
-}
-
-func TestSigning(t *testing.T) {
-	now := time.UnixMilli(1765706400123)
-	u := signDingTalk("https://oapi.dingtalk.com/robot/send?access_token=t", "SEC", now)
-	parsed, _ := url.Parse(u)
-	q := parsed.Query()
-	mac := hmac.New(sha256.New, []byte("SEC"))
-	mac.Write([]byte("1765706400123\nSEC"))
-	if q.Get("access_token") != "t" || q.Get("timestamp") != "1765706400123" || q.Get("sign") != base64.StdEncoding.EncodeToString(mac.Sum(nil)) {
-		t.Errorf("dingtalk %s", u)
-	}
-	if got := signDingTalk("://bad", "s", now); got != "://bad" {
-		t.Errorf("bad URL %s", got)
-	}
-
-	body, err := signFeishu([]byte(`{"msg_type":"text"}`), "SEC", now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m map[string]string
-	_ = json.Unmarshal(body, &m)
-	mac = hmac.New(sha256.New, []byte("1765706400\nSEC"))
-	if m["timestamp"] != "1765706400" || m["sign"] != base64.StdEncoding.EncodeToString(mac.Sum(nil)) || m["msg_type"] != "text" {
-		t.Errorf("feishu %s", body)
-	}
-	if _, err := signFeishu([]byte(`[`), "s", now); err == nil {
-		t.Error("bad payload signed")
 	}
 }
 
@@ -173,27 +150,13 @@ func TestSendTest(t *testing.T) {
 	if n, err := New(db, nil, Config{AllowPrivateNetworks: true}); err != nil || n.sender.Client == nil {
 		t.Errorf("private networks: %v", err)
 	}
+	// An endpoint whose secret is unusable is refused before anything is
+	// sent.
+	if err := n.SendTest(t.Context(), core.AlertEndpoint{Name: "bad", URL: srv.URL + "/bad", Format: core.FormatStandard, Secret: "nope"}); !errors.Is(err, hail.ErrNoEndpoint) {
+		t.Errorf("bad secret: %v", err)
+	}
 	if _, err := New(nil, nil, Config{}); err == nil {
 		t.Error("nil database accepted")
-	}
-}
-
-func TestChatAccept(t *testing.T) {
-	for body, ok := range map[string]bool{
-		`{"code":0,"msg":"success","data":{}}`:       true,
-		`{"StatusCode":0,"StatusMessage":"success"}`: true,
-		`{"errcode":0,"errmsg":"ok"}`:                true,
-		`ok`:                                         true,
-		``:                                           true,
-		`{"code":19021,"msg":"sign match fail or timestamp is not within one hour from current time"}`: false,
-		`{"StatusCode":9499,"StatusMessage":"Bad Request"}`:                                            false,
-		`{"errcode":310000,"errmsg":"sign not match"}`:                                                 false,
-		`{"errcode":93000,"errmsg":"invalid webhook url"}`:                                             false,
-	} {
-		err := chatAccept(nil, []byte(body))
-		if (err == nil) != ok {
-			t.Errorf("chatAccept(%s) = %v, want ok=%v", body, err, ok)
-		}
 	}
 }
 

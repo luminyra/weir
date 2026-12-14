@@ -5,9 +5,9 @@ import (
 	"encoding/json/v2"
 	"log/slog"
 	"net/http"
-	"net/url"
 
 	"github.com/luminyra/hail"
+	"github.com/luminyra/hail/bot"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/alerts"
 	"github.com/luminyra/weir/internal/domain/core"
@@ -25,9 +25,7 @@ type alertView struct {
 func viewAlert(e core.AlertEndpoint) alertView {
 	v := alertView{AlertEndpoint: e, HasSecret: e.Secret != ""}
 	v.Secret = ""
-	if u, err := url.Parse(e.URL); err == nil {
-		v.URL = u.Scheme + "://" + u.Host + "/…"
-	}
+	v.URL = bot.Redact(e.URL)
 	return v
 }
 

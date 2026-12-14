@@ -5,39 +5,40 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/luminyra/hail/bot"
 	"github.com/luminyra/toll"
 )
 
 // ProviderDisabledEvent tells that a provider was turned off.
 func ProviderDisabledEvent(provider, reason string) Event {
-	return Event{Type: ProviderDisabled, Text: fmt.Sprintf("provider %s disabled: %s", provider, reason),
+	return Event{Type: ProviderDisabled, Text: fmt.Sprintf("provider %s disabled: %s", provider, reason), Severity: bot.Critical,
 		Data: map[string]any{"provider": provider, "reason": reason}}
 }
 
 // ProviderRecoveredEvent tells that a provider was turned on again.
 func ProviderRecoveredEvent(provider string) Event {
-	return Event{Type: ProviderRecovered, Text: fmt.Sprintf("provider %s enabled again", provider),
+	return Event{Type: ProviderRecovered, Text: fmt.Sprintf("provider %s enabled again", provider), Resolved: true,
 		Data: map[string]any{"provider": provider}}
 }
 
 // CredentialDisabledEvent tells that a credential of a provider was
 // turned off.
 func CredentialDisabledEvent(provider, credential, reason string) Event {
-	return Event{Type: CredentialDisabled, Text: fmt.Sprintf("credential %s of provider %s disabled: %s", credential, provider, reason),
+	return Event{Type: CredentialDisabled, Text: fmt.Sprintf("credential %s of provider %s disabled: %s", credential, provider, reason), Severity: bot.Warning,
 		Data: map[string]any{"provider": provider, "credential": credential, "reason": reason}}
 }
 
 // CredentialRecoveredEvent tells that a credential of a provider was
 // turned on again.
 func CredentialRecoveredEvent(provider, credential string) Event {
-	return Event{Type: CredentialRecovered, Text: fmt.Sprintf("credential %s of provider %s enabled again", credential, provider),
+	return Event{Type: CredentialRecovered, Text: fmt.Sprintf("credential %s of provider %s enabled again", credential, provider), Resolved: true,
 		Data: map[string]any{"provider": provider, "credential": credential}}
 }
 
 // CatalogChangedEvent tells that a catalog sync added, removed or repriced
 // models.
 func CatalogChangedEvent(summary string, changes map[string]any) Event {
-	return Event{Type: CatalogChanged, Text: "model catalog changed: " + summary, Data: changes}
+	return Event{Type: CatalogChanged, Text: "model catalog changed: " + summary, Severity: bot.Info, Data: changes}
 }
 
 // BudgetThresholdEvent tells that a subject spent a share of a limit in a
@@ -47,9 +48,14 @@ func BudgetThresholdEvent(subject, name, window, period string, threshold int, s
 	if name != "" {
 		who = name + " (" + subject + ")"
 	}
+	severity := bot.Warning
+	if threshold >= 100 {
+		severity = bot.Critical
+	}
 	return Event{
-		Type: BudgetThreshold,
-		Text: fmt.Sprintf("%s has spent %d%% of its %s budget: $%s of $%s", who, threshold, window, spent, limit),
+		Type:     BudgetThreshold,
+		Severity: severity,
+		Text:     fmt.Sprintf("%s has spent %d%% of its %s budget: $%s of $%s", who, threshold, window, spent, limit),
 		Data: map[string]any{"subject": subject, "name": name, "window": window, "period": period,
 			"threshold": threshold, "spent": spent, "limit": limit},
 		Once: fmt.Sprintf("budget|%s|%s|%s|%d", subject, window, period, threshold),
