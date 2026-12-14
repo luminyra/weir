@@ -62,6 +62,7 @@ require (
 )
 
 replace (
+	github.com/luminyra/hail => ../hail
 	github.com/luminyra/loom => ../loom
 	github.com/luminyra/toll => ../toll
 	github.com/luminyra/trans/sse => ../trans/sse

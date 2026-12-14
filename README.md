@@ -191,7 +191,7 @@ weir posts alerts to webhooks through a hail queue in PostgreSQL, retried with b
 | `key.expiring` | a key expires within `alerts.key_expiry_warning`, once per expiry |
 | `alert.test` | `weir admin alerts test NAME` |
 
-An endpoint's `format` is `standard` (Standard Webhooks JSON, `{"type", "timestamp", "data"}`, signed with a `whsec_` secret that weir generates and shows once when none is given), `feishu`, `wecom`, `dingtalk` or `slack` (the bot's text message). Feishu and DingTalk bots with a signing secret take it as `secret`. `events` filters by type, such as `["budget.*"]`. Manage endpoints with `weir admin alerts create name=ops url=https://... format=slack`; the API shows only the URL's host, since bot URLs carry credentials, and never the secret. Endpoints may not resolve to private addresses unless `alerts.allow_private_networks` is set.
+An endpoint's `format` is `standard` (Standard Webhooks JSON, `{"type", "timestamp", "data"}`, signed with a `whsec_` secret that weir generates and shows once when none is given), `feishu`, `wecom`, `dingtalk` or `slack` (the bot's text message). Feishu and DingTalk bots with a signing secret take it as `secret`. Feishu, WeCom and DingTalk bots answer HTTP 200 even when they refuse a message, so weir reads their error code and retries a refused alert like a failed one. `events` filters by type, such as `["budget.*"]`. Manage endpoints with `weir admin alerts create name=ops url=https://... format=slack`; the API shows only the URL's host, since bot URLs carry credentials, and never the secret. Endpoints may not resolve to private addresses unless `alerts.allow_private_networks` is set.
 
 ## Admin API
 

@@ -109,6 +109,9 @@ func (r *received) handler(w http.ResponseWriter, req *http.Request) {
 	if strings.Contains(req.URL.Path, "fail") {
 		w.WriteHeader(500)
 	}
+	if strings.Contains(req.URL.Path, "refuse") {
+		_, _ = w.Write([]byte(`{"errcode":93000,"errmsg":"invalid webhook url"}`))
+	}
 }
 
 func TestSendTest(t *testing.T) {
@@ -137,6 +140,12 @@ func TestSendTest(t *testing.T) {
 	if err := n.SendTest(t.Context(), core.AlertEndpoint{Name: "x", URL: srv.URL + "/fail", Format: core.FormatSlack}); err == nil {
 		t.Error("a 500 passed")
 	}
+	if err := n.SendTest(t.Context(), core.AlertEndpoint{Name: "w", URL: srv.URL + "/refuse", Format: core.FormatWeCom}); err == nil || !strings.Contains(err.Error(), "93000") {
+		t.Errorf("a WeCom refusal in a 200 passed: %v", err)
+	}
+	if err := n.SendTest(t.Context(), core.AlertEndpoint{Name: "s", URL: srv.URL + "/refuse", Format: core.FormatStandard, Secret: secret.Encode()}); err != nil {
+		t.Errorf("a standard receiver's 200 failed: %v", err)
+	}
 	if err := hail.Verify(got.reqs[0].Header, got.body[0], secret); err != nil {
 		t.Errorf("standard signature: %v", err)
 	}
@@ -152,5 +161,24 @@ func TestSendTest(t *testing.T) {
 	}
 	if _, err := New(nil, nil, Config{}); err == nil {
 		t.Error("nil database accepted")
+	}
+}
+
+func TestChatAccept(t *testing.T) {
+	for body, ok := range map[string]bool{
+		`{"code":0,"msg":"success","data":{}}`:       true,
+		`{"StatusCode":0,"StatusMessage":"success"}`: true,
+		`{"errcode":0,"errmsg":"ok"}`:                true,
+		`ok`:                                         true,
+		``:                                           true,
+		`{"code":19021,"msg":"sign match fail or timestamp is not within one hour from current time"}`: false,
+		`{"StatusCode":9499,"StatusMessage":"Bad Request"}`:                                            false,
+		`{"errcode":310000,"errmsg":"sign not match"}`:                                                 false,
+		`{"errcode":93000,"errmsg":"invalid webhook url"}`:                                             false,
+	} {
+		err := chatAccept(nil, []byte(body))
+		if (err == nil) != ok {
+			t.Errorf("chatAccept(%s) = %v, want ok=%v", body, err, ok)
+		}
 	}
 }

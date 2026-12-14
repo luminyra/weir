@@ -87,8 +87,9 @@ type Notifier struct {
 	queue      *hail.Queue
 	dispatcher *hail.Dispatcher
 	sender     *hail.Sender
-	filler     hail.Secret // signs chat bot requests, whose receivers ignore it
-	seen       sync.Map    // tenant -> core.AlertEndpoint, from the last Resolve
+	chat       *hail.Sender // sender with chatAccept, for Feishu, WeCom and DingTalk bots
+	filler     hail.Secret  // signs chat bot requests, whose receivers ignore it
+	seen       sync.Map     // tenant -> core.AlertEndpoint, from the last Resolve
 }
 
 // New returns a notifier that queues in db.
@@ -107,6 +108,9 @@ func New(db *sql.DB, st Store, cfg Config) (*Notifier, error) {
 	if cfg.Client == nil && cfg.AllowPrivateNetworks {
 		n.sender.Client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
+	chat := *n.sender
+	chat.Accept = chatAccept
+	n.chat = &chat
 	n.dispatcher, err = hail.NewDispatcher(q, hail.ResolverFunc(n.resolve), hail.DispatcherConfig{
 		Lifetime: cfg.Lifetime, Send: n.send, Logger: cfg.Logger,
 		DeadLetter: func(ctx context.Context, e hail.Event, err error) error {
@@ -259,7 +263,39 @@ func (n *Notifier) send(ctx context.Context, d hail.Delivery) error {
 			d.Event.Payload = payload
 		}
 	}
+	switch ep.Format {
+	case core.FormatFeishu, core.FormatWeCom, core.FormatDingTalk:
+		return n.chat.Send(ctx, d)
+	}
 	return n.sender.Send(ctx, d)
+}
+
+// chatAccept refuses a 200 from a Feishu, WeCom or DingTalk bot whose body
+// carries an error code: Feishu answers {"code":N,"msg":...} (or the older
+// {"StatusCode":N,"StatusMessage":...}), WeCom and DingTalk
+// {"errcode":N,"errmsg":...}, with N zero on success. A body that is not
+// such JSON is accepted.
+func chatAccept(_ *http.Response, body []byte) error {
+	var r struct {
+		Code          *int64 `json:"code"`
+		Msg           string `json:"msg"`
+		StatusCode    *int64 `json:"StatusCode"`
+		StatusMessage string `json:"StatusMessage"`
+		ErrCode       *int64 `json:"errcode"`
+		ErrMsg        string `json:"errmsg"`
+	}
+	if json.Unmarshal(body, &r) != nil {
+		return nil
+	}
+	for _, c := range []struct {
+		code *int64
+		msg  string
+	}{{r.Code, r.Msg}, {r.StatusCode, r.StatusMessage}, {r.ErrCode, r.ErrMsg}} {
+		if c.code != nil && *c.code != 0 {
+			return fmt.Errorf("bot answered code %d: %s", *c.code, c.msg)
+		}
+	}
+	return nil
 }
 
 // Render builds an alert's payload in a format.
