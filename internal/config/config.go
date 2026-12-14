@@ -37,6 +37,7 @@ type Config struct {
 	Usage     Usage            `yaml:"usage" env:"USAGE" reload:"restart"`
 	Pricing   Pricing          `yaml:"pricing" env:"PRICING"`
 	Alerts    Alerts           `yaml:"alerts" env:"ALERTS" reload:"restart"`
+	Probe     Probe            `yaml:"probe" env:"PROBE" reload:"restart"`
 	Log       sl.Config        `yaml:"log" env:"LOG" reload:"restart"`
 	AccessLog bool             `yaml:"access_log" env:"ACCESS_LOG" default:"true" reload:"restart" usage:"log every request"`
 	Telemetry telemetry.Config `yaml:"telemetry" env:"TELEMETRY" reload:"restart"`
@@ -44,6 +45,27 @@ type Config struct {
 	// ReloadInterval is how often the database configuration is read again
 	// in case a notification was missed.
 	ReloadInterval time.Duration `yaml:"reload_interval" env:"RELOAD_INTERVAL" default:"1m" reload:"restart" usage:"how often to read members, keys and routes again"`
+}
+
+// Probe configures the prober, which tests the providers weir turned off
+// and the targets cooling down, and brings back those that work again.
+type Probe struct {
+	Disabled   bool          `yaml:"disabled" env:"DISABLED" usage:"probe nothing; turn providers on by hand"`
+	Interval   time.Duration `yaml:"interval" env:"INTERVAL" default:"30s" usage:"how often the prober looks for work"`
+	MinBackoff time.Duration `yaml:"min_backoff" env:"MIN_BACKOFF" default:"1m" usage:"wait before the first probe, and after the first failure"`
+	MaxBackoff time.Duration `yaml:"max_backoff" env:"MAX_BACKOFF" default:"30m" usage:"longest wait between probes, which doubles after each failure"`
+	Timeout    time.Duration `yaml:"timeout" env:"TIMEOUT" default:"30s" usage:"time one probe may take"`
+}
+
+// Validate checks the settings.
+func (p Probe) Validate() error {
+	if p.Interval <= 0 || p.MinBackoff <= 0 || p.MaxBackoff <= 0 || p.Timeout <= 0 {
+		return errors.New("probe: interval, min_backoff, max_backoff and timeout must be positive")
+	}
+	if p.MinBackoff > p.MaxBackoff {
+		return errors.New("probe: min_backoff must not exceed max_backoff")
+	}
+	return nil
 }
 
 // Alerts configures the alert webhooks.

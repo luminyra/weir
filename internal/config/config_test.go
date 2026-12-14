@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/luminyra/toll"
 	"github.com/luminyra/weir/internal/secret"
@@ -59,6 +60,15 @@ func TestValidate(t *testing.T) {
 	}
 	if err := (Budgets{TimeZone: "UTC"}).Validate(); err != nil {
 		t.Error(err)
+	}
+	p := Probe{Interval: time.Second, MinBackoff: time.Minute, MaxBackoff: time.Hour, Timeout: time.Second}
+	if err := p.Validate(); err != nil {
+		t.Error(err)
+	}
+	for _, bad := range []Probe{{}, {Interval: 1, MinBackoff: 2, MaxBackoff: 1, Timeout: 1}} {
+		if err := bad.Validate(); err == nil {
+			t.Errorf("%+v accepted", bad)
+		}
 	}
 }
 

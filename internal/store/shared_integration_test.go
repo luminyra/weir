@@ -63,6 +63,25 @@ func TestCooldowns(t *testing.T) {
 	if n, err := st.SweepCooldowns(ctx); err != nil || n != 1 {
 		t.Errorf("swept %d, %v", n, err)
 	}
+	// A probe ends a cooldown early, for every instance.
+	if err := st.ClearCooldown(ctx, "a|m"); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		n, err := conn.WaitForNotification(wait)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c, _ := store.ParseCooldown(n.Payload); c.Clear {
+			if c.Target != "a|m" {
+				t.Errorf("cleared %+v", c)
+			}
+			break
+		}
+	}
+	if list, _ := st.Cooldowns(ctx); len(list) != 0 {
+		t.Errorf("cooldowns after the clear %+v", list)
+	}
 
 	// Keys expiring within a week, not revoked.
 	m := core.Member{Name: "m", Role: core.RoleMember}

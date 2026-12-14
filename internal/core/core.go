@@ -143,6 +143,12 @@ const (
 // Dialects lists the dialects in a stable order.
 var Dialects = []string{DialectOpenAI, DialectResponses, DialectAnthropic, DialectGemini}
 
+// Who turned a provider off.
+const (
+	DisabledAuto  = "auto"
+	DisabledAdmin = "admin"
+)
+
 // ProviderOptions are the options a provider may set.
 var ProviderOptions = []string{"platform", "region", "project", "resource", "api_version"}
 
@@ -177,11 +183,17 @@ type Provider struct {
 	Options map[string]string `json:"options,omitempty"`
 	// Proxy is an HTTP proxy URL for this provider; empty uses the
 	// environment's.
-	Proxy          string    `json:"proxy,omitempty"`
-	Disabled       bool      `json:"disabled,omitempty"`
-	DisabledReason string    `json:"disabled_reason,omitempty"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	Proxy          string `json:"proxy,omitempty"`
+	Disabled       bool   `json:"disabled,omitempty"`
+	DisabledReason string `json:"disabled_reason,omitempty"`
+	// DisabledBy says who turned the provider off: DisabledAuto when it
+	// refused its credential, which the prober may undo, or
+	// DisabledAdmin. The admin API sets it.
+	DisabledBy string `json:"disabled_by,omitempty"`
+	// NoProbe keeps the prober from testing the provider.
+	NoProbe   bool      `json:"no_probe,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Validate checks the provider's own fields; the gateway checks it against
@@ -402,6 +414,8 @@ type Cooldown struct {
 	Target    string    `json:"target"`
 	Until     time.Time `json:"until"`
 	RateLimit bool      `json:"rate_limit"`
+	// Clear ends the target's cooldown early, after a probe succeeded.
+	Clear bool `json:"clear,omitempty"`
 }
 
 // AlertFormat is the payload an alert endpoint takes.

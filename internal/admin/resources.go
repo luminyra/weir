@@ -401,6 +401,10 @@ func (a *API) createProvider(w http.ResponseWriter, r *http.Request, p *gateway.
 	if err := decode(r, &prov); err != nil {
 		return err
 	}
+	prov.DisabledBy = ""
+	if prov.Disabled {
+		prov.DisabledBy = core.DisabledAdmin
+	}
 	if err := prov.Validate(); err != nil {
 		return fail(err)
 	}
@@ -453,13 +457,19 @@ func (a *API) updateProvider(w http.ResponseWriter, r *http.Request, p *gateway.
 	if present["options"] {
 		prov.Options = nil
 	}
-	id, created, wasDisabled := prov.ID, prov.CreatedAt, prov.Disabled
+	id, created, wasDisabled, disabledBy := prov.ID, prov.CreatedAt, prov.Disabled, prov.DisabledBy
 	if err := json.Unmarshal(data, &prov, json.RejectUnknownMembers(true)); err != nil {
 		return badRequest("request body does not fit: " + err.Error())
 	}
 	prov.ID, prov.CreatedAt = id, created
-	if wasDisabled && !prov.Disabled {
-		prov.DisabledReason = ""
+	switch {
+	case wasDisabled && !prov.Disabled:
+		prov.DisabledReason, prov.DisabledBy = "", ""
+	case !wasDisabled && prov.Disabled:
+		// The prober leaves a provider an admin turned off alone.
+		prov.DisabledBy = core.DisabledAdmin
+	default:
+		prov.DisabledBy = disabledBy
 	}
 	if err := prov.Validate(); err != nil {
 		return fail(err)

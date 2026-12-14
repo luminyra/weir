@@ -309,6 +309,13 @@ func Run(ctx context.Context, args []string, o Options) error {
 			return nil
 		}),
 	)
+	if p := cfg.Probe; !p.Disabled {
+		prober := a.gw.NewProber(gateway.ProberOptions{
+			Interval: p.Interval, MinBackoff: p.MinBackoff, MaxBackoff: p.MaxBackoff, Timeout: p.Timeout,
+			Recover: a.recoverProvider, Clear: st.ClearCooldown,
+		})
+		service.Add(srv.Worker("probe", prober.Run))
+	}
 	if o.Started != nil {
 		service.Add(srv.Hook("started", func(context.Context) error {
 			addrs := map[string]net.Addr{}
@@ -528,6 +535,20 @@ func DSN(p cask.PoolConfig) (string, error) {
 	}
 	u.User = url.UserPassword(u.User.Username(), p.Password)
 	return u.String(), nil
+}
+
+// recoverProvider turns on a provider that weir turned off once a probe
+// succeeded, and makes every instance reload.
+func (a *app) recoverProvider(ctx context.Context, p core.Provider) (bool, error) {
+	changed, err := a.store.EnableProvider(ctx, p.ID)
+	if err != nil || !changed {
+		return changed, err
+	}
+	a.emit(ctx, alerts.ProviderRecoveredEvent(p.Name))
+	if err := a.store.Notify(ctx); err != nil {
+		a.logger.WarnContext(ctx, "cannot notify other instances", slog.Any("error", err))
+	}
+	return true, a.reload(ctx)
 }
 
 // disabler records a refused credential and makes every instance reload.

@@ -23,6 +23,13 @@ gateway:
 budgets:
   time_zone: UTC
 
+probe:
+  # Tests providers weir turned off and targets cooling down, and brings
+  # back those that work again.
+  interval: 30s
+  min_backoff: 1m
+  max_backoff: 30m
+
 pricing:
   # Prices of models the database sets none for. A JSON array of toll
   # catalog entries, and a copy of LiteLLM's price list as a fallback.

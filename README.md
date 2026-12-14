@@ -123,6 +123,10 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `alerts.allow_private_networks` | `false` | let alert webhooks reach private, loopback and link-local addresses |
 | `alerts.endpoints` | | webhooks besides those the admin API manages: `name`, `url`, `format`, `secret`, `events` |
 | `alerts.disabled` | `false` | send no alerts |
+| `probe.interval` | `30s` | how often the prober looks for providers and targets to test |
+| `probe.min_backoff`, `probe.max_backoff` | `1m`, `30m` | the wait before the first probe, doubling after each failure up to the maximum |
+| `probe.timeout` | `30s` | time one probe may take |
+| `probe.disabled` | `false` | probe nothing; turn providers on by hand |
 | `access_log` | `true` | log every request |
 | `log`, `telemetry`, `lifecycle` | | as in sl, obs and srv |
 | `reload_interval` | `1m` | how often the database configuration is read again in case a notification was missed |
@@ -187,6 +191,15 @@ weir moves to the next target only before anything has been sent to the client. 
 
 When every target is cooling down for a rate limit, weir answers 429 with `Retry-After`. Retries draw on a retry budget, so a failing upstream does not multiply the load. Cooldowns are written to PostgreSQL and broadcast with `NOTIFY`, so every instance skips a target another saw rate limited, and per-key request rates are counted in PostgreSQL with resil's shared limiter behind a local one. Turn a disabled provider back on with `weir admin providers update NAME disabled=false`.
 
+### Probing and recovery
+
+A prober in each instance tests what is out of service and brings it back:
+
+- a provider weir turned off for a refused credential is tested with its models list, which costs nothing, or, where an endpoint has none (Vertex AI, Bedrock) or it fails for another reason, with a 16-token request for a model a route sends it. When the test succeeds, weir turns the provider on in the database, sends `provider.recovered` and tells every instance through `NOTIFY`;
+- a target cooling down for an overload or a 403 is tested with a 16-token request; success ends the cooldown in every instance. Rate limit cooldowns end when the provider said they would and are not tested.
+
+The first test comes `probe.min_backoff` after the provider or target went out, and the wait doubles after each failure up to `probe.max_backoff`. A provider an admin turned off (`disabled_by: admin`) stays off, and `no_probe: true` keeps the prober away from a provider altogether. Each instance probes on its own; turning a provider on and ending a cooldown are idempotent, so only the first success alerts.
+
 ## Budgets
 
 A budget belongs to a key (`key:<id>`), a member (`member:<name or id>`) or a project (`project:<name or id>`) and has limits in US dollars over `day`, `week`, `month` or a rolling duration such as `5h`. A request is charged to its key, its member and its key's project.
@@ -206,7 +219,7 @@ weir posts alerts to webhooks through a hail queue in PostgreSQL, retried with b
 | Type | When |
 | --- | --- |
 | `provider.disabled` | a provider refused its credential, or an admin turned it off |
-| `provider.recovered` | an admin turned it on again |
+| `provider.recovered` | an admin turned it on again, or a probe found it working |
 | `budget.threshold` | spending crossed a threshold of `alerts.thresholds`, once per window period |
 | `key.expiring` | a key expires within `alerts.key_expiry_warning`, once per expiry |
 | `alert.test` | `weir admin alerts test NAME` |

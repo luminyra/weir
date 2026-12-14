@@ -112,10 +112,47 @@ func (h *health) cool(id string, until time.Time, rateLimit bool) {
 	h.mu.Unlock()
 }
 
+// clear ends a target's cooldown.
+func (h *health) clear(id string) {
+	h.mu.Lock()
+	delete(h.cools, id)
+	h.mu.Unlock()
+}
+
+// cooling returns the targets cooling down for a reason other than a rate
+// limit, whose end the upstream did not announce, by id.
+func (h *health) cooling() map[string]time.Time {
+	now := h.now()
+	out := map[string]time.Time{}
+	h.mu.Lock()
+	for id, c := range h.cools {
+		if !c.rateLimit && c.until.After(now) {
+			out[id] = c.until
+		}
+	}
+	h.mu.Unlock()
+	return out
+}
+
+// isOff reports whether this process turned a provider off since the last
+// snapshot.
+func (h *health) isOff(name string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.off[strings.ToLower(name)]
+}
+
 // disable keeps a provider out until the next snapshot says otherwise.
 func (h *health) disable(name string) {
 	h.mu.Lock()
 	h.off[strings.ToLower(name)] = true
+	h.mu.Unlock()
+}
+
+// enable forgets that this process turned a provider off.
+func (h *health) enable(name string) {
+	h.mu.Lock()
+	delete(h.off, strings.ToLower(name))
 	h.mu.Unlock()
 }
 

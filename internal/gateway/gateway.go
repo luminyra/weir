@@ -366,6 +366,10 @@ func (g *Gateway) limiter(rpm int) (*keyLimiter, error) {
 // ends sooner than the one in place changes nothing.
 func (g *Gateway) ApplyCooldowns(cs ...core.Cooldown) {
 	for _, c := range cs {
+		if c.Clear {
+			g.health.clear(c.Target)
+			continue
+		}
 		g.health.cool(c.Target, c.Until, c.RateLimit)
 	}
 }

@@ -17,6 +17,7 @@ type Metrics struct {
 	cost     metric.Float64Counter
 	duration metric.Float64Histogram
 	ttft     metric.Float64Histogram
+	probes   metric.Int64Counter
 }
 
 var latencyBuckets = []float64{0.1, 0.25, 0.5, 1, 2, 4, 8, 15, 30, 60, 120, 300, 600}
@@ -43,7 +44,22 @@ func NewMetrics(mp metric.MeterProvider) (*Metrics, error) {
 		metric.WithDescription("Time until the first response byte reached the client.")); err != nil {
 		return nil, err
 	}
+	if out.probes, err = m.Int64Counter("weir.probes", metric.WithDescription("Probes of providers turned off and targets cooling down, by provider, kind and result.")); err != nil {
+		return nil, err
+	}
 	return &out, nil
+}
+
+func (m *Metrics) probe(ctx context.Context, provider, kind string, ok bool) {
+	if m == nil {
+		return
+	}
+	result := "failure"
+	if ok {
+		result = "success"
+	}
+	m.probes.Add(ctx, 1, metric.WithAttributes(attribute.String("provider", provider),
+		attribute.String("kind", kind), attribute.String("result", result)))
 }
 
 func (m *Metrics) request(ctx context.Context, rec *store.Usage, member string) {

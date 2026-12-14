@@ -312,6 +312,8 @@ type providerPO struct {
 	Proxy          string                       `db:"proxy"`
 	Disabled       bool                         `db:"disabled"`
 	DisabledReason string                       `db:"disabled_reason"`
+	DisabledBy     string                       `db:"disabled_by"`
+	NoProbe        bool                         `db:"no_probe"`
 	CreatedAt      time.Time                    `db:"created_at"`
 	UpdatedAt      time.Time                    `db:"updated_at"`
 }
@@ -324,7 +326,7 @@ func (s *Store) providerDomain(po providerPO) (core.Provider, error) {
 	return core.Provider{
 		ID: po.ID, Name: po.Name, Preset: po.Preset, Endpoints: po.Endpoints.V, Credential: cred,
 		Headers: po.Headers.V, Options: po.Options.V, Proxy: po.Proxy, Disabled: po.Disabled, DisabledReason: po.DisabledReason,
-		CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
+		DisabledBy: po.DisabledBy, NoProbe: po.NoProbe, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
 	}, nil
 }
 
@@ -342,7 +344,8 @@ func (s *Store) providerRow(p *core.Provider) providerPO {
 	return providerPO{
 		ID: p.ID, Name: p.Name, Preset: p.Preset, Endpoints: cask.JSON[map[string]string]{V: endpoints},
 		Credential: s.keys.Seal(p.Credential, p.ID.String()), Headers: cask.JSON[map[string]string]{V: headers},
-		Options: cask.JSON[map[string]string]{V: options}, Proxy: p.Proxy, Disabled: p.Disabled, DisabledReason: p.DisabledReason, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+		Options: cask.JSON[map[string]string]{V: options}, Proxy: p.Proxy, Disabled: p.Disabled, DisabledReason: p.DisabledReason,
+		DisabledBy: p.DisabledBy, NoProbe: p.NoProbe, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 	}
 }
 
@@ -393,14 +396,23 @@ func (s *Store) UpdateProvider(ctx context.Context, p *core.Provider) error {
 	p.UpdatedAt = s.stamp()
 	po := s.providerRow(p)
 	return mapErr(s.providers.Update(ctx, &po, &po.Name, &po.Preset, &po.Endpoints, &po.Credential, &po.Headers,
-		&po.Options, &po.Proxy, &po.Disabled, &po.DisabledReason, &po.UpdatedAt))
+		&po.Options, &po.Proxy, &po.Disabled, &po.DisabledReason, &po.DisabledBy, &po.NoProbe, &po.UpdatedAt))
 }
 
 // DisableProvider turns a provider off with a reason, unless it is off.
 // It reports whether it changed the provider.
 func (s *Store) DisableProvider(ctx context.Context, id uuid.UUID, reason string) (bool, error) {
 	n, err := s.providers.UpdateWhere(ctx, cask.Args{"id": id, "disabled": false},
-		cask.Args{"disabled": true, "disabled_reason": reason, "updated_at": s.stamp()})
+		cask.Args{"disabled": true, "disabled_reason": reason, "disabled_by": core.DisabledAuto, "updated_at": s.stamp()})
+	return n > 0, err
+}
+
+// EnableProvider turns on a provider that weir turned off, after a probe
+// succeeded; one an admin turned off stays off. It reports whether it
+// changed the provider.
+func (s *Store) EnableProvider(ctx context.Context, id uuid.UUID) (bool, error) {
+	n, err := s.providers.UpdateWhere(ctx, cask.Args{"id": id, "disabled": true, "disabled_by": core.DisabledAuto},
+		cask.Args{"disabled": false, "disabled_reason": "", "disabled_by": "", "updated_at": s.stamp()})
 	return n > 0, err
 }
 

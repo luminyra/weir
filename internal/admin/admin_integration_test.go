@@ -539,8 +539,14 @@ func TestAlertEndpoints(t *testing.T) {
 
 	// Turning a provider off and on alerts.
 	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers", `{"name":"p","preset":"openai","credential":"sk"}`))
-	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/p", `{"disabled":true}`))
-	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/p", `{"disabled":false}`))
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/p", `{"disabled":true,"disabled_by":"auto","no_probe":true}`))
+	if str(r.v, "disabled_by") != core.DisabledAdmin || r.v["no_probe"] != true {
+		t.Errorf("disabled by hand: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/p", `{"disabled":false}`))
+	if r.v["disabled_by"] != nil {
+		t.Errorf("enabled: %s", r.body)
+	}
 	if got := h.alerts.types(); !slices.Equal(got, []string{alerts.ProviderDisabled, alerts.ProviderRecovered}) {
 		t.Errorf("provider alerts %v", got)
 	}

@@ -35,6 +35,18 @@ SELECT pg_notify('`+HealthChannel+`', @payload) FROM up`,
 	return err
 }
 
+// ClearCooldown ends a target's cooldown early and tells every instance.
+func (s *Store) ClearCooldown(ctx context.Context, target string) error {
+	payload, err := json.Marshal(core.Cooldown{Target: target, Clear: true})
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(ctx, `
+WITH gone AS (DELETE FROM target_cooldowns WHERE target = @target)
+SELECT pg_notify('`+HealthChannel+`', @payload)`, cask.Args{"target": target, "payload": string(payload)})
+	return err
+}
+
 // Cooldowns lists the cooldowns that have not ended.
 func (s *Store) Cooldowns(ctx context.Context) ([]core.Cooldown, error) {
 	type row struct {

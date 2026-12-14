@@ -129,8 +129,27 @@ func TestProvidersSealed(t *testing.T) {
 		t.Error("disabled twice")
 	}
 	got, _ = st.Provider(ctx, p.ID)
-	if !got.Disabled || got.DisabledReason != "401" {
+	if !got.Disabled || got.DisabledReason != "401" || got.DisabledBy != core.DisabledAuto {
 		t.Errorf("disabled provider %+v", got)
+	}
+	// A probe turns on what weir turned off, not what an admin did.
+	if changed, err := st.EnableProvider(ctx, p.ID); err != nil || !changed {
+		t.Errorf("enable %v %v", changed, err)
+	}
+	got, _ = st.Provider(ctx, p.ID)
+	if got.Disabled || got.DisabledReason != "" || got.DisabledBy != "" {
+		t.Errorf("enabled provider %+v", got)
+	}
+	got.Disabled, got.DisabledBy, got.NoProbe = true, core.DisabledAdmin, true
+	if err := st.UpdateProvider(ctx, &got); err != nil {
+		t.Fatal(err)
+	}
+	if changed, _ := st.EnableProvider(ctx, p.ID); changed {
+		t.Error("enabled a provider an admin turned off")
+	}
+	got, _ = st.Provider(ctx, p.ID)
+	if !got.NoProbe || got.DisabledBy != core.DisabledAdmin {
+		t.Errorf("admin-disabled provider %+v", got)
 	}
 	got.Disabled, got.DisabledReason, got.Credential = false, "", "sk-new"
 	got.Options = map[string]string{"region": "us-east-1"}

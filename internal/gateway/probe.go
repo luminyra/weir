@@ -55,25 +55,28 @@ func (g *Gateway) Probe(ctx context.Context, p core.Provider, dialect, model str
 		}
 	}
 	slices.Sort(names)
-	from := translate.For(core.DialectOpenAI, false)
 	out := make([]ProbeResult, 0, len(names))
 	for _, d := range names {
-		ep := eps[d]
-		res := ProbeResult{Dialect: d, URL: ep.URL(provider.OpGenerate, model, false)}
-		to := translate.For(ep.Dialect, ep.Compat)
-		body, err := translate.Request([]byte(probeBody), from, to, model, 16, false)
-		if err != nil {
-			res.Error = "cannot build the request: " + err.Error()
-			out = append(out, res)
-			continue
-		}
-		start := g.o.now()
-		res.Status, res.Output, res.Error = g.probeOne(ctx, client, &p, ep, body, from, to, model)
-		res.Latency = g.o.now().Sub(start).Milliseconds()
-		res.OK = res.Error == ""
-		out = append(out, res)
+		out = append(out, g.probeEndpoint(ctx, client, &p, eps[d], model))
 	}
 	return out, nil
+}
+
+// probeEndpoint sends the test request for model to one endpoint.
+func (g *Gateway) probeEndpoint(ctx context.Context, client *http.Client, p *core.Provider, ep provider.Endpoint, model string) ProbeResult {
+	res := ProbeResult{Dialect: ep.Dialect, URL: ep.URL(provider.OpGenerate, model, false)}
+	from := translate.For(core.DialectOpenAI, false)
+	to := translate.For(ep.Dialect, ep.Compat)
+	body, err := translate.Request([]byte(probeBody), from, to, model, 16, false)
+	if err != nil {
+		res.Error = "cannot build the request: " + err.Error()
+		return res
+	}
+	start := g.o.now()
+	res.Status, res.Output, res.Error = g.probeOne(ctx, client, p, ep, body, from, to, model)
+	res.Latency = g.o.now().Sub(start).Milliseconds()
+	res.OK = res.Error == ""
+	return res
 }
 
 func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *core.Provider, ep provider.Endpoint,
