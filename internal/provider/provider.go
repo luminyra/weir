@@ -91,8 +91,11 @@ func (e Endpoint) URL(op Op, model string, stream bool) string {
 		}
 		return e.Base + "/chat/completions"
 	case core.DialectResponses:
-		if op == OpModels {
+		switch op {
+		case OpModels:
 			return e.Base + "/models"
+		case OpCountTokens:
+			return e.Base + "/responses/input_tokens"
 		}
 		return e.Base + "/responses"
 	case core.DialectAnthropic:

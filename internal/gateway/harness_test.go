@@ -128,6 +128,10 @@ func anthropicUpstream(w http.ResponseWriter, r *http.Request, body []byte) {
 
 // geminiUpstream answers generateContent requests.
 func geminiUpstream(w http.ResponseWriter, r *http.Request, body []byte) {
+	if strings.HasSuffix(r.URL.Path, ":countTokens") {
+		writeBody(w, 200, `{"totalTokens":17}`)
+		return
+	}
 	if !strings.Contains(r.URL.Path, ":generateContent") && !strings.Contains(r.URL.Path, ":streamGenerateContent") {
 		writeBody(w, 404, `{"error":{"code":404,"message":"not found","status":"NOT_FOUND"}}`)
 		return

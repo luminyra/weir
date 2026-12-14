@@ -526,17 +526,96 @@ func TestModelsList(t *testing.T) {
 func TestCountTokens(t *testing.T) {
 	an := newFake(t, anthropicUpstream)
 	oa := newFake(t, openAIUpstream)
+	gm := newFake(t, geminiUpstream)
+	rs := newFake(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		if r.URL.Path != "/v1/responses/input_tokens" {
+			writeBody(w, 404, `{"error":{"message":"not found","type":"invalid_request_error"}}`)
+			return
+		}
+		writeBody(w, 200, `{"object":"response.input_tokens","input_tokens":9}`)
+	})
 	e := newEnv(t, []core.Provider{
 		newProvider("an", "anthropic", map[string]string{"anthropic": an.srv.URL}),
 		newProvider("oa", "openai-compatible", map[string]string{"openai": oa.srv.URL + "/v1"}),
-	}, []core.Route{newRoute("c", core.StrategyPriority, target("an", "up-model", 0, 0)), newRoute("o", core.StrategyPriority, target("oa", "x", 0, 0))})
-	r := e.do(http.MethodPost, "/v1/messages/count_tokens", fmt.Sprintf(messagesBody, "c"), map[string]string{"X-Api-Key": e.key})
-	if r.status != 200 || dig(r.json, "input_tokens") != float64(42) {
-		t.Errorf("forwarded %d: %s", r.status, r.body)
+		newProvider("gm", "gemini", map[string]string{"gemini": gm.srv.URL + "/v1beta"}),
+		newProvider("rs", "openai", map[string]string{"responses": rs.srv.URL + "/v1"}),
+	}, []core.Route{
+		newRoute("c", core.StrategyPriority, target("an", "up-model", 0, 0)),
+		newRoute("o", core.StrategyPriority, target("oa", "x", 0, 0)),
+		newRoute("g", core.StrategyPriority, target("gm", "gem-model", 0, 0)),
+		newRoute("r", core.StrategyPriority, target("rs", "resp-model", 0, 0)),
+		// The chat-only target has no counter; the next one counts.
+		newRoute("mixed", core.StrategyPriority, target("oa", "x", 10, 0), target("an", "up-model", 0, 0)),
+	})
+	anthropicKey := map[string]string{"X-Api-Key": e.key}
+	geminiKey := map[string]string{"X-Goog-Api-Key": e.key}
+	bearer := map[string]string{"Authorization": "Bearer " + e.key}
+
+	r := e.do(http.MethodPost, "/v1/messages/count_tokens", fmt.Sprintf(messagesBody, "c"), anthropicKey)
+	if r.status != 200 || dig(r.json, "input_tokens") != float64(42) || r.header.Get(CountHeader) != "upstream" {
+		t.Errorf("forwarded %d %v: %s", r.status, r.header, r.body)
 	}
-	r = e.do(http.MethodPost, "/v1/messages/count_tokens", fmt.Sprintf(messagesBody, "o"), map[string]string{"X-Api-Key": e.key})
-	if r.status != 200 || dig(r.json, "input_tokens") == nil {
-		t.Errorf("estimated %d: %s", r.status, r.body)
+	if _, body := an.request(); body["model"] != "up-model" || body["max_tokens"] != nil {
+		t.Errorf("anthropic count body %v", body)
+	}
+	r = e.do(http.MethodPost, "/v1/messages/count_tokens", fmt.Sprintf(messagesBody, "o"), anthropicKey)
+	if r.status != 200 || dig(r.json, "input_tokens") == nil || r.header.Get(CountHeader) != "estimate" {
+		t.Errorf("estimated %d %v: %s", r.status, r.header, r.body)
+	}
+	if oa.calls.Load() != 0 {
+		t.Errorf("chat-only upstream asked to count")
+	}
+	r = e.do(http.MethodPost, "/v1/messages/count_tokens", fmt.Sprintf(messagesBody, "mixed"), anthropicKey)
+	if dig(r.json, "input_tokens") != float64(42) {
+		t.Errorf("mixed %d: %s", r.status, r.body)
+	}
+
+	// Anthropic to Gemini: translated and wrapped.
+	r = e.do(http.MethodPost, "/v1/messages/count_tokens", fmt.Sprintf(messagesBody, "g"), anthropicKey)
+	if r.status != 200 || dig(r.json, "input_tokens") != float64(17) || r.header.Get(CountHeader) != "upstream" {
+		t.Errorf("anthropic to gemini %d: %s", r.status, r.body)
+	}
+	req, body := gm.request()
+	if !strings.HasSuffix(req.URL.Path, "/models/gem-model:countTokens") || dig(body, "generateContentRequest", "model") != "models/gem-model" ||
+		dig(body, "generateContentRequest", "contents", 0, "parts", 0, "text") != "hi" {
+		t.Errorf("gemini count %s %v", req.URL.Path, body)
+	}
+
+	// Gemini to Anthropic, answered in Gemini's shape, and the wrapped
+	// form of the request.
+	r = e.do(http.MethodPost, "/v1beta/models/c:countTokens", geminiBody, geminiKey)
+	if r.status != 200 || dig(r.json, "totalTokens") != float64(42) || r.header.Get(CountHeader) != "upstream" {
+		t.Errorf("gemini to anthropic %d: %s", r.status, r.body)
+	}
+	r = e.do(http.MethodPost, "/v1beta/models/g:countTokens", `{"generateContentRequest":`+geminiBody+`}`, geminiKey)
+	if r.status != 200 || dig(r.json, "totalTokens") != float64(17) {
+		t.Errorf("gemini wrapped %d: %s", r.status, r.body)
+	}
+
+	// The Responses API's counter.
+	r = e.do(http.MethodPost, "/v1/responses/input_tokens", `{"model":"r","input":"hi","stream":true,"max_output_tokens":10}`, bearer)
+	if r.status != 200 || dig(r.json, "input_tokens") != float64(9) || dig(r.json, "object") != "response.input_tokens" {
+		t.Errorf("responses %d: %s", r.status, r.body)
+	}
+	if _, body := rs.request(); body["model"] != "resp-model" || body["stream"] != nil || body["max_output_tokens"] != nil {
+		t.Errorf("responses count body %v", body)
+	}
+	r = e.do(http.MethodPost, "/v1/responses/input_tokens", fmt.Sprintf(responsesBody, "c"), bearer)
+	if dig(r.json, "input_tokens") != float64(42) {
+		t.Errorf("responses to anthropic %d: %s", r.status, r.body)
+	}
+
+	// Errors: no model, an unknown one, an upstream failure.
+	if r := e.do(http.MethodPost, "/v1/messages/count_tokens", `{"messages":[]}`, anthropicKey); r.status != 400 {
+		t.Errorf("no model %d", r.status)
+	}
+	if r := e.do(http.MethodPost, "/v1/responses/input_tokens", fmt.Sprintf(responsesBody, "nope"), bearer); r.status != 404 {
+		t.Errorf("unknown model %d", r.status)
+	}
+	an.setHandler(func(w http.ResponseWriter, _ *http.Request, _ []byte) { writeBody(w, 500, `{}`) })
+	r = e.do(http.MethodPost, "/v1/messages/count_tokens", fmt.Sprintf(messagesBody, "c"), anthropicKey)
+	if r.status != 200 || r.header.Get(CountHeader) != "estimate" {
+		t.Errorf("after an upstream error %d %v", r.status, r.header)
 	}
 }
 

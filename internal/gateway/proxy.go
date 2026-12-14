@@ -56,7 +56,7 @@ func (g *Gateway) gemini(w http.ResponseWriter, r *http.Request) {
 	case "streamGenerateContent":
 		g.serve(w, r, clientGemini, model, true)
 	case "countTokens":
-		g.countTokensGemini(w, r, model)
+		g.count(w, r, clientGemini, model)
 	default:
 		g.fail(w, clientGemini.dialect, translate.KindNotFound, http.StatusNotFound, "unknown method "+strconvQuote(method), 0)
 	}

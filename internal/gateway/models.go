@@ -1,15 +1,11 @@
 package gateway
 
 import (
-	"bytes"
 	"encoding/json/v2"
-	"io"
 	"net/http"
 	"time"
 
 	"github.com/luminyra/weir/internal/core"
-	"github.com/luminyra/weir/internal/provider"
-	"github.com/luminyra/weir/internal/translate"
 )
 
 // models serves GET /v1/models and GET /v1beta/models: the routes the
@@ -77,75 +73,5 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 		body = map[string]any{"object": "list", "data": list}
 	}
 	data, _ := json.Marshal(body)
-	writeJSON(w, http.StatusOK, data)
-}
-
-// countTokens serves POST /v1/messages/count_tokens. A target with an
-// Anthropic endpoint counts; otherwise weir estimates four bytes a token.
-func (g *Gateway) countTokens(w http.ResponseWriter, r *http.Request) {
-	d := clientAnthropic.dialect
-	p, ok := g.authenticate(w, r, d)
-	if !ok {
-		return
-	}
-	body, ok := g.readBody(w, r, d)
-	if !ok {
-		return
-	}
-	info, err := translate.Peek(body)
-	if err != nil || info.Model == "" {
-		g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest, "the request needs a model", 0)
-		return
-	}
-	st := g.State()
-	rt, ok := st.Route(info.Model, g.o.AllowDirect || p.IsAdmin())
-	if !ok || !p.Key.Allows(info.Model) {
-		g.fail(w, d, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(info.Model)+" does not exist", 0)
-		return
-	}
-	for _, c := range candidates(st, rt, core.DialectAnthropic, true) {
-		if ok, _, _ := g.health.available(c); !ok {
-			continue
-		}
-		upBody, err := translate.RewriteModel(body, c.target.Model)
-		if err != nil {
-			break
-		}
-		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, c.endpoint.URL(provider.OpCountTokens, c.target.Model, false), bytes.NewReader(upBody))
-		if err != nil {
-			break
-		}
-		g.headers(req, r, c, false)
-		resp, err := c.up.Client.Do(req)
-		if err != nil {
-			continue
-		}
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-		resp.Body.Close()
-		if resp.StatusCode/100 == 2 {
-			writeJSON(w, http.StatusOK, data)
-			return
-		}
-	}
-	data, _ := json.Marshal(map[string]int{"input_tokens": max(len(body)/4, 1)})
-	writeJSON(w, http.StatusOK, data)
-}
-
-// countTokensGemini serves Gemini's countTokens with an estimate.
-func (g *Gateway) countTokensGemini(w http.ResponseWriter, r *http.Request, model string) {
-	d := clientGemini.dialect
-	p, ok := g.authenticate(w, r, d)
-	if !ok {
-		return
-	}
-	body, ok := g.readBody(w, r, d)
-	if !ok {
-		return
-	}
-	if _, ok := g.State().Route(model, g.o.AllowDirect || p.IsAdmin()); !ok || !p.Key.Allows(model) {
-		g.fail(w, d, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
-		return
-	}
-	data, _ := json.Marshal(map[string]int{"totalTokens": max(len(body)/4, 1)})
 	writeJSON(w, http.StatusOK, data)
 }
