@@ -69,7 +69,7 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 		w.Header().Set("X-Request-Id", reqID)
 		rec := &store.Usage{
 			ID: uuid.NewV7(), CreatedAt: start, RequestID: reqID, ClientDialect: api.kind,
-			ClientIP: clientIP(r), UserAgent: truncate(r.UserAgent(), 256),
+			ClientIP: clientIP(r), UserAgent: truncate(r.UserAgent(), 256), Session: session(r),
 		}
 		p, ok := g.authenticate(w, r, d)
 		if !ok {

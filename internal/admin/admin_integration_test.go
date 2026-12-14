@@ -514,7 +514,7 @@ func TestBudgetsAndUsage(t *testing.T) {
 	dave, _ := h.st.MemberByName(ctx, "dave")
 	now := time.Now().UTC()
 	if err := h.st.InsertUsage(ctx, []store.Usage{
-		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &dave.ID, KeyID: kid, Route: "chat", Provider: "p", Credential: "k1", UpstreamModel: "m", Status: 200, InputTokens: 5, Cost: 1000},
+		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &dave.ID, KeyID: kid, Route: "chat", Provider: "p", Credential: "k1", Session: "sess-1", UpstreamModel: "m", Status: 200, InputTokens: 5, Cost: 1000},
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &h.root.ID, KeyID: "x", Route: "chat", UpstreamModel: "m", Status: 200, Cost: 500},
 	}); err != nil {
 		t.Fatal(err)
@@ -533,6 +533,18 @@ func TestBudgetsAndUsage(t *testing.T) {
 		t.Errorf("dave by credential: %s", r.body)
 	}
 	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/usage?member=nobody", ""))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage?by=session", ""))
+	if rows := list(r.v, "rows"); len(rows) != 2 || str(rows[0], "group") != "sess-1" {
+		t.Errorf("by session: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage?by=route&session=sess-1", ""))
+	if r.v["total_requests"] != float64(1) {
+		t.Errorf("one session: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage/recent?session=sess-1", ""))
+	if reqs := list(r.v, "requests"); len(reqs) != 1 || str(reqs[0], "session") != "sess-1" {
+		t.Errorf("recent of a session: %s", r.body)
+	}
 	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/projects", `{"name":"p"}`))
 	h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage?by=project&project=p", ""))
 	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/usage?project=nope", ""))

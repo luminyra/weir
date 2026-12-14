@@ -373,11 +373,11 @@ func TestUsage(t *testing.T) {
 	if _, err := st.SummarizeUsage(ctx, store.UsageQuery{By: "nope"}); !errors.Is(err, store.ErrBadGroup) {
 		t.Errorf("bad group: %v", err)
 	}
-	recent, err := st.UsagePage(ctx, &alice, store.PageQuery{})
+	recent, err := st.UsagePage(ctx, &alice, "", store.PageQuery{})
 	if err != nil || len(recent.Items) != 2 {
 		t.Errorf("recent %d %v", len(recent.Items), err)
 	}
-	if all, _ := st.UsagePage(ctx, nil, store.PageQuery{Limit: 2}); len(all.Items) != 2 || all.Next == "" {
+	if all, _ := st.UsagePage(ctx, nil, "", store.PageQuery{Limit: 2}); len(all.Items) != 2 || all.Next == "" {
 		t.Errorf("limit: %+v", all)
 	}
 	n, err := st.EnsurePartitions(ctx, 4)

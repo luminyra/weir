@@ -33,12 +33,13 @@ func Usage(ctx context.Context, args []string, env Env) error {
 	var conn connection
 	fs := newFlags("weir usage", env)
 	conn.flags(fs, env)
-	by := fs.String("by", "", "group by member, project, key, route, provider, credential, model or day")
+	by := fs.String("by", "", "group by member, project, key, route, provider, credential, model, day or session")
 	from := fs.String("from", "", "start, RFC 3339 or YYYY-MM-DD; default 30 days ago")
 	to := fs.String("to", "", "end, RFC 3339 or YYYY-MM-DD; default now")
 	all := fs.Bool("all", false, "everyone's usage (admin keys)")
 	member := fs.String("member", "", "one member's usage (admin keys)")
 	project := fs.String("project", "", "one project's usage (admin keys)")
+	session := fs.String("session", "", "one client session's usage")
 	asJSON := fs.Bool("json", false, "print JSON, the same as -o json")
 	format := outputFlag(fs, env)
 	if _, err := parse(fs, args); err != nil {
@@ -52,7 +53,7 @@ func Usage(ctx context.Context, args []string, env Env) error {
 		return err
 	}
 	q := url.Values{}
-	for k, v := range map[string]string{"by": *by, "from": *from, "to": *to, "member": *member, "project": *project} {
+	for k, v := range map[string]string{"by": *by, "from": *from, "to": *to, "member": *member, "project": *project, "session": *session} {
 		if v != "" {
 			q.Set(k, v)
 		}

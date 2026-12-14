@@ -964,7 +964,7 @@ func (a *API) summary(r *http.Request, member *uuid.UUID, def store.GroupBy) ([]
 	if by == "" {
 		by = def
 	}
-	q := store.UsageQuery{From: from, To: to, By: by, Member: member}
+	q := store.UsageQuery{From: from, To: to, By: by, Member: member, Session: r.URL.Query().Get("session")}
 	if ref := r.URL.Query().Get("member"); ref != "" && member == nil {
 		m, err := a.member(r, ref)
 		if err != nil {
@@ -982,7 +982,7 @@ func (a *API) summary(r *http.Request, member *uuid.UUID, def store.GroupBy) ([]
 	rows, err := a.store.SummarizeUsage(r.Context(), q)
 	if err != nil {
 		if strings.Contains(err.Error(), store.ErrBadGroup.Error()) {
-			return nil, from, to, badRequest("by must be member, project, key, route, provider, credential, model or day")
+			return nil, from, to, badRequest("by must be member, project, key, route, provider, credential, model, day or session")
 		}
 		return nil, from, to, err
 	}
@@ -1037,7 +1037,7 @@ func (a *API) recentUsage(w http.ResponseWriter, r *http.Request, _ *gateway.Pri
 	if err != nil {
 		return err
 	}
-	list, err := a.store.UsagePage(r.Context(), member, q)
+	list, err := a.store.UsagePage(r.Context(), member, r.URL.Query().Get("session"), q)
 	if err != nil {
 		return fail(err)
 	}

@@ -222,6 +222,12 @@ func TestUsage(t *testing.T) {
 	if got := a.last(); got.path != "/weir/v1/admin/usage" || !strings.Contains(got.query, "by=model") || !strings.Contains(got.query, "from=2026-12-01") {
 		t.Errorf("admin usage %s?%s", got.path, got.query)
 	}
+	if err := Usage(t.Context(), []string{"-session", "s1", "-by", "route"}, env); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.last(); got.path != "/weir/v1/me/usage" || !strings.Contains(got.query, "session=s1") {
+		t.Errorf("session usage %s?%s", got.path, got.query)
+	}
 	out.Reset()
 	if err := Usage(t.Context(), []string{"-member", "alice", "-json"}, env); err != nil || !strings.Contains(out.String(), `"total_requests": 4`) {
 		t.Errorf("json: %v %s", err, out.String())

@@ -15,15 +15,18 @@ import (
 
 // Usage is one request's record.
 type Usage struct {
-	ID              uuid.UUID   `json:"id"`
-	CreatedAt       time.Time   `json:"created_at"`
-	RequestID       string      `json:"request_id,omitempty"`
-	MemberID        *uuid.UUID  `json:"member_id,omitempty"`
-	KeyID           string      `json:"key_id,omitempty"`
-	ProjectID       *uuid.UUID  `json:"project_id,omitempty"`
-	Route           string      `json:"route,omitempty"`
-	Provider        string      `json:"provider,omitempty"`
-	Credential      string      `json:"credential,omitempty"`
+	ID         uuid.UUID  `json:"id"`
+	CreatedAt  time.Time  `json:"created_at"`
+	RequestID  string     `json:"request_id,omitempty"`
+	MemberID   *uuid.UUID `json:"member_id,omitempty"`
+	KeyID      string     `json:"key_id,omitempty"`
+	ProjectID  *uuid.UUID `json:"project_id,omitempty"`
+	Route      string     `json:"route,omitempty"`
+	Provider   string     `json:"provider,omitempty"`
+	Credential string     `json:"credential,omitempty"`
+	// Session is the client's session, from X-Session-Id, Session_id or
+	// X-Claude-Code-Session-Id.
+	Session         string      `json:"session,omitempty"`
 	UpstreamModel   string      `json:"upstream_model,omitempty"`
 	ClientDialect   string      `json:"client_dialect,omitempty"`
 	UpstreamDialect string      `json:"upstream_dialect,omitempty"`
@@ -55,6 +58,7 @@ type usagePO struct {
 	Route           string      `db:"route"`
 	Provider        string      `db:"provider"`
 	Credential      string      `db:"credential"`
+	Session         string      `db:"session"`
 	UpstreamModel   string      `db:"upstream_model"`
 	ClientDialect   string      `db:"client_dialect"`
 	UpstreamDialect string      `db:"upstream_dialect"`
@@ -150,6 +154,9 @@ const (
 	ByCredential GroupBy = "credential"
 	ByModel      GroupBy = "model"
 	ByDay        GroupBy = "day"
+	// BySession groups by the client's session; requests without one
+	// form the group "".
+	BySession GroupBy = "session"
 )
 
 var groupColumns = map[GroupBy]string{
@@ -161,6 +168,7 @@ var groupColumns = map[GroupBy]string{
 	ByCredential: "provider || '/' || credential",
 	ByModel:      "upstream_model",
 	ByDay:        "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')",
+	BySession:    "session",
 }
 
 // UsageQuery selects requests for a summary.
@@ -170,6 +178,8 @@ type UsageQuery struct {
 	// Member and Project, when set, keep only their requests.
 	Member  *uuid.UUID
 	Project *uuid.UUID
+	// Session, when set, keeps only the requests of a client session.
+	Session string
 }
 
 // UsageRow is one group of a summary.
@@ -210,6 +220,10 @@ func (s *Store) SummarizeUsage(ctx context.Context, q UsageQuery) ([]UsageRow, e
 	if q.Project != nil {
 		query += " AND project_id = @project"
 		args["project"] = *q.Project
+	}
+	if q.Session != "" {
+		query += " AND session = @session"
+		args["session"] = q.Session
 	}
 	query += " GROUP BY 1 ORDER BY cost DESC, requests DESC, 1"
 	return s.db.List[UsageRow](ctx, query, args)

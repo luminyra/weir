@@ -127,7 +127,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	w.Header().Set("X-Request-Id", reqID)
 	rec := &store.Usage{
 		ID: uuid.NewV7(), CreatedAt: start, RequestID: reqID, ClientDialect: c.name,
-		ClientIP: clientIP(r), UserAgent: truncate(r.UserAgent(), 256),
+		ClientIP: clientIP(r), UserAgent: truncate(r.UserAgent(), 256), Session: session(r),
 	}
 	p, ok := g.authenticate(w, r, c.dialect)
 	if !ok {

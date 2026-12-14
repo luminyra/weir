@@ -40,12 +40,43 @@ func TestDropUsageBefore(t *testing.T) {
 	if err != nil || !slices.Equal(dropped, []string{"usage_logs_202501"}) {
 		t.Fatalf("dropped %v, %v", dropped, err)
 	}
-	recent, err := st.UsagePage(ctx, nil, store.PageQuery{})
+	recent, err := st.UsagePage(ctx, nil, "", store.PageQuery{})
 	if err != nil || len(recent.Items) != 2 {
 		t.Errorf("left %d rows, %v", len(recent.Items), err)
 	}
 	// Creating future partitions still works.
 	if _, err := st.EnsurePartitions(ctx, 3); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestUsageSessions(t *testing.T) {
+	ctx := context.Background()
+	_, st := dbtest.Store(t)
+	now := time.Now().UTC()
+	rows := []store.Usage{
+		{ID: uuid.NewV7(), CreatedAt: now, Route: "m", Session: "s1", Cost: 10},
+		{ID: uuid.NewV7(), CreatedAt: now, Route: "m", Session: "s1", Cost: 5},
+		{ID: uuid.NewV7(), CreatedAt: now, Route: "e", Session: "s2", Cost: 1},
+		{ID: uuid.NewV7(), CreatedAt: now, Route: "m"},
+	}
+	if err := st.InsertUsage(ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	q := store.UsageQuery{From: now.Add(-time.Hour), To: now.Add(time.Hour), By: store.BySession}
+	sum, err := st.SummarizeUsage(ctx, q)
+	if err != nil || len(sum) != 3 || sum[0].Group != "s1" || sum[0].Requests != 2 || sum[0].Cost != 15 {
+		t.Fatalf("by session %+v %v", sum, err)
+	}
+	q.By, q.Session = store.ByRoute, "s2"
+	if sum, _ := st.SummarizeUsage(ctx, q); len(sum) != 1 || sum[0].Group != "e" {
+		t.Errorf("one session by route %+v", sum)
+	}
+	page, err := st.UsagePage(ctx, nil, "s1", store.PageQuery{})
+	if err != nil || len(page.Items) != 2 || page.Items[0].Session != "s1" {
+		t.Errorf("recent of a session %+v %v", page.Items, err)
+	}
+	if all, _ := st.UsagePage(ctx, nil, "", store.PageQuery{}); len(all.Items) != 4 {
+		t.Errorf("recent of all: %d", len(all.Items))
 	}
 }

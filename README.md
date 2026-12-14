@@ -78,7 +78,7 @@ bin/weir connect claude-code -undo               # puts back what it changed
 | `weir keygen` | prints a new key for `secrets.key` |
 | `weir admin bootstrap [-name ops] [-email ...]` | creates the first admin member and an admin key, straight in the database; refuses when an admin exists |
 | `weir admin <resource> <command>` | manages weir over the admin API; `weir admin help` lists the resources |
-| `weir usage [-by model] [-from 2026-12-01] [-all]` | shows spending: your own, or everyone's with an admin key |
+| `weir usage [-by model] [-from 2026-12-01] [-session ID] [-all]` | shows spending: your own, or everyone's with an admin key; `-by session` totals each client session, `-session` keeps one |
 | `weir connect claude-code\|codex [-undo]` | points a coding tool at weir |
 | `weir version` | prints the version |
 
@@ -255,7 +255,7 @@ Before a request goes upstream, weir reserves its most expensive outcome: its es
 
 ## Usage and prices
 
-Every request is logged in `usage_logs`, partitioned by month: member, key, project, route, provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, cost, time to first byte and duration. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, and shutdown writes what is left.
+Every request is logged in `usage_logs`, partitioned by month: member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, cost, time to first byte and duration. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, and shutdown writes what is left.
 
 A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then the synced LiteLLM catalog, then `pricing.litellm_file`, trying `preset/model` after `model`. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. `pricing.fallback` prices the models no source prices. A model with neither is refused, with a 403 in the client's API, to keys whose key, member or project has budget limits; keys without limits are served and the request is logged with `unpriced` set. `weir admin models unpriced` lists the routed models without a price, and weir logs a warning for each at startup and on every reload.
 
@@ -288,7 +288,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 
 | Path | Methods |
 | --- | --- |
-| `/weir/v1/me`, `/me/keys`, `/me/usage`, `/me/budgets` | GET: the caller's member, keys, usage and budgets |
+| `/weir/v1/me`, `/me/keys`, `/me/usage`, `/me/budgets` | GET: the caller's member, keys, usage and budgets; `/me/usage` takes `by`, `from`, `to` and `session` like `/admin/usage` |
 | `/admin/members`, `/admin/projects`, `/admin/keys`, `/admin/providers`, `/admin/routes` | GET, POST; `/{id}` GET, PATCH, DELETE; `{id}` is an ID or a name |
 | `/admin/keys` POST | returns the key once, as `key` |
 | `/admin/keys/{id}` PATCH | `{"revoked": true}` revokes |
@@ -299,8 +299,8 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/alerts`, `/admin/alerts/{id}` | GET, POST; GET, PATCH, DELETE |
 | `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error` |
 | `/admin/budgets`, `/admin/budgets/{subject}` | GET with spending; PUT `{"limits": [...]}`, DELETE |
-| `/admin/usage` | GET `?by=member\|project\|key\|route\|provider\|credential\|model\|day&from=&to=&member=&project=` |
-| `/admin/usage/recent`, `/admin/audit` | GET `?member=` on recent usage |
+| `/admin/usage` | GET `?by=member\|project\|key\|route\|provider\|credential\|model\|day\|session&from=&to=&member=&project=&session=` |
+| `/admin/usage/recent`, `/admin/audit` | GET `?member=&session=` on recent usage |
 | `/admin/catalog` | GET: each catalog source's last sync, model count and error |
 | `/admin/catalog/sync` | POST: syncs the catalogs at once and reports what changed |
 | `/admin/catalog/models/{name}` | GET: a model's synced metadata, the admin's override, and the context window, output limit and price weir uses |

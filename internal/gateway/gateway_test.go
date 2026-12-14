@@ -425,6 +425,9 @@ func TestWeightedAndSticky(t *testing.T) {
 	for range 6 {
 		e.do(http.MethodPost, "/v1/chat/completions", fmt.Sprintf(chatBody, "m"), map[string]string{"Authorization": "Bearer " + e.key, "X-Session-Id": "s1"})
 	}
+	if s := e.rec.last(t).Session; s != "s1" {
+		t.Errorf("recorded session %q", s)
+	}
 	if a.calls.Load() != 0 && b.calls.Load() != 0 {
 		t.Errorf("a sticky session moved: a=%d b=%d", a.calls.Load(), b.calls.Load())
 	}
