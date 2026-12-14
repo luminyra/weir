@@ -35,8 +35,11 @@ vet: ## Run static analysis, integration tests included
 	$(GO) vet ./...
 	$(GO) vet -tags=integration ./...
 
-fix: ## Show Go modernizations
-	$(GO) fix -diff ./...
+fix: ## Fail if go fix would change a file in any module (the CI gate)
+	@status=0; for mod in $$(find . -name go.mod -not -path './.git/*' | sort); do \
+		dir=$$(dirname "$$mod"); out=$$(cd "$$dir" && $(GO) fix -diff ./...); \
+		if [ -n "$$out" ]; then printf '%s\n' "$$out"; status=1; fi; \
+	done; exit $$status
 
 test: ## Run the unit tests
 	$(GO) test -count=1 ./...
@@ -52,7 +55,7 @@ cover: ## Verify coverage of unit and integration tests with the race detector
 vuln: ## Scan for reachable vulnerabilities
 	govulncheck ./...
 
-check: fmt-check tidy vet cover ## Run the repository checks
+check: fmt-check tidy vet fix cover ## Run the repository checks
 
 bench: ## Benchmark the hot paths
 	$(GO) test -run='^$$' -bench=. -benchmem -count=$(COUNT) ./internal/...

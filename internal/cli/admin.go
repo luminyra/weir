@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -21,6 +22,10 @@ const adminUsage = `usage: weir admin <resource> <command> [flags]
   models                                  list | set <name> [data] | delete <name>
   budgets                                 list | get <subject> | set <subject> <window>=<usd>... | delete <subject>
   usage | audit | status | presets        read
+
+  Lists come in pages: -limit sets the page size, -after the cursor a previous
+  page printed, and -all fetches every page. -o table|json picks the output;
+  tables are the default on a terminal and JSON otherwise.
 
   An <id> is an ID or a name. [data] is -data JSON, -f file ("-" for standard
   input), or field=value pairs whose values are JSON or else strings. A budget
@@ -43,8 +48,15 @@ func Admin(ctx context.Context, args []string, env Env) error {
 	model := fs.String("model", "", "model to test with (providers test)")
 	dialect := fs.String("dialect", "", "endpoint to test (providers test); all when empty")
 	query := fs.String("query", "", "query string for list commands, such as member=alice")
+	limit := fs.Int("limit", 0, "rows per page of a list; the server's default when zero")
+	after := fs.String("after", "", "cursor of the next page, from a previous list")
+	all := fs.Bool("all", false, "fetch every page of a list")
+	format := outputFlag(fs, env)
 	pos, err := parse(fs, args)
 	if err != nil {
+		return err
+	}
+	if err := checkFormat(*format); err != nil {
 		return err
 	}
 	c, err := conn.client(env)
@@ -122,10 +134,27 @@ func Admin(ctx context.Context, args []string, env Env) error {
 	if method == "" {
 		return usageErr("unknown command %q for %s", verb, resource)
 	}
-	if *query != "" && method == http.MethodGet {
-		path += "?" + *query
+	if method == http.MethodGet {
+		q, err := url.ParseQuery(*query)
+		if err != nil {
+			return usageErr("-query: %v", err)
+		}
+		if *limit > 0 {
+			q.Set("limit", strconv.Itoa(*limit))
+		}
+		if *after != "" {
+			q.Set("after", *after)
+		}
+		if len(q) > 0 {
+			path += "?" + q.Encode()
+		}
 	}
-	out, err := c.do(ctx, method, path, payload)
+	var out []byte
+	if *all && method == http.MethodGet {
+		out, err = fetchAll(ctx, c, path)
+	} else {
+		out, err = c.do(ctx, method, path, payload)
+	}
 	if err != nil {
 		return err
 	}
@@ -141,7 +170,50 @@ func Admin(ctx context.Context, args []string, env Env) error {
 		_, err = fmt.Fprintln(env.Stdout, "deleted")
 		return err
 	}
-	return printJSON(env.Stdout, out)
+	return printOutput(env, *format, out)
+}
+
+// fetchAll follows a list's next cursors and joins the pages.
+func fetchAll(ctx context.Context, c *client, path string) ([]byte, error) {
+	var name string
+	var items []jsontext.Value
+	for page := path; ; {
+		data, err := c.do(ctx, http.MethodGet, page, nil)
+		if err != nil {
+			return nil, err
+		}
+		var obj map[string]jsontext.Value
+		if err := json.Unmarshal(data, &obj); err != nil {
+			return data, nil
+		}
+		var next string
+		for k, v := range obj {
+			switch {
+			case k == "next":
+				_ = json.Unmarshal(v, &next)
+			case v.Kind() == '[':
+				var part []jsontext.Value
+				if err := json.Unmarshal(v, &part); err != nil {
+					return nil, err
+				}
+				name, items = k, append(items, part...)
+			}
+		}
+		if next == "" || name == "" {
+			if items == nil {
+				items = []jsontext.Value{}
+			}
+			return json.Marshal(map[string]any{name: items})
+		}
+		u, err := url.Parse(page)
+		if err != nil {
+			return nil, err
+		}
+		q := u.Query()
+		q.Set("after", next)
+		u.RawQuery = q.Encode()
+		page = u.String()
+	}
 }
 
 func crud(verb, base string, pos []string, body func([]string) ([]byte, error)) (method, path string, payload []byte, err error) {

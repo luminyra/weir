@@ -39,8 +39,12 @@ func Usage(ctx context.Context, args []string, env Env) error {
 	all := fs.Bool("all", false, "everyone's usage (admin keys)")
 	member := fs.String("member", "", "one member's usage (admin keys)")
 	project := fs.String("project", "", "one project's usage (admin keys)")
-	asJSON := fs.Bool("json", false, "print JSON")
+	asJSON := fs.Bool("json", false, "print JSON, the same as -o json")
+	format := outputFlag(fs, env)
 	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	if err := checkFormat(*format); err != nil {
 		return err
 	}
 	c, err := conn.client(env)
@@ -64,7 +68,7 @@ func Usage(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	if *asJSON {
+	if *asJSON || *format == formatJSON {
 		return printJSON(env.Stdout, data)
 	}
 	var rep usageReport

@@ -191,6 +191,7 @@ func TestUsage(t *testing.T) {
 		return 200, `{"rows":[{"group":"0193","name":"alice","requests":3,"errors":1,"input_tokens":10,"output_tokens":5,"cost":"1.50"},{"group":"","requests":1,"cost":"0"}],"total_cost":"1.50","total_requests":4}`
 	}
 	env, out, _ := testEnv(t, map[string]string{"WEIR_SERVER": a.srv.URL, "WEIR_KEY": "k"})
+	env.IsTerminal = true
 	if err := Usage(t.Context(), nil, env); err != nil {
 		t.Fatal(err)
 	}
@@ -209,6 +210,13 @@ func TestUsage(t *testing.T) {
 	out.Reset()
 	if err := Usage(t.Context(), []string{"-member", "alice", "-json"}, env); err != nil || !strings.Contains(out.String(), `"total_requests": 4`) {
 		t.Errorf("json: %v %s", err, out.String())
+	}
+	out.Reset()
+	if err := Usage(t.Context(), []string{"-o", "json"}, env); err != nil || !strings.Contains(out.String(), `"total_requests": 4`) {
+		t.Errorf("-o json: %v %s", err, out.String())
+	}
+	if err := Usage(t.Context(), []string{"-o", "yaml"}, env); !errors.Is(err, ErrUsage) {
+		t.Errorf("-o yaml: %v", err)
 	}
 	a.reply = func(*http.Request) (int, string) { return 200, `not json` }
 	if err := Usage(t.Context(), nil, env); err == nil {

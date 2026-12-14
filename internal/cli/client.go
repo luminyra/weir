@@ -26,13 +26,16 @@ type Env struct {
 	// Home is the user's home directory.
 	Home string
 	HTTP *http.Client
+	// IsTerminal is true when Stdout is a terminal, where output defaults
+	// to tables.
+	IsTerminal bool
 }
 
 // DefaultEnv is the process environment.
 func DefaultEnv() Env {
 	home, _ := os.UserHomeDir()
 	return Env{Lookup: os.LookupEnv, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Home: home,
-		HTTP: &http.Client{Timeout: 2 * time.Minute}}
+		HTTP: &http.Client{Timeout: 2 * time.Minute}, IsTerminal: isTerminal(os.Stdout)}
 }
 
 func (e Env) get(name string) string {
