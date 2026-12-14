@@ -1,0 +1,539 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/luminyra/toll"
+	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/weir/internal/core"
+)
+
+func target(prov, model string, priority, weight int) core.Target {
+	return core.Target{Provider: prov, Model: model, Priority: priority, Weight: weight}
+}
+
+func TestPassthroughOpenAI(t *testing.T) {
+	up := newFake(t, openAIUpstream)
+	p := newProvider("oa", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})
+	e := newEnv(t, []core.Provider{p}, []core.Route{newRoute("gpt", core.StrategyPriority, target("oa", "up-model", 0, 0))})
+
+	r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "gpt"))
+	if r.status != 200 {
+		t.Fatalf("status %d: %s", r.status, r.body)
+	}
+	if got := dig(r.json, "choices", 0, "message", "content"); got != "hello from openai" {
+		t.Errorf("content = %v", got)
+	}
+	// Between the same dialect the body passes through untouched.
+	if got := dig(r.json, "model"); got != "up-model" {
+		t.Errorf("model = %v, want the upstream's", got)
+	}
+	req, body := up.request()
+	if got := req.Header.Get("Authorization"); got != "Bearer sk-oa" {
+		t.Errorf("upstream Authorization = %q", got)
+	}
+	if body["model"] != "up-model" {
+		t.Errorf("upstream model = %v", body["model"])
+	}
+	rec := e.rec.last(t)
+	if rec.Status != 200 || rec.Provider != "oa" || rec.InputTokens != 10 || rec.OutputTokens != 5 || rec.Route != "gpt" {
+		t.Errorf("record = %+v", rec)
+	}
+	// 10 × $3/M + 5 × $15/M = $0.000105
+	if want := toll.Amount(105_000); rec.Cost != want {
+		t.Errorf("cost = %v, want %v", rec.Cost, want)
+	}
+	if rec.MemberID == nil || *rec.MemberID != e.member.ID || rec.KeyID != e.keyRec.ID {
+		t.Errorf("record owner = %v %v", rec.MemberID, rec.KeyID)
+	}
+	if r.header.Get("X-Request-Id") == "" {
+		t.Error("no X-Request-Id")
+	}
+}
+
+func TestTranslateAnthropicClientToOpenAI(t *testing.T) {
+	up := newFake(t, openAIUpstream)
+	p := newProvider("oa", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})
+	e := newEnv(t, []core.Provider{p}, []core.Route{newRoute("claude-ish", core.StrategyPriority, target("oa", "up-model", 0, 0))})
+
+	r := e.do(http.MethodPost, "/v1/messages", fmt.Sprintf(messagesBody, "claude-ish"), map[string]string{"X-Api-Key": e.key, "Anthropic-Version": "2023-06-01"})
+	if r.status != 200 {
+		t.Fatalf("status %d: %s", r.status, r.body)
+	}
+	if dig(r.json, "type") != "message" || dig(r.json, "content", 0, "text") != "hello from openai" {
+		t.Errorf("response = %s", r.body)
+	}
+	if got := dig(r.json, "usage", "input_tokens"); got != float64(10) {
+		t.Errorf("usage = %v", got)
+	}
+	_, body := up.request()
+	if body["max_tokens"] == nil && body["max_completion_tokens"] == nil {
+		t.Errorf("upstream request lost max_tokens: %v", body)
+	}
+}
+
+func TestStreamOpenAIClientFromAnthropic(t *testing.T) {
+	up := newFake(t, anthropicUpstream)
+	p := newProvider("an", "anthropic", map[string]string{"anthropic": up.srv.URL})
+	e := newEnv(t, []core.Provider{p}, []core.Route{newRoute("m", core.StrategyPriority, target("an", "up-model", 0, 0))})
+
+	r := e.post("/v1/chat/completions", fmt.Sprintf(chatStream, "m"))
+	if r.status != 200 {
+		t.Fatalf("status %d: %s", r.status, r.body)
+	}
+	if !strings.HasPrefix(r.header.Get("Content-Type"), "text/event-stream") {
+		t.Errorf("content type %q", r.header.Get("Content-Type"))
+	}
+	if !strings.Contains(r.body, "chat.completion.chunk") || !strings.Contains(r.body, "hello stream") || !strings.Contains(r.body, "[DONE]") {
+		t.Errorf("stream = %s", r.body)
+	}
+	req, _ := up.request()
+	if req.Header.Get("X-Api-Key") != "sk-an" || req.Header.Get("Authorization") != "" {
+		t.Errorf("anthropic auth headers: %v", req.Header)
+	}
+	if req.Header.Get("Anthropic-Version") == "" {
+		t.Error("no Anthropic-Version upstream")
+	}
+	rec := e.rec.last(t)
+	if !rec.Stream || rec.InputTokens != 10 || rec.OutputTokens != 5 || rec.Cost == 0 {
+		t.Errorf("record = %+v", rec)
+	}
+}
+
+func TestStreamAnthropicPassthrough(t *testing.T) {
+	up := newFake(t, anthropicUpstream)
+	p := newProvider("an", "anthropic", map[string]string{"anthropic": up.srv.URL})
+	e := newEnv(t, []core.Provider{p}, []core.Route{newRoute("m", core.StrategyPriority, target("an", "up-model", 0, 0))})
+	r := e.do(http.MethodPost, "/v1/messages", fmt.Sprintf(messagesSSE, "m"), map[string]string{"Authorization": "Bearer " + e.key})
+	if r.status != 200 || !strings.Contains(r.body, "event: message_stop") || !strings.Contains(r.body, "hello stream") {
+		t.Fatalf("status %d: %s", r.status, r.body)
+	}
+}
+
+func TestResponsesClientToAnthropic(t *testing.T) {
+	up := newFake(t, anthropicUpstream)
+	p := newProvider("an", "anthropic", map[string]string{"anthropic": up.srv.URL})
+	e := newEnv(t, []core.Provider{p}, []core.Route{newRoute("m", core.StrategyPriority, target("an", "up-model", 0, 0))})
+	r := e.post("/v1/responses", fmt.Sprintf(responsesBody, "m"))
+	if r.status != 200 {
+		t.Fatalf("status %d: %s", r.status, r.body)
+	}
+	if dig(r.json, "object") != "response" || !strings.Contains(r.body, "hello from anthropic") {
+		t.Errorf("response = %s", r.body)
+	}
+}
+
+func TestGeminiClient(t *testing.T) {
+	up := newFake(t, anthropicUpstream)
+	gem := newFake(t, geminiUpstream)
+	e := newEnv(t, []core.Provider{
+		newProvider("an", "anthropic", map[string]string{"anthropic": up.srv.URL}),
+		newProvider("gm", "gemini", map[string]string{"gemini": gem.srv.URL + "/v1beta"}),
+	}, []core.Route{
+		newRoute("m", core.StrategyPriority, target("an", "up-model", 0, 0)),
+		newRoute("g", core.StrategyPriority, target("gm", "up-model", 0, 0)),
+	})
+
+	r := e.do(http.MethodPost, "/v1beta/models/m:generateContent", geminiBody, map[string]string{"X-Goog-Api-Key": e.key})
+	if r.status != 200 || dig(r.json, "candidates", 0, "content", "parts", 0, "text") != "hello from anthropic" {
+		t.Fatalf("status %d: %s", r.status, r.body)
+	}
+	_, body := up.request()
+	if body["model"] != "up-model" {
+		t.Errorf("upstream body = %v", body)
+	}
+
+	r = e.do(http.MethodPost, "/v1beta/models/m:streamGenerateContent?alt=sse&key="+e.key, geminiBody, nil)
+	if r.status != 200 || !strings.Contains(r.body, "hello stream") {
+		t.Fatalf("stream status %d: %s", r.status, r.body)
+	}
+	if _, body := up.request(); body["stream"] != true {
+		t.Errorf("upstream stream = %v", body["stream"])
+	}
+
+	r = e.do(http.MethodPost, "/v1beta/models/g:generateContent", geminiBody, map[string]string{"X-Goog-Api-Key": e.key})
+	if r.status != 200 || !strings.Contains(r.body, "hello from gemini") {
+		t.Fatalf("gemini passthrough %d: %s", r.status, r.body)
+	}
+	req, _ := gem.request()
+	if req.Header.Get("X-Goog-Api-Key") != "sk-gm" || !strings.HasSuffix(req.URL.Path, "/models/up-model:generateContent") {
+		t.Errorf("gemini upstream %s %v", req.URL.Path, req.Header)
+	}
+
+	r = e.do(http.MethodPost, "/v1beta/models/m:countTokens", geminiBody, map[string]string{"X-Goog-Api-Key": e.key})
+	if r.status != 200 || dig(r.json, "totalTokens") == nil {
+		t.Errorf("countTokens %d: %s", r.status, r.body)
+	}
+	r = e.do(http.MethodPost, "/v1beta/models/m:embed", geminiBody, map[string]string{"X-Goog-Api-Key": e.key})
+	if r.status != 404 {
+		t.Errorf("unknown method status %d", r.status)
+	}
+}
+
+func TestAuthentication(t *testing.T) {
+	up := newFake(t, openAIUpstream)
+	e := newEnv(t, []core.Provider{newProvider("oa", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})},
+		[]core.Route{newRoute("m", core.StrategyPriority, target("oa", "up-model", 0, 0))})
+	body := fmt.Sprintf(chatBody, "m")
+	for name, h := range map[string]map[string]string{
+		"bearer":    {"Authorization": "Bearer " + e.key},
+		"x-api-key": {"X-Api-Key": e.key},
+		"goog":      {"X-Goog-Api-Key": e.key},
+	} {
+		if r := e.do(http.MethodPost, "/v1/chat/completions", body, h); r.status != 200 {
+			t.Errorf("%s: status %d", name, r.status)
+		}
+	}
+	if r := e.do(http.MethodPost, "/v1/chat/completions?key="+e.key, body, nil); r.status != 200 {
+		t.Errorf("query key: status %d", r.status)
+	}
+
+	r := e.do(http.MethodPost, "/v1/chat/completions", body, map[string]string{"Authorization": "Bearer weir_nope_nope"})
+	if r.status != 401 || dig(r.json, "error", "message") == nil {
+		t.Errorf("bad key: %d %s", r.status, r.body)
+	}
+	r = e.do(http.MethodPost, "/v1/messages", fmt.Sprintf(messagesBody, "m"), nil)
+	if r.status != 401 || dig(r.json, "type") != "error" || dig(r.json, "error", "type") != "authentication_error" {
+		t.Errorf("anthropic-shaped 401: %d %s", r.status, r.body)
+	}
+
+	// A revoked key stops working once the cache forgets it.
+	k := e.keyRec
+	now := time.Now()
+	k.RevokedAt = &now
+	e.setKey(k)
+	if r := e.post("/v1/chat/completions", body); r.status != 401 {
+		t.Errorf("revoked key: status %d", r.status)
+	}
+
+	// A disabled member's keys stop working.
+	k.RevokedAt = nil
+	e.setKey(k)
+	e.data.Members[0].Disabled = true
+	e.apply()
+	if r := e.post("/v1/chat/completions", body); r.status != 401 {
+		t.Errorf("disabled member: status %d", r.status)
+	}
+
+	// An unreachable key store is a 503, not a 401.
+	e.keys.mu.Lock()
+	e.keys.err = errors.New("db down")
+	e.keys.mu.Unlock()
+	e.gw.ForgetKeys()
+	if r := e.post("/v1/chat/completions", body); r.status != 503 {
+		t.Errorf("store down: status %d", r.status)
+	}
+}
+
+func TestRequestErrors(t *testing.T) {
+	up := newFake(t, openAIUpstream)
+	e := newEnv(t, []core.Provider{newProvider("oa", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})},
+		[]core.Route{newRoute("m", core.StrategyPriority, target("oa", "up-model", 0, 0)), newRoute("other", core.StrategyPriority, target("oa", "x", 0, 0))})
+	if r := e.post("/v1/chat/completions", `{not json`); r.status != 400 {
+		t.Errorf("bad json: %d", r.status)
+	}
+	if r := e.post("/v1/chat/completions", `{"messages":[]}`); r.status != 400 {
+		t.Errorf("no model: %d", r.status)
+	}
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "nope")); r.status != 404 {
+		t.Errorf("unknown model: %d", r.status)
+	}
+	// Direct provider/model needs an admin key or allow_direct.
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "oa/up-model")); r.status != 404 {
+		t.Errorf("direct as member: %d", r.status)
+	}
+	r := e.do(http.MethodPost, "/v1/chat/completions", fmt.Sprintf(chatBody, "oa/up-model"), map[string]string{"Authorization": "Bearer " + e.admin})
+	if r.status != 200 {
+		t.Errorf("direct as admin: %d %s", r.status, r.body)
+	}
+	k := e.keyRec
+	k.Allowed = []string{"m"}
+	e.setKey(k)
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "other")); r.status != 403 {
+		t.Errorf("not allowed: %d", r.status)
+	}
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); r.status != 200 {
+		t.Errorf("allowed: %d", r.status)
+	}
+}
+
+func TestBodyTooLarge(t *testing.T) {
+	e := newEnv(t, nil, nil, func(o *Options) { o.MaxBodyBytes = 10 })
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); r.status != 413 {
+		t.Errorf("status %d", r.status)
+	}
+}
+
+func TestFailoverAndCooldown(t *testing.T) {
+	bad := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		writeBody(w, 529, `{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`)
+	})
+	good := newFake(t, openAIUpstream)
+	e := newEnv(t, []core.Provider{
+		newProvider("a", "anthropic", map[string]string{"anthropic": bad.srv.URL}),
+		newProvider("b", "openai-compatible", map[string]string{"openai": good.srv.URL + "/v1"}),
+	}, []core.Route{newRoute("m", core.StrategyPriority, target("a", "up-model", 10, 0), target("b", "up-model", 1, 0))})
+
+	r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
+	if r.status != 200 || !strings.Contains(r.body, "hello from openai") {
+		t.Fatalf("status %d: %s", r.status, r.body)
+	}
+	if rec := e.rec.last(t); rec.Attempts != 2 || rec.Provider != "b" {
+		t.Errorf("record = %+v", rec)
+	}
+	// The overloaded target cools down: the next request goes straight to b.
+	e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
+	if bad.calls.Load() != 1 {
+		t.Errorf("overloaded target called %d times", bad.calls.Load())
+	}
+	e.clock.advance(11 * time.Second)
+	e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
+	if bad.calls.Load() != 2 {
+		t.Errorf("after the cooldown the target was called %d times", bad.calls.Load())
+	}
+}
+
+func TestRateLimitCooldownFromHeaders(t *testing.T) {
+	up := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		w.Header().Set("Retry-After", "20")
+		writeBody(w, 429, `{"error":{"message":"slow down","type":"rate_limit_error"}}`)
+	})
+	e := newEnv(t, []core.Provider{newProvider("oa", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})},
+		[]core.Route{newRoute("m", core.StrategyPriority, target("oa", "up-model", 0, 0))})
+	r := e.do(http.MethodPost, "/v1/messages", fmt.Sprintf(messagesBody, "m"), map[string]string{"X-Api-Key": e.key})
+	if r.status != 429 || dig(r.json, "type") != "error" || dig(r.json, "error", "type") != "rate_limit_error" {
+		t.Fatalf("status %d: %s", r.status, r.body)
+	}
+	if r.header.Get("Retry-After") != "20" {
+		t.Errorf("Retry-After = %q", r.header.Get("Retry-After"))
+	}
+	// While cooling down weir answers itself.
+	e.clock.advance(5 * time.Second)
+	r = e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
+	if r.status != 429 || up.calls.Load() != 1 {
+		t.Fatalf("cooling: status %d, calls %d", r.status, up.calls.Load())
+	}
+	if r.header.Get("Retry-After") != "15" {
+		t.Errorf("cooling Retry-After = %q", r.header.Get("Retry-After"))
+	}
+	e.clock.advance(16 * time.Second)
+	up.setHandler(openAIUpstream)
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); r.status != 200 {
+		t.Errorf("after cooldown: %d", r.status)
+	}
+}
+
+func TestUnauthorizedDisablesProvider(t *testing.T) {
+	bad := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		writeBody(w, 401, `{"error":{"message":"invalid api key","type":"invalid_request_error"}}`)
+	})
+	good := newFake(t, openAIUpstream)
+	pa := newProvider("a", "openai-compatible", map[string]string{"openai": bad.srv.URL + "/v1"})
+	e := newEnv(t, []core.Provider{pa, newProvider("b", "openai-compatible", map[string]string{"openai": good.srv.URL + "/v1"})},
+		[]core.Route{newRoute("m", core.StrategyPriority, target("a", "up-model", 10, 0), target("b", "up-model", 1, 0))})
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); r.status != 200 {
+		t.Fatalf("status %d", r.status)
+	}
+	select {
+	case <-e.dis.ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal("provider not disabled")
+	}
+	if e.dis.ids[0] != pa.ID {
+		t.Errorf("disabled %v", e.dis.ids)
+	}
+	e.clock.advance(time.Hour)
+	e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
+	if bad.calls.Load() != 1 {
+		t.Errorf("disabled provider called %d times", bad.calls.Load())
+	}
+}
+
+func TestBadRequestDoesNotFailOver(t *testing.T) {
+	bad := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		writeBody(w, 400, `{"error":{"message":"messages: too long","type":"invalid_request_error"}}`)
+	})
+	good := newFake(t, openAIUpstream)
+	e := newEnv(t, []core.Provider{
+		newProvider("a", "openai-compatible", map[string]string{"openai": bad.srv.URL + "/v1"}),
+		newProvider("b", "openai-compatible", map[string]string{"openai": good.srv.URL + "/v1"}),
+	}, []core.Route{newRoute("m", core.StrategyPriority, target("a", "up-model", 10, 0), target("b", "up-model", 1, 0))})
+	r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
+	if r.status != 400 || good.calls.Load() != 0 || !strings.Contains(r.body, "too long") {
+		t.Errorf("status %d, other target calls %d: %s", r.status, good.calls.Load(), r.body)
+	}
+}
+
+func TestServerErrorsAndNoProvider(t *testing.T) {
+	bad := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		writeBody(w, 500, `{"error":{"message":"boom","type":"server_error"}}`)
+	})
+	e := newEnv(t, []core.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": bad.srv.URL + "/v1"})},
+		[]core.Route{newRoute("m", core.StrategyPriority, target("a", "up-model", 0, 0)), newRoute("ghost", core.StrategyPriority, target("zz", "x", 0, 0))})
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); r.status != 500 {
+		t.Errorf("status %d: %s", r.status, r.body)
+	}
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "ghost")); r.status != 400 {
+		t.Errorf("no provider: status %d", r.status)
+	}
+	// An unreachable upstream fails over to nothing: 503.
+	bad.srv.Close()
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); r.status != 503 && r.status != 500 {
+		t.Errorf("down: status %d: %s", r.status, r.body)
+	}
+}
+
+func TestWeightedAndSticky(t *testing.T) {
+	a, b := newFake(t, openAIUpstream), newFake(t, openAIUpstream)
+	rt := newRoute("m", core.StrategyWeighted, target("a", "up-model", 0, 1), target("b", "up-model", 0, 3))
+	rt.Sticky = true
+	n := 0
+	e := newEnv(t, []core.Provider{
+		newProvider("a", "openai-compatible", map[string]string{"openai": a.srv.URL + "/v1"}),
+		newProvider("b", "openai-compatible", map[string]string{"openai": b.srv.URL + "/v1"}),
+	}, []core.Route{rt}, func(o *Options) { o.rnd = func(k int) int { n++; return (n * 7) % k } })
+	for range 6 {
+		e.do(http.MethodPost, "/v1/chat/completions", fmt.Sprintf(chatBody, "m"), map[string]string{"Authorization": "Bearer " + e.key, "X-Session-Id": "s1"})
+	}
+	if a.calls.Load() != 0 && b.calls.Load() != 0 {
+		t.Errorf("a sticky session moved: a=%d b=%d", a.calls.Load(), b.calls.Load())
+	}
+}
+
+func TestKeyRateLimit(t *testing.T) {
+	up := newFake(t, openAIUpstream)
+	e := newEnv(t, []core.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})},
+		[]core.Route{newRoute("m", core.StrategyPriority, target("a", "up-model", 0, 0))})
+	k := e.keyRec
+	k.RPM = 1
+	e.setKey(k)
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); r.status != 200 {
+		t.Fatalf("first: %d", r.status)
+	}
+	r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
+	if r.status != 429 || e.rec.last(t).ErrorKind != "key_rate_limit" {
+		t.Errorf("second: %d %s", r.status, r.body)
+	}
+}
+
+func TestBudgetExceeded(t *testing.T) {
+	up := newFake(t, openAIUpstream)
+	var tracker *budget.Tracker
+	e := newEnv(t, []core.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})},
+		[]core.Route{newRoute("m", core.StrategyPriority, target("a", "up-model", 0, 0))},
+		func(o *Options) {
+			var err error
+			tracker, err = budget.New(&budget.MemoryStore{}, budget.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.Budget = tracker
+		})
+	t.Cleanup(func() { _ = tracker.Close() })
+	// $0.01 a day for alice: the first request's estimate fits, its cost
+	// is settled, and a large request no longer fits.
+	e.data.Budgets = []core.Budget{{Subject: core.Subject(core.SubjectMember, e.member.ID.String()), Limits: []core.Limit{{Window: "day", Max: toll.Cent}}}}
+	e.apply()
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(messagesBody, "m")); r.status != 200 {
+		t.Fatalf("first: %d %s", r.status, r.body)
+	}
+	spent, err := tracker.Spent(context.Background(), core.Subject(core.SubjectMember, e.member.ID.String()), budget.Day)
+	if err != nil || spent.Spent != 105_000 || spent.Reserved != 0 {
+		t.Errorf("spent = %+v, %v", spent, err)
+	}
+	// 660 output tokens fit the limit alone but not with what was spent:
+	// Retry-After says when the window frees enough.
+	fits := `{"model":"m","max_tokens":660,"messages":[{"role":"user","content":"hi"}]}`
+	r := e.do(http.MethodPost, "/v1/messages", fits, map[string]string{"X-Api-Key": e.key})
+	if r.status != 429 || dig(r.json, "error", "type") != "rate_limit_error" || r.header.Get("Retry-After") == "" {
+		t.Fatalf("over budget: %d %v %s", r.status, r.header, r.body)
+	}
+	// A request that can never fit gets no Retry-After.
+	big := `{"model":"m","max_tokens":100000,"messages":[{"role":"user","content":"hi"}]}`
+	r = e.do(http.MethodPost, "/v1/messages", big, map[string]string{"X-Api-Key": e.key})
+	if r.status != 429 || r.header.Get("Retry-After") != "" {
+		t.Fatalf("never fits: %d %v %s", r.status, r.header, r.body)
+	}
+	if !strings.Contains(r.body, "alice") {
+		t.Errorf("message does not name the member: %s", r.body)
+	}
+	if e.rec.last(t).ErrorKind != "budget" || up.calls.Load() != 1 {
+		t.Errorf("record %+v, upstream calls %d", e.rec.last(t), up.calls.Load())
+	}
+	// A failed request releases its hold.
+	up.setHandler(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		writeBody(w, 400, `{"error":{"message":"bad","type":"invalid_request_error"}}`)
+	})
+	e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
+	spent, _ = tracker.Spent(context.Background(), core.Subject(core.SubjectMember, e.member.ID.String()), budget.Day)
+	if spent.Spent != 105_000 || spent.Reserved != 0 {
+		t.Errorf("after a failure spent = %+v", spent)
+	}
+}
+
+func TestModelsList(t *testing.T) {
+	up := newFake(t, openAIUpstream)
+	e := newEnv(t, []core.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})},
+		[]core.Route{newRoute("m1", core.StrategyPriority, target("a", "x", 0, 0)), newRoute("m2", core.StrategyPriority, target("a", "y", 0, 0))})
+	k := e.keyRec
+	k.Allowed = []string{"m1"}
+	e.setKey(k)
+	r := e.do(http.MethodGet, "/v1/models", "", map[string]string{"Authorization": "Bearer " + e.key})
+	if r.status != 200 || dig(r.json, "object") != "list" || dig(r.json, "data", 0, "id") != "m1" || dig(r.json, "data", 1) != nil {
+		t.Errorf("openai list %d: %s", r.status, r.body)
+	}
+	r = e.do(http.MethodGet, "/v1/models", "", map[string]string{"X-Api-Key": e.key, "Anthropic-Version": "2023-06-01"})
+	if r.status != 200 || dig(r.json, "data", 0, "type") != "model" {
+		t.Errorf("anthropic list %d: %s", r.status, r.body)
+	}
+	r = e.do(http.MethodGet, "/v1beta/models", "", map[string]string{"X-Goog-Api-Key": e.key})
+	if r.status != 200 || dig(r.json, "models", 0, "name") != "models/m1" {
+		t.Errorf("gemini list %d: %s", r.status, r.body)
+	}
+	if r := e.do(http.MethodGet, "/v1/models", "", nil); r.status != 401 {
+		t.Errorf("anonymous list %d", r.status)
+	}
+}
+
+func TestCountTokens(t *testing.T) {
+	an := newFake(t, anthropicUpstream)
+	oa := newFake(t, openAIUpstream)
+	e := newEnv(t, []core.Provider{
+		newProvider("an", "anthropic", map[string]string{"anthropic": an.srv.URL}),
+		newProvider("oa", "openai-compatible", map[string]string{"openai": oa.srv.URL + "/v1"}),
+	}, []core.Route{newRoute("c", core.StrategyPriority, target("an", "up-model", 0, 0)), newRoute("o", core.StrategyPriority, target("oa", "x", 0, 0))})
+	r := e.do(http.MethodPost, "/v1/messages/count_tokens", fmt.Sprintf(messagesBody, "c"), map[string]string{"X-Api-Key": e.key})
+	if r.status != 200 || dig(r.json, "input_tokens") != float64(42) {
+		t.Errorf("forwarded %d: %s", r.status, r.body)
+	}
+	r = e.do(http.MethodPost, "/v1/messages/count_tokens", fmt.Sprintf(messagesBody, "o"), map[string]string{"X-Api-Key": e.key})
+	if r.status != 200 || dig(r.json, "input_tokens") == nil {
+		t.Errorf("estimated %d: %s", r.status, r.body)
+	}
+}
+
+func TestResetAfter(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		h    http.Header
+		want time.Duration
+		ok   bool
+	}{
+		{http.Header{"Retry-After": {"7"}}, 7 * time.Second, true},
+		{http.Header{"Retry-After": {now.Add(time.Minute).Format(http.TimeFormat)}}, time.Minute, true},
+		{http.Header{"Anthropic-Ratelimit-Requests-Remaining": {"0"}, "Anthropic-Ratelimit-Requests-Reset": {now.Add(30 * time.Second).Format(time.RFC3339)}}, 30 * time.Second, true},
+		{http.Header{"X-Ratelimit-Reset-Requests": {"1m30s"}}, 90 * time.Second, true},
+		{http.Header{}, 0, false},
+	} {
+		got, ok := resetAfter(tc.h, now)
+		if ok != tc.ok || got != tc.want {
+			t.Errorf("%v: got %v %v, want %v %v", tc.h, got, ok, tc.want, tc.ok)
+		}
+	}
+}

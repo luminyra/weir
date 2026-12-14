@@ -1,0 +1,148 @@
+package gateway
+
+import (
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"uuid"
+
+	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/weir/internal/core"
+	"github.com/luminyra/weir/internal/provider"
+)
+
+// Data is what the gateway serves from, as the store holds it.
+type Data struct {
+	Members   []core.Member
+	Projects  []core.Project
+	Providers []core.Provider
+	Routes    []core.Route
+	Models    []core.Model
+	Budgets   []core.Budget
+}
+
+// Upstream is a provider ready to send to.
+type Upstream struct {
+	core.Provider
+	Endpoints map[string]provider.Endpoint
+	Client    *http.Client
+}
+
+// State is an immutable snapshot of the configuration the gateway serves.
+type State struct {
+	upstreams map[string]*Upstream // by lower-case name
+	routes    map[string]*core.Route
+	routeList []*core.Route
+	members   map[uuid.UUID]core.Member
+	projects  map[uuid.UUID]core.Project
+	budgets   map[string][]budget.Limit
+	// Problems lists configuration that the gateway ignores, such as a
+	// route target that names no provider.
+	Problems []string
+}
+
+// Clients returns the HTTP client for a proxy URL, empty for the
+// environment's proxy settings.
+type Clients func(proxy string) (*http.Client, error)
+
+// Build makes a snapshot of d. A provider whose endpoints do not resolve
+// and a target that names no provider are left out and reported in
+// Problems; they do not fail the build.
+func Build(d Data, clients Clients) *State {
+	s := &State{
+		upstreams: map[string]*Upstream{},
+		routes:    map[string]*core.Route{},
+		members:   map[uuid.UUID]core.Member{},
+		projects:  map[uuid.UUID]core.Project{},
+		budgets:   map[string][]budget.Limit{},
+	}
+	for _, m := range d.Members {
+		s.members[m.ID] = m
+	}
+	for _, p := range d.Projects {
+		s.projects[p.ID] = p
+	}
+	for _, b := range d.Budgets {
+		s.budgets[b.Subject] = b.BudgetLimits()
+	}
+	for _, p := range d.Providers {
+		endpoints, err := provider.Endpoints(&p)
+		if err != nil {
+			s.Problems = append(s.Problems, fmt.Sprintf("provider %s: %v", p.Name, err))
+			continue
+		}
+		client, err := clients(p.Proxy)
+		if err != nil {
+			s.Problems = append(s.Problems, fmt.Sprintf("provider %s: proxy: %v", p.Name, err))
+			continue
+		}
+		s.upstreams[strings.ToLower(p.Name)] = &Upstream{Provider: p, Endpoints: endpoints, Client: client}
+	}
+	for i := range d.Routes {
+		r := d.Routes[i]
+		for _, t := range r.Targets {
+			if _, ok := s.upstreams[strings.ToLower(t.Provider)]; !ok {
+				s.Problems = append(s.Problems, fmt.Sprintf("route %s: target %s/%s names no usable provider", r.Name, t.Provider, t.Model))
+			}
+		}
+		s.routes[strings.ToLower(r.Name)] = &r
+		s.routeList = append(s.routeList, &r)
+	}
+	slices.SortFunc(s.routeList, func(a, b *core.Route) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
+	return s
+}
+
+// Upstream returns a provider by name.
+func (s *State) Upstream(name string) (*Upstream, bool) {
+	u, ok := s.upstreams[strings.ToLower(name)]
+	return u, ok
+}
+
+// Route returns a route by name, or a route to one provider model when
+// name is "<provider>/<model>" and direct is allowed.
+func (s *State) Route(name string, direct bool) (*core.Route, bool) {
+	if r, ok := s.routes[strings.ToLower(name)]; ok {
+		return r, true
+	}
+	if !direct {
+		return nil, false
+	}
+	prov, model, ok := strings.Cut(name, "/")
+	if !ok || model == "" {
+		return nil, false
+	}
+	if _, ok := s.upstreams[strings.ToLower(prov)]; !ok {
+		return nil, false
+	}
+	return &core.Route{Name: name, Strategy: core.StrategyPriority, Targets: []core.Target{{Provider: prov, Model: model}}}, true
+}
+
+// Routes returns the routes by name.
+func (s *State) Routes() []*core.Route { return s.routeList }
+
+// Member returns a member by ID.
+func (s *State) Member(id uuid.UUID) (core.Member, bool) {
+	m, ok := s.members[id]
+	return m, ok
+}
+
+// Project returns a project by ID.
+func (s *State) Project(id uuid.UUID) (core.Project, bool) {
+	p, ok := s.projects[id]
+	return p, ok
+}
+
+// Budgets returns the budgets a key's requests are charged to: the key's,
+// its member's and its project's.
+func (s *State) Budgets(k *core.Key) []budget.Budget {
+	subjects := []string{core.Subject(core.SubjectKey, k.ID), core.Subject(core.SubjectMember, k.MemberID.String())}
+	if k.ProjectID != nil {
+		subjects = append(subjects, core.Subject(core.SubjectProject, k.ProjectID.String()))
+	}
+	out := make([]budget.Budget, len(subjects))
+	for i, sub := range subjects {
+		out[i] = budget.Budget{Subject: sub, Limits: s.budgets[sub]}
+	}
+	return out
+}

@@ -1,0 +1,524 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"uuid"
+
+	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/weir/internal/core"
+	"github.com/luminyra/weir/internal/pricing"
+	"github.com/luminyra/weir/internal/provider"
+	"github.com/luminyra/weir/internal/store"
+	"github.com/luminyra/weir/internal/translate"
+)
+
+// maxErrorBody caps the upstream error body weir reads, and maxResponse a
+// non-streamed response.
+const (
+	maxErrorBody = 1 << 20
+	maxResponse  = 64 << 20
+)
+
+// clientAPI is the API a client called.
+type clientAPI struct {
+	name    string
+	dialect translate.Dialect
+}
+
+var (
+	clientOpenAI    = clientAPI{core.DialectOpenAI, translate.For(core.DialectOpenAI, false)}
+	clientResponses = clientAPI{core.DialectResponses, translate.For(core.DialectResponses, false)}
+	clientAnthropic = clientAPI{core.DialectAnthropic, translate.For(core.DialectAnthropic, false)}
+	clientGemini    = clientAPI{core.DialectGemini, translate.For(core.DialectGemini, false)}
+)
+
+func (g *Gateway) generate(c clientAPI) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, c, "", false) }
+}
+
+// gemini serves POST /v1beta/models/{model}:{method}.
+func (g *Gateway) gemini(w http.ResponseWriter, r *http.Request) {
+	model, method, _ := strings.Cut(r.PathValue("call"), ":")
+	switch method {
+	case "generateContent":
+		g.serve(w, r, clientGemini, model, false)
+	case "streamGenerateContent":
+		g.serve(w, r, clientGemini, model, true)
+	case "countTokens":
+		g.countTokensGemini(w, r, model)
+	default:
+		g.fail(w, clientGemini.dialect, translate.KindNotFound, http.StatusNotFound, "unknown method "+strconvQuote(method), 0)
+	}
+}
+
+// fail writes weir's own error in the client's dialect.
+func (g *Gateway) fail(w http.ResponseWriter, d translate.Dialect, kind translate.Kind, status int, msg string, retryAfter time.Duration) int {
+	if retryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int((retryAfter+time.Second-1)/time.Second)))
+	}
+	status, body := translate.Error(d, kind, status, msg)
+	writeJSON(w, status, body)
+	return status
+}
+
+func writeJSON(w http.ResponseWriter, status int, body []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+// authenticate checks the caller or writes the error.
+func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request, d translate.Dialect) (*Principal, bool) {
+	p, err := g.Authenticate(r)
+	switch {
+	case errors.Is(err, ErrUnavailable):
+		g.fail(w, d, translate.KindOverloaded, http.StatusServiceUnavailable, "keys cannot be checked right now", time.Second)
+		return nil, false
+	case err != nil:
+		g.fail(w, d, translate.KindAuthentication, http.StatusUnauthorized, "invalid API key", 0)
+		return nil, false
+	}
+	return p, true
+}
+
+// readBody reads the request body or writes the error.
+func (g *Gateway) readBody(w http.ResponseWriter, r *http.Request, d translate.Dialect) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, g.o.MaxBodyBytes))
+	if err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			g.fail(w, d, translate.KindTooLarge, http.StatusRequestEntityTooLarge, "request body too large", 0)
+		} else {
+			g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest, "cannot read the request body", 0)
+		}
+		return nil, false
+	}
+	return body, true
+}
+
+// failure is the last upstream error of a request, to send the client
+// when no target answers.
+type failure struct {
+	status  int
+	body    []byte
+	dialect translate.Dialect
+	kind    translate.Kind
+	// retryAfter is the upstream's Retry-After header.
+	retryAfter string
+}
+
+// serve handles one generation request.
+func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pathModel string, pathStream bool) {
+	start := g.o.now()
+	ctx := r.Context()
+	reqID := requestID(r)
+	w.Header().Set("X-Request-Id", reqID)
+	rec := &store.Usage{
+		ID: uuid.NewV7(), CreatedAt: start, RequestID: reqID, ClientDialect: c.name,
+		ClientIP: clientIP(r), UserAgent: truncate(r.UserAgent(), 256),
+	}
+	p, ok := g.authenticate(w, r, c.dialect)
+	if !ok {
+		return // not recorded: the caller is unknown
+	}
+	member := p.Member.ID
+	rec.MemberID, rec.KeyID, rec.ProjectID = &member, p.Key.ID, p.Key.ProjectID
+	var hold *budget.Hold
+	defer func() { g.finish(ctx, rec, hold, p, start) }()
+
+	body, ok := g.readBody(w, r, c.dialect)
+	if !ok {
+		rec.Status = http.StatusBadRequest
+		return
+	}
+	info, err := translate.Peek(body)
+	if err != nil {
+		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, "the request body is not valid JSON", 0)
+		return
+	}
+	model, stream := info.Model, info.Stream
+	if c.name == core.DialectGemini {
+		model, stream = pathModel, pathStream
+	}
+	rec.Route, rec.Stream = model, stream
+	if model == "" {
+		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, "model is required", 0)
+		return
+	}
+	st := g.State()
+	if !p.Key.Allows(model) {
+		rec.Status = g.fail(w, c.dialect, translate.KindPermission, http.StatusForbidden, "this key may not use model "+strconvQuote(model), 0)
+		return
+	}
+	rt, ok := st.Route(model, g.o.AllowDirect || p.IsAdmin())
+	if !ok {
+		rec.Status = g.fail(w, c.dialect, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
+		return
+	}
+	if !g.limit(ctx, p.Key) {
+		rec.Status = g.fail(w, c.dialect, translate.KindRateLimit, http.StatusTooManyRequests, "this key's request rate limit is exceeded", 10*time.Second)
+		rec.ErrorKind = "key_rate_limit"
+		return
+	}
+	cands := candidates(st, rt, c.name, info.Stateful)
+	if len(cands) == 0 {
+		msg := "no provider of model " + strconvQuote(model) + " is configured"
+		if info.Stateful {
+			msg = "a request that continues a stored response needs a provider that speaks the Responses API"
+		}
+		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, msg, 0)
+		return
+	}
+
+	maxTokens := info.MaxTokens
+	if maxTokens == 0 {
+		maxTokens = g.o.DefaultMaxTokens
+	}
+	stickyKey, preferred := "", ""
+	if rt.Sticky {
+		stickyKey = p.Key.ID + "|" + strings.ToLower(rt.Name) + "|" + session(r)
+		preferred, _ = g.sticky.Peek(stickyKey)
+	}
+	tried := map[string]bool{}
+	var last *failure
+	var why unavailable
+	g.retries.Deposit()
+	for attempt := 0; attempt < g.o.MaxAttempts; attempt++ {
+		cand, ok, reason := g.health.pick(cands, rt.Strategy, tried, preferred, g.o.rnd)
+		if !ok {
+			why = reason
+			break
+		}
+		if attempt > 0 && !g.retries.Withdraw() {
+			break
+		}
+		tried[cand.id()] = true
+		rec.Attempts = attempt + 1
+		rec.Provider, rec.UpstreamModel, rec.UpstreamDialect = cand.up.Name, cand.target.Model, cand.endpoint.Dialect
+		upD := translate.For(cand.endpoint.Dialect, cand.endpoint.Compat)
+		price, found := g.o.Prices.Lookup(cand.target.Model, cand.up.Preset, start)
+
+		if hold == nil && g.o.Budget != nil {
+			estimate := pricing.Estimate(price, found, len(body), maxTokens)
+			h, err := g.o.Budget.Reserve(ctx, reqID, st.Budgets(p.Key), estimate)
+			var exceeded *budget.Exceeded
+			switch {
+			case errors.As(err, &exceeded):
+				rec.ErrorKind = "budget"
+				rec.Status = g.fail(w, c.dialect, translate.KindRateLimit, http.StatusTooManyRequests,
+					budgetMessage(exceeded, st), exceeded.RetryAfter(g.o.now()))
+				return
+			case err != nil:
+				g.o.Logger.ErrorContext(ctx, "budget reservation failed", slog.Any("error", err), slog.String("request_id", reqID))
+				rec.ErrorKind = "budget_unavailable"
+				rec.Status = g.fail(w, c.dialect, translate.KindOverloaded, http.StatusServiceUnavailable, "budgets cannot be checked right now", time.Second)
+				return
+			}
+			hold = h
+		}
+
+		upBody, err := translate.Request(body, c.dialect, upD, cand.target.Model, maxTokens, stream)
+		if err != nil {
+			if translate.IsMalformed(err) {
+				rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, "the request body does not fit the "+c.name+" API: "+err.Error(), 0)
+				return
+			}
+			// This target's dialect cannot take the request; another may.
+			last = &failure{status: http.StatusBadRequest, kind: translate.KindInvalidRequest}
+			g.o.Logger.InfoContext(ctx, "request cannot be translated for a target", slog.String("target", cand.id()), slog.Any("error", err))
+			continue
+		}
+		resp, err := g.send(ctx, r, cand, upBody, stream)
+		if err != nil {
+			if ctx.Err() != nil {
+				rec.Status, rec.ErrorKind = 499, "canceled"
+				return
+			}
+			g.health.failure(cand)
+			last = &failure{kind: translate.KindServer}
+			g.o.Logger.WarnContext(ctx, "upstream request failed", slog.String("target", cand.id()), slog.Any("error", err))
+			continue
+		}
+		if resp.StatusCode/100 != 2 {
+			data, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+			resp.Body.Close()
+			kind, retry := g.judge(ctx, cand, upD, resp, data)
+			last = &failure{status: resp.StatusCode, body: data, dialect: upD, kind: kind, retryAfter: resp.Header.Get("Retry-After")}
+			if retry {
+				continue
+			}
+			break
+		}
+		g.health.success(cand)
+		if stickyKey != "" {
+			g.sticky.Set(stickyKey, cand.id())
+		}
+		usage := g.relay(w, r, resp, upD, c.dialect, model, stream, info.IncludeUsage, rec, start)
+		rec.InputTokens, rec.CacheReadTokens, rec.CacheWrite5m, rec.CacheWrite1h = usage.Input, usage.CacheRead, usage.CacheWrite5m, usage.CacheWrite1h
+		rec.OutputTokens, rec.ReasoningTokens = usage.Output, usage.Reasoning
+		rec.Cost, rec.Unpriced = pricing.Cost(price, found, usage)
+		return
+	}
+	switch {
+	case last != nil && last.status > 0 && last.dialect != nil:
+		status, data := translate.UpstreamError(last.status, last.body, last.dialect, c.dialect)
+		if last.retryAfter != "" {
+			w.Header().Set("Retry-After", last.retryAfter)
+		}
+		writeJSON(w, status, data)
+		rec.Status, rec.ErrorKind = status, kindName(last.kind)
+	case last != nil && last.status > 0:
+		rec.Status = g.fail(w, c.dialect, last.kind, last.status, "no provider of model "+strconvQuote(model)+" can take this request", 0)
+		rec.ErrorKind = kindName(last.kind)
+	case why.rateLimit:
+		rec.Status = g.fail(w, c.dialect, translate.KindRateLimit, http.StatusTooManyRequests,
+			"every provider of model "+strconvQuote(model)+" is rate limited", why.retryAt.Sub(g.o.now()))
+		rec.ErrorKind = "rate_limit"
+	default:
+		rec.Status = g.fail(w, c.dialect, translate.KindOverloaded, http.StatusServiceUnavailable,
+			"no provider of model "+strconvQuote(model)+" is available", time.Second)
+		rec.ErrorKind = "unavailable"
+	}
+}
+
+func budgetMessage(e *budget.Exceeded, st *State) string {
+	who := e.Subject
+	if kind, id, ok := strings.Cut(e.Subject, ":"); ok {
+		switch kind {
+		case core.SubjectMember:
+			if u, err := uuid.Parse(id); err == nil {
+				if m, ok := st.Member(u); ok {
+					who = "member " + m.Name
+				}
+			}
+		case core.SubjectProject:
+			if u, err := uuid.Parse(id); err == nil {
+				if p, ok := st.Project(u); ok {
+					who = "project " + p.Name
+				}
+			}
+		case core.SubjectKey:
+			who = "this key"
+		}
+	}
+	return fmt.Sprintf("the %s spending limit of %s ($%s) is reached", e.Limit.Window, who, e.Limit.Max)
+}
+
+// send makes the upstream request.
+func (g *Gateway) send(ctx context.Context, client *http.Request, c candidate, body []byte, stream bool) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint.URL(provider.OpGenerate, c.target.Model, stream), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	g.headers(req, client, c, stream)
+	return c.up.Client.Do(req)
+}
+
+// headers sets an upstream request's headers.
+func (g *Gateway) headers(req, client *http.Request, c candidate, stream bool) {
+	h := req.Header
+	h.Set("Content-Type", "application/json")
+	if stream {
+		h.Set("Accept", "text/event-stream")
+	} else {
+		h.Set("Accept", "application/json")
+	}
+	h.Set("User-Agent", "weir/"+g.o.Version)
+	if c.endpoint.Dialect == core.DialectAnthropic {
+		version := "2023-06-01"
+		if v := client.Header.Get("Anthropic-Version"); v != "" {
+			version = v
+		}
+		h.Set("Anthropic-Version", version)
+		if v := client.Header.Values("Anthropic-Beta"); len(v) > 0 && client.Header.Get("Anthropic-Version") != "" {
+			h["Anthropic-Beta"] = v
+		}
+	}
+	for k, v := range c.up.Headers {
+		h.Set(k, v)
+	}
+	c.endpoint.Authorize(h, c.up.Credential)
+}
+
+// judge decides what an upstream error means for the target and whether
+// another target may take the request.
+func (g *Gateway) judge(ctx context.Context, c candidate, d translate.Dialect, resp *http.Response, body []byte) (translate.Kind, bool) {
+	kind, msg := translate.Classify(resp.StatusCode, body, d)
+	status := resp.StatusCode
+	switch {
+	case status == http.StatusTooManyRequests || kind == translate.KindRateLimit:
+		wait, ok := resetAfter(resp.Header, g.o.now())
+		if !ok {
+			wait = g.o.RateLimitCooldown
+		}
+		wait = min(max(wait, time.Second), g.o.MaxCooldown)
+		g.health.cooldown(c, wait, true)
+		g.o.Logger.InfoContext(ctx, "upstream rate limit", slog.String("target", c.id()), slog.Duration("cooldown", wait))
+		return translate.KindRateLimit, true
+	case status == 529 || status == http.StatusServiceUnavailable || kind == translate.KindOverloaded:
+		g.health.cooldown(c, g.o.OverloadCooldown, false)
+		return translate.KindOverloaded, true
+	case status == http.StatusUnauthorized || (status == http.StatusForbidden && kind == translate.KindAuthentication):
+		g.disable(ctx, c, fmt.Sprintf("upstream refused the credential with %d: %s", status, truncate(msg, 200)))
+		return kind, true
+	case status == http.StatusForbidden:
+		// Often a model or region the account cannot use; try another.
+		g.health.cooldown(c, g.o.MaxCooldown, false)
+		return kind, true
+	case status == http.StatusNotFound:
+		return kind, true
+	case status == http.StatusRequestTimeout || status >= 500:
+		g.health.failure(c)
+		return kind, true
+	}
+	return kind, false
+}
+
+// disable turns a provider off, in this process at once and in the
+// database for the others.
+func (g *Gateway) disable(ctx context.Context, c candidate, reason string) {
+	g.health.disable(c.up.Name)
+	g.o.Logger.WarnContext(ctx, "provider disabled", slog.String("provider", c.up.Name), slog.String("reason", reason))
+	if g.o.Disabler == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if _, err := g.o.Disabler.DisableProvider(ctx, c.up.ID, reason); err != nil {
+			g.o.Logger.Error("cannot record that a provider is disabled", slog.String("provider", c.up.Name), slog.Any("error", err))
+		}
+	}()
+}
+
+// relay sends a successful upstream response to the client and returns its
+// usage.
+func (g *Gateway) relay(w http.ResponseWriter, r *http.Request, resp *http.Response, from, to translate.Dialect,
+	model string, stream, includeUsage bool, rec *store.Usage, start time.Time) translate.Usage {
+	defer resp.Body.Close()
+	ctx := r.Context()
+	if !stream {
+		data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
+		if err != nil {
+			rec.ErrorKind = "upstream_read"
+			if ctx.Err() != nil {
+				rec.Status = 499
+				return translate.Usage{}
+			}
+			rec.Status = g.fail(w, to, translate.KindServer, http.StatusBadGateway, "the provider's response broke off", 0)
+			return translate.Usage{}
+		}
+		out, usage, err := translate.Response(data, from, to, model)
+		if err != nil {
+			g.o.Logger.WarnContext(ctx, "upstream response cannot be translated", slog.Any("error", err))
+			rec.Status, rec.ErrorKind = g.fail(w, to, translate.KindServer, http.StatusBadGateway, "the provider's response cannot be read", 0), "upstream_response"
+			return usage
+		}
+		rec.TTFTMillis = int(g.o.now().Sub(start) / time.Millisecond)
+		writeJSON(w, http.StatusOK, out)
+		rec.Status = http.StatusOK
+		return usage
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	rec.Status = http.StatusOK
+	fw := &firstWrite{w: w, now: g.o.now}
+	usage, err := translate.Stream(ctx, resp.Body, from, to, fw, model, includeUsage)
+	if !fw.at.IsZero() {
+		rec.TTFTMillis = int(fw.at.Sub(start) / time.Millisecond)
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			rec.Status, rec.ErrorKind = 499, "canceled"
+		} else {
+			rec.ErrorKind = "stream"
+			g.o.Logger.WarnContext(ctx, "stream ended with an error", slog.Any("error", err))
+		}
+	}
+	return usage
+}
+
+// firstWrite notes when the first byte reaches the client and flushes.
+type firstWrite struct {
+	w   http.ResponseWriter
+	at  time.Time
+	now func() time.Time
+}
+
+func (f *firstWrite) Write(b []byte) (int, error) {
+	if f.at.IsZero() && len(b) > 0 {
+		f.at = f.now()
+	}
+	return f.w.Write(b)
+}
+
+func (f *firstWrite) Flush() { _ = http.NewResponseController(f.w).Flush() }
+
+// finish settles the budget and records the request.
+func (g *Gateway) finish(ctx context.Context, rec *store.Usage, hold *budget.Hold, p *Principal, start time.Time) {
+	rec.DurationMillis = int(g.o.now().Sub(start) / time.Millisecond)
+	if hold != nil {
+		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		var err error
+		if rec.Status == http.StatusOK || rec.Cost > 0 {
+			err = hold.Settle(bg, rec.Cost)
+		} else {
+			err = hold.Release(bg)
+		}
+		cancel()
+		if err != nil {
+			g.o.Logger.Error("cannot settle a budget hold", slog.String("request_id", rec.RequestID), slog.Any("error", err))
+		}
+	}
+	if g.o.Recorder != nil {
+		g.o.Recorder.Record(*rec)
+	}
+	g.o.Metrics.request(ctx, rec, p.Member.Name)
+}
+
+func kindName(k translate.Kind) string { return strings.ReplaceAll(k.String(), " ", "_") }
+
+func requestID(r *http.Request) string {
+	if id := r.Header.Get("X-Request-Id"); id != "" && len(id) <= 128 {
+		return id
+	}
+	return uuid.NewV7().String()
+}
+
+func session(r *http.Request) string {
+	for _, h := range []string{"X-Session-Id", "Session_id", "X-Claude-Code-Session-Id"} {
+		if v := r.Header.Get(h); v != "" {
+			return truncate(v, 128)
+		}
+	}
+	return ""
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+
+func strconvQuote(s string) string { return strconv.Quote(truncate(s, 200)) }
