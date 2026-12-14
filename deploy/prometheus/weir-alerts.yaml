@@ -89,7 +89,7 @@ groups:
           description: The provider or one of its targets has stayed out of service for over an hour.
 
       - alert: WeirSpendHigh
-        expr: sum(increase(weir_cost_USD_total[1h])) > 50
+        expr: sum(increase(weir_cost_usd_total[1h])) > 50
         labels:
           severity: warning
         annotations:

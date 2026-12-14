@@ -46,7 +46,7 @@ func NewMetrics(mp metric.MeterProvider) (*Metrics, error) {
 	if out.tokens, err = m.Int64Counter("weir.tokens", metric.WithUnit("{token}"), metric.WithDescription("Tokens by provider, model, member and type.")); err != nil {
 		return nil, err
 	}
-	if out.cost, err = m.Float64Counter("weir.cost", metric.WithUnit("USD"), metric.WithDescription("Cost of requests at provider prices, by provider, model, member and project.")); err != nil {
+	if out.cost, err = m.Float64Counter("weir.cost", metric.WithUnit("usd"), metric.WithDescription("Cost of requests at provider prices, by provider, model, member and project.")); err != nil {
 		return nil, err
 	}
 	if out.duration, err = m.Float64Histogram("weir.request.duration", metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(latencyBuckets...),

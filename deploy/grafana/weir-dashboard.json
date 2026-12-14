@@ -241,7 +241,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(increase(weir_cost_USD_total{provider=~\"$provider\", model=~\"$model\", member=~\"$member\"}[$__range]))",
+          "expr": "sum(increase(weir_cost_usd_total{provider=~\"$provider\", model=~\"$model\", member=~\"$member\"}[$__range]))",
           "legendFormat": ""
         }
       ],
@@ -1004,7 +1004,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (provider) (rate(weir_cost_USD_total{provider=~\"$provider\", model=~\"$model\", member=~\"$member\"}[$__rate_interval])) * 3600",
+          "expr": "sum by (provider) (rate(weir_cost_usd_total{provider=~\"$provider\", model=~\"$model\", member=~\"$member\"}[$__rate_interval])) * 3600",
           "legendFormat": "{{provider}}"
         }
       ],
@@ -1059,7 +1059,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (member) (rate(weir_cost_USD_total{provider=~\"$provider\", model=~\"$model\", member=~\"$member\"}[$__rate_interval])) * 3600",
+          "expr": "sum by (member) (rate(weir_cost_usd_total{provider=~\"$provider\", model=~\"$model\", member=~\"$member\"}[$__rate_interval])) * 3600",
           "legendFormat": "{{member}}"
         }
       ],
@@ -1114,7 +1114,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sort_desc(sum by (member, model) (increase(weir_cost_USD_total{provider=~\"$provider\", model=~\"$model\", member=~\"$member\"}[$__range])))",
+          "expr": "sort_desc(sum by (member, model) (increase(weir_cost_usd_total{provider=~\"$provider\", model=~\"$model\", member=~\"$member\"}[$__range])))",
           "legendFormat": "",
           "instant": true,
           "format": "table"
@@ -1149,7 +1149,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sort_desc(sum by (project) (increase(weir_cost_USD_total{provider=~\"$provider\", model=~\"$model\", member=~\"$member\"}[$__range])))",
+          "expr": "sort_desc(sum by (project) (increase(weir_cost_usd_total{provider=~\"$provider\", model=~\"$model\", member=~\"$member\"}[$__range])))",
           "legendFormat": "",
           "instant": true,
           "format": "table"

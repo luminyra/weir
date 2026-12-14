@@ -18,7 +18,7 @@ var metrics = []string{
 	"weir_request_duration_seconds_bucket",
 	"weir_time_to_first_byte_seconds_bucket",
 	"weir_tokens_total",
-	"weir_cost_USD_total",
+	"weir_cost_usd_total",
 	"weir_cooldowns_total",
 	"weir_provider_disables_total",
 	"weir_credential_disables_total",

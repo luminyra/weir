@@ -319,6 +319,7 @@ Provider credentials are write-only: the API shows `has_credential` and each cre
 - Keep `internal.address` private; it serves `/metrics` (see [Observability](#observability)).
 - Rotate the sealing key by moving it to `secrets.previous` under its ID and setting a new `secrets.key` and `secrets.key_id`; weir seals every credential again at startup.
 - Upgrading gives existing routes the `chat` kind.
+- The cost metric is now `weir_cost_usd_total` (it was `weir_cost_USD_total`); update queries and recording rules of your own.
 - Upgrading moves each provider's single credential into its pool as `default`, with the same sealed value; a provider weir had turned off for a refused credential becomes a provider with that credential off.
 - Upstream requests use the environment's proxy settings, or a provider's own `proxy`.
 
@@ -333,7 +334,7 @@ Provider credentials are write-only: the API shows `has_credential` and each cre
 | `weir_request_duration_seconds` | `provider`, `model` | time to the end of a request, a histogram |
 | `weir_time_to_first_byte_seconds` | `provider`, `model` | time until the first byte reached the client, a histogram |
 | `weir_tokens_total` | `provider`, `model`, `member`, `type` | tokens: `input`, `cache_read`, `cache_write`, `output` |
-| `weir_cost_USD_total` | `provider`, `model`, `member`, `project` | cost at provider prices, in dollars |
+| `weir_cost_usd_total` | `provider`, `model`, `member`, `project` | cost at provider prices, in dollars |
 | `weir_cooldowns_total` | `provider`, `model`, `credential`, `reason` | credentials and targets sent to cool down: `rate_limit`, `overload` (the whole target, no credential), `forbidden` |
 | `weir_targets_cooling` | `provider`, `reason` | targets and credentials cooling down now: `rate_limit` or `other` |
 | `weir_credential_disables_total` | `provider`, `credential` | credentials turned off because the provider refused them |
