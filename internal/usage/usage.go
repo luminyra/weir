@@ -9,6 +9,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
+
 	"github.com/luminyra/weir/internal/store"
 )
 
@@ -29,6 +34,9 @@ type Config struct {
 	Interval time.Duration
 	// Logger receives write failures. Nil uses slog.Default.
 	Logger *slog.Logger
+	// TracerProvider traces each batch written, in a trace of its own;
+	// nil traces none.
+	TracerProvider trace.TracerProvider
 }
 
 // Writer batches records. Record never blocks; Run writes.
@@ -37,6 +45,7 @@ type Writer struct {
 	cfg     Config
 	ch      chan store.Usage
 	dropped atomic.Int64
+	tracer  trace.Tracer
 }
 
 // New returns a writer to sink.
@@ -53,7 +62,11 @@ func New(sink Sink, cfg Config) *Writer {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	return &Writer{sink: sink, cfg: cfg, ch: make(chan store.Usage, cfg.Buffer)}
+	tp := cfg.TracerProvider
+	if tp == nil {
+		tp = noop.NewTracerProvider()
+	}
+	return &Writer{sink: sink, cfg: cfg, ch: make(chan store.Usage, cfg.Buffer), tracer: tp.Tracer("github.com/luminyra/weir")}
 }
 
 // Record queues a record, or drops it when the buffer is full.
@@ -62,7 +75,8 @@ func (w *Writer) Record(u store.Usage) {
 	case w.ch <- u:
 	default:
 		if w.dropped.Add(1)%1000 == 1 {
-			w.cfg.Logger.Warn("usage buffer full; records dropped", slog.Int64("dropped", w.dropped.Load()))
+			w.cfg.Logger.Warn("usage buffer full; records dropped", slog.Int64("dropped", w.dropped.Load()),
+				slog.String("request_id", u.RequestID), slog.String("trace_id", u.TraceID))
 		}
 	}
 }
@@ -119,8 +133,11 @@ func (w *Writer) write(ctx context.Context, pending []store.Usage) []store.Usage
 	}
 	n := min(len(pending), w.cfg.Batch)
 	batch := pending[:n]
+	ctx, span := w.tracer.Start(ctx, "usage.write", trace.WithNewRoot(), trace.WithAttributes(attribute.Int("weir.usage.records", n)))
+	defer span.End()
 	if err := w.sink.InsertUsage(ctx, batch); err != nil {
-		w.cfg.Logger.Error("cannot write usage records", slog.Int("records", n), slog.Any("error", err))
+		span.SetStatus(codes.Error, err.Error())
+		w.cfg.Logger.ErrorContext(ctx, "cannot write usage records", slog.Int("records", n), slog.Any("error", err))
 		if len(pending) > w.cfg.Buffer {
 			w.dropped.Add(int64(n))
 			return slices.Delete(pending, 0, n)
@@ -138,7 +155,7 @@ func (w *Writer) write(ctx context.Context, pending []store.Usage) []store.Usage
 		}
 	}
 	if err := w.sink.TouchKeys(ctx, ids, latest); err != nil {
-		w.cfg.Logger.Warn("cannot record when keys were used", slog.Any("error", err))
+		w.cfg.Logger.WarnContext(ctx, "cannot record when keys were used", slog.Any("error", err))
 	}
 	return slices.Delete(pending, 0, n)
 }

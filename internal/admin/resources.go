@@ -1145,7 +1145,8 @@ func (a *API) recentUsage(w http.ResponseWriter, r *http.Request, _ *gateway.Pri
 	if err != nil {
 		return err
 	}
-	list, err := a.store.UsagePage(r.Context(), member, r.URL.Query().Get("session"), q)
+	f := store.UsageFilter{Member: member, Session: r.URL.Query().Get("session"), TraceID: r.URL.Query().Get("trace_id")}
+	list, err := a.store.UsagePage(r.Context(), f, q)
 	if err != nil {
 		return fail(err)
 	}

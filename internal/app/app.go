@@ -38,6 +38,8 @@ import (
 	"github.com/luminyra/weir/internal/secret"
 	"github.com/luminyra/weir/internal/store"
 	"github.com/luminyra/weir/internal/usage"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Options are the parts of Run that a test or a main function chooses.
@@ -110,6 +112,7 @@ type app struct {
 	prices   *pricing.Prices
 	clients  *clients
 	logger   *slog.Logger
+	tracer   trace.Tracer
 	counters *resil.SQLCounterStore
 	alerts   *alerts.Notifier // nil when alerts are off
 	tracker  *budget.Tracker
@@ -187,8 +190,8 @@ func Run(ctx context.Context, args []string, o Options) error {
 		logger.Info("credentials sealed with the current key", slog.Int("credentials", n))
 	}
 
-	a := &app{cfg: cfg, store: st, prices: pricing.New(), logger: logger,
-		clients: newClients(cfg.Gateway, ins), catalog: &catalog.Catalog{}, syncer: newSyncer(cfg.Catalog, st),
+	a := &app{cfg: cfg, store: st, prices: pricing.New(), logger: logger, tracer: ins.TracerProvider().Tracer(gateway.Instrumentation),
+		clients: newClients(cfg.Gateway, ins), catalog: &catalog.Catalog{}, syncer: newSyncer(cfg.Catalog, st, ins),
 		instance: uuid.NewV7().String()}
 	if err := a.loadPrices(cfg.Pricing); err != nil {
 		return srv.UsageError(err)
@@ -222,11 +225,12 @@ func Run(ctx context.Context, args []string, o Options) error {
 	if err != nil {
 		return err
 	}
-	writer := usage.New(st, usage.Config{Buffer: cfg.Usage.Buffer, Batch: cfg.Usage.Batch, Interval: cfg.Usage.Interval, Logger: logger})
+	writer := usage.New(st, usage.Config{Buffer: cfg.Usage.Buffer, Batch: cfg.Usage.Batch, Interval: cfg.Usage.Interval,
+		Logger: logger, TracerProvider: ins.TracerProvider()})
 	g := cfg.Gateway
 	opts := gateway.Options{
 		Keys: st, Prices: a.prices, Recorder: writer, Disabler: disabler{a}, Metrics: metrics,
-		Logger: logger, Version: o.Version,
+		TracerProvider: ins.TracerProvider(), Logger: logger, Version: o.Version,
 		MaxBodyBytes: g.MaxBodyBytes, MaxAttempts: g.MaxAttempts, DefaultMaxTokens: g.DefaultMaxTokens, MaxOutputTokens: g.MaxOutputTokens, Catalog: a.catalog,
 		DefaultRPM: g.DefaultRPM, OverloadCooldown: g.OverloadCooldown, RateLimitCooldown: g.RateLimitCooldown,
 		MaxCooldown: g.MaxCooldown, AllowDirect: g.AllowDirect, KeyCacheTTL: g.KeyCacheTTL,
@@ -250,7 +254,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 			static[i] = e.Endpoint()
 		}
 		a.alerts, err = alerts.New(db.Pool(), st, alerts.Config{
-			Static: static, AllowPrivateNetworks: cfg.Alerts.AllowPrivateNetworks, TxOf: db.TxOf, Logger: logger,
+			Static: static, AllowPrivateNetworks: cfg.Alerts.AllowPrivateNetworks, TxOf: db.TxOf, Logger: logger, Telemetry: ins,
 		})
 		if err != nil {
 			return err
@@ -266,7 +270,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 	if a.gw, err = gateway.New(gateway.Build(data, a.clients.get), opts); err != nil {
 		return err
 	}
-	a.report(a.gw.State())
+	a.report(ctx, a.gw.State())
 	poller := a.gw.NewQuotaPoller(gateway.QuotaOptions{
 		Interval: cfg.Quota.Interval, Refresh: cfg.Quota.Refresh, Timeout: cfg.Quota.Timeout,
 		Save: st.SaveQuota, Read: a.quotaRead,
@@ -294,6 +298,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 	}
 
 	servers := map[string]*srv.HTTPServer{}
+	// The internal listener serves probes and scrapes, which are not traced.
 	if !cfg.Internal.Disabled {
 		mux := http.NewServeMux()
 		mux.Handle("GET /livez", srv.LiveHandler())
@@ -312,6 +317,9 @@ func Run(ctx context.Context, args []string, o Options) error {
 	if cfg.AccessLog {
 		handler = sl.HTTPMiddleware(logger, sl.HTTPConfig{RequestIDHeader: "X-Request-Id"})(handler)
 	}
+	// Outermost, so that the access log records the server span, which
+	// continues a trace the client sent in traceparent.
+	handler = ins.HTTP(handler)
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
@@ -326,10 +334,16 @@ func Run(ctx context.Context, args []string, o Options) error {
 		srv.Worker("config", live.Run),
 		srv.Worker("listen", func(ctx context.Context) error { a.listen(ctx); return nil }),
 		srv.Worker("refresh", func(ctx context.Context) error { a.every(ctx, cfg.ReloadInterval, a.refresh); return nil }),
-		srv.Worker("maintenance", func(ctx context.Context) error { a.maintain(ctx); a.every(ctx, time.Hour, a.maintain); return nil }),
+		srv.Worker("maintenance", func(ctx context.Context) error {
+			maintain := a.job("maintenance", a.maintain)
+			maintain(ctx)
+			a.every(ctx, time.Hour, maintain)
+			return nil
+		}),
 		srv.Worker("key-expiry", func(ctx context.Context) error {
-			a.keysExpiring(ctx)
-			a.every(ctx, time.Hour, a.keysExpiring)
+			check := a.job("keys.expiry", a.keysExpiring)
+			check(ctx)
+			a.every(ctx, time.Hour, check)
 			return nil
 		}),
 	)
@@ -440,25 +454,41 @@ func (a *app) reload(ctx context.Context) error {
 	a.gw.ApplyQuotas(quotas...)
 	a.gw.ForgetKeys()
 	a.lastError = ""
-	a.report(st)
+	a.report(ctx, st)
 	return nil
 }
 
-func (a *app) report(st *gateway.State) {
+func (a *app) report(ctx context.Context, st *gateway.State) {
 	for _, p := range st.Problems {
-		a.logger.Warn("configuration problem", slog.String("problem", p))
+		a.logger.WarnContext(ctx, "configuration problem", slog.String("problem", p))
 	}
 	for _, u := range a.gw.Unpriced(time.Now()) {
 		if u.Fallback {
 			continue
 		}
-		a.logger.Warn("routed model has no price; keys under a budget cannot use it",
+		a.logger.WarnContext(ctx, "routed model has no price; keys under a budget cannot use it",
 			slog.String("route", u.Route), slog.String("provider", u.Provider), slog.String("model", u.Model))
 	}
-	a.logger.Debug("configuration applied", slog.Int("routes", len(st.Routes())))
+	a.logger.DebugContext(ctx, "configuration applied", slog.Int("routes", len(st.Routes())))
 }
 
-func (a *app) refresh(ctx context.Context) { _ = a.reload(ctx) }
+// refresh reloads the configuration in a trace of its own.
+func (a *app) refresh(ctx context.Context) {
+	ctx, span := a.tracer.Start(ctx, "config.reload", trace.WithNewRoot())
+	defer span.End()
+	if err := a.reload(ctx); err != nil {
+		span.SetStatus(codes.Error, err.Error())
+	}
+}
+
+// job runs fn in a trace of its own, as each run of a background job is.
+func (a *app) job(name string, fn func(context.Context)) func(context.Context) {
+	return func(ctx context.Context) {
+		ctx, span := a.tracer.Start(ctx, name, trace.WithNewRoot())
+		defer span.End()
+		fn(ctx)
+	}
+}
 
 // maintain creates the coming usage partitions, drops those past the
 // retention, and sweeps expired shared state.
@@ -553,7 +583,7 @@ func (a *app) listenOnce(ctx context.Context, dsn string, connected func()) erro
 		}
 	}
 	connected()
-	_ = a.reload(ctx) // catch up on what was missed
+	a.refresh(ctx) // catch up on what was missed
 	for {
 		n, err := conn.WaitForNotification(ctx)
 		if err != nil {
@@ -571,7 +601,7 @@ func (a *app) listenOnce(ctx context.Context, dsn string, connected func()) erro
 			}
 			continue
 		}
-		_ = a.reload(ctx)
+		a.refresh(ctx)
 	}
 }
 

@@ -325,6 +325,28 @@ func TestServe(t *testing.T) {
 		return strings.Contains(body, `"late"`)
 	})
 
+	// A request that continues a client's trace, past the spent budget:
+	// its usage record and its log records carry the trace ID.
+	if status, body := call(t, adminKey, "DELETE", public+"/weir/v1/admin/budgets/member:root", ""); status != 204 && status != 200 {
+		t.Fatalf("delete budget: %d %s", status, body)
+	}
+	const traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+	req, _ := http.NewRequest("POST", public+"/v1/chat/completions", strings.NewReader(`{"model":"chat","max_tokens":1,"messages":[{"role":"user","content":"traced"}]}`))
+	req.Header.Set("Authorization", "Bearer "+adminKey)
+	req.Header.Set("Traceparent", "00-"+traceID+"-00f067aa0ba902b7-01")
+	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != 200 {
+		t.Fatalf("traced chat: %v %v", resp, err)
+	} else {
+		resp.Body.Close()
+	}
+	eventually(t, "the traced usage record", func() bool {
+		_, body := call(t, adminKey, "GET", public+"/weir/v1/admin/usage/recent?trace_id="+traceID, "")
+		return strings.Count(body, `"trace_id":"`+traceID+`"`) == 1
+	})
+	if !strings.Contains(log.String(), `"trace_id":"`+traceID+`"`) {
+		t.Errorf("no log record of the trace:\n%s", log.String())
+	}
+
 	for _, path := range []string{"/livez", "/readyz"} {
 		if status, body := call(t, "", "GET", internal+path, ""); status != 200 {
 			t.Errorf("%s: %d %s", path, status, body)
@@ -334,7 +356,9 @@ func TestServe(t *testing.T) {
 	_, metrics := call(t, "", "GET", internal+"/metrics", "")
 	for _, name := range []string{"weir_requests_total{", "weir_upstream_errors_total{", "weir_tokens_total{", "weir_cost_usd_total{",
 		"weir_request_duration_seconds_bucket{", "weir_time_to_first_byte_seconds_bucket{", "weir_probes_total{",
-		"weir_credential_disables_total{", "weir_providers_disabled{", "weir_credentials_disabled{", "weir_target_ttft_seconds{"} {
+		"weir_credential_disables_total{", "weir_providers_disabled{", "weir_credentials_disabled{", "weir_target_ttft_seconds{",
+		`http_server_request_duration_seconds_bucket{http_request_method="POST",http_response_status_code="200",http_route="/v1/chat/completions"`,
+		`http_route="/weir/v1/admin/providers"`, "http_client_request_duration_seconds_bucket{"} {
 		if !strings.Contains(metrics, name) {
 			t.Errorf("metrics lack %s", name)
 		}

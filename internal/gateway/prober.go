@@ -12,6 +12,9 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/provider"
 )
@@ -95,12 +98,22 @@ func (p *Prober) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-t.C:
-			held = p.lead(ctx, held)
-			if held {
-				p.Round(ctx)
-			}
+			held = p.tick(ctx, held)
 		}
 	}
+}
+
+// tick claims the lease and, holding it, probes what is due, in a trace
+// of its own.
+func (p *Prober) tick(ctx context.Context, held bool) bool {
+	ctx, span := p.g.tracer.Start(ctx, "probe", trace.WithNewRoot())
+	defer span.End()
+	held = p.lead(ctx, held)
+	span.SetAttributes(attribute.Bool("weir.lease_held", held))
+	if held {
+		p.Round(ctx)
+	}
+	return held
 }
 
 // lead reports whether this instance holds the probe lease, taking or

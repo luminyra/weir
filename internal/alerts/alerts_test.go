@@ -196,3 +196,12 @@ func TestChatAccept(t *testing.T) {
 		}
 	}
 }
+
+func TestClientFollowsNoRedirect(t *testing.T) {
+	for _, private := range []bool{false, true} {
+		c := client(private)
+		if c.Transport == nil || c.CheckRedirect(nil, nil) != http.ErrUseLastResponse {
+			t.Errorf("private %v: %+v", private, c)
+		}
+	}
+}

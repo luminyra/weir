@@ -123,6 +123,12 @@ func TestAdminCommands(t *testing.T) {
 			t.Errorf("%v: body %s, want %s", tc.args, got.body, tc.body)
 		}
 	}
+	if err := Admin(t.Context(), []string{"usage", "recent", "-trace", "4bf92f3577b34da6a3ce929d0e0e4736"}, env); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.last(); got.path != "/weir/v1/admin/usage/recent" || got.query != "trace_id=4bf92f3577b34da6a3ce929d0e0e4736" {
+		t.Errorf("usage of a trace: %s?%s", got.path, got.query)
+	}
 	if !strings.Contains(out.String(), `"ok": true`) || !strings.Contains(out.String(), "deleted") {
 		t.Errorf("output:\n%s", out.String())
 	}
@@ -165,6 +171,7 @@ func TestAdminUsageErrors(t *testing.T) {
 		{"members", "create", "-data", "{"}, {"members", "create", "-data", "{}", "a=b"}, {"members", "create", "novalue"},
 		{"members", "create", "-f", "/no/such/file"},
 		{"catalog", "get"}, {"catalog", "sync", "now"}, {"catalog", "fly"}, {"routes", "status"}, {"providers", "quota", "a", "b"},
+		{"members", "-trace", "4bf92f3577b34da6a3ce929d0e0e4736"},
 	} {
 		if err := Admin(t.Context(), args, env); err == nil {
 			t.Errorf("%v: no error", args)

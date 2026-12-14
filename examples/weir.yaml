@@ -60,6 +60,15 @@ catalog:
 
 log:
   level: info
+  # format: text
+
+telemetry:
+  # Export traces and metrics to an OTLP/gRPC collector; without one,
+  # requests are still traced so that their logs and usage share a
+  # trace_id.
+  # otlp_endpoint: otel-collector:4317
+  # otlp_insecure: true
+  # trace_sample_ratio: 0.1
 
 alerts:
   # Percentages of a budget limit that alert, once per window.

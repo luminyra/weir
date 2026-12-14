@@ -18,6 +18,8 @@ import (
 	"time"
 	"uuid"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/luminyra/memo"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/seal"
@@ -68,8 +70,11 @@ type Options struct {
 	OnSpend func(ctx context.Context, budgets []budget.Budget)
 	// Metrics records request metrics; nil records none.
 	Metrics *Metrics
-	Logger  *slog.Logger
-	Version string
+	// TracerProvider records a span per request and per upstream attempt,
+	// and per probe and quota read; nil records none.
+	TracerProvider trace.TracerProvider
+	Logger         *slog.Logger
+	Version        string
 
 	// MaxBodyBytes caps a request body. Zero means 32 MiB.
 	MaxBodyBytes int64
@@ -140,6 +145,7 @@ type Gateway struct {
 	tokens   tokens
 	retries  *resil.RetryBudget
 	mux      *http.ServeMux
+	tracer   trace.Tracer
 
 	limitMu  sync.Mutex
 	limiters map[int]*keyLimiter
@@ -199,7 +205,8 @@ func New(st *State, o Options) (*Gateway, error) {
 	if o.Prices == nil {
 		o.Prices = pricing.New()
 	}
-	g := &Gateway{o: o, limiters: map[int]*keyLimiter{}, affinity: newAffinity(o.MaxSessions, o.Sessions, o.Logger)}
+	g := &Gateway{o: o, limiters: map[int]*keyLimiter{}, affinity: newAffinity(o.MaxSessions, o.Sessions, o.Logger),
+		tracer: tracerOf(o.TracerProvider)}
 	g.state.Store(st)
 	var err error
 	g.keys, err = memo.New(memo.Config[string, *core.Key]{
@@ -238,16 +245,21 @@ func New(st *State, o Options) (*Gateway, error) {
 		return nil, err
 	}
 	g.mux = http.NewServeMux()
-	g.mux.HandleFunc("POST /v1/chat/completions", g.generate(clientOpenAI))
-	g.mux.HandleFunc("POST /v1/responses", g.generate(clientResponses))
-	g.mux.HandleFunc("POST /v1/messages", g.generate(clientAnthropic))
-	g.mux.HandleFunc("POST /v1/messages/count_tokens", g.counter(clientAnthropic))
-	g.mux.HandleFunc("POST /v1/responses/input_tokens", g.counter(clientResponses))
-	g.mux.HandleFunc("POST /v1beta/models/{call}", g.gemini)
-	g.mux.HandleFunc("POST /v1/embeddings", g.pass(embeddingsAPI))
-	g.mux.HandleFunc("POST /v1/rerank", g.pass(rerankAPI))
-	g.mux.HandleFunc("GET /v1/models", g.models)
-	g.mux.HandleFunc("GET /v1beta/models", g.models)
+	for pattern, h := range map[string]http.HandlerFunc{
+		"POST /v1/chat/completions":       g.generate(clientOpenAI),
+		"POST /v1/responses":              g.generate(clientResponses),
+		"POST /v1/messages":               g.generate(clientAnthropic),
+		"POST /v1/messages/count_tokens":  g.counter(clientAnthropic),
+		"POST /v1/responses/input_tokens": g.counter(clientResponses),
+		"POST /v1beta/models/{call}":      g.gemini,
+		"POST /v1/embeddings":             g.pass(embeddingsAPI),
+		"POST /v1/rerank":                 g.pass(rerankAPI),
+		"GET /v1/models":                  g.models,
+		"GET /v1beta/models":              g.models,
+	} {
+		// The server span and its metrics take the pattern's route.
+		g.mux.HandleFunc(pattern, route(pattern, h))
+	}
 	return g, nil
 }
 

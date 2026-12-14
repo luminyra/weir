@@ -38,11 +38,11 @@ var latencyBuckets = []float64{0.1, 0.25, 0.5, 1, 2, 4, 8, 15, 30, 60, 120, 300,
 
 // NewMetrics creates the instruments.
 func NewMetrics(mp metric.MeterProvider) (*Metrics, error) {
-	m := mp.Meter("github.com/luminyra/weir")
+	m := mp.Meter(Instrumentation)
 	var out Metrics
 	var err error
 	out.meter = m
-	if out.requests, err = m.Int64Counter("weir.requests", metric.WithDescription("Model requests by route, provider, model, member, dialects, status and error kind.")); err != nil {
+	if out.requests, err = m.Int64Counter("weir.requests", metric.WithUnit("{request}"), metric.WithDescription("Model requests by route, provider, model, member, dialects, status and error kind.")); err != nil {
 		return nil, err
 	}
 	if out.tokens, err = m.Int64Counter("weir.tokens", metric.WithUnit("{token}"), metric.WithDescription("Tokens by provider, model, member and type.")); err != nil {
@@ -59,36 +59,36 @@ func NewMetrics(mp metric.MeterProvider) (*Metrics, error) {
 		metric.WithDescription("Time until the first response byte reached the client.")); err != nil {
 		return nil, err
 	}
-	if out.upErrors, err = m.Int64Counter("weir.upstream.errors", metric.WithDescription("Failed upstream attempts, failed over or not, by provider, model, credential, status and kind.")); err != nil {
+	if out.upErrors, err = m.Int64Counter("weir.upstream.errors", metric.WithUnit("{error}"), metric.WithDescription("Failed upstream attempts, failed over or not, by provider, model, credential, status and kind.")); err != nil {
 		return nil, err
 	}
-	if out.cools, err = m.Int64Counter("weir.cooldowns", metric.WithDescription("Targets or credentials sent to cool down, by provider, model, credential and reason.")); err != nil {
+	if out.cools, err = m.Int64Counter("weir.cooldowns", metric.WithUnit("{cooldown}"), metric.WithDescription("Targets or credentials sent to cool down, by provider, model, credential and reason.")); err != nil {
 		return nil, err
 	}
-	if out.disables, err = m.Int64Counter("weir.provider.disables", metric.WithDescription("Providers without credentials that weir turned off when the upstream refused them, by provider.")); err != nil {
+	if out.disables, err = m.Int64Counter("weir.provider.disables", metric.WithUnit("{disable}"), metric.WithDescription("Providers without credentials that weir turned off when the upstream refused them, by provider.")); err != nil {
 		return nil, err
 	}
-	if out.credOffs, err = m.Int64Counter("weir.credential.disables", metric.WithDescription("Credentials weir turned off when the upstream refused them, by provider and credential.")); err != nil {
+	if out.credOffs, err = m.Int64Counter("weir.credential.disables", metric.WithUnit("{disable}"), metric.WithDescription("Credentials weir turned off when the upstream refused them, by provider and credential.")); err != nil {
 		return nil, err
 	}
-	if out.credsOff, err = m.Int64ObservableGauge("weir.credentials.disabled", metric.WithDescription("Credentials turned off now, by provider, credential and by whom.")); err != nil {
+	if out.credsOff, err = m.Int64ObservableGauge("weir.credentials.disabled", metric.WithUnit("{credential}"), metric.WithDescription("Credentials turned off now, by provider, credential and by whom.")); err != nil {
 		return nil, err
 	}
-	if out.unavailable, err = m.Int64ObservableGauge("weir.targets.cooling", metric.WithDescription("Targets cooling down now, by provider and reason: rate_limit, or other for an overload or a 403.")); err != nil {
+	if out.unavailable, err = m.Int64ObservableGauge("weir.targets.cooling", metric.WithUnit("{target}"), metric.WithDescription("Targets cooling down now, by provider and reason: rate_limit, or other for an overload or a 403.")); err != nil {
 		return nil, err
 	}
-	if out.disabled, err = m.Int64ObservableGauge("weir.providers.disabled", metric.WithDescription("Providers turned off now, by provider and by whom.")); err != nil {
+	if out.disabled, err = m.Int64ObservableGauge("weir.providers.disabled", metric.WithUnit("{provider}"), metric.WithDescription("Providers turned off now, by provider and by whom.")); err != nil {
 		return nil, err
 	}
 	if out.speedTTFT, err = m.Float64ObservableGauge("weir.target.ttft", metric.WithUnit("s"),
 		metric.WithDescription("This instance's moving average of a target's time to the first token, which the fastest strategy ranks by.")); err != nil {
 		return nil, err
 	}
-	if out.speedTPS, err = m.Float64ObservableGauge("weir.target.output_tokens_per_second",
+	if out.speedTPS, err = m.Float64ObservableGauge("weir.target.output_tokens_per_second", metric.WithUnit("{token}/s"),
 		metric.WithDescription("This instance's moving average of a target's output speed in streamed replies.")); err != nil {
 		return nil, err
 	}
-	if out.probes, err = m.Int64Counter("weir.probes", metric.WithDescription("Probes of providers and credentials turned off and targets cooling down, by provider, kind and result.")); err != nil {
+	if out.probes, err = m.Int64Counter("weir.probes", metric.WithUnit("{probe}"), metric.WithDescription("Probes of providers and credentials turned off and targets cooling down, by provider, kind and result.")); err != nil {
 		return nil, err
 	}
 	return &out, nil

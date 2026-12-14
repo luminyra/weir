@@ -10,6 +10,9 @@ import (
 	"time"
 	"uuid"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/provider"
 	"github.com/luminyra/weir/internal/quota"
@@ -220,16 +223,27 @@ func (p *QuotaPoller) Run(ctx context.Context) error {
 		}
 	}()
 	for {
-		held = p.lead(ctx)
-		if held {
-			p.Round(ctx, false)
-		}
+		held = p.tick(ctx)
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-t.C:
 		}
 	}
+}
+
+// tick claims the lease and, holding it, reads the credentials that are
+// due, in a trace of its own.
+func (p *QuotaPoller) tick(ctx context.Context) bool {
+	ctx, span := p.g.tracer.Start(ctx, "quota.refresh", trace.WithNewRoot())
+	defer span.End()
+	held := p.lead(ctx)
+	span.SetAttributes(attribute.Bool("weir.lease_held", held))
+	if held {
+		read := p.Round(ctx, false)
+		span.SetAttributes(attribute.Int("weir.quota.reads", len(read)))
+	}
+	return held
 }
 
 func (p *QuotaPoller) lead(ctx context.Context) bool {

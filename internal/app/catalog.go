@@ -2,21 +2,29 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/trans"
 	"github.com/luminyra/weir/internal/alerts"
 	"github.com/luminyra/weir/internal/catalog"
 	"github.com/luminyra/weir/internal/config"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // newSyncer returns the catalog syncer. Its client retries transient
 // failures, bounds each fetch and needs no guard: an admin chose the URLs.
-func newSyncer(cfg config.Catalog, st catalog.Store) *catalog.Syncer {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+func newSyncer(cfg config.Catalog, st catalog.Store, ins *telemetry.Instruments) *catalog.Syncer {
+	var transport http.RoundTripper = http.DefaultTransport.(*http.Transport).Clone()
+	if ins != nil {
+		// Inside the retries, so that each try has a client span.
+		transport = ins.HTTPTransport(transport)
+	}
 	client := &http.Client{Transport: trans.ChainClient(transport,
 		trans.ClientRetry(resil.Retry{Attempts: 3, Delay: 2 * time.Second, Jitter: 0.2}),
 		trans.ClientTimeout(cfg.Timeout))}
@@ -108,7 +116,20 @@ func (a *app) loadCatalog(ctx context.Context) {
 // that another instance's claim does not delay a sync by a whole interval.
 func (a *app) syncLoop(ctx context.Context) error {
 	tick := min(max(a.cfg.Catalog.Interval/4, time.Minute), time.Hour)
-	_, _ = a.syncCatalog(ctx, false)
-	a.every(ctx, tick, func(ctx context.Context) { _, _ = a.syncCatalog(ctx, false) })
+	run := func(ctx context.Context) {
+		ctx, span := a.tracer.Start(ctx, "catalog.sync", trace.WithNewRoot())
+		defer span.End()
+		reports, err := a.syncCatalog(ctx, false)
+		for _, r := range reports {
+			if r.Error != "" && err == nil {
+				err = errors.New(r.Source + ": " + r.Error)
+			}
+		}
+		if err != nil {
+			span.SetStatus(codes.Error, err.Error())
+		}
+	}
+	run(ctx)
+	a.every(ctx, tick, run)
 	return nil
 }

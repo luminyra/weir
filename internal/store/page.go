@@ -107,15 +107,28 @@ func (s *Store) AuditPage(ctx context.Context, q PageQuery) (Page[AuditEntry], e
 	return page(ctx, s.audit, nil, "-created_at", q, plain(auditPO.domain))
 }
 
-// UsagePage lists usage records, newest first, of one member when member
-// is not nil.
-func (s *Store) UsagePage(ctx context.Context, member *uuid.UUID, session string, q PageQuery) (Page[Usage], error) {
+// UsageFilter selects usage records; its zero value selects all.
+type UsageFilter struct {
+	// Member keeps one member's records.
+	Member *uuid.UUID
+	// Session keeps one client session's records.
+	Session string
+	// TraceID keeps the record of one trace.
+	TraceID string
+}
+
+// UsagePage lists the usage records f selects, newest first.
+func (s *Store) UsagePage(ctx context.Context, f UsageFilter, q PageQuery) (Page[Usage], error) {
 	filter := struct {
 		MemberID *uuid.UUID `db:"member_id"`
 		Session  *string    `db:"session"`
-	}{MemberID: member}
-	if session != "" {
-		filter.Session = &session
+		TraceID  *string    `db:"trace_id"`
+	}{MemberID: f.Member}
+	if f.Session != "" {
+		filter.Session = &f.Session
+	}
+	if f.TraceID != "" {
+		filter.TraceID = &f.TraceID
 	}
 	return page(ctx, s.usage, filter, "-created_at", q, plain(func(po usagePO) Usage { return Usage(po) }))
 }

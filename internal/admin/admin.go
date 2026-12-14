@@ -14,10 +14,12 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 	"uuid"
 
 	"github.com/luminyra/errs"
+	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/trans"
@@ -177,6 +179,9 @@ type handler func(w http.ResponseWriter, r *http.Request, p *gateway.Principal) 
 
 func (a *API) wrap(h handler, adminOnly bool) http.Handler {
 	return trans.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		// The server span and its metrics take the pattern's route.
+		_, route, _ := strings.Cut(r.Pattern, " ")
+		telemetry.SetHTTPRoute(r, route)
 		p, err := a.gw.Authenticate(r)
 		switch {
 		case errors.Is(err, gateway.ErrUnavailable):

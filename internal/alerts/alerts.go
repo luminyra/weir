@@ -23,7 +23,14 @@ import (
 	"time"
 	"uuid"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
+
 	"github.com/luminyra/hail"
+	"github.com/luminyra/obs/telemetry"
+	"github.com/luminyra/trans"
 	"github.com/luminyra/weir/internal/core"
 )
 
@@ -84,7 +91,10 @@ type Config struct {
 	Logger *slog.Logger
 	// Client, when set, replaces the HTTP client; for tests.
 	Client *http.Client
-	now    func() time.Time
+	// Telemetry, when set, traces each delivery in a trace of its own,
+	// with a client span for its HTTP request.
+	Telemetry *telemetry.Instruments
+	now       func() time.Time
 }
 
 // Notifier renders alerts for each endpoint and queues them.
@@ -97,6 +107,7 @@ type Notifier struct {
 	chat       *hail.Sender // sender with chatAccept, for Feishu, WeCom and DingTalk bots
 	filler     hail.Secret  // signs chat bot requests, whose receivers ignore it
 	seen       sync.Map     // tenant -> core.AlertEndpoint, from the last Resolve
+	tracer     trace.Tracer
 }
 
 // New returns a notifier that queues in db.
@@ -111,9 +122,16 @@ func New(db *sql.DB, st Store, cfg Config) (*Notifier, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := &Notifier{store: st, cfg: cfg, queue: q, filler: hail.NewSecret(), sender: &hail.Sender{UserAgent: "weir", Client: cfg.Client}}
-	if cfg.Client == nil && cfg.AllowPrivateNetworks {
-		n.sender.Client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	n := &Notifier{store: st, cfg: cfg, queue: q, filler: hail.NewSecret(), tracer: noop.NewTracerProvider().Tracer(""),
+		sender: &hail.Sender{UserAgent: "weir", Client: cfg.Client}}
+	if cfg.Client == nil {
+		n.sender.Client = client(cfg.AllowPrivateNetworks)
+		if ins := cfg.Telemetry; ins != nil {
+			n.sender.Client.Transport = ins.HTTPTransport(n.sender.Client.Transport)
+		}
+	}
+	if cfg.Telemetry != nil {
+		n.tracer = cfg.Telemetry.TracerProvider().Tracer(instrumentation)
 	}
 	chat := *n.sender
 	chat.Accept = chatAccept
@@ -129,6 +147,22 @@ func New(db *sql.DB, st Store, cfg Config) (*Notifier, error) {
 		return nil, err
 	}
 	return n, nil
+}
+
+// instrumentation names the tracer of deliveries.
+const instrumentation = "github.com/luminyra/weir"
+
+// client is hail's own client: it follows no redirect and, unless private
+// networks are allowed, refuses internal addresses.
+func client(private bool) *http.Client {
+	base := http.DefaultTransport.(*http.Transport).Clone()
+	base.MaxIdleConnsPerHost = hail.DefaultInFlight
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if private {
+		return &http.Client{Transport: base, CheckRedirect: noRedirect}
+	}
+	guard, _ := trans.NewGuard(trans.GuardConfig{MaxRedirects: -1}) // a valid config
+	return guard.Client(base)
 }
 
 // Migrate creates the queue's tables.
@@ -251,7 +285,15 @@ func (n *Notifier) endpoint(ep core.AlertEndpoint) hail.Endpoint {
 
 // send signs a chat bot's request as the bot asks, at the time it is sent,
 // and posts it.
-func (n *Notifier) send(ctx context.Context, d hail.Delivery) error {
+func (n *Notifier) send(ctx context.Context, d hail.Delivery) (err error) {
+	ctx, span := n.tracer.Start(ctx, "alert.deliver", trace.WithAttributes(
+		attribute.String("weir.alert.type", d.Event.Type), attribute.String("weir.alert.endpoint", d.Event.Tenant)))
+	defer func() {
+		if err != nil {
+			span.SetStatus(codes.Error, err.Error())
+		}
+		span.End()
+	}()
 	v, ok := n.seen.Load(d.Event.Tenant)
 	if !ok {
 		return n.sender.Send(ctx, d)

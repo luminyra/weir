@@ -29,7 +29,8 @@ const adminUsage = `usage: weir admin <resource> <command> [flags]
   alerts                                  list | get | create | update | delete, as above; test <id>
   budgets                                 list | get <subject> | set <subject> <window>=<usd>... | delete <subject>
   catalog                                 status | sync | get <model>: the synced models.dev and LiteLLM catalogs
-  usage | audit | status | presets        read
+  usage | audit | status | presets        read; usage recent lists requests, -trace keeps the
+                                          one of a trace ID
 
   Lists come in pages: -limit sets the page size, -after the cursor a previous
   page printed, and -all fetches every page. -o table|json picks the output;
@@ -57,6 +58,7 @@ func Admin(ctx context.Context, args []string, env Env) error {
 	dialect := fs.String("dialect", "", "endpoint to test (providers test); all when empty")
 	credential := fs.String("credential", "", "credential to test with, by label or ID (providers test); the first enabled when empty")
 	query := fs.String("query", "", "query string for list commands, such as member=alice")
+	traceID := fs.String("trace", "", "the request of one trace ID (usage recent), as its logs and spans show it")
 	limit := fs.Int("limit", 0, "rows per page of a list; the server's default when zero")
 	after := fs.String("after", "", "cursor of the next page, from a previous list")
 	all := fs.Bool("all", false, "fetch every page of a list")
@@ -205,6 +207,9 @@ func Admin(ctx context.Context, args []string, env Env) error {
 	if method == "" {
 		return usageErr("unknown command %q for %s", verb, resource)
 	}
+	if *traceID != "" && (resource != "usage" || verb != "recent") {
+		return usageErr("-trace applies to weir admin usage recent")
+	}
 	if method == http.MethodGet {
 		q, err := url.ParseQuery(*query)
 		if err != nil {
@@ -215,6 +220,9 @@ func Admin(ctx context.Context, args []string, env Env) error {
 		}
 		if *after != "" {
 			q.Set("after", *after)
+		}
+		if *traceID != "" {
+			q.Set("trace_id", *traceID)
 		}
 		if len(q) > 0 {
 			path += "?" + q.Encode()

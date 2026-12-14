@@ -55,13 +55,16 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		d := clientOpenAI.dialect
 		start := g.o.now()
-		ctx := r.Context()
 		reqID := requestID(r)
 		w.Header().Set("X-Request-Id", reqID)
 		rec := &store.Usage{
 			ID: uuid.NewV7(), CreatedAt: start, RequestID: reqID, ClientDialect: api.kind,
 			ClientIP: clientIP(r), UserAgent: truncate(r.UserAgent(), 256), Session: session(r),
 		}
+		ctx, span := g.startRequest(r.Context(), rec)
+		var p *Principal
+		defer func() { endRequest(span, rec, p) }()
+		r = r.WithContext(ctx)
 		p, ok := g.authenticate(w, r, d)
 		if !ok {
 			return
@@ -105,6 +108,7 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 			return
 		}
 		cands := passCandidates(st, rt, api)
+		resolved(span, rt.Name, len(cands))
 		if len(cands) == 0 {
 			rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest,
 				"no provider of model "+strconvQuote(model)+" serves "+api.kind+" requests", 0)
@@ -146,32 +150,37 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 				rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest, "the request body cannot be sent: "+err.Error(), 0)
 				return
 			}
+			actx, at := g.startAttempt(ctx, operation(api.kind), cand, attempt+1, false)
 			sent := g.o.now()
-			resp, err := g.call(ctx, r, cand, api.op, upBody, false)
+			resp, err := g.call(actx, r, cand, api.op, upBody, false)
 			if ce, ok := errors.AsType[*credentialError](err); ok {
-				g.disable(ctx, cand, "the credential cannot be used: "+truncate(ce.Error(), 200))
+				g.disable(actx, cand, "the credential cannot be used: "+truncate(ce.Error(), 200))
 			}
 			if err != nil {
 				if ctx.Err() != nil {
+					at.canceled()
 					rec.Status, rec.ErrorKind = 499, "canceled"
 					return
 				}
 				g.health.failure(cand)
-				g.o.Metrics.upstreamError(ctx, cand, 0, "connection")
+				g.o.Metrics.upstreamError(actx, cand, 0, "connection")
 				last = &failure{kind: translate.KindServer}
-				g.o.Logger.WarnContext(ctx, "upstream request failed", slog.String("target", cand.targetID()),
+				g.o.Logger.WarnContext(actx, "upstream request failed", slog.String("target", cand.targetID()),
 					slog.String("credential", cand.label()), slog.Any("error", err))
+				at.fail(outcomeFailover, "connection")
 				continue
 			}
 			if resp.StatusCode/100 != 2 {
 				data, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 				resp.Body.Close()
-				kind, _, retry := g.judge(ctx, cand, errorDialect, resp, data)
-				g.o.Metrics.upstreamError(ctx, cand, resp.StatusCode, kindName(kind))
+				kind, _, retry := g.judge(actx, cand, errorDialect, resp, data)
+				g.o.Metrics.upstreamError(actx, cand, resp.StatusCode, kindName(kind))
 				last = &failure{status: resp.StatusCode, body: data, dialect: errorDialect, kind: kind, retryAfter: resp.Header.Get("Retry-After")}
 				if retry {
+					at.fail(outcomeFailover, kindName(kind))
 					continue
 				}
+				at.fail(outcomeFailed, kindName(kind))
 				break
 			}
 			g.health.success(cand)
@@ -180,9 +189,11 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 			if err != nil {
 				rec.ErrorKind = "upstream_read"
 				if ctx.Err() != nil {
+					at.canceled()
 					rec.Status = 499
 					return
 				}
+				at.fail(outcomeFailed, rec.ErrorKind)
 				rec.Status = g.fail(w, d, translate.KindServer, http.StatusBadGateway, "the provider's response broke off", 0)
 				return
 			}
@@ -200,6 +211,7 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 			rec.InputTokens = n
 			rec.Cost, rec.Unpriced = pricing.Cost(price, found, translate.Usage{Input: n})
 			rec.Unpriced = rec.Unpriced || fallback
+			at.succeed(rec)
 			g.measure(cand, rec, start, sent, 0, false)
 			return
 		}

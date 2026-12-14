@@ -26,7 +26,10 @@ type Usage struct {
 	Credential string     `json:"credential,omitempty"`
 	// Session is the client's session, from X-Session-Id, Session_id or
 	// X-Claude-Code-Session-Id.
-	Session         string      `json:"session,omitempty"`
+	Session string `json:"session,omitempty"`
+	// TraceID is the request's W3C trace ID, which its spans and log
+	// records carry as trace_id.
+	TraceID         string      `json:"trace_id,omitempty"`
 	UpstreamModel   string      `json:"upstream_model,omitempty"`
 	ClientDialect   string      `json:"client_dialect,omitempty"`
 	UpstreamDialect string      `json:"upstream_dialect,omitempty"`
@@ -59,6 +62,7 @@ type usagePO struct {
 	Provider        string      `db:"provider"`
 	Credential      string      `db:"credential"`
 	Session         string      `db:"session"`
+	TraceID         string      `db:"trace_id"`
 	UpstreamModel   string      `db:"upstream_model"`
 	ClientDialect   string      `db:"client_dialect"`
 	UpstreamDialect string      `db:"upstream_dialect"`

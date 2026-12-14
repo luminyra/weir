@@ -218,7 +218,10 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `quota.timeout` | `30s` | time one read may take |
 | `quota.disabled` | `false` | read quotas only with `weir admin providers quota NAME refresh` |
 | `access_log` | `true` | log every request |
-| `log`, `telemetry`, `lifecycle` | | as in sl, obs and srv |
+| `log.level`, `log.format` | `info`, `json` | the lowest level logged, `debug`, `info`, `warn` or `error`, and `json` or `text` |
+| `telemetry.otlp_endpoint`, `otlp_insecure` | | an OTLP/gRPC collector to export traces and metrics to, and whether to send without TLS (see [Observability](#observability)) |
+| `telemetry.trace_sample_ratio`, `metric_interval` | `1`, `30s` | the share of new traces recorded, and how often metrics are exported |
+| `lifecycle` | | start and shutdown timeouts, as in srv |
 | `reload_interval` | `1m` | how often the database configuration is read again in case a notification was missed |
 
 Sections other than `pricing` take effect at the next start.
@@ -418,7 +421,7 @@ Before a request goes upstream, weir reserves its most expensive outcome: its es
 
 ## Usage and prices
 
-Every request is logged in `usage_logs`, partitioned by month: member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, cost, time to first byte and duration. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, and shutdown writes what is left.
+Every request is logged in `usage_logs`, partitioned by month: member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, cost, time to first byte, duration and the W3C trace ID. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, and shutdown writes what is left.
 
 A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then the synced LiteLLM catalog, then `pricing.litellm_file`, trying `preset/model` after `model`. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. `pricing.fallback` prices the models no source prices. A model with neither is refused, with a 403 in the client's API, to keys whose key, member or project has budget limits; keys without limits are served and the request is logged with `unpriced` set. `weir admin models unpriced` lists the routed models without a price, and weir logs a warning for each at startup and on every reload.
 
@@ -468,7 +471,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error` |
 | `/admin/budgets`, `/admin/budgets/{subject}` | GET with spending; PUT `{"limits": [...]}`, DELETE |
 | `/admin/usage` | GET `?by=member\|project\|key\|route\|provider\|credential\|model\|day\|session&from=&to=&member=&project=&session=` |
-| `/admin/usage/recent`, `/admin/audit` | GET `?member=&session=` on recent usage |
+| `/admin/usage/recent`, `/admin/audit` | GET `?member=&session=&trace_id=` on recent usage |
 | `/admin/catalog` | GET: each catalog source's last sync, model count and error |
 | `/admin/catalog/sync` | POST: syncs the catalogs at once and reports what changed |
 | `/admin/catalog/models/{name}` | GET: a model's synced metadata, the admin's override, and the context window, output limit and price weir uses |
@@ -495,7 +498,48 @@ Provider credentials are write-only: the API shows `has_credential` and each cre
 
 ## Observability
 
-`/metrics` on `internal.address` exports, in Prometheus form:
+weir records traces, metrics and logs with [obs](https://github.com/luminyra/obs) and [sl](https://github.com/luminyra/sl), and ties them together by the W3C trace ID: one request's spans, its log records and its usage record share a `trace_id`.
+
+### Traces
+
+The public listener continues the trace a client sends in `traceparent`, or starts one. A chat request with one failover looks like this:
+
+```text
+POST /v1/messages                  server    http.route, http.response.status_code
+└─ gateway claude                  internal  the route: resolution, budget hold, failover
+   ├─ SELECT keys                  client    a database statement, through cask
+   ├─ chat claude-sonnet-4-5       client    attempt 1: weir.outcome=failover, error.type=overloaded
+   │  └─ HTTP POST                 client    the request to the provider, which receives traceparent
+   └─ chat claude-sonnet-4-5       client    attempt 2: weir.outcome=success, gen_ai.usage.*
+      └─ HTTP POST                 client
+```
+
+| Span | Attributes |
+| --- | --- |
+| server, `METHOD route` | as in the OpenTelemetry HTTP conventions; the route is the API's pattern, such as `/v1/chat/completions` or `/v1beta/models/{call}` without the model, or the admin API's, such as `/weir/v1/admin/routes/{id}` |
+| `gateway ROUTE` (`gateway` while the model is unknown) | `gen_ai.operation.name`, `gen_ai.request.model` and `weir.route` (the route asked for), `weir.client_api`, `weir.request_id`, `weir.member`, `weir.key_id`, `weir.session`, `weir.candidates`, `weir.attempts`, `weir.cost_usd`, `weir.error_kind`, `gen_ai.request.stream`, `gen_ai.response.time_to_first_chunk` (seconds, for a stream); events `budget reserved` (`weir.budget.estimate_usd`), `budget settled` or `budget released`, and `target skipped` |
+| `OPERATION MODEL`, one per attempt | `gen_ai.operation.name` (`chat`, `generate_content`, `embeddings`, `rerank`), `gen_ai.provider.name` (such as `anthropic`, `gcp.vertex_ai`, `aws.bedrock`, else the preset), `gen_ai.request.model` (the upstream model), `gen_ai.request.max_tokens`, `gen_ai.request.stream`, `server.address`, `server.port`, `weir.provider`, `weir.credential` (the label), `weir.upstream_api`, `weir.attempt`, `weir.outcome` (`success`, `failover`, `failed` or `canceled`), `error.type` (weir's error kind, such as `rate_limit`, `overloaded` or `connection`), `weir.cooldown` and `weir.cooldown_seconds`, `weir.disabled`, and on success `gen_ai.usage.input_tokens` (cache included), `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens` and `gen_ai.usage.reasoning.output_tokens`; a stream's attempt has a `first chunk` event and ends when the stream does |
+
+The GenAI attributes follow the [OpenTelemetry GenAI conventions](https://github.com/open-telemetry/semantic-conventions-genai), weir's own are under `weir.`. Spans never hold prompts, responses, keys or other secrets. A failed attempt is a span error; the gateway span is one only for a 5xx, since a 4xx is the client's.
+
+Background work runs in traces of its own, one per run: `probe`, `quota.refresh`, `catalog.sync`, `config.reload`, `maintenance`, `keys.expiry`, `usage.write` and `alert.deliver`, with the provider, catalog and webhook requests they make as client spans. The internal listener (`/livez`, `/readyz`, `/metrics`) is not traced.
+
+Spans are exported when `telemetry.otlp_endpoint` names an OTLP/gRPC collector, such as an OpenTelemetry Collector, Jaeger or Tempo; `telemetry.trace_sample_ratio` samples new traces, while a request that arrives with a trace follows its caller's decision. Without an endpoint, nothing is exported, but requests are still traced so that their logs and usage share a trace ID. `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` override the service name `weir` and add resource attributes:
+
+```yaml
+telemetry:
+  otlp_endpoint: otel-collector:4317
+  otlp_insecure: true
+  trace_sample_ratio: 0.1
+```
+
+### Logs and usage
+
+Logs are JSON or text on standard error (`log.level`, `log.format`), with credentials masked. Every record logged during a request or a background run carries `trace_id` and `span_id`, as does the access log line of each request (`access_log`). The usage record keeps the trace ID: `weir admin usage recent -trace ID` and `GET /weir/v1/admin/usage/recent?trace_id=ID` find a request from a trace or a log line, and its `trace_id` leads back to its spans.
+
+### Metrics
+
+`/metrics` on `internal.address` serves the metrics in Prometheus form, and `telemetry.otlp_endpoint` exports them every `telemetry.metric_interval` too. obs records the standard `http_server_request_duration_seconds` and `http_server_active_requests` by `http_route`, and `http_client_request_duration_seconds` for the requests to providers, catalogs and webhooks. weir's own:
 
 | Metric | Labels | Meaning |
 | --- | --- | --- |
@@ -516,6 +560,8 @@ Provider credentials are write-only: the API shows `has_credential` and each cre
 | `weir_target_output_tokens_per_second` | `provider`, `model` | this instance's moving average of a target's output speed in streamed replies |
 
 [deploy/grafana/weir-dashboard.json](deploy/grafana/weir-dashboard.json) is a Grafana dashboard over them: traffic by route, provider, member and API, errors, latency and time to first byte percentiles, the speeds `fastest` measured, tokens, cost by provider, member, model and project, and provider health, with data source, provider, model and member variables. Import it in Grafana under Dashboards, New, Import. [deploy/prometheus/weir-alerts.yaml](deploy/prometheus/weir-alerts.yaml) holds alerting rules: an instance down, a high error ratio, a route with no provider, a provider or credential left off, a provider failing, long rate limits, a slow first byte, failing probes and an hourly spending threshold; add it to `rule_files` and tune the thresholds. `go test ./deploy` checks that both parse and query only metrics weir exports.
+
+The GenAI metrics of the OpenTelemetry conventions, such as `gen_ai.client.token.usage`, are not recorded: the token, cost and latency metrics above carry the same measurements with the route, member and credential labels the dashboard uses, and recording both would double the series.
 
 ## Development
 
