@@ -1,12 +1,15 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"strconv"
+	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/store"
 )
 
@@ -18,6 +21,13 @@ type Metrics struct {
 	duration metric.Float64Histogram
 	ttft     metric.Float64Histogram
 	probes   metric.Int64Counter
+	cools    metric.Int64Counter
+	upErrors metric.Int64Counter
+	disables metric.Int64Counter
+	meter    metric.Meter
+	// unavailable and disabled are gauges a gateway observes.
+	unavailable metric.Int64ObservableGauge
+	disabled    metric.Int64ObservableGauge
 }
 
 var latencyBuckets = []float64{0.1, 0.25, 0.5, 1, 2, 4, 8, 15, 30, 60, 120, 300, 600}
@@ -27,7 +37,8 @@ func NewMetrics(mp metric.MeterProvider) (*Metrics, error) {
 	m := mp.Meter("github.com/luminyra/weir")
 	var out Metrics
 	var err error
-	if out.requests, err = m.Int64Counter("weir.requests", metric.WithDescription("Model requests by route, provider, model, dialects and status.")); err != nil {
+	out.meter = m
+	if out.requests, err = m.Int64Counter("weir.requests", metric.WithDescription("Model requests by route, provider, model, member, dialects, status and error kind.")); err != nil {
 		return nil, err
 	}
 	if out.tokens, err = m.Int64Counter("weir.tokens", metric.WithUnit("{token}"), metric.WithDescription("Tokens by provider, model, member and type.")); err != nil {
@@ -42,6 +53,21 @@ func NewMetrics(mp metric.MeterProvider) (*Metrics, error) {
 	}
 	if out.ttft, err = m.Float64Histogram("weir.time_to_first_byte", metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(latencyBuckets...),
 		metric.WithDescription("Time until the first response byte reached the client.")); err != nil {
+		return nil, err
+	}
+	if out.upErrors, err = m.Int64Counter("weir.upstream.errors", metric.WithDescription("Failed upstream attempts, failed over or not, by provider, model, status and kind.")); err != nil {
+		return nil, err
+	}
+	if out.cools, err = m.Int64Counter("weir.cooldowns", metric.WithDescription("Targets sent to cool down, by provider, model and reason.")); err != nil {
+		return nil, err
+	}
+	if out.disables, err = m.Int64Counter("weir.provider.disables", metric.WithDescription("Providers weir turned off for a refused credential, by provider.")); err != nil {
+		return nil, err
+	}
+	if out.unavailable, err = m.Int64ObservableGauge("weir.targets.cooling", metric.WithDescription("Targets cooling down now, by provider and reason: rate_limit, or other for an overload or a 403.")); err != nil {
+		return nil, err
+	}
+	if out.disabled, err = m.Int64ObservableGauge("weir.providers.disabled", metric.WithDescription("Providers turned off now, by provider and by whom.")); err != nil {
 		return nil, err
 	}
 	if out.probes, err = m.Int64Counter("weir.probes", metric.WithDescription("Probes of providers turned off and targets cooling down, by provider, kind and result.")); err != nil {
@@ -74,9 +100,11 @@ func (m *Metrics) request(ctx context.Context, rec *store.Usage, member string) 
 		attribute.String("route", rec.Route),
 		attribute.String("provider", rec.Provider),
 		attribute.String("model", rec.UpstreamModel),
+		attribute.String("member", member),
 		attribute.String("client_dialect", rec.ClientDialect),
 		attribute.String("upstream_dialect", rec.UpstreamDialect),
 		attribute.String("status", strconv.Itoa(rec.Status)),
+		attribute.String("error", rec.ErrorKind),
 	))
 	m.duration.Record(ctx, float64(rec.DurationMillis)/1000, metric.WithAttributeSet(target))
 	if rec.TTFTMillis > 0 {
@@ -104,4 +132,64 @@ func (m *Metrics) request(ctx context.Context, rec *store.Usage, member string) 
 			attribute.String("provider", rec.Provider), attribute.String("model", rec.UpstreamModel),
 			attribute.String("member", member), attribute.String("project", project)))
 	}
+}
+
+func (m *Metrics) cooldown(ctx context.Context, c candidate, reason string) {
+	if m == nil {
+		return
+	}
+	m.cools.Add(ctx, 1, metric.WithAttributes(attribute.String("provider", c.up.Name),
+		attribute.String("model", c.target.Model), attribute.String("reason", reason)))
+}
+
+func (m *Metrics) upstreamError(ctx context.Context, c candidate, status int, kind string) {
+	if m == nil {
+		return
+	}
+	m.upErrors.Add(ctx, 1, metric.WithAttributes(attribute.String("provider", c.up.Name),
+		attribute.String("model", c.target.Model), attribute.String("status", strconv.Itoa(status)), attribute.String("kind", kind)))
+}
+
+func (m *Metrics) disable(ctx context.Context, provider string) {
+	if m == nil {
+		return
+	}
+	m.disables.Add(ctx, 1, metric.WithAttributes(attribute.String("provider", provider)))
+}
+
+// observe reports the gauges of g at each collection.
+func (m *Metrics) observe(g *Gateway) error {
+	if m == nil {
+		return nil
+	}
+	_, err := m.meter.RegisterCallback(func(_ context.Context, o metric.Observer) error {
+		counts := map[[2]string]int64{}
+		for id, c := range g.health.coolingAll() {
+			name, _, _ := strings.Cut(id, "|")
+			reason := "other"
+			if c.rateLimit {
+				reason = "rate_limit"
+			}
+			counts[[2]string{name, reason}]++
+		}
+		for k, n := range counts {
+			o.ObserveInt64(m.unavailable, n, metric.WithAttributes(attribute.String("provider", k[0]), attribute.String("reason", k[1])))
+		}
+		st := g.State()
+		for _, up := range st.upstreams {
+			by := ""
+			switch {
+			case up.Disabled:
+				by = cmp.Or(up.DisabledBy, core.DisabledAdmin)
+			case g.health.isOff(up.Name):
+				by = core.DisabledAuto
+			default:
+				o.ObserveInt64(m.disabled, 0, metric.WithAttributes(attribute.String("provider", up.Name), attribute.String("by", "")))
+				continue
+			}
+			o.ObserveInt64(m.disabled, 1, metric.WithAttributes(attribute.String("provider", up.Name), attribute.String("by", by)))
+		}
+		return nil
+	}, m.unavailable, m.disabled)
+	return err
 }

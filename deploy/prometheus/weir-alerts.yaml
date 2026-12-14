@@ -1,0 +1,88 @@
+# Prometheus alerting rules for weir. Load them with rule_files; the job
+# label of the scrape of weir's internal address is assumed to be "weir".
+# Tune the thresholds to the team's traffic and spending.
+groups:
+  - name: weir
+    rules:
+      - alert: WeirDown
+        expr: up{job="weir"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: weir instance {{ $labels.instance }} is not scraped
+          description: Prometheus has not reached weir's internal address for two minutes.
+
+      - alert: WeirHighErrorRatio
+        expr: |
+          sum(rate(weir_requests_total{status!~"2..", error!~"budget|key_rate_limit|canceled"}[5m]))
+            / sum(rate(weir_requests_total[5m])) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 5% of model requests fail
+          description: "{{ $value | humanizePercentage }} of requests failed over ten minutes, not counting budget and key rate limit refusals."
+
+      - alert: WeirNoProviderAvailable
+        expr: sum by (route) (rate(weir_requests_total{error=~"unavailable|rate_limit"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Route {{ $labels.route }} has no provider to serve it
+          description: Requests for {{ $labels.route }} found every target turned off, cooling down or rate limited.
+
+      - alert: WeirProviderDisabled
+        expr: max by (provider) (weir_providers_disabled{by="auto"}) == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Provider {{ $labels.provider }} is off after refusing its credential
+          description: weir turned {{ $labels.provider }} off and the prober has not brought it back; check the credential.
+
+      - alert: WeirUpstreamErrors
+        expr: sum by (provider, kind) (rate(weir_upstream_errors_total{kind!~"invalid_request|rate_limit"}[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Provider {{ $labels.provider }} keeps failing with {{ $labels.kind }}
+          description: "{{ $value | humanize }} failed attempts a second for ten minutes."
+
+      - alert: WeirRateLimited
+        expr: sum by (provider) (weir_targets_cooling{reason="rate_limit"}) > 0
+        for: 30m
+        labels:
+          severity: info
+        annotations:
+          summary: Provider {{ $labels.provider }} has been rate limited for 30 minutes
+          description: Consider more capacity or another target for the routes it serves.
+
+      - alert: WeirSlowFirstByte
+        expr: |
+          histogram_quantile(0.95, sum by (le, provider) (rate(weir_time_to_first_byte_seconds_bucket[10m]))) > 30
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Provider {{ $labels.provider }} is slow to answer
+          description: "The 95th percentile time to first byte is {{ $value | humanizeDuration }}."
+
+      - alert: WeirProbesFailing
+        expr: sum by (provider) (increase(weir_probes_total{result="failure"}[1h])) > 10
+        for: 1h
+        labels:
+          severity: info
+        annotations:
+          summary: Probes of provider {{ $labels.provider }} keep failing
+          description: The provider or one of its targets has stayed out of service for over an hour.
+
+      - alert: WeirSpendHigh
+        expr: sum(increase(weir_cost_USD_total[1h])) > 50
+        labels:
+          severity: warning
+        annotations:
+          summary: Spending is over $50 an hour
+          description: "weir charged ${{ $value | humanize }} in the last hour; budgets cap members, keys and projects, not the whole team."

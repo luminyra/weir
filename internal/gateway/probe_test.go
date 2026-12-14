@@ -2,11 +2,16 @@ package gateway
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric/noop"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/store"
@@ -67,5 +72,80 @@ func TestStatefulNeedsResponses(t *testing.T) {
 	r := e.post("/v1/responses", `{"model":"m","input":"again","previous_response_id":"resp_1"}`)
 	if r.status != 400 || !strings.Contains(r.body, "Responses API") {
 		t.Errorf("%d %s", r.status, r.body)
+	}
+}
+
+func TestMetricsRecorded(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	m, err := NewMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	limited := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		writeBody(w, 429, `{"error":{"message":"slow down","type":"rate_limit_error"}}`)
+	})
+	refused := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		writeBody(w, 401, `{"error":{"message":"bad key","type":"invalid_request_error"}}`)
+	})
+	good := newFake(t, openAIUpstream)
+	e := newEnv(t, []core.Provider{
+		newProvider("lim", "openai-compatible", map[string]string{"openai": limited.srv.URL + "/v1"}),
+		newProvider("ref", "openai-compatible", map[string]string{"openai": refused.srv.URL + "/v1"}),
+		newProvider("ok", "openai-compatible", map[string]string{"openai": good.srv.URL + "/v1"}),
+	}, []core.Route{newRoute("m", core.StrategyPriority, target("lim", "up-model", 30, 0), target("ref", "up-model", 20, 0), target("ok", "up-model", 10, 0))},
+		func(o *Options) { o.Metrics = m })
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); r.status != 200 {
+		t.Fatalf("status %d", r.status)
+	}
+	<-e.dis.ch
+	e.gw.NewProber(ProberOptions{}).Round(t.Context())
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, md := range sm.Metrics {
+			var attrs []string
+			switch d := md.Data.(type) {
+			case metricdata.Sum[int64]:
+				for _, p := range d.DataPoints {
+					attrs = append(attrs, p.Attributes.Encoded(attribute.DefaultEncoder()))
+				}
+			case metricdata.Gauge[int64]:
+				for _, p := range d.DataPoints {
+					attrs = append(attrs, fmt.Sprintf("%s=%d", p.Attributes.Encoded(attribute.DefaultEncoder()), p.Value))
+				}
+			case metricdata.Sum[float64]:
+				for _, p := range d.DataPoints {
+					attrs = append(attrs, p.Attributes.Encoded(attribute.DefaultEncoder()))
+				}
+			case metricdata.Histogram[float64]:
+				for _, p := range d.DataPoints {
+					attrs = append(attrs, p.Attributes.Encoded(attribute.DefaultEncoder()))
+				}
+			}
+			slices.Sort(attrs)
+			seen[md.Name] = strings.Join(attrs, " ")
+		}
+	}
+	for name, want := range map[string]string{
+		"weir.requests":           "member=alice",
+		"weir.cooldowns":          "reason=rate_limit",
+		"weir.upstream.errors":    "kind=authentication,model=up-model,provider=ref,status=401",
+		"weir.provider.disables":  "provider=ref",
+		"weir.targets.cooling":    "provider=lim,reason=rate_limit=1",
+		"weir.providers.disabled": "by=auto,provider=ref=1",
+		"weir.tokens":             "type=input",
+		"weir.cost":               "project=",
+		"weir.request.duration":   "provider=ok",
+	} {
+		if !strings.Contains(seen[name], want) {
+			t.Errorf("%s: %q lacks %q", name, seen[name], want)
+		}
+	}
+	if !strings.Contains(seen["weir.providers.disabled"], "by=,provider=ok=0") {
+		t.Errorf("working provider: %q", seen["weir.providers.disabled"])
 	}
 }

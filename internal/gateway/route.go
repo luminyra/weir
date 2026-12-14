@@ -134,6 +134,20 @@ func (h *health) cooling() map[string]time.Time {
 	return out
 }
 
+// coolingAll returns every target cooling down now, by id.
+func (h *health) coolingAll() map[string]cooling {
+	now := h.now()
+	out := map[string]cooling{}
+	h.mu.Lock()
+	for id, c := range h.cools {
+		if c.until.After(now) {
+			out[id] = c
+		}
+	}
+	h.mu.Unlock()
+	return out
+}
+
 // isOff reports whether this process turned a provider off since the last
 // snapshot.
 func (h *health) isOff(name string) bool {

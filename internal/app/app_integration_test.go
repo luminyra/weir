@@ -297,8 +297,14 @@ func TestServe(t *testing.T) {
 			t.Errorf("%s: %d %s", path, status, body)
 		}
 	}
-	if _, body := call(t, "", "GET", internal+"/metrics", ""); !strings.Contains(body, "weir_requests") {
-		t.Errorf("metrics lack weir_requests:\n%.2000s", body)
+	// The names deploy/ queries, as the Prometheus exporter writes them.
+	_, metrics := call(t, "", "GET", internal+"/metrics", "")
+	for _, name := range []string{"weir_requests_total{", "weir_upstream_errors_total{", "weir_tokens_total{", "weir_cost_USD_total{",
+		"weir_request_duration_seconds_bucket{", "weir_time_to_first_byte_seconds_bucket{", "weir_probes_total{",
+		"weir_provider_disables_total{", "weir_providers_disabled{"} {
+		if !strings.Contains(metrics, name) {
+			t.Errorf("metrics lack %s", name)
+		}
 	}
 
 	cancel()

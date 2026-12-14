@@ -266,6 +266,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 				return
 			}
 			g.health.failure(cand)
+			g.o.Metrics.upstreamError(ctx, cand, 0, "connection")
 			last = &failure{kind: translate.KindServer}
 			g.o.Logger.WarnContext(ctx, "upstream request failed", slog.String("target", cand.id()), slog.Any("error", err))
 			continue
@@ -274,6 +275,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			data, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 			resp.Body.Close()
 			kind, retry := g.judge(ctx, cand, upD, resp, data)
+			g.o.Metrics.upstreamError(ctx, cand, resp.StatusCode, kindName(kind))
 			last = &failure{status: resp.StatusCode, body: data, dialect: upD, kind: kind, retryAfter: resp.Header.Get("Retry-After")}
 			if retry {
 				continue
@@ -419,10 +421,12 @@ func (g *Gateway) judge(ctx context.Context, c candidate, d translate.Dialect, r
 		}
 		wait = min(max(wait, time.Second), g.o.MaxCooldown)
 		g.cooldown(ctx, c, wait, true)
+		g.o.Metrics.cooldown(ctx, c, "rate_limit")
 		g.o.Logger.InfoContext(ctx, "upstream rate limit", slog.String("target", c.id()), slog.Duration("cooldown", wait))
 		return translate.KindRateLimit, true
 	case status == 529 || status == http.StatusServiceUnavailable || kind == translate.KindOverloaded:
 		g.cooldown(ctx, c, g.o.OverloadCooldown, false)
+		g.o.Metrics.cooldown(ctx, c, "overload")
 		return translate.KindOverloaded, true
 	case status == http.StatusUnauthorized || (status == http.StatusForbidden && kind == translate.KindAuthentication):
 		g.disable(ctx, c, fmt.Sprintf("upstream refused the credential with %d: %s", status, truncate(msg, 200)))
@@ -430,6 +434,7 @@ func (g *Gateway) judge(ctx context.Context, c candidate, d translate.Dialect, r
 	case status == http.StatusForbidden:
 		// Often a model or region the account cannot use; try another.
 		g.cooldown(ctx, c, g.o.MaxCooldown, false)
+		g.o.Metrics.cooldown(ctx, c, "forbidden")
 		return kind, true
 	case status == http.StatusNotFound:
 		return kind, true
@@ -461,6 +466,7 @@ func (g *Gateway) cooldown(ctx context.Context, c candidate, d time.Duration, ra
 // database for the others.
 func (g *Gateway) disable(ctx context.Context, c candidate, reason string) {
 	g.health.disable(c.up.Name)
+	g.o.Metrics.disable(ctx, c.up.Name)
 	g.o.Logger.WarnContext(ctx, "provider disabled", slog.String("provider", c.up.Name), slog.String("reason", reason))
 	if g.o.Disabler == nil {
 		return

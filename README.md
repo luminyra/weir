@@ -269,9 +269,29 @@ Provider credentials are write-only: the API shows `has_credential` instead.
 
 - Run several instances against one database for availability; each reloads on notifications and every `reload_interval`. Cooldowns, key request rates and alert deliveries are shared through the database; sticky sessions need no sharing.
 - An hourly task creates the coming usage partitions, drops those past `usage.retention`, and sweeps expired cooldowns, rate counters and alert claims.
-- Keep `internal.address` private. `/metrics` exports `weir.requests`, `weir.tokens`, `weir.cost`, `weir.request.duration` and `weir.time_to_first_byte`, labeled by provider and model, plus route, dialects and status on requests and member on tokens and cost.
+- Keep `internal.address` private; it serves `/metrics` (see [Observability](#observability)).
 - Rotate the sealing key by moving it to `secrets.previous` under its ID and setting a new `secrets.key` and `secrets.key_id`; weir seals every credential again at startup.
 - Upstream requests use the environment's proxy settings, or a provider's own `proxy`.
+
+## Observability
+
+`/metrics` on `internal.address` exports, in Prometheus form:
+
+| Metric | Labels | Meaning |
+| --- | --- | --- |
+| `weir_requests_total` | `route`, `provider`, `model`, `member`, `client_dialect`, `upstream_dialect`, `status`, `error` | model requests, by the target that answered last; `error` is weir's error kind, such as `budget`, `rate_limit` or `unavailable` |
+| `weir_upstream_errors_total` | `provider`, `model`, `status`, `kind` | every failed upstream attempt, failed over or not |
+| `weir_request_duration_seconds` | `provider`, `model` | time to the end of a request, a histogram |
+| `weir_time_to_first_byte_seconds` | `provider`, `model` | time until the first byte reached the client, a histogram |
+| `weir_tokens_total` | `provider`, `model`, `member`, `type` | tokens: `input`, `cache_read`, `cache_write`, `output` |
+| `weir_cost_USD_total` | `provider`, `model`, `member`, `project` | cost at provider prices, in dollars |
+| `weir_cooldowns_total` | `provider`, `model`, `reason` | targets sent to cool down: `rate_limit`, `overload`, `forbidden` |
+| `weir_targets_cooling` | `provider`, `reason` | targets cooling down now: `rate_limit` or `other` |
+| `weir_provider_disables_total` | `provider` | providers turned off for a refused credential |
+| `weir_providers_disabled` | `provider`, `by` | 1 for a provider off now, by `auto` or `admin`, else 0 |
+| `weir_probes_total` | `provider`, `kind`, `result` | probes of providers and targets out of service |
+
+[deploy/grafana/weir-dashboard.json](deploy/grafana/weir-dashboard.json) is a Grafana dashboard over them: traffic by route, provider, member and API, errors, latency and time to first byte percentiles, tokens, cost by provider, member, model and project, and provider health, with data source, provider, model and member variables. Import it in Grafana under Dashboards, New, Import. [deploy/prometheus/weir-alerts.yaml](deploy/prometheus/weir-alerts.yaml) holds alerting rules: an instance down, a high error ratio, a route with no provider, a provider left off, a provider failing, long rate limits, a slow first byte, failing probes and an hourly spending threshold; add it to `rule_files` and tune the thresholds. `go test ./deploy` checks that both parse and query only metrics weir exports.
 
 ## Development
 

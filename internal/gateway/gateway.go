@@ -203,6 +203,9 @@ func New(st *State, o Options) (*Gateway, error) {
 	if g.health, err = newHealth(o.Outlier, o.now); err != nil {
 		return nil, err
 	}
+	if err := o.Metrics.observe(g); err != nil {
+		return nil, err
+	}
 	if g.retries, err = resil.NewRetryBudget(o.RetryBudget); err != nil {
 		return nil, err
 	}
