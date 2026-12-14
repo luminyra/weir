@@ -8,14 +8,17 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/luminyra/cask"
 	"github.com/luminyra/codec/yaml"
+	"github.com/luminyra/hail"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll"
+	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/secret"
 )
 
@@ -33,6 +36,7 @@ type Config struct {
 	Budgets   Budgets          `yaml:"budgets" env:"BUDGETS" reload:"restart"`
 	Usage     Usage            `yaml:"usage" env:"USAGE" reload:"restart"`
 	Pricing   Pricing          `yaml:"pricing" env:"PRICING"`
+	Alerts    Alerts           `yaml:"alerts" env:"ALERTS" reload:"restart"`
 	Log       sl.Config        `yaml:"log" env:"LOG" reload:"restart"`
 	AccessLog bool             `yaml:"access_log" env:"ACCESS_LOG" default:"true" reload:"restart" usage:"log every request"`
 	Telemetry telemetry.Config `yaml:"telemetry" env:"TELEMETRY" reload:"restart"`
@@ -40,6 +44,74 @@ type Config struct {
 	// ReloadInterval is how often the database configuration is read again
 	// in case a notification was missed.
 	ReloadInterval time.Duration `yaml:"reload_interval" env:"RELOAD_INTERVAL" default:"1m" reload:"restart" usage:"how often to read members, keys and routes again"`
+}
+
+// Alerts configures the alert webhooks.
+type Alerts struct {
+	Disabled bool `yaml:"disabled" env:"DISABLED" usage:"send no alerts"`
+	// Thresholds are the percentages of a budget limit that alert, each
+	// once per window. Empty means 80 and 100.
+	Thresholds []int `yaml:"thresholds"`
+	// KeyExpiryWarning is how long before a key expires it alerts.
+	KeyExpiryWarning time.Duration `yaml:"key_expiry_warning" env:"KEY_EXPIRY_WARNING" default:"168h" usage:"how long before a key expires to alert; zero for never"`
+	// AllowPrivateNetworks lets alert endpoints be private, loopback or
+	// link-local addresses, which are refused by default.
+	AllowPrivateNetworks bool `yaml:"allow_private_networks" env:"ALLOW_PRIVATE_NETWORKS" usage:"let alert webhooks reach private addresses"`
+	// Endpoints are webhooks in addition to those the admin API manages.
+	Endpoints []AlertEndpoint `yaml:"endpoints"`
+}
+
+// AlertEndpoint is a webhook in the configuration file.
+type AlertEndpoint struct {
+	Name   string   `yaml:"name"`
+	URL    string   `yaml:"url"`
+	Format string   `yaml:"format"`
+	Secret string   `yaml:"secret"`
+	Events []string `yaml:"events"`
+}
+
+// Endpoint returns e as the core type.
+func (e AlertEndpoint) Endpoint() core.AlertEndpoint {
+	f := core.AlertFormat(e.Format)
+	if f == "" {
+		f = core.FormatStandard
+	}
+	return core.AlertEndpoint{Name: e.Name, URL: e.URL, Format: f, Secret: e.Secret, Events: e.Events}
+}
+
+// Levels returns the thresholds, 80 and 100 when none are set, highest
+// first.
+func (a Alerts) Levels() []int {
+	if len(a.Thresholds) == 0 {
+		return []int{100, 80}
+	}
+	out := slices.Clone(a.Thresholds)
+	slices.SortFunc(out, func(x, y int) int { return y - x })
+	return out
+}
+
+// Validate checks the thresholds and endpoints.
+func (a Alerts) Validate() error {
+	for _, t := range a.Thresholds {
+		if t <= 0 || t > 1000 {
+			return fmt.Errorf("alerts.thresholds: %d is not a percentage between 1 and 1000", t)
+		}
+	}
+	if a.KeyExpiryWarning < 0 {
+		return errors.New("alerts.key_expiry_warning: must not be negative")
+	}
+	for i, e := range a.Endpoints {
+		ep := e.Endpoint()
+		if err := ep.Validate(); err != nil {
+			return fmt.Errorf("alerts.endpoints[%d]: %w", i, err)
+		}
+		if ep.Format == core.FormatStandard {
+			if _, err := hail.ParseSecret(ep.Secret); err != nil {
+				return fmt.Errorf("alerts.endpoints[%d]: a standard endpoint needs a secret (whsec_...): %w", i, err)
+			}
+		}
+	}
+	return nil
 }
 
 // Internal is the listener of probes and metrics.

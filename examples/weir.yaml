@@ -37,3 +37,14 @@ pricing:
 
 log:
   level: info
+
+alerts:
+  # Percentages of a budget limit that alert, once per window.
+  # thresholds: [80, 100]
+  # key_expiry_warning: 168h
+  # Webhooks besides those managed with weir admin alerts.
+  # endpoints:
+  #   - name: ops
+  #     url: https://hooks.slack.com/services/...
+  #     format: slack
+  #     events: ["provider.*", "budget.*"]

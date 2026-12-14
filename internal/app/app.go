@@ -29,7 +29,9 @@ import (
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/weir/internal/admin"
+	"github.com/luminyra/weir/internal/alerts"
 	"github.com/luminyra/weir/internal/config"
+	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/gateway"
 	"github.com/luminyra/weir/internal/pricing"
 	"github.com/luminyra/weir/internal/secret"
@@ -94,6 +96,9 @@ func Migrate(ctx context.Context, db *cask.DB, st *store.Store) error {
 	if err := bs.Migrate(ctx); err != nil {
 		return fmt.Errorf("migrate budgets: %w", err)
 	}
+	if err := alerts.Migrate(ctx, db.Pool()); err != nil {
+		return fmt.Errorf("migrate alerts: %w", err)
+	}
 	return nil
 }
 
@@ -105,6 +110,11 @@ type app struct {
 	clients  *clients
 	logger   *slog.Logger
 	counters *resil.SQLCounterStore
+	alerts   *alerts.Notifier // nil when alerts are off
+	tracker  *budget.Tracker
+	loc      *time.Location
+	spendMu  sync.Mutex
+	checked  map[string]time.Time // budget subjects by when their thresholds were last checked
 
 	mu        sync.Mutex // serializes reloads
 	lastError string
@@ -216,6 +226,23 @@ func Run(ctx context.Context, args []string, o Options) error {
 	opts.Counters = a.counters
 	if tracker != nil {
 		opts.Budget = tracker
+		a.tracker = tracker
+		a.loc, _ = cfg.Budgets.Location() // validated
+	}
+	if !cfg.Alerts.Disabled {
+		static := make([]core.AlertEndpoint, len(cfg.Alerts.Endpoints))
+		for i, e := range cfg.Alerts.Endpoints {
+			static[i] = e.Endpoint()
+		}
+		a.alerts, err = alerts.New(db.Pool(), st, alerts.Config{
+			Static: static, AllowPrivateNetworks: cfg.Alerts.AllowPrivateNetworks, TxOf: db.TxOf, Logger: logger,
+		})
+		if err != nil {
+			return err
+		}
+		if tracker != nil {
+			opts.OnSpend = a.spent
+		}
 	}
 	data, err := a.data(ctx)
 	if err != nil {
@@ -225,7 +252,11 @@ func Run(ctx context.Context, args []string, o Options) error {
 		return err
 	}
 	a.report(a.gw.State())
-	api := admin.New(admin.Options{Store: st, Gateway: a.gw, Tracker: tracker, Reload: a.reload, Logger: logger})
+	adminOpts := admin.Options{Store: st, Gateway: a.gw, Tracker: tracker, Reload: a.reload, Logger: logger}
+	if a.alerts != nil {
+		adminOpts.Alerts = a.alerts
+	}
+	api := admin.New(adminOpts)
 
 	life := cfg.Lifecycle
 	life.Logger = logger
@@ -233,6 +264,10 @@ func Run(ctx context.Context, args []string, o Options) error {
 	// Registered first, so it stops last and writes what the servers
 	// recorded while they drained.
 	service.Add(srv.Worker("usage", writer.Run))
+	if a.alerts != nil {
+		// Stops after the servers, which may still emit alerts.
+		service.Add(srv.Serve("alerts", a.alerts.Dispatcher()))
+	}
 
 	servers := map[string]*srv.HTTPServer{}
 	if !cfg.Internal.Disabled {
@@ -268,6 +303,11 @@ func Run(ctx context.Context, args []string, o Options) error {
 		srv.Worker("listen", func(ctx context.Context) error { a.listen(ctx); return nil }),
 		srv.Worker("refresh", func(ctx context.Context) error { a.every(ctx, cfg.ReloadInterval, a.refresh); return nil }),
 		srv.Worker("maintenance", func(ctx context.Context) error { a.maintain(ctx); a.every(ctx, time.Hour, a.maintain); return nil }),
+		srv.Worker("key-expiry", func(ctx context.Context) error {
+			a.keysExpiring(ctx)
+			a.every(ctx, time.Hour, a.keysExpiring)
+			return nil
+		}),
 	)
 	if o.Started != nil {
 		service.Add(srv.Hook("started", func(context.Context) error {
@@ -393,6 +433,9 @@ func (a *app) maintain(ctx context.Context) {
 	if _, err := a.store.SweepCooldowns(ctx); err != nil {
 		a.logger.WarnContext(ctx, "cannot sweep cooldowns", slog.Any("error", err))
 	}
+	if _, err := a.store.SweepAlertClaims(ctx, time.Now().AddDate(0, 0, -60)); err != nil {
+		a.logger.WarnContext(ctx, "cannot sweep alert claims", slog.Any("error", err))
+	}
 	if a.counters != nil {
 		if _, err := a.counters.DeleteExpired(ctx); err != nil {
 			a.logger.WarnContext(ctx, "cannot sweep rate counters", slog.Any("error", err))
@@ -494,6 +537,9 @@ func (d disabler) DisableProvider(ctx context.Context, id uuid.UUID, reason stri
 	changed, err := d.a.store.DisableProvider(ctx, id, reason)
 	if err != nil || !changed {
 		return changed, err
+	}
+	if p, err := d.a.store.Provider(ctx, id); err == nil {
+		d.a.emit(ctx, alerts.ProviderDisabledEvent(p.Name, reason))
 	}
 	if err := d.a.store.Notify(ctx); err != nil {
 		d.a.logger.WarnContext(ctx, "cannot notify other instances", slog.Any("error", err))

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll"
+	"github.com/luminyra/weir/internal/alerts"
 	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/gateway"
 	"github.com/luminyra/weir/internal/provider"
@@ -474,6 +476,12 @@ func (a *API) updateProvider(w http.ResponseWriter, r *http.Request, p *gateway.
 		}
 	}
 	a.changed(r.Context(), p, "update", "provider", prov.ID.String(), changes)
+	switch {
+	case wasDisabled && !prov.Disabled:
+		a.emit(r.Context(), alerts.ProviderRecoveredEvent(prov.Name))
+	case !wasDisabled && prov.Disabled:
+		a.emit(r.Context(), alerts.ProviderDisabledEvent(prov.Name, cmp.Or(prov.DisabledReason, "disabled by "+p.Member.Name)))
+	}
 	return reply(w, http.StatusOK, viewProvider(prov))
 }
 

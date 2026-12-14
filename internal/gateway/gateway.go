@@ -60,6 +60,9 @@ type Options struct {
 	Disabler Disabler
 	// Budget enforces spending limits; nil enforces none.
 	Budget Budget
+	// OnSpend, when set, is called in its own goroutine after a request's
+	// cost is charged to budgets, such as to check alert thresholds.
+	OnSpend func(ctx context.Context, budgets []budget.Budget)
 	// Metrics records request metrics; nil records none.
 	Metrics *Metrics
 	Logger  *slog.Logger

@@ -107,3 +107,41 @@ func TestCatalog(t *testing.T) {
 		t.Error("missing catalog accepted")
 	}
 }
+
+func TestAlerts(t *testing.T) {
+	var c Config
+	err := Decode([]byte(`
+alerts:
+  thresholds: [50, 90]
+  endpoints:
+    - name: ops
+      url: https://hooks.slack.com/services/x
+      format: slack
+      events: ["provider.*"]
+`), &c)
+	if err != nil || c.Alerts.Validate() != nil {
+		t.Fatalf("%+v %v", c.Alerts, err)
+	}
+	if got := c.Alerts.Levels(); len(got) != 2 || got[0] != 90 {
+		t.Errorf("levels %v", got)
+	}
+	if got := (Alerts{}).Levels(); len(got) != 2 || got[0] != 100 || got[1] != 80 {
+		t.Errorf("default levels %v", got)
+	}
+	if ep := (AlertEndpoint{Name: "a", URL: "https://x.example.com"}).Endpoint(); ep.Format != "standard" {
+		t.Errorf("default format %s", ep.Format)
+	}
+	for _, bad := range []Alerts{
+		{Thresholds: []int{0}},
+		{KeyExpiryWarning: -1},
+		{Endpoints: []AlertEndpoint{{Name: "a", URL: "nope", Format: "slack"}}},
+		{Endpoints: []AlertEndpoint{{Name: "a", URL: "https://x.example.com"}}},
+	} {
+		if bad.Validate() == nil {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+	if err := (Usage{Retention: -1}).Validate(); err == nil {
+		t.Error("negative retention accepted")
+	}
+}

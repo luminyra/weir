@@ -21,6 +21,7 @@ import (
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/trans"
+	"github.com/luminyra/weir/internal/alerts"
 	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/gateway"
 	"github.com/luminyra/weir/internal/store"
@@ -39,6 +40,14 @@ type API struct {
 	now     func() time.Time
 	mux     *http.ServeMux
 	client  *http.Client
+	alerts  Alerts
+}
+
+// Alerts queues alerts and tests alert endpoints. *alerts.Notifier
+// implements it.
+type Alerts interface {
+	Emit(ctx context.Context, e alerts.Event) error
+	SendTest(ctx context.Context, ep core.AlertEndpoint) error
 }
 
 // Options configure an [API].
@@ -54,11 +63,13 @@ type Options struct {
 	Logger *slog.Logger
 	// Client sends provider tests; nil uses each provider's client.
 	Client *http.Client
+	// Alerts sends alerts; nil when alerts are off.
+	Alerts Alerts
 }
 
 // New returns the API.
 func New(o Options) *API {
-	a := &API{store: o.Store, gw: o.Gateway, tracker: o.Tracker, reload: o.Reload, logger: o.Logger, now: time.Now, client: o.Client}
+	a := &API{store: o.Store, gw: o.Gateway, tracker: o.Tracker, reload: o.Reload, logger: o.Logger, now: time.Now, client: o.Client, alerts: o.Alerts}
 	if a.logger == nil {
 		a.logger = slog.Default()
 	}
@@ -115,6 +126,13 @@ func New(o Options) *API {
 	admin("GET /weir/v1/admin/budgets/{subject}", a.getBudget)
 	admin("PUT /weir/v1/admin/budgets/{subject}", a.putBudget)
 	admin("DELETE /weir/v1/admin/budgets/{subject}", a.deleteBudget)
+
+	admin("GET /weir/v1/admin/alerts", a.listAlerts)
+	admin("POST /weir/v1/admin/alerts", a.createAlert)
+	admin("GET /weir/v1/admin/alerts/{id}", a.getAlert)
+	admin("PATCH /weir/v1/admin/alerts/{id}", a.updateAlert)
+	admin("DELETE /weir/v1/admin/alerts/{id}", a.deleteAlert)
+	admin("POST /weir/v1/admin/alerts/{id}/test", a.testAlert)
 
 	admin("GET /weir/v1/admin/usage", a.usageSummary)
 	admin("GET /weir/v1/admin/usage/recent", a.recentUsage)

@@ -5,6 +5,7 @@ package admin_test
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"uuid"
@@ -19,6 +21,7 @@ import (
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/weir/internal/admin"
+	"github.com/luminyra/weir/internal/alerts"
 	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/gateway"
 	"github.com/luminyra/weir/internal/pricing"
@@ -34,6 +37,38 @@ type harness struct {
 	admin  string // admin key
 	root   core.Member
 	prices *pricing.Prices
+	alerts *fakeAlerts
+}
+
+type fakeAlerts struct {
+	mu     sync.Mutex
+	events []alerts.Event
+	tested []core.AlertEndpoint
+	fail   error
+}
+
+func (f *fakeAlerts) Emit(_ context.Context, e alerts.Event) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.events = append(f.events, e)
+	return f.fail
+}
+
+func (f *fakeAlerts) SendTest(_ context.Context, ep core.AlertEndpoint) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tested = append(f.tested, ep)
+	return f.fail
+}
+
+func (f *fakeAlerts) types() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, e := range f.events {
+		out = append(out, e.Type)
+	}
+	return out
 }
 
 func clients(string) (*http.Client, error) { return http.DefaultClient, nil }
@@ -42,7 +77,7 @@ func newHarness(t *testing.T) *harness {
 	t.Helper()
 	ctx := t.Context()
 	db, st := dbtest.Store(t)
-	h := &harness{t: t, st: st, prices: pricing.New()}
+	h := &harness{t: t, st: st, prices: pricing.New(), alerts: &fakeAlerts{}}
 	h.root = core.Member{Name: "root", Role: core.RoleAdmin}
 	if err := st.CreateMember(ctx, &h.root); err != nil {
 		t.Fatal(err)
@@ -67,7 +102,7 @@ func newHarness(t *testing.T) *harness {
 		h.gw.Apply(gateway.Build(h.data(ctx), clients))
 		return nil
 	}
-	api := admin.New(admin.Options{Store: st, Gateway: h.gw, Tracker: tracker, Reload: reload, Logger: logger})
+	api := admin.New(admin.Options{Store: st, Gateway: h.gw, Tracker: tracker, Reload: reload, Logger: logger, Alerts: h.alerts})
 	mux := http.NewServeMux()
 	mux.Handle(admin.Prefix, api)
 	mux.Handle("/", h.gw)
@@ -449,4 +484,67 @@ func TestBudgetsAndUsage(t *testing.T) {
 	}
 	h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage/recent", ""))
 	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/usage/recent?member=nobody", ""))
+}
+
+func TestAlertEndpoints(t *testing.T) {
+	h := newHarness(t)
+	r := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/alerts", `{"name":"ops","url":"https://hooks.example.com/secret/path?token=t"}`))
+	ep := r.v["endpoint"].(map[string]any)
+	if !strings.HasPrefix(str(r.v, "secret"), "whsec_") || str(ep, "format") != "standard" || ep["has_secret"] != true ||
+		str(ep, "url") != "https://hooks.example.com/…" || strings.Contains(r.body, "token=t") {
+		t.Errorf("created: %s", r.body)
+	}
+	id := str(ep, "id")
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/alerts", `{"name":"feishu","url":"https://open.feishu.cn/hook/x","format":"feishu","secret":"bot","events":["budget.*"]}`))
+	h.must(409, h.call(h.admin, "POST", "/weir/v1/admin/alerts", `{"name":"OPS","url":"https://a.example.com","format":"slack"}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/alerts", `{"name":"x","url":"ftp://a","format":"slack"}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/alerts", `{"name":"x","url":"https://a.example.com","format":"pager"}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/alerts", `{"name":"x","url":"https://a.example.com","format":"slack","secret":"s"}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/alerts", `{"name":"x","url":"https://a.example.com","secret":"plain"}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/alerts", `{"name":"x","url":"https://a.example.com","events":[""]}`))
+
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/alerts", ""))
+	if eps := list(r.v, "endpoints"); len(eps) != 2 || strings.Contains(r.body, "whsec_") || strings.Contains(r.body, `"bot"`) {
+		t.Errorf("list: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/alerts/ops", ""))
+	if str(r.v, "id") != id {
+		t.Errorf("by name: %s", r.body)
+	}
+	h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/alerts/"+id, ""))
+	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/alerts/nope", ""))
+
+	// Switching to Slack drops the secret; back to standard makes a new one.
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/alerts/ops", `{"format":"slack","events":["provider.*"]}`))
+	if r.v["endpoint"].(map[string]any)["has_secret"] != false || r.v["secret"] != nil {
+		t.Errorf("to slack: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/alerts/ops", `{"format":"standard"}`))
+	if !strings.HasPrefix(str(r.v, "secret"), "whsec_") {
+		t.Errorf("to standard: %s", r.body)
+	}
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/alerts/ops", `{"bogus":1}`))
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/alerts/ops", `{"url":"nope"}`))
+
+	r = h.must(200, h.call(h.admin, "POST", "/weir/v1/admin/alerts/ops/test", ""))
+	if r.v["ok"] != true || len(h.alerts.tested) != 1 || h.alerts.tested[0].URL != "https://hooks.example.com/secret/path?token=t" {
+		t.Errorf("test: %s", r.body)
+	}
+	h.alerts.fail = errors.New("endpoint answered 500")
+	r = h.must(200, h.call(h.admin, "POST", "/weir/v1/admin/alerts/ops/test", ""))
+	if r.v["ok"] != false || str(r.v, "error") != "endpoint answered 500" {
+		t.Errorf("failed test: %s", r.body)
+	}
+	h.alerts.fail = nil
+
+	// Turning a provider off and on alerts.
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers", `{"name":"p","preset":"openai","credential":"sk"}`))
+	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/p", `{"disabled":true}`))
+	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/p", `{"disabled":false}`))
+	if got := h.alerts.types(); !slices.Equal(got, []string{alerts.ProviderDisabled, alerts.ProviderRecovered}) {
+		t.Errorf("provider alerts %v", got)
+	}
+
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/alerts/ops", ""))
+	h.must(404, h.call(h.admin, "DELETE", "/weir/v1/admin/alerts/ops", ""))
 }

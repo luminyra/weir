@@ -35,6 +35,7 @@ type Store struct {
 	budgets   *cask.Table[budgetPO]
 	usage     *cask.Table[usagePO]
 	audit     *cask.Table[auditPO]
+	alerts    *cask.Table[alertEndpointPO]
 }
 
 // New returns a store on db that seals credentials with keys.
@@ -50,6 +51,7 @@ func New(db *cask.DB, keys *secret.Keyring) *Store {
 		budgets:   db.Table[budgetPO]("budgets"),
 		usage:     db.Table[usagePO]("usage_logs"),
 		audit:     db.Table[auditPO]("audit_log"),
+		alerts:    db.Table[alertEndpointPO]("alert_endpoints"),
 	}
 }
 
@@ -421,6 +423,24 @@ func (s *Store) ResealCredentials(ctx context.Context) (int, error) {
 		}
 		po.Credential = s.keys.Seal(p.Credential, po.ID.String())
 		if err := s.providers.Update(ctx, &po, &po.Credential); err != nil {
+			return n, err
+		}
+		n++
+	}
+	alerts, err := s.db.List[alertEndpointPO](ctx, "SELECT * FROM alert_endpoints")
+	if err != nil {
+		return n, err
+	}
+	for _, po := range alerts {
+		if !s.keys.Stale(po.URL) && !s.keys.Stale(po.Secret) {
+			continue
+		}
+		e, err := s.alertDomain(po)
+		if err != nil {
+			return n, err
+		}
+		row := s.alertRow(&e)
+		if err := s.alerts.Update(ctx, &row, &row.URL, &row.Secret); err != nil {
 			return n, err
 		}
 		n++

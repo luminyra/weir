@@ -14,6 +14,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // registers pgx
 	"github.com/luminyra/cask"
 	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/weir/internal/alerts"
 	"github.com/luminyra/weir/internal/secret"
 	"github.com/luminyra/weir/internal/store"
 )
@@ -76,6 +77,9 @@ func Store(t testing.TB) (*cask.DB, *store.Store) {
 	}
 	if err := bs.Migrate(t.Context()); err != nil {
 		t.Fatalf("cannot migrate budgets: %v", err)
+	}
+	if err := alerts.Migrate(t.Context(), db.Pool()); err != nil {
+		t.Fatalf("cannot migrate alerts: %v", err)
 	}
 	return db, st
 }

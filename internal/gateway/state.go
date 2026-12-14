@@ -175,3 +175,28 @@ func (g *Gateway) Unpriced(t time.Time) []UnpricedTarget {
 	}
 	return out
 }
+
+// MemberName returns a member's name, or its ID when unknown.
+func (s *State) MemberName(id uuid.UUID) string {
+	if m, ok := s.members[id]; ok {
+		return m.Name
+	}
+	return id.String()
+}
+
+// SubjectName names the member or project of a budget subject, empty for a
+// key or an unknown one.
+func (s *State) SubjectName(subject string) string {
+	kind, ref, _ := strings.Cut(subject, ":")
+	id, err := uuid.Parse(ref)
+	if err != nil {
+		return ""
+	}
+	switch kind {
+	case core.SubjectMember:
+		return s.members[id].Name
+	case core.SubjectProject:
+		return s.projects[id].Name
+	}
+	return ""
+}

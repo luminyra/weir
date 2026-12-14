@@ -134,7 +134,8 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	member := p.Member.ID
 	rec.MemberID, rec.KeyID, rec.ProjectID = &member, p.Key.ID, p.Key.ProjectID
 	var hold *budget.Hold
-	defer func() { g.finish(ctx, rec, hold, p, start) }()
+	var budgets []budget.Budget
+	defer func() { g.finish(ctx, rec, hold, budgets, p, start) }()
 
 	body, ok := g.readBody(w, r, c.dialect)
 	if !ok {
@@ -188,7 +189,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	if rt.Sticky {
 		seed = p.Key.ID + "|" + session(r)
 	}
-	budgets := st.Budgets(p.Key)
+	budgets = st.Budgets(p.Key)
 	budgeted := false
 	if g.o.Budget != nil {
 		for _, b := range budgets {
@@ -508,7 +509,7 @@ func (f *firstWrite) Write(b []byte) (int, error) {
 func (f *firstWrite) Flush() { _ = http.NewResponseController(f.w).Flush() }
 
 // finish settles the budget and records the request.
-func (g *Gateway) finish(ctx context.Context, rec *store.Usage, hold *budget.Hold, p *Principal, start time.Time) {
+func (g *Gateway) finish(ctx context.Context, rec *store.Usage, hold *budget.Hold, budgets []budget.Budget, p *Principal, start time.Time) {
 	rec.DurationMillis = int(g.o.now().Sub(start) / time.Millisecond)
 	if hold != nil {
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -521,6 +522,8 @@ func (g *Gateway) finish(ctx context.Context, rec *store.Usage, hold *budget.Hol
 		cancel()
 		if err != nil {
 			g.o.Logger.Error("cannot settle a budget hold", slog.String("request_id", rec.RequestID), slog.Any("error", err))
+		} else if rec.Cost > 0 && g.o.OnSpend != nil {
+			go g.o.OnSpend(context.WithoutCancel(ctx), budgets)
 		}
 	}
 	if g.o.Recorder != nil {

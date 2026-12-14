@@ -87,15 +87,16 @@ func TestServe(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := map[string]string{
-		"WEIR_DATABASE_URL":               dsn,
-		"WEIR_SECRETS_KEY":                key,
-		"WEIR_LISTEN":                     "127.0.0.1:0",
-		"WEIR_INTERNAL_ADDRESS":           "127.0.0.1:0",
-		"WEIR_USAGE_INTERVAL":             "50ms",
-		"WEIR_PRICING_CATALOG_FILE":       catalog,
-		"WEIR_RELOAD_INTERVAL":            "1h",
-		"WEIR_USAGE_RETENTION":            "8760h",
-		"WEIR_LIFECYCLE_SHUTDOWN_TIMEOUT": "10s",
+		"WEIR_DATABASE_URL":                  dsn,
+		"WEIR_SECRETS_KEY":                   key,
+		"WEIR_LISTEN":                        "127.0.0.1:0",
+		"WEIR_INTERNAL_ADDRESS":              "127.0.0.1:0",
+		"WEIR_USAGE_INTERVAL":                "50ms",
+		"WEIR_PRICING_CATALOG_FILE":          catalog,
+		"WEIR_RELOAD_INTERVAL":               "1h",
+		"WEIR_USAGE_RETENTION":               "8760h",
+		"WEIR_ALERTS_ALLOW_PRIVATE_NETWORKS": "true",
+		"WEIR_LIFECYCLE_SHUTDOWN_TIMEOUT":    "10s",
 	}
 	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
 
@@ -110,6 +111,25 @@ func TestServe(t *testing.T) {
 		_, _ = io.WriteString(w, `{"error":{"message":"invalid key","type":"invalid_request_error"}}`)
 	}))
 	defer refused.Close()
+	var alertMu sync.Mutex
+	var alertBodies []string
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		alertMu.Lock()
+		alertBodies = append(alertBodies, string(b))
+		alertMu.Unlock()
+	}))
+	defer hook.Close()
+	alerted := func(text string) bool {
+		alertMu.Lock()
+		defer alertMu.Unlock()
+		for _, b := range alertBodies {
+			if strings.Contains(b, text) {
+				return true
+			}
+		}
+		return false
+	}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -167,7 +187,18 @@ func TestServe(t *testing.T) {
 		`{"name":"chat","targets":[{"provider":"refused","model":"up-model","priority":10},{"provider":"good","model":"up-model"}]}`); status != 201 {
 		t.Fatalf("create route: %d %s", status, body)
 	}
-	status, body := call(t, adminKey, "POST", public+"/v1/chat/completions", `{"model":"chat","messages":[{"role":"user","content":"ping"}]}`)
+	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/alerts",
+		fmt.Sprintf(`{"name":"ops","url":%q,"format":"slack"}`, hook.URL+"/hook")); status != 201 {
+		t.Fatalf("create alert endpoint: %d %s", status, body)
+	}
+	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/alerts/ops/test", ""); status != 200 || !strings.Contains(body, `"ok":true`) {
+		t.Fatalf("test alert: %d %s", status, body)
+	}
+	// $0.005 a day: the request's $0.0045 crosses 80%.
+	if status, body := call(t, adminKey, "PUT", public+"/weir/v1/admin/budgets/member:root", `{"limits":[{"window":"day","max":"0.005"}]}`); status != 200 {
+		t.Fatalf("budget: %d %s", status, body)
+	}
+	status, body := call(t, adminKey, "POST", public+"/v1/chat/completions", `{"model":"chat","max_tokens":1,"messages":[{"role":"user","content":"ping"}]}`)
 	if status != 200 || !strings.Contains(body, "pong") {
 		t.Fatalf("chat: %d %s", status, body)
 	}
@@ -181,6 +212,10 @@ func TestServe(t *testing.T) {
 			}
 		}
 		return false
+	})
+
+	eventually(t, "the alerts", func() bool {
+		return alerted("weir test alert") && alerted("provider refused disabled") && alerted("spent 80% of its day budget")
 	})
 
 	// The usage record is written, priced by the catalog file:

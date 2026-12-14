@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -61,6 +62,23 @@ func TestCooldowns(t *testing.T) {
 	}
 	if n, err := st.SweepCooldowns(ctx); err != nil || n != 1 {
 		t.Errorf("swept %d, %v", n, err)
+	}
+
+	// Keys expiring within a week, not revoked.
+	m := core.Member{Name: "m", Role: core.RoleMember}
+	if err := st.CreateMember(ctx, &m); err != nil {
+		t.Fatal(err)
+	}
+	soon, later := time.Now().Add(24*time.Hour), time.Now().Add(30*24*time.Hour)
+	for i, exp := range []*time.Time{&soon, &later, nil} {
+		k := core.Key{ID: fmt.Sprintf("k%d", i), MemberID: m.ID, ExpiresAt: exp}
+		if err := st.CreateKey(ctx, &k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys, err := st.KeysExpiring(ctx, time.Now(), time.Now().Add(7*24*time.Hour))
+	if err != nil || len(keys) != 1 || keys[0].ID != "k0" {
+		t.Errorf("expiring %+v %v", keys, err)
 	}
 
 	// The keys' rate counters live in the migrated table.

@@ -80,6 +80,9 @@ func TestAdminCommands(t *testing.T) {
 		{[]string{"providers", "update", "a", "-f", "-"}, "PATCH", "/weir/v1/admin/providers/a", `{"from":"stdin"}`},
 		{[]string{"providers", "test", "a", "-model", "m"}, "POST", "/weir/v1/admin/providers/a/test", `{"dialect":"","model":"m"}`},
 		{[]string{"routes", "show", "chat"}, "GET", "/weir/v1/admin/routes/chat", ""},
+		{[]string{"alerts", "create", "name=ops", "url=https://hooks.example.com/x", "format=slack"}, "POST", "/weir/v1/admin/alerts", `{"name":"ops","url":"https://hooks.example.com/x","format":"slack"}`},
+		{[]string{"alerts", "test", "ops"}, "POST", "/weir/v1/admin/alerts/ops/test", ""},
+		{[]string{"alerts"}, "GET", "/weir/v1/admin/alerts", ""},
 		{[]string{"models", "unpriced"}, "GET", "/weir/v1/admin/models/unpriced", ""},
 		{[]string{"models", "set", "gpt-x", `price={"rates":{"input_tokens":"1"}}`}, "PUT", "/weir/v1/admin/models/gpt-x", `{"price":{"rates":{"input_tokens":"1"}}}`},
 		{[]string{"models"}, "GET", "/weir/v1/admin/models", ""},
@@ -142,7 +145,7 @@ func TestAdminUsageErrors(t *testing.T) {
 	env, _, _ := testEnv(t, map[string]string{"WEIR_SERVER": a.srv.URL, "WEIR_KEY": "k"})
 	for _, args := range [][]string{
 		nil, {"help"}, {"planets"}, {"status", "now"}, {"members", "get"}, {"members", "update"}, {"members", "fly"},
-		{"keys", "revoke"}, {"providers", "test", "a"}, {"models", "set"}, {"models", "delete"}, {"models", "fly"},
+		{"keys", "revoke"}, {"providers", "test", "a"}, {"models", "set"}, {"models", "delete"}, {"alerts", "test"}, {"models", "fly"},
 		{"budgets", "get"}, {"budgets", "set"}, {"budgets", "set", "member:a", "month"}, {"budgets", "fly"},
 		{"members", "create", "-data", "{"}, {"members", "create", "-data", "{}", "a=b"}, {"members", "create", "novalue"},
 		{"members", "create", "-f", "/no/such/file"},

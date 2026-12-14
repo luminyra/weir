@@ -19,7 +19,8 @@ const adminUsage = `usage: weir admin <resource> <command> [flags]
   members|projects|keys|providers|routes  list | get <id> | create [data] | update <id> [data] | delete <id>
   keys revoke <id>                        revoke a key
   providers test <id> -model <model>      send a test request
-  models                                  list | set <name> [data] | delete <name>
+  models                                  list | unpriced | set <name> [data] | delete <name>
+  alerts                                  list | get | create | update | delete, as above; test <id>
   budgets                                 list | get <subject> | set <subject> <window>=<usd>... | delete <subject>
   usage | audit | status | presets        read
 
@@ -81,6 +82,17 @@ func Admin(ctx context.Context, args []string, env Env) error {
 		method, path = http.MethodGet, base
 		if verb == "recent" {
 			path += "/recent"
+		}
+	case "alerts":
+		method, path, payload, err = crud(verb, base, pos, body)
+		if err != nil {
+			return err
+		}
+		if verb == "test" {
+			if len(pos) != 1 {
+				return usageErr("weir admin alerts test <id>")
+			}
+			method, path = http.MethodPost, base+"/"+url.PathEscape(pos[0])+"/test"
 		}
 	case "members", "projects", "keys", "providers", "routes":
 		method, path, payload, err = crud(verb, base, pos, body)
@@ -157,6 +169,14 @@ func Admin(ctx context.Context, args []string, env Env) error {
 	}
 	if err != nil {
 		return err
+	}
+	if resource == "alerts" && (verb == "create" || verb == "update") {
+		var created struct {
+			Secret string `json:"secret"`
+		}
+		if json.Unmarshal(out, &created) == nil && created.Secret != "" {
+			_, _ = fmt.Fprintf(env.Stderr, "The signing secret is shown only once; store it now.\n")
+		}
 	}
 	if resource == "keys" && verb == "create" {
 		var created struct {
