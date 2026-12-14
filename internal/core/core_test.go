@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -141,5 +142,54 @@ func TestCredentialPool(t *testing.T) {
 	}
 	if (&Provider{}).FirstSecret() != "" {
 		t.Error("secret of an empty pool")
+	}
+}
+
+func TestRouteTargets(t *testing.T) {
+	ok := Route{Name: "m", Strategy: StrategyPriority, Targets: []Target{{Route: "pool"}, {Provider: "p", Model: "x"}}}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tg := range []Target{{Route: "pool", Provider: "p"}, {Route: "pool", Model: "x"}, {Route: "M"}, {Provider: "p"}} {
+		r := Route{Name: "m", Strategy: StrategyPriority, Targets: []Target{tg}}
+		if err := r.Validate(); err == nil {
+			t.Errorf("%+v passed", tg)
+		}
+	}
+}
+
+func TestNesting(t *testing.T) {
+	routes := map[string]*Route{}
+	add := func(name string, kind string, to ...string) *Route {
+		r := &Route{Name: name, Kind: kind}
+		for _, n := range to {
+			r.Targets = append(r.Targets, Target{Route: n})
+		}
+		r.Targets = append(r.Targets, Target{Provider: "p", Model: "x"})
+		routes[strings.ToLower(name)] = r
+		return r
+	}
+	d := add("D", "")
+	c := add("c", "", "d")
+	b := add("b", "", "c")
+	a := add("a", "", "b")
+	for _, r := range []*Route{a, b, c, d} {
+		if err := Nesting(r, routes); err != nil {
+			t.Errorf("%s: %v", r.Name, err)
+		}
+	}
+	top := add("top", "", "a")
+	if err := Nesting(top, routes); err == nil || !strings.Contains(err.Error(), "4 levels") {
+		t.Errorf("too deep: %v", err)
+	}
+	d.Targets = append(d.Targets, Target{Route: "b"})
+	if err := Nesting(a, routes); err == nil || !strings.Contains(err.Error(), "leads back") {
+		t.Errorf("cycle: %v", err)
+	}
+	if err := Nesting(add("e", "", "nope"), routes); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Errorf("missing: %v", err)
+	}
+	if err := Nesting(add("f", KindEmbedding, "c"), routes); err == nil || !strings.Contains(err.Error(), "of kind chat, not embedding") {
+		t.Errorf("kind: %v", err)
 	}
 }

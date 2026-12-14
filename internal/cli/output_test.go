@@ -16,7 +16,7 @@ func TestAdminTables(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/members"):
 			return 200, `{"members":[{"id":"m2","name":"bob","role":"member","disabled":true}]}`
 		case strings.HasSuffix(r.URL.Path, "/routes"):
-			return 200, `{"routes":[{"id":"r1","name":"chat","strategy":"priority","sticky":true,"targets":[{"provider":"a","model":"x"},{"provider":"b","model":"y"}]}]}`
+			return 200, `{"routes":[{"id":"r1","name":"chat","strategy":"priority","sticky":true,"targets":[{"provider":"a","model":"x"},{"route":"b"}]}]}`
 		case strings.HasSuffix(r.URL.Path, "/things"):
 			return 200, `{"things":[{"b":[1,2],"a":{"k":"v"},"c":["p","q"]}]}`
 		}
@@ -59,7 +59,7 @@ func TestAdminTables(t *testing.T) {
 	if err := Admin(t.Context(), []string{"routes"}, env); err != nil {
 		t.Fatal(err)
 	}
-	if s := out.String(); !strings.Contains(s, "a/x,b/y") {
+	if s := out.String(); !strings.Contains(s, "a/x,route:b") {
 		t.Errorf("routes table:\n%s", s)
 	}
 	out.Reset()

@@ -3,6 +3,7 @@ package gateway
 import (
 	"time"
 
+	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/provider"
 )
 
@@ -13,8 +14,11 @@ type TargetStatus struct {
 	Provider   string `json:"provider"`
 	Model      string `json:"model"`
 	Credential string `json:"credential,omitzero"`
-	Priority   int    `json:"priority,omitzero"`
-	Weight     int    `json:"weight,omitzero"`
+	// Via names the nested routes, outermost first, that lead to the
+	// target.
+	Via      []string `json:"via,omitzero"`
+	Priority int      `json:"priority,omitzero"`
+	Weight   int      `json:"weight,omitzero"`
 	// Available is true when the target and credential may take a
 	// request now.
 	Available bool `json:"available"`
@@ -40,14 +44,14 @@ func (g *Gateway) RouteStatus(name string) ([]TargetStatus, bool) {
 		return nil, false
 	}
 	out := []TargetStatus{}
-	for _, t := range rt.Targets {
-		up, ok := st.Upstream(t.Provider)
-		if !ok {
-			continue
+	for _, c := range expand(st, rt, func(*Upstream, core.Target) (provider.Endpoint, bool) { return provider.Endpoint{}, true }) {
+		s := g.targetStatus(c)
+		for _, h := range c.path {
+			if h.route != "" {
+				s.Via = append(s.Via, h.route)
+			}
 		}
-		for _, c := range credentials(up, t, provider.Endpoint{}) {
-			out = append(out, g.targetStatus(c))
-		}
+		out = append(out, s)
 	}
 	return out, true
 }

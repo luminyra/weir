@@ -13,7 +13,7 @@ func TestSpeedsRankAndExplore(t *testing.T) {
 	s := newSpeeds()
 	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 	ids := []string{"a", "b", "c"}
-	key := func(i int) string { return ids[i] }
+	key := func(i int) (speed, bool) { return s.get(ids[i]) }
 	zero := func(int) int { return 0 }
 	if got := s.fastest(3, key, now, zero); got != 0 {
 		t.Errorf("untested first: %d", got)

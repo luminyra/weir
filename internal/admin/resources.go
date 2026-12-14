@@ -801,6 +801,9 @@ func (a *API) checkTargets(r *http.Request, rt *core.Route) error {
 		return err
 	}
 	for _, t := range rt.Targets {
+		if t.Route != "" {
+			continue // checkNesting looks at it
+		}
 		i := slices.IndexFunc(list, func(p core.Provider) bool { return strings.EqualFold(p.Name, t.Provider) })
 		if i < 0 {
 			return core.Invalid("targets", "provider "+t.Provider+" does not exist")
@@ -826,6 +829,46 @@ func (a *API) checkTargets(r *http.Request, rt *core.Route) error {
 	return nil
 }
 
+// checkNesting rejects a route whose route targets do not exist, are of
+// another kind, lead back to it or nest too deep, and a change to a route
+// that breaks one of the routes that target it. was is the route's name
+// before the change, empty for a new one.
+func (a *API) checkNesting(r *http.Request, rt *core.Route, was string) error {
+	list, err := a.store.Routes(r.Context())
+	if err != nil {
+		return err
+	}
+	all := make(map[string]*core.Route, len(list)+1)
+	for i := range list {
+		if list[i].ID != rt.ID {
+			all[strings.ToLower(list[i].Name)] = &list[i]
+		}
+	}
+	all[strings.ToLower(rt.Name)] = rt
+	if was != "" && !strings.EqualFold(was, rt.Name) {
+		if by := targetedBy(list, was); by != "" {
+			return core.Invalid("name", "route "+by+" targets route "+was+"; change that target first")
+		}
+	}
+	for _, other := range all {
+		if err := core.Nesting(other, all); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// targetedBy names a route among list with a target that is route name,
+// empty when none has.
+func targetedBy(list []core.Route, name string) string {
+	for _, rt := range list {
+		if slices.ContainsFunc(rt.Targets, func(t core.Target) bool { return strings.EqualFold(t.Route, name) }) {
+			return rt.Name
+		}
+	}
+	return ""
+}
+
 func (a *API) listRoutes(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
 	q, err := pageQuery(r)
 	if err != nil {
@@ -847,6 +890,9 @@ func (a *API) createRoute(w http.ResponseWriter, r *http.Request, p *gateway.Pri
 		return fail(err)
 	}
 	if err := a.checkTargets(r, &rt); err != nil {
+		return fail(err)
+	}
+	if err := a.checkNesting(r, &rt, ""); err != nil {
 		return fail(err)
 	}
 	if err := a.store.CreateRoute(r.Context(), &rt); err != nil {
@@ -883,7 +929,7 @@ func (a *API) updateRoute(w http.ResponseWriter, r *http.Request, p *gateway.Pri
 	if err != nil {
 		return fail(err)
 	}
-	id, created := rt.ID, rt.CreatedAt
+	id, created, was := rt.ID, rt.CreatedAt, rt.Name
 	data, err := readBody(r)
 	if err != nil {
 		return err
@@ -901,6 +947,9 @@ func (a *API) updateRoute(w http.ResponseWriter, r *http.Request, p *gateway.Pri
 	if err := a.checkTargets(r, &rt); err != nil {
 		return fail(err)
 	}
+	if err := a.checkNesting(r, &rt, was); err != nil {
+		return fail(err)
+	}
 	if err := a.store.UpdateRoute(r.Context(), &rt); err != nil {
 		return fail(err)
 	}
@@ -912,6 +961,13 @@ func (a *API) deleteRoute(w http.ResponseWriter, r *http.Request, p *gateway.Pri
 	rt, err := a.routeRef(r, r.PathValue("id"))
 	if err != nil {
 		return fail(err)
+	}
+	list, err := a.store.Routes(r.Context())
+	if err != nil {
+		return fail(err)
+	}
+	if by := targetedBy(list, rt.Name); by != "" {
+		return fail(core.Invalid("route", "route "+by+" targets route "+rt.Name+"; change that target first"))
 	}
 	if err := a.store.DeleteRoute(r.Context(), rt.ID); err != nil {
 		return fail(err)

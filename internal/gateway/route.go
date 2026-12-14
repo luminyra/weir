@@ -1,10 +1,12 @@
 package gateway
 
 import (
+	"cmp"
 	"hash/fnv"
 	"math"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,7 +29,25 @@ type candidate struct {
 	// window and output are the model's context window and output limit
 	// in tokens, zero when unknown.
 	window, output int
+	// path holds, from the route the client asked for down, the member
+	// of each route that leads to the target: a nested route, then
+	// perhaps another, and last the target itself.
+	path []hop
 }
+
+// hop is one member of a route on a candidate's path: a target or a
+// nested route, with its priority and weight in that route and the
+// route's strategy.
+type hop struct {
+	key              string
+	priority, weight int
+	strategy         core.Strategy
+	// route names a nested route, empty for a target.
+	route string
+}
+
+// routeKey keys a nested route member, apart from any target ID.
+func routeKey(name string) string { return "\x00route:" + strings.ToLower(name) }
 
 // targetID names the target, provider and model, for stickiness and the
 // cooldowns that keep out every credential, such as after an overload.
@@ -83,23 +103,59 @@ func credentials(up *Upstream, t core.Target, e provider.Endpoint) []candidate {
 	return out
 }
 
+// expand lists the candidates of a route, in its order, each target with
+// every credential of its provider, nested routes expanded in their
+// place down to core.MaxNesting levels. endpoint chooses a target's
+// endpoint, or leaves the target out.
+func expand(st *State, rt *core.Route, endpoint func(up *Upstream, t core.Target) (provider.Endpoint, bool)) []candidate {
+	var out []candidate
+	var walk func(rt *core.Route, prefix []hop, depth int)
+	walk = func(rt *core.Route, prefix []hop, depth int) {
+		for _, t := range rt.Targets {
+			h := hop{priority: t.Priority, weight: t.Weight, strategy: rt.Strategy}
+			if t.Route != "" {
+				inner, ok := st.routes[strings.ToLower(t.Route)]
+				if !ok || depth >= core.MaxNesting || !inner.Is(kindOr(rt)) {
+					continue
+				}
+				h.key, h.route = routeKey(inner.Name), inner.Name
+				walk(inner, append(slices.Clip(prefix), h), depth+1)
+				continue
+			}
+			up, ok := st.Upstream(t.Provider)
+			if !ok {
+				continue
+			}
+			e, ok := endpoint(up, t)
+			if !ok {
+				continue
+			}
+			h.key = strings.ToLower(up.Name) + "|" + t.Model
+			path := append(slices.Clip(prefix), h)
+			for _, c := range credentials(up, t, e) {
+				c.path = path
+				out = append(out, c)
+			}
+		}
+	}
+	walk(rt, nil, 0)
+	return out
+}
+
+func kindOr(rt *core.Route) string {
+	if rt.Kind == "" {
+		return core.KindChat
+	}
+	return rt.Kind
+}
+
 // candidates lists the targets of a route that speak a dialect the
 // request can be sent in, in the route's order, each with every
 // credential of its provider.
 func candidates(st *State, rt *core.Route, client string, stateful bool) []candidate {
-	out := make([]candidate, 0, len(rt.Targets))
-	for _, t := range rt.Targets {
-		up, ok := st.Upstream(t.Provider)
-		if !ok {
-			continue
-		}
-		e, ok := provider.Choose(up.Endpoints, client, t.Model, stateful)
-		if !ok {
-			continue
-		}
-		out = append(out, credentials(up, t, e)...)
-	}
-	return out
+	return expand(st, rt, func(up *Upstream, t core.Target) (provider.Endpoint, bool) {
+		return provider.Choose(up.Endpoints, client, t.Model, stateful)
+	})
 }
 
 // health tracks which targets and credentials may take requests: those
@@ -304,11 +360,13 @@ type unavailable struct {
 	rateLimit bool
 }
 
-// pick chooses a candidate not yet tried: a target, then one of its
-// credentials. A non-empty seed, the session of a sticky route, chooses
-// both by rendezvous hashing instead of at random, so every instance
-// sends a session to the same target and credential, and only the
-// sessions of a target or credential that leaves move.
+// pick chooses a candidate not yet tried: at each level of the route,
+// from the one the client asked for down through nested routes, a member
+// by that route's strategy, until a target; then one of its credentials.
+// strategy is the route's, for candidates without a path. A non-empty
+// seed, the session of a sticky route, chooses by rendezvous hashing
+// instead, so every instance sends a session to the same target and
+// credential, and only the sessions of one that leaves move.
 func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[string]bool, seed string, rnd func(int) int) (candidate, bool, unavailable) {
 	var why unavailable
 	why.rateLimit = true
@@ -334,56 +392,69 @@ func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[strin
 		}
 		return candidate{}, false, why
 	}
-	if strategy == core.StrategyPriority || strategy == "" {
-		top := usable[0].target.Priority
+	return h.choose(usable, strategy, 0, seed, rnd), true, unavailable{}
+}
+
+// member is c's member of the route at a level of its path.
+func (c candidate) member(level int, strategy core.Strategy) hop {
+	if level < len(c.path) {
+		return c.path[level]
+	}
+	return hop{key: c.targetID(), priority: c.target.Priority, weight: c.target.Weight, strategy: strategy}
+}
+
+// leaf reports whether a candidate's member at a level is its target.
+func (c candidate) leaf(level int) bool { return level >= len(c.path)-1 }
+
+// choose picks among usable candidates at a level of their paths.
+func (h *health) choose(usable []candidate, strategy core.Strategy, level int, seed string, rnd func(int) int) candidate {
+	strategy = cmp.Or(usable[0].member(level, strategy).strategy, core.StrategyPriority)
+	if strategy == core.StrategyPriority {
+		top := usable[0].member(level, strategy).priority
 		for _, c := range usable[1:] {
-			top = max(top, c.target.Priority)
+			top = max(top, c.member(level, strategy).priority)
 		}
-		n := 0
-		for _, c := range usable {
-			if c.target.Priority == top {
-				usable[n] = c
-				n++
-			}
-		}
-		usable = usable[:n]
+		usable = slices.DeleteFunc(slices.Clone(usable), func(c candidate) bool { return c.member(level, strategy).priority != top })
 	}
-	// The targets, in order, each with its usable credentials.
-	var targets []string
-	byTarget := map[string][]candidate{}
+	// The members, in order, each with its usable candidates.
+	var keys []string
+	byKey := map[string][]candidate{}
 	for _, c := range usable {
-		id := c.targetID()
-		if _, ok := byTarget[id]; !ok {
-			targets = append(targets, id)
+		k := c.member(level, strategy).key
+		if _, ok := byKey[k]; !ok {
+			keys = append(keys, k)
 		}
-		byTarget[id] = append(byTarget[id], c)
+		byKey[k] = append(byKey[k], c)
 	}
-	targetWeight := func(i int) int { return max(byTarget[targets[i]][0].target.Weight, 1) }
+	weight := func(i int) int { return max(byKey[keys[i]][0].member(level, strategy).weight, 1) }
 	now := h.now()
-	var creds []candidate
+	var group []candidate
 	switch {
 	case seed != "":
-		creds = byTarget[targets[rendezvous(len(targets), seed, func(i int) string { return targets[i] }, targetWeight)]]
+		group = byKey[keys[rendezvous(len(keys), seed, func(i int) string { return keys[i] }, weight)]]
 	case strategy == core.StrategyFastest:
-		creds = byTarget[targets[h.speeds.fastest(len(targets), func(i int) string { return targets[i] }, now, rnd)]]
+		group = byKey[keys[h.speeds.fastest(len(keys), func(i int) (speed, bool) { return h.speeds.best(byKey[keys[i]], now) }, now, rnd)]]
 	case strategy == core.StrategyQuota:
-		creds = byTarget[targets[h.byQuota(len(targets), func(i int) []candidate { return byTarget[targets[i]] }, targetWeight, now, rnd)]]
+		group = byKey[keys[h.byQuota(len(keys), func(i int) []candidate { return byKey[keys[i]] }, weight, now, rnd)]]
 	default:
-		creds = byTarget[targets[weighted(len(targets), targetWeight, rnd)]]
+		group = byKey[keys[weighted(len(keys), weight, rnd)]]
 	}
-	if len(creds) == 1 {
-		return creds[0], true, unavailable{}
+	if !group[0].leaf(level) {
+		return h.choose(group, strategy, level+1, seed, rnd)
 	}
-	credWeight := func(i int) int { return max(creds[i].cred.Weight, 1) }
+	if len(group) == 1 {
+		return group[0]
+	}
+	credWeight := func(i int) int { return max(group[i].cred.Weight, 1) }
 	switch {
 	case seed != "":
-		return creds[rendezvous(len(creds), seed, func(i int) string { return creds[i].cred.ID.String() }, credWeight)], true, unavailable{}
+		return group[rendezvous(len(group), seed, func(i int) string { return group[i].cred.ID.String() }, credWeight)]
 	case strategy == core.StrategyFastest:
-		return creds[h.speeds.fastest(len(creds), func(i int) string { return creds[i].id() }, now, rnd)], true, unavailable{}
+		return group[h.speeds.fastest(len(group), func(i int) (speed, bool) { return h.speeds.get(group[i].id()) }, now, rnd)]
 	case strategy == core.StrategyQuota:
-		return creds[h.byQuota(len(creds), func(i int) []candidate { return creds[i : i+1] }, credWeight, now, rnd)], true, unavailable{}
+		return group[h.byQuota(len(group), func(i int) []candidate { return group[i : i+1] }, credWeight, now, rnd)]
 	}
-	return creds[weighted(len(creds), credWeight, rnd)], true, unavailable{}
+	return group[weighted(len(group), credWeight, rnd)]
 }
 
 // weighted returns one of n choices at random in proportion to weight.

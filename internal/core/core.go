@@ -368,10 +368,14 @@ type Route struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// Target is one provider model behind a route.
+// Target is one provider model behind a route, or another route.
 type Target struct {
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+	// Route names another route of the same kind instead of a provider
+	// model: the outer route picks it as one member, and its own
+	// strategy picks among its targets.
+	Route string `json:"route,omitempty"`
 	// Priority orders targets for StrategyPriority: higher goes first.
 	Priority int `json:"priority,omitempty"`
 	// Weight shares requests among targets of one priority; zero means 1.
@@ -414,14 +418,68 @@ func (r *Route) Validate() error {
 	}
 	for i, t := range r.Targets {
 		field := "targets[" + strconv.Itoa(i) + "]"
-		if t.Provider == "" || t.Model == "" {
-			return Invalid(field, "needs a provider and a model")
+		switch {
+		case t.Route != "" && (t.Provider != "" || t.Model != ""):
+			return Invalid(field, "names a route or a provider and a model, not both")
+		case t.Route != "" && strings.EqualFold(t.Route, r.Name):
+			return Invalid(field, "a route cannot be its own target")
+		case t.Route == "" && (t.Provider == "" || t.Model == ""):
+			return Invalid(field, "needs a provider and a model, or a route")
 		}
 		if t.Weight < 0 {
 			return Invalid(field+".weight", "must not be negative")
 		}
 	}
 	return nil
+}
+
+// MaxNesting is how deep routes may nest: a route's target may be a
+// route whose target is a route, and so on, this many levels down.
+const MaxNesting = 3
+
+// Nesting checks the targets of r that name routes, recursively, among
+// routes by lower-case name: each must exist and be of r's kind, no route
+// may lead back to itself, and routes may nest MaxNesting levels at most.
+func Nesting(r *Route, routes map[string]*Route) error {
+	var walk func(r *Route, stack []string) (int, error)
+	walk = func(r *Route, stack []string) (int, error) {
+		stack = append(stack, strings.ToLower(r.Name))
+		depth := 0
+		for _, t := range r.Targets {
+			if t.Route == "" {
+				continue
+			}
+			key := strings.ToLower(t.Route)
+			if slices.Contains(stack, key) {
+				return 0, Invalid("targets", "route "+r.Name+" leads back to route "+t.Route)
+			}
+			inner, ok := routes[key]
+			if !ok {
+				return 0, Invalid("targets", "route "+t.Route+" does not exist")
+			}
+			if !inner.Is(kindOf(r)) {
+				return 0, Invalid("targets", "route "+t.Route+" is of kind "+kindOf(inner)+", not "+kindOf(r))
+			}
+			d, err := walk(inner, stack)
+			if err != nil {
+				return 0, err
+			}
+			depth = max(depth, d+1)
+		}
+		if depth > MaxNesting {
+			return 0, Invalid("targets", fmt.Sprintf("routes nest %d levels below route %s; at most %d may", depth, r.Name, MaxNesting))
+		}
+		return depth, nil
+	}
+	_, err := walk(r, nil)
+	return err
+}
+
+func kindOf(r *Route) string {
+	if r.Kind == "" {
+		return KindChat
+	}
+	return r.Kind
 }
 
 // Model is what weir knows about an upstream model beyond its name: an

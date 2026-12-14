@@ -74,7 +74,7 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		return
 	}
 	order := append([]string{c.name}, counting...)
-	for _, t := range rt.Targets {
+	for _, t := range st.leaves(rt) {
 		up, ok := st.Upstream(t.Provider)
 		if !ok {
 			continue

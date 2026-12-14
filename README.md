@@ -5,7 +5,7 @@
 A model gateway for a team, assembled from the [Luminyra](https://github.com/luminyra) libraries. One binary and a PostgreSQL database give you:
 
 - one endpoint and one key per member for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place, plus OpenAI embeddings and Cohere-style rerank;
-- routes: a model name that clients ask for, served by one or more provider models, with priority, weighted, fastest-first or quota-aware choice, sticky sessions for prompt caches, and failover before the first byte;
+- routes: a model name that clients ask for, served by one or more provider models or other routes, with priority, weighted, fastest-first or quota-aware choice, sticky sessions for prompt caches, and failover before the first byte;
 - translation between the four APIs when a route's provider speaks another one ([loom](https://github.com/luminyra/loom));
 - providers from built-in presets (Anthropic, OpenAI, Gemini, DeepSeek, Moonshot, Zhipu, Bailian, MiniMax, Volcengine, SiliconFlow, OpenRouter, xAI, Mistral, Groq, Ollama, Voyage AI, Jina AI, Cohere), the cloud platforms (Claude and Gemini on Vertex AI, Claude on Amazon Bedrock, Azure OpenAI) or any OpenAI- or Anthropic-compatible endpoint, each with a pool of credentials sealed in the database;
 - cooldowns from the providers' rate limit headers per credential, outlier ejection, and credentials turned off when a provider refuses them;
@@ -234,6 +234,21 @@ Within a target, a credential of its provider is chosen by the credentials' weig
 
 `fastest` ranks by what this instance measured of each target and credential: a moving average (each new request weighs 30%) of the time from sending a request upstream to the first byte the client got, and, from streamed replies, of the output tokens per second after it. The expected time of a reply of 256 tokens, the time to first token plus 256 tokens at the measured speed, ranks them; when a target has no measured speed yet, the time to first token alone ranks all of them. A target or credential never measured, or not since 10 minutes, goes first, so a new target is tried and a slow one that recovered is noticed; one request in 20 goes to a random target to measure it again. Priorities and weights play no part. The measurements are kept per instance and start afresh at a restart; `weir admin routes status NAME` shows them. A sticky route keeps a session on one target and credential while they are healthy; the session is the key plus `X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`. The target, and then the credential, are chosen by weighted rendezvous hashing of the session over the eligible ones, so every instance picks the same with no shared state, and only the sessions of a target or credential that leaves move.
 
+### Nested routes
+
+A target may be another route of the same kind instead of a provider model: `{"route": "NAME", "priority": 5, "weight": 2}`. The outer route chooses among its members, nested routes included, by its own strategy and the targets' `priority` and `weight`; a nested route is one member, however many targets it has. When it is chosen, its own strategy chooses among its members, and so on down to a provider model, then a credential.
+
+```sh
+weir admin routes create -data '{"name":"cheap","strategy":"weighted","targets":[{"provider":"deepseek","model":"deepseek-chat","weight":2},{"provider":"moonshot","model":"kimi-k2"}]}'
+weir admin routes create -data '{"name":"chat","targets":[{"route":"cheap","priority":10},{"provider":"openai","model":"gpt-5-mini"}]}'
+```
+
+Failover passes through nested routes: a failed provider model is left out for the rest of the request, so the next attempt chooses again from the top and the nested route offers its other targets first while it has usable ones; only when none is left does the outer route move to its next member. Cooldowns, credentials and context windows apply to provider models wherever they are nested. A sticky outer route hashes the session at every level, so the session stays on one path down; the nested routes' own `sticky` play no part. Usage, budgets and metrics name the route the client asked for, with the provider and model that served; `weir admin routes status NAME` lists the provider models of nested routes too, with the routes they come through under `via`.
+
+Routes nest at most 3 levels below a route. The admin API refuses a target route that does not exist, is of another kind, leads back to the route, or nests deeper, and refuses to delete or rename a route that another targets. A route that still has such a target, from a database changed by other means, serves without its route targets and is reported at load like a target naming no usable provider.
+
+### Failover
+
 weir moves to the next target only before anything has been sent to the client. What an upstream answer does:
 
 | Answer | Effect |
@@ -371,7 +386,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 
 Lists take `?limit=` (default 50, at most 500) and `?after=`, and answer with `next`, the cursor of the following page, until the last one.
 
-A route is `{"name", "kind", "description", "strategy", "sticky", "targets"}`; `strategy` is `priority`, `weighted`, `fastest` or `quota`; `kind` is `chat` (the default), `embedding` or `rerank`, and an `embedding` or `rerank` route's providers must have an `openai` or `rerank` endpoint.
+A route is `{"name", "kind", "description", "strategy", "sticky", "targets"}`; `strategy` is `priority`, `weighted`, `fastest` or `quota`; `kind` is `chat` (the default), `embedding` or `rerank`, and an `embedding` or `rerank` route's providers must have an `openai` or `rerank` endpoint. A target is `{"provider", "model", "priority", "weight"}` or, for a [nested route](#nested-routes), `{"route", "priority", "weight"}`.
 
 A provider's `quota` is its quota source (see [Quotas](#quotas)); a PATCH replaces it whole, and `null` goes back to the preset's.
 

@@ -797,3 +797,41 @@ func TestQuotaEndpoints(t *testing.T) {
 		t.Errorf("quota off: %s", r.body)
 	}
 }
+
+func TestNestedRoutes(t *testing.T) {
+	h := newHarness(t)
+	up := upstream(t)
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers", fmt.Sprintf(`{"name":"compat","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-test"}`, up.URL+"/v1")))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"top","targets":[{"route":"pool"}]}`))
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"pool","targets":[{"provider":"compat","model":"m"}]}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"top","targets":[{"route":"top"}]}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"top","targets":[{"route":"pool","provider":"compat","model":"m"}]}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"emb","kind":"embedding","targets":[{"route":"pool"}]}`))
+	r := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"top","targets":[{"route":"pool","priority":5},{"provider":"compat","model":"m2"}]}`))
+	if str(r.v["targets"].([]any)[0], "route") != "pool" {
+		t.Errorf("nested route: %s", r.body)
+	}
+	// The outer route is logged with the provider and model that served.
+	r = h.must(200, h.call(h.admin, "POST", "/v1/chat/completions", `{"model":"top","messages":[{"role":"user","content":"ping"}]}`))
+	if !strings.Contains(r.body, "pong") {
+		t.Errorf("traffic: %s", r.body)
+	}
+	st := h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/routes/top/status", ""))
+	if s := list(st.v, "status"); len(s) != 2 || fmt.Sprint(s[0].(map[string]any)["via"]) != "[pool]" {
+		t.Errorf("status: %s", st.body)
+	}
+	// A cycle through another route is refused, as is a change that
+	// breaks a route targeting this one.
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/routes/pool", `{"targets":[{"route":"top"}]}`))
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/routes/pool", `{"name":"pool2"}`))
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/routes/pool", `{"kind":"embedding"}`))
+	h.must(400, h.call(h.admin, "DELETE", "/weir/v1/admin/routes/pool", ""))
+	// Four levels below a route are too many.
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"l2","targets":[{"route":"top"}]}`))
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"l3","targets":[{"route":"l2"}]}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"l4","targets":[{"route":"l3"}]}`))
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/routes/l3", ""))
+	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/routes/top", `{"targets":[{"provider":"compat","model":"m"}]}`))
+	h.must(400, h.call(h.admin, "DELETE", "/weir/v1/admin/routes/top", ""))
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/routes/pool", ""))
+}

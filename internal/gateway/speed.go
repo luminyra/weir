@@ -102,13 +102,13 @@ func (s *speeds) get(id string) (speed, bool) {
 	return sp, ok
 }
 
-// fastest returns the index of the fastest of n choices, whose IDs key
-// returns: a choice not measured, or not since speedStale, goes first so
+// fastest returns the index of the fastest of n choices, whose
+// measurements get returns: a choice not measured, or not since speedStale, goes first so
 // that it is measured; otherwise the lowest expected time wins, counting
 // the output speed only when every choice has one. One request in
 // speedExplore goes to a random choice instead, so that a slow target
 // that recovered is noticed.
-func (s *speeds) fastest(n int, key func(int) string, now time.Time, rnd func(int) int) int {
+func (s *speeds) fastest(n int, get func(int) (speed, bool), now time.Time, rnd func(int) int) int {
 	if n <= 1 {
 		return 0
 	}
@@ -118,7 +118,7 @@ func (s *speeds) fastest(n int, key func(int) string, now time.Time, rnd func(in
 	all := make([]speed, n)
 	withRate := true
 	for i := range n {
-		sp, ok := s.get(key(i))
+		sp, ok := get(i)
 		if !ok || now.Sub(sp.At) > speedStale {
 			return i
 		}
@@ -132,6 +132,24 @@ func (s *speeds) fastest(n int, key func(int) string, now time.Time, rnd func(in
 		}
 	}
 	return best
+}
+
+// best is the measurement of a group of candidates, such as a target's
+// credentials or a nested route's targets: that of their target measured
+// lately with the shortest time to first token, if any.
+func (s *speeds) best(cands []candidate, now time.Time) (speed, bool) {
+	var out speed
+	found := false
+	for _, c := range cands {
+		sp, ok := s.get(c.targetID())
+		if !ok || now.Sub(sp.At) > speedStale {
+			continue
+		}
+		if !found || sp.TTFT < out.TTFT {
+			out, found = sp, true
+		}
+	}
+	return out, found
 }
 
 // snapshot copies the measurements, for metrics and status.

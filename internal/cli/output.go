@@ -167,7 +167,7 @@ func printObject(w io.Writer, data []byte) error {
 }
 
 // cell renders a value for a table: strings bare, null and absent as "-",
-// a route's targets as provider/model, other lists and objects as compact
+// a route's targets as provider/model or route:name, other lists and objects as compact
 // JSON.
 func cell(v jsontext.Value) string {
 	if len(v) == 0 {
@@ -187,11 +187,15 @@ func cell(v jsontext.Value) string {
 		var targets []struct {
 			Provider string `json:"provider"`
 			Model    string `json:"model"`
+			Route    string `json:"route"`
 		}
-		if json.Unmarshal(v, &targets) == nil && len(targets) > 0 && targets[0].Provider != "" {
+		if json.Unmarshal(v, &targets) == nil && len(targets) > 0 && (targets[0].Provider != "" || targets[0].Route != "") {
 			parts := make([]string, len(targets))
 			for i, t := range targets {
 				parts[i] = t.Provider + "/" + t.Model
+				if t.Route != "" {
+					parts[i] = "route:" + t.Route
+				}
 			}
 			return strings.Join(parts, ",")
 		}

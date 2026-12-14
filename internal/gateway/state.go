@@ -88,9 +88,22 @@ func Build(d Data, clients Clients) *State {
 		}
 		s.upstreams[strings.ToLower(p.Name)] = &Upstream{Provider: p, Endpoints: endpoints, Client: client, Pool: p.Pool()}
 	}
+	all := map[string]*core.Route{}
+	for i := range d.Routes {
+		all[strings.ToLower(d.Routes[i].Name)] = &d.Routes[i]
+	}
 	for i := range d.Routes {
 		r := d.Routes[i]
+		if err := core.Nesting(&r, all); err != nil {
+			// What the admin API refuses, a database changed by hand may
+			// still hold: such a route keeps only its provider targets.
+			s.Problems = append(s.Problems, fmt.Sprintf("route %s: %v; its route targets are left out", r.Name, err))
+			r.Targets = slices.DeleteFunc(slices.Clone(r.Targets), func(t core.Target) bool { return t.Route != "" })
+		}
 		for _, t := range r.Targets {
+			if t.Route != "" {
+				continue
+			}
 			if _, ok := s.upstreams[strings.ToLower(t.Provider)]; !ok {
 				s.Problems = append(s.Problems, fmt.Sprintf("route %s: target %s/%s names no usable provider", r.Name, t.Provider, t.Model))
 			}
@@ -153,6 +166,20 @@ func (s *State) kindOf(provider, model string) string {
 	return core.KindChat
 }
 
+// leaves returns the provider targets of a route in its order, those of
+// its nested routes in their place.
+func (s *State) leaves(rt *core.Route) []core.Target {
+	var out []core.Target
+	seen := map[string]bool{}
+	for _, c := range expand(s, rt, func(up *Upstream, t core.Target) (provider.Endpoint, bool) { return provider.Endpoint{}, true }) {
+		if id := c.targetID(); !seen[id] {
+			seen[id] = true
+			out = append(out, c.target)
+		}
+	}
+	return out
+}
+
 // Routes returns the routes by name.
 func (s *State) Routes() []*core.Route { return s.routeList }
 
@@ -198,6 +225,9 @@ func (g *Gateway) Unpriced(t time.Time) []UnpricedTarget {
 	st := g.State()
 	for _, rt := range st.Routes() {
 		for _, tg := range rt.Targets {
+			if tg.Route != "" {
+				continue // its route lists its targets
+			}
 			up, ok := st.Upstream(tg.Provider)
 			if !ok {
 				continue

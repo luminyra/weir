@@ -41,19 +41,10 @@ var errorDialect = translate.For(core.DialectOpenAI, true)
 // passCandidates lists the targets of a route whose provider has the
 // API's endpoint, each with every credential of its provider.
 func passCandidates(st *State, rt *core.Route, api passAPI) []candidate {
-	var out []candidate
-	for _, t := range rt.Targets {
-		up, ok := st.Upstream(t.Provider)
-		if !ok {
-			continue
-		}
+	return expand(st, rt, func(up *Upstream, t core.Target) (provider.Endpoint, bool) {
 		e, ok := up.Endpoints[api.endpoint]
-		if !ok || e.URL(api.op, t.Model, false) == "" {
-			continue
-		}
-		out = append(out, credentials(up, t, e)...)
-	}
-	return out
+		return e, ok && e.URL(api.op, t.Model, false) != ""
+	})
 }
 
 // pass serves POST /v1/embeddings and POST /v1/rerank: it routes the
