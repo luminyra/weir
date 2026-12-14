@@ -6,8 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Personal mode now requires a dedicated PostgreSQL schema. Use `weir personal -preview -import-pool FILE` before migrating old selections. Multiple mounted profiles require an explicit account or pool choice on each model call.
+- An explicit empty key allowlist denies all models. Existing unrestricted keys keep their permissions. New keys inherit when the field is omitted.
+
 ### Added
 
+- Application grants, optional operator-verified Ward links, application-scoped keys, usage and team spending limits.
+- Live personal model updates with `weir auth models` and persistent quota readings.
+
+- Local health probes and bounded subscription quota refreshes in personal mode.
+- A [Quay example for local model calls](examples/personal/quay.yaml).
+- `weir auth add`, `remove` and `mounted` to manage personal accounts at runtime, with PostgreSQL selections independent of the listener port and uninterrupted requests in flight.
 - `weir personal` and `weir auth` for local Codex and Claude Code subscriptions and OpenCode 1.x provider plugins.
 - Personal subscription pools with isolated profiles, quota routing, `weir auth usage` and authenticated `GET` and `POST /v1/quotas`.
 - A model gateway serving the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, with token counting and model lists, keys in any of the four APIs' headers, and errors in the client's API.

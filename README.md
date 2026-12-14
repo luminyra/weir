@@ -4,13 +4,13 @@
 
 A model gateway for a team, assembled from the [Luminyra](https://github.com/luminyra) libraries. One binary and a PostgreSQL database give you:
 
-- one endpoint and one key per member for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place, plus OpenAI embeddings and Cohere-style rerank;
+- one endpoint with application-scoped keys for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place, plus OpenAI embeddings and Cohere-style rerank;
 - routes: a model name that clients ask for, served by one or more provider models or other routes, with priority, weighted, fastest-first or quota-aware choice, sessions kept on a warm prompt cache, and failover before the first byte;
 - translation between the four APIs when a route's provider speaks another one ([loom](https://github.com/luminyra/loom));
 - providers from built-in presets (Anthropic, OpenAI, Gemini, DeepSeek, Moonshot, Zhipu, Bailian, MiniMax, Volcengine, SiliconFlow, OpenRouter, xAI, Mistral, Groq, Ollama, Voyage AI, Jina AI, Cohere), the cloud platforms (Claude and Gemini on Vertex AI, Claude on Amazon Bedrock, Azure OpenAI) or any OpenAI- or Anthropic-compatible endpoint, each with a pool of credentials sealed in the database;
 - cooldowns from the providers' rate limit headers per credential, outlier ejection, and credentials turned off when a provider refuses them;
 - balances and plan allowance windows read from the vendors' usage endpoints, or any relay's through JSON paths, so that a spent credential rests until its window renews and low balances alert;
-- spending limits per key, member and project, by day, week, month or a rolling window, reserved before a request and settled at its real cost ([toll](https://github.com/luminyra/toll));
+- spending limits per application, key, member and project, by day, week, month or a rolling window, reserved before a request and settled at its real cost ([toll](https://github.com/luminyra/toll));
 - a usage log of every request with tokens, cost and latency, and Prometheus metrics;
 - an admin HTTP/JSON API and a command line. There is no web console.
 
@@ -20,6 +20,8 @@ Use `weir serve` for your team's API keys and enterprise endpoints. [Personal mo
 
 ## Status
 
+Local and cloud standalone gateways use PostgreSQL. One schema represents one workspace. See [personal pool migration](#import-a-personal-pool) and [application grants](#applications-and-model-grants) for setup instructions.
+
 Milestone 0, unreleased. The schema, the configuration and the admin API may change. Build it from the Luminyra workspace:
 
 ```sh
@@ -28,9 +30,13 @@ make build        # bin/weir
 
 ## Personal mode
 
-Use the CLI accounts on this machine with one local API key. Requires Node.js 22+ and the official CLI for each subscription you use. Tested with Codex 0.177.4 and Claude Code 2.1.346. No database, admin API, team credentials or shared usage logs are involved.
+Use the CLI accounts on this machine with a private PostgreSQL database or schema, Node.js 22+ and the official CLI for each subscription. Keep a separate schema for each owner and for `weir serve`. Personal mode holds one PostgreSQL session for the executor lock and requires at least two connections. Stop a running executor before switching ports. If the lock session disconnects, the executor stops accepting requests and must be restarted.
+
+For an existing installation, [preview the legacy pool](#import-a-personal-pool) before the first start. For a fresh database you can run the following commands.
 
 ```sh
+createdb weir_personal
+export WEIR_DATABASE_URL="postgres:///weir_personal"
 bin/weir auth status codex
 bin/weir auth status claude
 # Only if needed, sign in with the corresponding subscription.
@@ -39,7 +45,7 @@ bin/weir auth status claude
 bin/weir personal
 ```
 
-In another terminal, use the key in `~/.weir/personal.key` (created on first start, mode 0600). Keep it private. Anyone with the key and local access can spend your allowance. Stop the server and remove that file to rotate it. Keep the service on loopback and use only accounts you are authorized to use personally.
+In another terminal, use the key in `~/.weir/personal.key` (created on first start, mode 0600). Keep it private. Anyone with the key and local access can spend your allowance. Back up the file securely. PostgreSQL stores its hash and checks ownership at every restart. Deleting it will prevent access to the workspace. Issue separate application keys for regular use and revoke them individually. Keep the service on loopback and use only accounts you are authorized to use personally.
 
 ```sh
 export WEIR_PERSONAL_KEY="$(cat ~/.weir/personal.key)"
@@ -51,9 +57,24 @@ curl http://127.0.0.1:8787/v1/messages \
   -d '{"model":"claude","max_tokens":128,"stream":true,"messages":[{"role":"user","content":"Hello"}]}'
 ```
 
-The same aliases work with Responses and Gemini generateContent. `GET /v1/models` lists configured aliases, including ones whose CLI still needs login. The defaults are `codex=codex/default` (the CLI default) and `claude=claude/sonnet`. Supply one or more `-model alias=provider/model` flags to replace the list. For example, `bin/weir personal -port 8788 -model fast=claude/haiku` serves just that model.
+Local health checks can use `GET /livez` and `GET /readyz` without a key. These [srv](https://github.com/luminyra/srv) probes report process health and lifecycle readiness. Check `/v1/quotas` separately for account availability.
+
+The same aliases work with Responses and Gemini generateContent. `GET /v1/models` lists configured aliases, including ones whose CLI still needs login. The defaults are `codex=codex/default` (the CLI default) and `claude=claude/sonnet`. The first start can seed a custom list with repeated `-model alias=provider/model` flags. Thereafter use `weir auth models` to inspect the saved list and `weir auth models fast=claude/haiku code=codex/default` to replace it live. Use `-port 8788` before the model list for another listener. A newly added provider starts empty. Remove all its accounts before dropping its last alias.
 
 Each request starts a fresh CLI in a temporary directory. The CLI owns login and refresh. Weir sends the text history as a prompt, so CLI instructions, latency and token use differ from native model APIs. Claude streams text deltas. Codex emits completed messages. For client function tools, Weir buffers a structured decision and returns the calls to your client. Validate arguments and permissions there before executing them. Send the tool results with the next turn. This mode supports one text completion per request. It does not implement media input, server-side conversation state or custom response schemas. CLI generation can ignore sampling settings, stop sequences and requested token limits. One generation runs per account at a time, with a ten-minute timeout including queue time.
+
+### Optional local Quay listener
+
+To give local tools a port that routes only model calls and discovery, run [Quay](https://github.com/luminyra/quay) on the same machine as `weir personal`. From the Weir root, start Quay in a second terminal.
+
+```sh
+quay check -config examples/personal/quay.yaml
+quay -config examples/personal/quay.yaml
+```
+
+Use `http://127.0.0.1:8789/v1` and the personal key. The [configuration](examples/personal/quay.yaml) passes the original bearer token or `x-api-key` to Weir. Quay delegates authentication to Weir with `auth.public`. It allows `GET /v1/models` and POST requests for Chat Completions, Responses and Messages, with up to four in-flight requests per generation route. Weir still serializes generations per account.
+
+Keep both services on loopback. Use port 8787 directly for account changes, quotas, probes and Gemini. Local processes can still reach that port, so keep the control key private. Changes made with `weir auth add` or `remove` take effect through Quay without restarting either service.
 
 ### Subscription quotas and account pools
 
@@ -66,22 +87,45 @@ bin/weir auth status codex:work
 bin/weir auth list
 bin/weir auth usage codex:default codex:work claude:default
 
-# Keep both Codex accounts behind "codex". Claude retains its default.
-bin/weir personal -account codex:default -account codex:work
+# With weir personal already running, mount the new account alongside the default.
+bin/weir auth add codex:work
+bin/weir auth mounted
+bin/weir auth remove codex:work
 ```
 
-`default` uses your existing CLI session. Other profile names use lowercase letters, digits, underscores and hyphens and start with a letter or digit. Each has a private directory under `~/.weir/accounts/<provider>/<profile>`, selected with `CODEX_HOME` or `CLAUDE_CONFIG_DIR`. `auth list` lists local profiles including the two default slots. It does not verify login. Logging in does not add a profile to a running gateway.
+`default` uses your existing CLI session. Other profile names use lowercase letters, digits, underscores and hyphens and start with a letter or digit. Each has a private directory under `~/.weir/accounts/<provider>/<profile>`, selected with `CODEX_HOME` or `CLAUDE_CONFIG_DIR`. `auth list` lists local profiles including the two default slots. It does not verify login. Use `auth mounted` to see which accounts the running gateway can route to.
 
-Repeat `-account provider:profile` to select a pool. Specifying accounts for a provider replaces its default list, so include `:default` explicitly to keep it. Requests can be sent to any selected account for that provider. Each alias retains its upstream model. Do not mix accounts with different data access requirements in a pool.
+Log in once, then use `auth add provider:profile` and `auth remove provider:profile` to change the pool without restarting. For a gateway on another port, append `-port 8788` to any of these three management commands. Each command prints the current membership. Repeating an add or removal is safe. A removal preserves the login and lets requests already in progress finish. Removing the last account for a provider hides its models until you add an account.
 
-The gateway reads quotas at startup and every five minutes. Use `-quota-refresh 10m` to change this, or `-quota-refresh 0` for manual refresh only. The personal key authenticates both endpoints.
+PostgreSQL stores ordered membership, empty pools, the last successful quota readings and model aliases. Changes commit with an audit entry and a revision. The control response includes `X-Weir-Revision`. Subscription sessions remain with the CLI or local integration. An unavailable named CLI profile stays unmounted until you sign in and run `weir auth add`. Changing the listener port preserves all selections.
+
+### Import a personal pool
+
+Choose one legacy file and supply the original `-model` flags for custom aliases. A preview may apply schema migrations. It leaves membership, keys and usage unchanged. Review `needs_login` and the full proposed list, including defaults for providers absent from the file.
+
+```sh
+bin/weir personal -preview -import-pool "$HOME/.weir/pool-8787.json"
+bin/weir personal -import-pool "$HOME/.weir/pool-8787.json"
+# Subsequent starts
+bin/weir personal
+```
+
+An identical import is safe to repeat. Conflicting selections are rejected. Keep the original file as a backup. Ordinary starts never read or write a pool file.
+
+### Personal controls
+
+The CLI uses a separate local key in `~/.weir/control-<port>.key`, generated on startup and removed on clean shutdown. Keep this key private. The model API key does not grant access to `GET /personal/accounts` or `PUT` and `DELETE /personal/accounts/{provider:profile}`.
+
+On a fresh workspace you can seed a pool with `bin/weir personal -account codex:default -account codex:work`. Specifying accounts for a provider replaces its default list, so include `:default` explicitly to keep it. When several subscriptions serve an alias, send `X-Weir-Account: codex:work` to pin the call to one account, or `X-Weir-Account: pool` to allow quota-aware routing and failover for this request. Omitting the header then returns 400. A single eligible profile needs no header. Do not mix accounts with different data access requirements in a pool.
+
+The gateway reads quotas at startup and then on five-minute boundaries by default. Each refresh checks up to four accounts at a time with [conc](https://github.com/luminyra/conc). [tick](https://github.com/luminyra/tick) skips overlapping runs. Use `-quota-refresh 10m` to change the interval, or `-quota-refresh 0` for manual refresh only. The personal key authenticates both endpoints.
 
 ```sh
 curl -H "Authorization: Bearer $WEIR_PERSONAL_KEY" http://127.0.0.1:8787/v1/quotas
 curl -X POST -H "Authorization: Bearer $WEIR_PERSONAL_KEY" http://127.0.0.1:8787/v1/quotas
 ```
 
-GET shows the last readings. POST refreshes the mounted accounts and returns their readings. A window has `used`, `remaining` and `limit` in percent, and `resets_at` when known. `error` marks a failed read and any retained windows are stale. The quota strategy skips spent accounts, prefers earlier renewals below 90% usage, and deprioritizes accounts at or above 90%. A model-specific window applies only to matching models. Unknown quotas remain eligible. A failed read preserves a known exhausted window until its reset. A 429 cools that account for the affected model and allows failover before streaming starts. If every account is resting with a known reset, the gateway returns 429 with `Retry-After`.
+GET shows the last readings. POST refreshes the mounted accounts and returns their readings. A window has `used`, `remaining` and `limit` in percent, and `resets_at` when known. `error` marks a failed read and any retained windows are stale. The quota strategy skips spent accounts, prefers earlier renewals below 90% usage, and deprioritizes accounts at or above 90%. A model-specific window applies only to matching models. Unknown quotas remain eligible. A failed read preserves a known exhausted window until its reset. A 429 cools that account for the affected model. Only a request opting into pool routing can fail over to another identity. If every account is resting with a known reset, the gateway returns 429 with `Retry-After`.
 
 ### OpenCode provider plugins
 
@@ -94,7 +138,7 @@ bin/weir personal -plugin ./my-plugin/opencode.mjs \
   -model demo=example/model-id -model codex=codex/default -model claude=claude/sonnet
 ```
 
-The worker loads a default or named async plugin factory. It supports `config`, `auth.methods` (OAuth auto or code callback, API key from a pipe), `auth.loader(getAuth, provider)`, loader `fetch` and `client.auth.set`. An optional `auth.refresh` runs before expiry. Login method numbers start at zero. Plugin credentials are local JSON files under `~/.weir/plugins` with mode 0600. Use a single gateway process per pool to avoid concurrent refreshes. For multiple plugin accounts, sign in with `bin/weir auth login ./my-plugin/opencode.mjs:work`, then select `-account example:default -account example:work` alongside the plugin and model flags. The optional `auth.usage(getAuth, provider)` extension returns `windows` with a name, percentage used in `used`, optional `resetsAt` (ISO or Unix time) and `span` in seconds. Plugins without this hook report `unsupported` and can still fail over on rate limits.
+The worker loads a default or named async plugin factory. It supports `config`, `auth.methods` (OAuth auto or code callback, API key from a pipe), `auth.loader(getAuth, provider)`, loader `fetch` and `client.auth.set`. An optional `auth.refresh` runs before expiry. Login method numbers start at zero. Plugin credentials are local JSON files under `~/.weir/plugins` with mode 0600. A private workspace permits one active executor. For multiple plugin accounts, sign in with `bin/weir auth login ./my-plugin/opencode.mjs:work`, then select `-account example:default -account example:work` alongside the plugin and model flags. The optional `auth.usage(getAuth, provider)` extension returns `windows` with a name, percentage used in `used`, optional `resetsAt` (ISO or Unix time) and `span` in seconds. Plugins without this hook report `unsupported` and can still fail over on rate limits.
 
 Set the provider's `npm` to `@ai-sdk/openai` for Responses, `@ai-sdk/anthropic` for Messages or `@ai-sdk/google` for Gemini. Other providers use Chat Completions. The loader's `baseURL` takes precedence over `options.baseURL` and `api`. Supply a base including the version for OpenAI or Gemini and the root for Anthropic. This host implements a subset of the provider API. It does not run OpenCode 2.x setup plugins, Bun-only code, UI extensions or arbitrary OpenCode server hooks.
 
@@ -147,6 +191,7 @@ bin/weir connect claude-code -undo               # puts back what it changed
 | Command | Does |
 | --- | --- |
 | `weir personal [-port 8787] [-plugin FILE] [-model alias=provider/model]` | serves your local subscriptions and plugins |
+| `weir auth mounted`, `weir auth add provider:profile`, `weir auth remove provider:profile` | show or change the running personal gateway’s account pools |
 | `weir auth list` and `weir auth usage [REF ...]` | list local profiles and query subscription allowances |
 | `weir auth login` or `weir auth status` followed by `codex`, `claude` or a plugin file | delegates to the CLI or plugin |
 | `weir serve -config weir.yaml` | serves; `serve` is the default command |
@@ -413,17 +458,49 @@ Ties go by weight, as `weighted` does. Spent credentials rest and are not ranked
 
 `weir admin providers quota [NAME]` shows each credential's windows, balance, last read and error, and whether it rests and until when; `weir admin providers quota NAME refresh` reads them now.
 
+## Applications and model grants
+
+An application owns its model grants and can have multiple keys. Each key still belongs to a member for accountability. The client chooses an alias for each call. Discovery, token counting, direct model access and inference enforce the intersection of the application grants and the key policy.
+
+```sh
+# Team example using an existing member and public route names
+bin/weir admin apps create name=editor 'allowed=["fast","long"]'
+bin/weir admin keys create member=alice application=editor name=backend
+bin/weir admin keys create member=alice application=editor name=indexer 'allowed=["fast"]'
+bin/weir admin budgets set application:editor month=100
+bin/weir usage -all -by application
+bin/weir usage -application editor -by key
+bin/weir admin apps update editor 'allowed=["long"]'
+```
+
+New applications start with no grants. Use exact public names or a single `"*"` for unrestricted model access. Keys inherit grants when `allowed` is omitted. On new keys and updates an explicit `allowed=[]` denies all models. Use `inherit=true` on a key update to restore inheritance. A key cannot move between applications. Existing keys migrate to `default` with their previous permissions and hashes. Issuance without `application` also uses the default. Earlier usage stays unattributed. Self-service key and usage queries are scoped to the caller's member and application.
+
+To associate a Ward application, an operator first verifies its ID and configures `ward_issuer` and `ward_apps` (a list of trusted IDs) for the deployment. Set both fields on the Weir application with `weir admin apps update editor ward_issuer=https://ward.example ward_app_id=editor`. Clear both fields to unlink it. This is a local association. Weir never sends credentials to the issuer, accepts Ward tokens for inference or grants model access through the link.
+
+For personal mode use the loopback control key to manage applications and keys, inspect status and read usage and audit records. The member defaults to `local`. Personal mode does not enforce monetary budgets.
+
+```sh
+(
+  export WEIR_SERVER=http://127.0.0.1:8787
+  export WEIR_KEY="$(cat ~/.weir/control-8787.key)"
+  bin/weir admin apps create name=editor 'allowed=["codex","claude"]'
+  bin/weir admin keys create application=editor name=backend
+)
+```
+
+Use the issued inference key in the client. Only the original personal key can query or refresh subscription quotas.
+
 ## Budgets
 
-A budget belongs to a key (`key:<id>`), a member (`member:<name or id>`) or a project (`project:<name or id>`) and has limits in US dollars over `day`, `week`, `month` or a rolling duration such as `5h`. A request is charged to its key, its member and its key's project.
+A team budget belongs to an application (`application:<name or id>`), a key (`key:<id>`), a member (`member:<name or id>`) or a project (`project:<name or id>`) and has limits in US dollars over `day`, `week`, `month` or a rolling duration such as `5h`. A request is charged once per applicable subject, including the application across key rotations.
 
-Before a request goes upstream, weir reserves its most expensive outcome: its estimated input tokens at the input price (the body at four bytes a token, with each image or other base64 blob counted as 1,600 tokens instead of its size), plus the request's `max_tokens` (or `gateway.default_max_tokens`) at the output price. The reservation is settled at the real cost when the response ends and released when the request fails. A request that does not fit gets a 429 in the client's API with `Retry-After` when the window will free enough room; a request that could never fit gets none.
+Before a request goes upstream, weir reserves its most expensive outcome: its estimated input tokens at the input price (the body at four bytes a token, with each image or other base64 blob counted as 1,600 tokens instead of its size), plus the request's `max_tokens` (or `gateway.default_max_tokens`) at the output price. The gateway assigns a unique reservation ID independently of the client correlation ID. It settles observed cost and releases confirmed failures. A lost response or interrupted stream without known cost leaves a pending reservation until the configured hold expires. The gateway avoids replaying a transport failure when dispatch may already have occurred. A request that does not fit gets a 429 in the client's API with `Retry-After` when the window will free enough room; a request that could never fit gets none.
 
 ## Usage and prices
 
-Every request is logged in `usage_logs`, partitioned by month: member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, cost, time to first byte, duration and the W3C trace ID. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, and shutdown writes what is left.
+Every request is logged in `usage_logs`, partitioned by month: application, member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, cost, time to first byte, duration and the W3C trace ID. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, and shutdown writes what is left.
 
-A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then the synced LiteLLM catalog, then `pricing.litellm_file`, trying `preset/model` after `model`. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. `pricing.fallback` prices the models no source prices. A model with neither is refused, with a 403 in the client's API, to keys whose key, member or project has budget limits; keys without limits are served and the request is logged with `unpriced` set. `weir admin models unpriced` lists the routed models without a price, and weir logs a warning for each at startup and on every reload.
+A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then the synced LiteLLM catalog, then `pricing.litellm_file`, trying `preset/model` after `model`. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. `pricing.fallback` prices the models no source prices. A model with neither is refused, with a 403 in the client's API, to keys whose application, key, member or project has budget limits; keys without limits are served and the request is logged with `unpriced` set. `weir admin models unpriced` lists the routed models without a price, and weir logs a warning for each at startup and on every reload.
 
 ### Model catalog
 
@@ -457,7 +534,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | Path | Methods |
 | --- | --- |
 | `/weir/v1/me`, `/me/keys`, `/me/usage`, `/me/budgets` | GET: the caller's member, keys, usage and budgets; `/me/usage` takes `by`, `from`, `to` and `session` like `/admin/usage` |
-| `/admin/members`, `/admin/projects`, `/admin/keys`, `/admin/providers`, `/admin/routes` | GET, POST; `/{id}` GET, PATCH, DELETE; `{id}` is an ID or a name |
+| `/admin/apps`, `/admin/members`, `/admin/projects`, `/admin/keys`, `/admin/providers`, `/admin/routes` | GET, POST; `/{id}` GET, PATCH, DELETE; `{id}` is an ID or a name |
 | `/admin/keys` POST | returns the key once, as `key` |
 | `/admin/keys/{id}` PATCH | `{"revoked": true}` revokes |
 | `/admin/providers/{id}/test` POST | `{"model": "...", "dialect": "", "credential": ""}` sends a small request to each endpoint, with the named or the first enabled credential, and reports status, latency and the reply; a model of an `embedding` or `rerank` route is tested with an embedding or a rerank |
@@ -470,8 +547,8 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/alerts`, `/admin/alerts/{id}` | GET, POST; GET, PATCH, DELETE |
 | `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error` |
 | `/admin/budgets`, `/admin/budgets/{subject}` | GET with spending; PUT `{"limits": [...]}`, DELETE |
-| `/admin/usage` | GET `?by=member\|project\|key\|route\|provider\|credential\|model\|day\|session&from=&to=&member=&project=&session=` |
-| `/admin/usage/recent`, `/admin/audit` | GET `?member=&session=&trace_id=` on recent usage |
+| `/admin/usage` | GET `?by=application\|member\|project\|key\|route\|provider\|credential\|model\|day\|session&from=&to=&application=&member=&project=&session=` |
+| `/admin/usage/recent`, `/admin/audit` | GET `?application=&member=&session=&trace_id=` on recent usage |
 | `/admin/catalog` | GET: each catalog source's last sync, model count and error |
 | `/admin/catalog/sync` | POST: syncs the catalogs at once and reports what changed |
 | `/admin/catalog/models/{name}` | GET: a model's synced metadata, the admin's override, and the context window, output limit and price weir uses |
