@@ -41,6 +41,7 @@ type State struct {
 	members   map[uuid.UUID]core.Member
 	projects  map[uuid.UUID]core.Project
 	budgets   map[string][]budget.Limit
+	models    map[string]core.Model // the admin's model settings, by lower-case name
 	// Problems lists configuration that the gateway ignores, such as a
 	// route target that names no provider.
 	Problems []string
@@ -60,6 +61,10 @@ func Build(d Data, clients Clients) *State {
 		members:   map[uuid.UUID]core.Member{},
 		projects:  map[uuid.UUID]core.Project{},
 		budgets:   map[string][]budget.Limit{},
+		models:    map[string]core.Model{},
+	}
+	for _, m := range d.Models {
+		s.models[strings.ToLower(m.Name)] = m
 	}
 	for _, m := range d.Members {
 		s.members[m.ID] = m

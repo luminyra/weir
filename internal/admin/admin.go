@@ -138,6 +138,7 @@ func New(o Options) *API {
 	admin("GET /weir/v1/admin/models", a.listModels)
 	admin("GET /weir/v1/admin/models/unpriced", a.unpricedModels)
 	admin("PUT /weir/v1/admin/models/{name}", a.putModel)
+	admin("PATCH /weir/v1/admin/models/{name}", a.patchModel)
 	admin("DELETE /weir/v1/admin/models/{name}", a.deleteModel)
 
 	admin("GET /weir/v1/admin/catalog", a.catalogStatus)

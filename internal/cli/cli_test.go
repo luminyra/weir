@@ -91,6 +91,7 @@ func TestAdminCommands(t *testing.T) {
 		{[]string{"models", "unpriced"}, "GET", "/weir/v1/admin/models/unpriced", ""},
 		{[]string{"models", "set", "gpt-x", `price={"rates":{"input_tokens":"1"}}`}, "PUT", "/weir/v1/admin/models/gpt-x", `{"price":{"rates":{"input_tokens":"1"}}}`},
 		{[]string{"models"}, "GET", "/weir/v1/admin/models", ""},
+		{[]string{"models", "update", "gpt-x", "context_window=400000"}, "PATCH", "/weir/v1/admin/models/gpt-x", `{"context_window":400000}`},
 		{[]string{"models", "delete", "gpt-x"}, "DELETE", "/weir/v1/admin/models/gpt-x", ""},
 		{[]string{"budgets", "set", "member:alice", "month=200", "5h=$20"}, "PUT", "/weir/v1/admin/budgets/member:alice", `{"limits":[{"window":"month","max":"200"},{"window":"5h","max":"20"}]}`},
 		{[]string{"budgets", "set", "member:alice", "-data", `{"limits":[]}`}, "PUT", "/weir/v1/admin/budgets/member:alice", `{"limits":[]}`},

@@ -219,7 +219,8 @@ func (s Secrets) Keyring() (*secret.Keyring, error) {
 type Gateway struct {
 	MaxBodyBytes      int64         `yaml:"max_body_bytes" env:"MAX_BODY_BYTES" default:"33554432" usage:"largest request body"`
 	MaxAttempts       int           `yaml:"max_attempts" env:"MAX_ATTEMPTS" default:"3" usage:"most targets one request tries"`
-	DefaultMaxTokens  int           `yaml:"default_max_tokens" env:"DEFAULT_MAX_TOKENS" default:"8192" usage:"output limit when a request sets none"`
+	DefaultMaxTokens  int           `yaml:"default_max_tokens" env:"DEFAULT_MAX_TOKENS" default:"8192" usage:"output limit when a request sets none and the model's is unknown, and for budget estimates"`
+	MaxOutputTokens   int           `yaml:"max_output_tokens" env:"MAX_OUTPUT_TOKENS" default:"32768" usage:"most output tokens weir asks for when a request sets none and the upstream needs a limit"`
 	DefaultRPM        int           `yaml:"default_rpm" env:"DEFAULT_RPM" usage:"requests per minute per key when the key sets none; zero for no limit"`
 	OverloadCooldown  time.Duration `yaml:"overload_cooldown" env:"OVERLOAD_COOLDOWN" default:"10s" usage:"how long an overloaded target is skipped"`
 	RateLimitCooldown time.Duration `yaml:"rate_limit_cooldown" env:"RATE_LIMIT_COOLDOWN" default:"30s" usage:"how long a rate-limited target is skipped when the provider does not say"`
@@ -241,7 +242,7 @@ func (g Gateway) Validate() error {
 	if g.MaxAttempts < 1 || g.MaxAttempts > 10 {
 		errs = append(errs, errors.New("gateway.max_attempts: must be between 1 and 10"))
 	}
-	if g.DefaultRPM < 0 || g.DefaultMaxTokens < 0 {
+	if g.DefaultRPM < 0 || g.DefaultMaxTokens < 0 || g.MaxOutputTokens < 0 {
 		errs = append(errs, errors.New("gateway: limits must not be negative"))
 	}
 	return errors.Join(errs...)

@@ -220,7 +220,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 	opts := gateway.Options{
 		Keys: st, Prices: a.prices, Recorder: writer, Disabler: disabler{a}, Metrics: metrics,
 		Logger: logger, Version: o.Version,
-		MaxBodyBytes: g.MaxBodyBytes, MaxAttempts: g.MaxAttempts, DefaultMaxTokens: g.DefaultMaxTokens,
+		MaxBodyBytes: g.MaxBodyBytes, MaxAttempts: g.MaxAttempts, DefaultMaxTokens: g.DefaultMaxTokens, MaxOutputTokens: g.MaxOutputTokens, Catalog: a.catalog,
 		DefaultRPM: g.DefaultRPM, OverloadCooldown: g.OverloadCooldown, RateLimitCooldown: g.RateLimitCooldown,
 		MaxCooldown: g.MaxCooldown, AllowDirect: g.AllowDirect, KeyCacheTTL: g.KeyCacheTTL,
 		Cooldowns: st,

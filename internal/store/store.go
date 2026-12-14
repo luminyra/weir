@@ -692,11 +692,12 @@ type modelPO struct {
 	Name          string                 `db:"name,pk"`
 	Price         *cask.JSON[toll.Price] `db:"price"`
 	ContextWindow int                    `db:"context_window"`
+	MaxOutput     int                    `db:"max_output_tokens"`
 	UpdatedAt     time.Time              `db:"updated_at"`
 }
 
 func (po modelPO) domain() core.Model {
-	m := core.Model{Name: po.Name, ContextWindow: po.ContextWindow, UpdatedAt: po.UpdatedAt}
+	m := core.Model{Name: po.Name, ContextWindow: po.ContextWindow, MaxOutputTokens: po.MaxOutput, UpdatedAt: po.UpdatedAt}
 	if po.Price != nil {
 		price := po.Price.V
 		m.Price = &price
@@ -716,11 +717,17 @@ func (s *Store) PutModel(ctx context.Context, m *core.Model) error {
 		return err
 	}
 	m.UpdatedAt = s.stamp()
-	po := modelPO{Name: m.Name, ContextWindow: m.ContextWindow, UpdatedAt: m.UpdatedAt}
+	po := modelPO{Name: m.Name, ContextWindow: m.ContextWindow, MaxOutput: m.MaxOutputTokens, UpdatedAt: m.UpdatedAt}
 	if m.Price != nil {
 		po.Price = &cask.JSON[toll.Price]{V: *m.Price}
 	}
 	return mapErr(s.models.Upsert(ctx, &po))
+}
+
+// Model returns a model's settings by name.
+func (s *Store) Model(ctx context.Context, name string) (core.Model, error) {
+	po, err := s.models.Get(ctx, name)
+	return po.domain(), mapErr(err)
 }
 
 // DeleteModel deletes a model.

@@ -37,7 +37,8 @@ func (g *Gateway) counter(c clientAPI) http.HandlerFunc {
 // :countTokens and the Responses API's /v1/responses/input_tokens. It asks
 // the first available target whose provider has a counting endpoint,
 // preferring the client's own dialect, and translates the request when the
-// dialects differ. Without one it estimates four bytes a token. Either way
+// dialects differ. Without one it estimates, at four bytes a token with
+// a flat count for each image or other base64 blob. Either way
 // CountHeader says which.
 func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pathModel string) {
 	p, ok := g.authenticate(w, r, c.dialect)
@@ -94,7 +95,7 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			break // one endpoint per target
 		}
 	}
-	g.writeCount(w, c, max(len(body)/4, 1), "estimate")
+	g.writeCount(w, c, estimateTokens(body), "estimate")
 }
 
 func isCounting(d string) bool {

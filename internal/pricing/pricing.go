@@ -167,13 +167,13 @@ func Cost(price toll.Price, found bool, u translate.Usage) (cost toll.Amount, un
 }
 
 // Estimate is what a request may cost at most, for a budget reservation:
-// its input, guessed from the body at four bytes a token, at the input
-// rate, and its output limit at the output rate.
-func Estimate(price toll.Price, found bool, bodyBytes, maxTokens int) toll.Amount {
+// its estimated input tokens at the input rate, and its output limit at
+// the output rate.
+func Estimate(price toll.Price, found bool, inputTokens, maxTokens int) toll.Amount {
 	if !found {
 		return 0
 	}
-	u := translate.Usage{Input: int64(bodyBytes / 4), Output: int64(maxTokens)}
+	u := translate.Usage{Input: int64(inputTokens), Output: int64(maxTokens)}
 	b, err := price.Charge(Meter(u), "")
 	if err != nil {
 		return 0

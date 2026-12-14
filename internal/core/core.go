@@ -378,10 +378,15 @@ func (r *Route) Validate() error {
 type Model struct {
 	Name  string      `json:"name"`
 	Price *toll.Price `json:"price,omitempty"`
-	// ContextWindow is the model's context length in tokens, for
-	// information.
-	ContextWindow int       `json:"context_window,omitempty"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	// ContextWindow is the model's context length in tokens; routing
+	// skips a target whose window a request does not fit. Zero leaves it
+	// to the catalog.
+	ContextWindow int `json:"context_window,omitempty"`
+	// MaxOutputTokens is the most tokens a reply may have, which weir asks
+	// for when a request sets no limit and the upstream needs one. Zero
+	// leaves it to the catalog.
+	MaxOutputTokens int       `json:"max_output_tokens,omitempty"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 // Validate checks the model's fields.
@@ -393,6 +398,9 @@ func (m *Model) Validate() error {
 		if err := m.Price.Validate(); err != nil {
 			return Invalid("price", err.Error())
 		}
+	}
+	if m.ContextWindow < 0 || m.MaxOutputTokens < 0 {
+		return Invalid("context_window", "limits must not be negative")
 	}
 	return nil
 }

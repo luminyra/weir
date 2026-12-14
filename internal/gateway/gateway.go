@@ -23,6 +23,7 @@ import (
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/weir/internal/catalog"
 	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/pricing"
 	"github.com/luminyra/weir/internal/store"
@@ -75,9 +76,16 @@ type Options struct {
 	// MaxAttempts caps the targets one request tries. Zero means 3.
 	MaxAttempts int
 	// DefaultMaxTokens is the output limit for an upstream that requires
-	// one, and for budget estimates, when a request sets none. Zero means
-	// 8192.
+	// one when a request sets none and the model's output limit is
+	// unknown, and the output of budget estimates. Zero means 8192.
 	DefaultMaxTokens int
+	// MaxOutputTokens caps the output limit weir asks for on a request's
+	// behalf: a model's known output limit, when the request sets none
+	// and the upstream requires one. Zero means 32768.
+	MaxOutputTokens int
+	// Catalog holds the synced model metadata, whose context windows and
+	// output limits apply where the admin set none; nil knows none.
+	Catalog *catalog.Catalog
 	// DefaultRPM caps each key's requests per minute when the key sets no
 	// limit. Zero means no limit.
 	DefaultRPM int
@@ -157,6 +165,9 @@ func New(st *State, o Options) (*Gateway, error) {
 	}
 	if o.DefaultMaxTokens == 0 {
 		o.DefaultMaxTokens = 8192
+	}
+	if o.MaxOutputTokens == 0 {
+		o.MaxOutputTokens = 32768
 	}
 	if o.OverloadCooldown == 0 {
 		o.OverloadCooldown = 10 * time.Second

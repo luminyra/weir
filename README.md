@@ -100,7 +100,8 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `secrets.key_id` | `1` | the current key's ID, written into each sealed value |
 | `secrets.previous` | | older keys by ID; values they sealed open and are sealed again with the current key at startup |
 | `gateway.max_attempts` | `3` | most targets one request tries |
-| `gateway.default_max_tokens` | `8192` | output limit for an upstream that requires one, and for budget estimates |
+| `gateway.default_max_tokens` | `8192` | output limit for an upstream that requires one when the request sets none and the model's output limit is unknown, and for budget estimates |
+| `gateway.max_output_tokens` | `32768` | the most output tokens weir asks for on a request's behalf, from the model's known output limit, when the request sets none and the upstream requires a limit |
 | `gateway.default_rpm` | `0` | requests per minute per key when the key sets none; `0` is no limit |
 | `gateway.overload_cooldown` | `10s` | how long a target that answered 503 or 529 is skipped |
 | `gateway.rate_limit_cooldown` | `30s` | how long a rate-limited target is skipped when the provider does not say |
@@ -156,7 +157,7 @@ The `model` a client sends names a route, or `provider/model` for direct access.
 
 When the client's API and the provider's match, the body passes through with only the model replaced, and the response and stream name the route the client asked for; otherwise loom translates the request, the response and the stream.
 
-Token counting asks the first available target whose provider counts natively (Anthropic `count_tokens`, Gemini `countTokens`, OpenAI `responses/input_tokens`), preferring the client's API and translating the request otherwise. Only when none can does weir estimate four bytes a token. `X-Weir-Token-Count: upstream` or `estimate` says which. A Responses request that continues a stored response (`previous_response_id`) needs a provider that speaks the Responses API.
+Token counting asks the first available target whose provider counts natively (Anthropic `count_tokens`, Gemini `countTokens`, OpenAI `responses/input_tokens`), preferring the client's API and translating the request otherwise. Only when none can does weir estimate: four bytes a token, with each image or other base64 blob counted as 1,600 tokens instead of its size. `X-Weir-Token-Count: upstream` or `estimate` says which. A Responses request that continues a stored response (`previous_response_id`) needs a provider that speaks the Responses API.
 
 ## Cloud platforms
 
@@ -207,7 +208,14 @@ weir moves to the next target only before anything has been sent to the client. 
 | other 403 | the credential cools down for that model for `max_cooldown`; next credential or target |
 | 404 | next target |
 | 408, 5xx, connection errors | counted for outlier ejection; next target |
+| 400 or 413 saying the prompt exceeds the context window | the next target with a larger known context window, if one is available; else returned to the client |
 | 400 and other 4xx | returned to the client; no failover |
+
+### Context windows
+
+weir knows a model's context window and output limit from the admin's model settings (`weir admin models update NAME context_window=200000 max_output_tokens=64000`), else from the synced models.dev catalog. Before choosing a target it estimates the request's input tokens as budgets do (see [Budgets](#budgets)) and skips a target whose window the request does not fit: when the input plus the request's `max_tokens` reach 95% of the window. A model whose window is unknown is assumed to fit. When no target fits, weir answers 400 in the client's API, naming the largest window. A provider that still refuses a prompt as too long (Anthropic's `prompt is too long`, OpenAI's `context_length_exceeded`, Bedrock's `Input is too long`) sends the request, before anything reached the client, to a target with a strictly larger known window, if one is available.
+
+When a request sets no output limit and the upstream needs one (the Anthropic API), weir asks for the model's known output limit, at most `gateway.max_output_tokens` and the room the input leaves in the window; for a model whose limit is unknown, `gateway.default_max_tokens`.
 
 When every credential of every target is cooling down for a rate limit, weir answers 429 with `Retry-After`. Retries draw on a retry budget, so a failing upstream does not multiply the load. Cooldowns are written to PostgreSQL and broadcast with `NOTIFY`, so every instance skips a credential another saw rate limited, and per-key request rates are counted in PostgreSQL with resil's shared limiter behind a local one. Turn a disabled credential back on with `weir admin providers credentials NAME update LABEL disabled=false`, and a provider with `weir admin providers update NAME disabled=false`.
 
@@ -224,7 +232,7 @@ The first test comes `probe.min_backoff` after the provider or target went out, 
 
 A budget belongs to a key (`key:<id>`), a member (`member:<name or id>`) or a project (`project:<name or id>`) and has limits in US dollars over `day`, `week`, `month` or a rolling duration such as `5h`. A request is charged to its key, its member and its key's project.
 
-Before a request goes upstream, weir reserves its most expensive outcome: the body at four bytes a token at the input price, plus the request's `max_tokens` (or `gateway.default_max_tokens`) at the output price. The reservation is settled at the real cost when the response ends and released when the request fails. A request that does not fit gets a 429 in the client's API with `Retry-After` when the window will free enough room; a request that could never fit gets none.
+Before a request goes upstream, weir reserves its most expensive outcome: its estimated input tokens at the input price (the body at four bytes a token, with each image or other base64 blob counted as 1,600 tokens instead of its size), plus the request's `max_tokens` (or `gateway.default_max_tokens`) at the output price. The reservation is settled at the real cost when the response ends and released when the request fails. A request that does not fit gets a 429 in the client's API with `Retry-After` when the window will free enough room; a request that could never fit gets none.
 
 ## Usage and prices
 
@@ -234,7 +242,7 @@ A model's price comes from the database (`weir admin models set NAME -data '{"pr
 
 ### Model catalog
 
-weir keeps two public catalogs in PostgreSQL: [models.dev](https://models.dev)'s model metadata (context window, output limit, modalities, reasoning, tool use) and LiteLLM's price list, imported with `toll.ImportLiteLLM`. Every `catalog.interval` one instance fetches them, claimed through the database so the instances do not all fetch, stores what it read and tells the others to load it. A fetch that fails, answers anything but 200, exceeds `catalog.max_bytes` or does not parse keeps the last good copy and records the error. The admin's own models (`weir admin models set`) win over the catalog, for prices and context windows alike.
+weir keeps two public catalogs in PostgreSQL: [models.dev](https://models.dev)'s model metadata (context window, output limit, modalities, reasoning, tool use) and LiteLLM's price list, imported with `toll.ImportLiteLLM`. Every `catalog.interval` one instance fetches them, claimed through the database so the instances do not all fetch, stores what it read and tells the others to load it. A fetch that fails, answers anything but 200, exceeds `catalog.max_bytes` or does not parse keeps the last good copy and records the error. The admin's own models win over the catalog, for prices, context windows and output limits alike: `weir admin models set` replaces a model's settings, `weir admin models update` changes the ones it names.
 
 Each sync logs the models that came, went and changed price, and with `catalog.alert` sends them as a `catalog.changed` alert. `weir admin catalog sync` syncs at once; `weir admin catalog` shows each source's last sync and error; `weir admin catalog get MODEL` shows what weir knows of a model and the price it charges. Fetches use the environment's proxy settings, retry transient failures and time out after `catalog.timeout`.
 
@@ -267,7 +275,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/keys/{id}` PATCH | `{"revoked": true}` revokes |
 | `/admin/providers/{id}/test` POST | `{"model": "...", "dialect": "", "credential": ""}` sends a small request to each endpoint, with the named or the first enabled credential, and reports status, latency and the reply |
 | `/admin/providers/{id}/credentials` | GET, POST `{"label", "secret", "weight", "disabled"}`; `/{cred}` GET, PATCH, DELETE; `{cred}` is an ID or a label; not paged |
-| `/admin/models`, `/admin/models/{name}` | GET; PUT, DELETE |
+| `/admin/models`, `/admin/models/{name}` | GET; PUT replaces `{"price", "context_window", "max_output_tokens"}`, PATCH changes the members it names, DELETE |
 | `/admin/models/unpriced` | GET: route targets whose models have no price |
 | `/admin/alerts`, `/admin/alerts/{id}` | GET, POST; GET, PATCH, DELETE |
 | `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error` |
@@ -276,7 +284,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/usage/recent`, `/admin/audit` | GET `?member=` on recent usage |
 | `/admin/catalog` | GET: each catalog source's last sync, model count and error |
 | `/admin/catalog/sync` | POST: syncs the catalogs at once and reports what changed |
-| `/admin/catalog/models/{name}` | GET: a model's synced metadata, the admin's override and the price weir charges |
+| `/admin/catalog/models/{name}` | GET: a model's synced metadata, the admin's override, and the context window, output limit and price weir uses |
 | `/admin/status`, `/admin/presets` | GET |
 
 Lists take `?limit=` (default 50, at most 500) and `?after=`, and answer with `next`, the cursor of the following page, until the last one.

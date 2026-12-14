@@ -108,10 +108,10 @@ func TestCostAndEstimate(t *testing.T) {
 	if cost, unpriced := Cost(toll.Price{}, false, translate.Usage{}); cost != 0 || unpriced {
 		t.Errorf("no usage: %v %v", cost, unpriced)
 	}
-	if got := Estimate(price, true, 4000, 100); got != 4_500_000 {
+	if got := Estimate(price, true, 1000, 100); got != 4_500_000 {
 		t.Errorf("estimate %v", got)
 	}
-	if got := Estimate(price, false, 4000, 100); got != 0 {
+	if got := Estimate(price, false, 1000, 100); got != 0 {
 		t.Errorf("estimate without price %v", got)
 	}
 	m := Meter(u)

@@ -21,7 +21,8 @@ const adminUsage = `usage: weir admin <resource> <command> [flags]
   providers test <id> -model <model>      send a test request; -credential picks the key
   providers credentials <id>              list | get <cred> | add [data] | update <cred> [data] | remove <cred>:
                                           the provider's key pool; data: label, secret, weight, disabled
-  models                                  list | unpriced | set <name> [data] | delete <name>
+  models                                  list | unpriced | set <name> [data] | update <name> [data] | delete <name>:
+                                          price, context_window, max_output_tokens; set replaces, update merges
   alerts                                  list | get | create | update | delete, as above; test <id>
   budgets                                 list | get <subject> | set <subject> <window>=<usd>... | delete <subject>
   catalog                                 status | sync | get <model>: the synced models.dev and LiteLLM catalogs
@@ -145,12 +146,15 @@ func Admin(ctx context.Context, args []string, env Env) error {
 			method, path = http.MethodGet, base+"/unpriced"
 		case "set", "create", "update":
 			if len(pos) < 1 {
-				return usageErr("weir admin models set <name> [data]")
+				return usageErr("weir admin models %s <name> [data]", verb)
 			}
 			if payload, err = body(pos[1:]); err != nil {
 				return err
 			}
 			method, path = http.MethodPut, base+"/"+url.PathEscape(pos[0])
+			if verb == "update" {
+				method = http.MethodPatch // keeps the settings the data leaves out
+			}
 		case "delete":
 			if len(pos) != 1 {
 				return usageErr("weir admin models delete <name>")

@@ -24,6 +24,9 @@ type candidate struct {
 	endpoint provider.Endpoint
 	// cred is nil for a provider without credentials.
 	cred *core.Credential
+	// window and output are the model's context window and output limit
+	// in tokens, zero when unknown.
+	window, output int
 }
 
 // targetID names the target, provider and model, for stickiness and the

@@ -182,9 +182,20 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		return
 	}
 
+	// The budget reserves the request's output limit, or the default.
 	maxTokens := info.MaxTokens
 	if maxTokens == 0 {
 		maxTokens = g.o.DefaultMaxTokens
+	}
+	input := estimateTokens(body)
+	g.limits(st, cands)
+	if fit, largest := fitting(cands, input, info.MaxTokens); len(fit) == 0 {
+		rec.ErrorKind = "context_window"
+		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest,
+			contextMessage(model, input, info.MaxTokens, largest), 0)
+		return
+	} else {
+		cands = fit
 	}
 	seed := ""
 	if rt.Sticky {
@@ -230,7 +241,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		price, found, fallback := g.o.Prices.Resolve(cand.target.Model, cand.up.Preset, start)
 
 		if hold == nil && g.o.Budget != nil {
-			estimate := pricing.Estimate(price, found, len(body), maxTokens)
+			estimate := pricing.Estimate(price, found, input, maxTokens)
 			h, err := g.o.Budget.Reserve(ctx, reqID, budgets, estimate)
 			var exceeded *budget.Exceeded
 			switch {
@@ -248,7 +259,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			hold = h
 		}
 
-		upBody, err := translate.Request(body, c.dialect, upD, cand.target.Model, maxTokens, stream)
+		upBody, err := translate.Request(body, c.dialect, upD, cand.target.Model, g.maxTokens(cand, info.MaxTokens, input), stream)
 		if err != nil {
 			if translate.IsMalformed(err) {
 				rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, "the request body does not fit the "+c.name+" API: "+err.Error(), 0)
@@ -275,11 +286,24 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		if resp.StatusCode/100 != 2 {
 			data, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 			resp.Body.Close()
-			kind, retry := g.judge(ctx, cand, upD, resp, data)
+			kind, msg, retry := g.judge(ctx, cand, upD, resp, data)
 			g.o.Metrics.upstreamError(ctx, cand, resp.StatusCode, kindName(kind))
 			last = &failure{status: resp.StatusCode, body: data, dialect: upD, kind: kind, retryAfter: resp.Header.Get("Retry-After")}
 			if retry {
 				continue
+			}
+			if tooLong(resp.StatusCode, msg) {
+				// A target with a larger window may take what this one
+				// could not; the estimate stands for a window unknown.
+				limit := cand.window
+				if limit == 0 {
+					limit = input + info.MaxTokens
+				}
+				if more := g.health.larger(cands, tried, limit); more != nil {
+					g.o.Logger.InfoContext(ctx, "request too long for a target; trying a larger window", slog.String("target", cand.targetID()))
+					cands = more
+					continue
+				}
 			}
 			break
 		}
@@ -411,9 +435,10 @@ func (g *Gateway) headers(req, client *http.Request, c candidate, stream bool) {
 
 // judge decides what an upstream error means for the target and its
 // credential, and whether another target or credential may take the
-// request. Rate limits, refusals and 403s belong to one credential; an
-// overload to the target, whichever credential calls it.
-func (g *Gateway) judge(ctx context.Context, c candidate, d translate.Dialect, resp *http.Response, body []byte) (translate.Kind, bool) {
+// request, with the upstream's message. Rate limits, refusals and 403s
+// belong to one credential; an overload to the target, whichever
+// credential calls it.
+func (g *Gateway) judge(ctx context.Context, c candidate, d translate.Dialect, resp *http.Response, body []byte) (translate.Kind, string, bool) {
 	kind, msg := translate.Classify(resp.StatusCode, body, d)
 	status := resp.StatusCode
 	switch {
@@ -427,26 +452,26 @@ func (g *Gateway) judge(ctx context.Context, c candidate, d translate.Dialect, r
 		g.o.Metrics.cooldown(ctx, c, "rate_limit")
 		g.o.Logger.InfoContext(ctx, "upstream rate limit", slog.String("target", c.targetID()),
 			slog.String("credential", c.label()), slog.Duration("cooldown", wait))
-		return translate.KindRateLimit, true
+		return translate.KindRateLimit, msg, true
 	case status == 529 || status == http.StatusServiceUnavailable || kind == translate.KindOverloaded:
 		g.cooldown(ctx, c, g.o.OverloadCooldown, false, true)
 		g.o.Metrics.cooldown(ctx, c, "overload")
-		return translate.KindOverloaded, true
+		return translate.KindOverloaded, msg, true
 	case status == http.StatusUnauthorized || (status == http.StatusForbidden && kind == translate.KindAuthentication):
 		g.disable(ctx, c, fmt.Sprintf("upstream refused the credential with %d: %s", status, truncate(msg, 200)))
-		return kind, true
+		return kind, msg, true
 	case status == http.StatusForbidden:
 		// Often a model or region the account cannot use; try another.
 		g.cooldown(ctx, c, g.o.MaxCooldown, false, false)
 		g.o.Metrics.cooldown(ctx, c, "forbidden")
-		return kind, true
+		return kind, msg, true
 	case status == http.StatusNotFound:
-		return kind, true
+		return kind, msg, true
 	case status == http.StatusRequestTimeout || status >= 500:
 		g.health.failure(c)
-		return kind, true
+		return kind, msg, true
 	}
-	return kind, false
+	return kind, msg, false
 }
 
 // cooldown keeps c's credential, or with wide its whole target, out for

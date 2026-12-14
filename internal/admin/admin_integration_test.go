@@ -431,6 +431,22 @@ func TestProvidersRoutesAndTraffic(t *testing.T) {
 	if len(list(r.v, "models")) != 1 {
 		t.Errorf("models: %s", r.body)
 	}
+	// PATCH keeps what it does not name.
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/models/m", `{"max_output_tokens":64000}`))
+	if r.v["context_window"] != float64(1000) || r.v["max_output_tokens"] != float64(64000) || r.v["price"] == nil {
+		t.Errorf("patched model: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/models/m", `{"price":{"rates":{"output_tokens":"10"}}}`))
+	if strings.Contains(r.body, "input_tokens") || r.v["max_output_tokens"] != float64(64000) {
+		t.Errorf("patched price is not replaced: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/models/fresh", `{"context_window":5000}`))
+	if r.v["context_window"] != float64(5000) || r.v["price"] != nil {
+		t.Errorf("patched new model: %s", r.body)
+	}
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/models/fresh", `{"context_window":-1}`))
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/models/fresh", `{"window":1}`))
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/models/fresh", ""))
 	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/models/m", ""))
 	h.must(404, h.call(h.admin, "DELETE", "/weir/v1/admin/models/m", ""))
 
@@ -440,7 +456,7 @@ func TestProvidersRoutesAndTraffic(t *testing.T) {
 	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/routes/chat", ""))
 
 	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/audit?limit=100", ""))
-	if n := len(list(r.v, "entries")); n != 11 {
+	if n := len(list(r.v, "entries")); n != 15 {
 		t.Errorf("audit has %d entries", n)
 	}
 	if strings.Contains(r.body, "sk-test") || strings.Contains(r.body, "sk-wrong") {
@@ -602,13 +618,13 @@ func TestCatalog(t *testing.T) {
 		t.Errorf("status: %s", r.body)
 	}
 	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/catalog/models/openai%2Fgpt-cat", ""))
-	if r.v["context_window"] != float64(400000) || str(r.v, "info", "name") != "GPT Cat" || r.v["price"] == nil || r.v["override"] != nil {
+	if r.v["context_window"] != float64(400000) || r.v["max_output_tokens"] != float64(128000) || str(r.v, "info", "name") != "GPT Cat" || r.v["price"] == nil || r.v["override"] != nil {
 		t.Errorf("model: %s", r.body)
 	}
 	// An admin's model wins.
-	h.must(200, h.call(h.admin, "PUT", "/weir/v1/admin/models/gpt-cat", `{"context_window":1000,"price":{"rates":{"input_tokens":"9"}}}`))
+	h.must(200, h.call(h.admin, "PUT", "/weir/v1/admin/models/gpt-cat", `{"context_window":1000,"max_output_tokens":500,"price":{"rates":{"input_tokens":"9"}}}`))
 	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/catalog/models/gpt-cat", ""))
-	if r.v["context_window"] != float64(1000) || r.v["override"] == nil || str(r.v, "price", "rates", "input_tokens") != "9" {
+	if r.v["context_window"] != float64(1000) || r.v["max_output_tokens"] != float64(500) || r.v["override"] == nil || str(r.v, "price", "rates", "input_tokens") != "9" {
 		t.Errorf("override: %s", r.body)
 	}
 	// A second sync changes nothing.

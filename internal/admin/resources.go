@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -875,19 +876,51 @@ func (a *API) unpricedModels(w http.ResponseWriter, _ *http.Request, _ *gateway.
 	return reply(w, http.StatusOK, map[string]any{"targets": list})
 }
 
+// modelBody is a model's settings in a request.
+type modelBody struct {
+	Price           *toll.Price `json:"price"`
+	ContextWindow   int         `json:"context_window"`
+	MaxOutputTokens int         `json:"max_output_tokens"`
+}
+
 func (a *API) putModel(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	var body struct {
-		Price         *toll.Price `json:"price"`
-		ContextWindow int         `json:"context_window"`
-	}
+	var body modelBody
 	if err := decode(r, &body); err != nil {
 		return err
 	}
-	m := core.Model{Name: r.PathValue("name"), Price: body.Price, ContextWindow: body.ContextWindow}
-	if err := a.store.PutModel(r.Context(), &m); err != nil {
+	m := core.Model{Name: r.PathValue("name"), Price: body.Price, ContextWindow: body.ContextWindow, MaxOutputTokens: body.MaxOutputTokens}
+	return a.saveModel(w, r, p, "put", &m)
+}
+
+// patchModel changes the settings a body names, keeping the others; a
+// model without settings starts empty.
+func (a *API) patchModel(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
+	m, err := a.store.Model(r.Context(), r.PathValue("name"))
+	if err != nil && !errors.Is(err, core.ErrNotFound) {
 		return fail(err)
 	}
-	a.changed(r.Context(), p, "put", "model", m.Name, map[string]any{"priced": m.Price != nil})
+	m.Name = r.PathValue("name")
+	data, err := readBody(r)
+	if err != nil {
+		return err
+	}
+	body := modelBody{Price: m.Price, ContextWindow: m.ContextWindow, MaxOutputTokens: m.MaxOutputTokens}
+	if members(data)["price"] {
+		body.Price = nil // replaced, not merged
+	}
+	if err := json.Unmarshal(data, &body, json.RejectUnknownMembers(true)); err != nil {
+		return badRequest("request body does not fit: " + err.Error())
+	}
+	m.Price, m.ContextWindow, m.MaxOutputTokens = body.Price, body.ContextWindow, body.MaxOutputTokens
+	return a.saveModel(w, r, p, "update", &m)
+}
+
+func (a *API) saveModel(w http.ResponseWriter, r *http.Request, p *gateway.Principal, action string, m *core.Model) error {
+	if err := a.store.PutModel(r.Context(), m); err != nil {
+		return fail(err)
+	}
+	a.changed(r.Context(), p, action, "model", m.Name, map[string]any{"priced": m.Price != nil,
+		"context_window": m.ContextWindow, "max_output_tokens": m.MaxOutputTokens})
 	return reply(w, http.StatusOK, m)
 }
 

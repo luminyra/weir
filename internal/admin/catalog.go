@@ -47,16 +47,17 @@ func (a *API) syncCatalog(w http.ResponseWriter, r *http.Request, p *gateway.Pri
 func (a *API) catalogModel(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
 	name := r.PathValue("name")
 	out := struct {
-		Name          string        `json:"name"`
-		Info          *catalog.Info `json:"info,omitempty"`
-		Override      *core.Model   `json:"override,omitempty"`
-		Price         *toll.Price   `json:"price,omitempty"`
-		ContextWindow int           `json:"context_window,omitempty"`
+		Name            string        `json:"name"`
+		Info            *catalog.Info `json:"info,omitempty"`
+		Override        *core.Model   `json:"override,omitempty"`
+		Price           *toll.Price   `json:"price,omitempty"`
+		ContextWindow   int           `json:"context_window,omitempty"`
+		MaxOutputTokens int           `json:"max_output_tokens,omitempty"`
 	}{Name: name}
 	if a.catalog != nil {
 		if info, ok := a.catalog.Lookup(name); ok {
 			out.Info = &info
-			out.ContextWindow = info.Context
+			out.ContextWindow, out.MaxOutputTokens = info.Context, info.Output
 		}
 	}
 	models, err := a.store.Models(r.Context())
@@ -68,6 +69,9 @@ func (a *API) catalogModel(w http.ResponseWriter, r *http.Request, _ *gateway.Pr
 			out.Override = &m
 			if m.ContextWindow > 0 {
 				out.ContextWindow = m.ContextWindow
+			}
+			if m.MaxOutputTokens > 0 {
+				out.MaxOutputTokens = m.MaxOutputTokens
 			}
 		}
 	}
