@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/luminyra/weir/internal/core"
@@ -98,12 +99,7 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 }
 
 func isCounting(d string) bool {
-	for _, c := range counting {
-		if c == d {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(counting, d)
 }
 
 // countUpstream asks one target's counting endpoint.
