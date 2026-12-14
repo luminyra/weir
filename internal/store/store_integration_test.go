@@ -78,8 +78,8 @@ func TestMembersProjectsKeys(t *testing.T) {
 	if err := st.TouchKeys(ctx, []string{k.ID}, now); err != nil {
 		t.Fatal(err)
 	}
-	keys, err := st.Keys(ctx, &m.ID)
-	if err != nil || len(keys) != 1 || keys[0].RevokedAt == nil || keys[0].LastUsedAt == nil {
+	keys, err := st.KeysPage(ctx, &m.ID, store.PageQuery{})
+	if err != nil || len(keys.Items) != 1 || keys.Items[0].RevokedAt == nil || keys.Items[0].LastUsedAt == nil {
 		t.Errorf("keys %+v %v", keys, err)
 	}
 	if err := st.TouchKeys(ctx, nil, now); err != nil {
@@ -229,9 +229,19 @@ func TestRoutesModelsBudgetsAudit(t *testing.T) {
 	if err := st.Audit(ctx, store.AuditEntry{Action: "delete", Resource: "member"}); err != nil {
 		t.Fatal(err)
 	}
-	log, err := st.AuditLog(ctx, 10)
-	if err != nil || len(log) != 2 || log[0].Action != "delete" || log[1].Detail["name"] != "a" {
+	log, err := st.AuditPage(ctx, store.PageQuery{Limit: 1})
+	if err != nil || len(log.Items) != 1 || log.Items[0].Action != "delete" || log.Next == "" {
 		t.Errorf("audit %+v %v", log, err)
+	}
+	log, err = st.AuditPage(ctx, store.PageQuery{Limit: 1, After: log.Next})
+	if err != nil || len(log.Items) != 1 || log.Items[0].Detail["name"] != "a" || log.Next != "" {
+		t.Errorf("audit page 2 %+v %v", log, err)
+	}
+	if _, err := st.AuditPage(ctx, store.PageQuery{After: "bogus"}); !errors.Is(err, core.ErrInvalid) {
+		t.Errorf("bad cursor: %v", err)
+	}
+	if _, err := st.AuditPage(ctx, store.PageQuery{Limit: 1000}); !errors.Is(err, core.ErrInvalid) {
+		t.Errorf("huge limit: %v", err)
 	}
 	if err := st.Notify(ctx); err != nil {
 		t.Error(err)
@@ -275,12 +285,12 @@ func TestUsage(t *testing.T) {
 	if _, err := st.SummarizeUsage(ctx, store.UsageQuery{By: "nope"}); !errors.Is(err, store.ErrBadGroup) {
 		t.Errorf("bad group: %v", err)
 	}
-	recent, err := st.RecentUsage(ctx, &alice, 10)
-	if err != nil || len(recent) != 2 {
-		t.Errorf("recent %d %v", len(recent), err)
+	recent, err := st.UsagePage(ctx, &alice, store.PageQuery{})
+	if err != nil || len(recent.Items) != 2 {
+		t.Errorf("recent %d %v", len(recent.Items), err)
 	}
-	if all, _ := st.RecentUsage(ctx, nil, 2); len(all) != 2 {
-		t.Errorf("limit: %d", len(all))
+	if all, _ := st.UsagePage(ctx, nil, store.PageQuery{Limit: 2}); len(all.Items) != 2 || all.Next == "" {
+		t.Errorf("limit: %+v", all)
 	}
 	n, err := st.EnsurePartitions(ctx, 4)
 	if err != nil || n < 1 {

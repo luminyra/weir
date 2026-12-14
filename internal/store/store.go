@@ -248,19 +248,6 @@ func keyRow(k *core.Key) keyPO {
 	}
 }
 
-// Keys lists keys, those of one member when member is not nil, newest
-// first.
-func (s *Store) Keys(ctx context.Context, member *uuid.UUID) ([]core.Key, error) {
-	var rows []keyPO
-	var err error
-	if member == nil {
-		rows, err = s.db.List[keyPO](ctx, "SELECT * FROM keys ORDER BY created_at DESC")
-	} else {
-		rows, err = s.db.List[keyPO](ctx, "SELECT * FROM keys WHERE member_id = @member ORDER BY created_at DESC", cask.Args{"member": *member})
-	}
-	return mapRows(rows, keyPO.domain), err
-}
-
 // Key returns a key by ID.
 func (s *Store) Key(ctx context.Context, id string) (core.Key, error) {
 	po, err := s.apiKeys.Get(ctx, id)
@@ -620,13 +607,9 @@ func (s *Store) Audit(ctx context.Context, e AuditEntry) error {
 	return s.audit.Insert(ctx, &po)
 }
 
-// AuditLog lists the latest entries, newest first.
-func (s *Store) AuditLog(ctx context.Context, limit int) ([]AuditEntry, error) {
-	rows, err := s.db.List[auditPO](ctx, "SELECT * FROM audit_log ORDER BY created_at DESC, id DESC LIMIT @limit", cask.Args{"limit": limit})
-	return mapRows(rows, func(po auditPO) AuditEntry {
-		return AuditEntry{ID: po.ID, CreatedAt: po.CreatedAt, ActorKeyID: po.ActorKeyID, ActorMemberID: po.ActorMemberID,
-			Action: po.Action, Resource: po.Resource, ResourceID: po.ResourceID, Detail: po.Detail.V}
-	}), err
+func (po auditPO) domain() AuditEntry {
+	return AuditEntry{ID: po.ID, CreatedAt: po.CreatedAt, ActorKeyID: po.ActorKeyID, ActorMemberID: po.ActorMemberID,
+		Action: po.Action, Resource: po.Resource, ResourceID: po.ResourceID, Detail: po.Detail.V}
 }
 
 func mapRows[P, D any](rows []P, f func(P) D) []D {

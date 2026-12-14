@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -214,6 +215,29 @@ func TestBodies(t *testing.T) {
 	h.must(400, h.call(h.admin, "GET", "/weir/v1/admin/usage?from=yesterday", ""))
 	h.must(400, h.call(h.admin, "GET", "/weir/v1/admin/usage?to=soon", ""))
 	h.must(400, h.call(h.admin, "GET", "/weir/v1/admin/usage?by=planet", ""))
+
+	// Lists come in pages.
+	var names []string
+	path := "/weir/v1/admin/members?limit=1"
+	for range 5 {
+		r := h.must(200, h.call(h.admin, "GET", path, ""))
+		for _, m := range list(r.v, "members") {
+			names = append(names, str(m, "name"))
+		}
+		next := str(r.v, "next")
+		if next == "" {
+			break
+		}
+		path = "/weir/v1/admin/members?limit=1&after=" + next
+	}
+	if len(names) < 2 || !slices.IsSorted(names) {
+		t.Errorf("paged members %v", names)
+	}
+	h.must(400, h.call(h.admin, "GET", "/weir/v1/admin/members?after=bogus", ""))
+	h.must(400, h.call(h.admin, "GET", "/weir/v1/admin/audit?limit=-1", ""))
+	for _, res := range []string{"projects", "keys", "providers", "routes", "models", "budgets", "usage/recent", "audit"} {
+		h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/"+res+"?limit=2", ""))
+	}
 }
 
 func TestMembersAndProjects(t *testing.T) {

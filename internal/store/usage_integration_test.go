@@ -40,9 +40,9 @@ func TestDropUsageBefore(t *testing.T) {
 	if err != nil || !slices.Equal(dropped, []string{"usage_logs_202501"}) {
 		t.Fatalf("dropped %v, %v", dropped, err)
 	}
-	recent, err := st.RecentUsage(ctx, nil, 10)
-	if err != nil || len(recent) != 2 {
-		t.Errorf("left %d rows, %v", len(recent), err)
+	recent, err := st.UsagePage(ctx, nil, store.PageQuery{})
+	if err != nil || len(recent.Items) != 2 {
+		t.Errorf("left %d rows, %v", len(recent.Items), err)
 	}
 	// Creating future partitions still works.
 	if _, err := st.EnsurePartitions(ctx, 3); err != nil {

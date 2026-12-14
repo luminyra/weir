@@ -209,20 +209,6 @@ func (s *Store) SummarizeUsage(ctx context.Context, q UsageQuery) ([]UsageRow, e
 	return s.db.List[UsageRow](ctx, query, args)
 }
 
-// RecentUsage lists the latest records, newest first, of one member when
-// member is set.
-func (s *Store) RecentUsage(ctx context.Context, member *uuid.UUID, limit int) ([]Usage, error) {
-	query := "SELECT * FROM usage_logs"
-	args := cask.Args{"limit": limit}
-	if member != nil {
-		query += " WHERE member_id = @member"
-		args["member"] = *member
-	}
-	query += " ORDER BY created_at DESC, id DESC LIMIT @limit"
-	rows, err := s.db.List[usagePO](ctx, query, args)
-	return mapRows(rows, func(po usagePO) Usage { return Usage(po) }), err
-}
-
 // isForeignKey reports a PostgreSQL foreign key violation.
 func isForeignKey(err error) bool {
 	var state interface{ SQLState() string }

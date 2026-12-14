@@ -27,11 +27,15 @@ func (a *API) member(r *http.Request, ref string) (core.Member, error) {
 }
 
 func (a *API) listMembers(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	list, err := a.store.Members(r.Context())
+	q, err := pageQuery(r)
 	if err != nil {
 		return err
 	}
-	return reply(w, http.StatusOK, map[string]any{"members": list})
+	list, err := a.store.MembersPage(r.Context(), q)
+	if err != nil {
+		return fail(err)
+	}
+	return replyPage(w, "members", list)
 }
 
 func (a *API) createMember(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
@@ -111,11 +115,15 @@ func (a *API) project(r *http.Request, ref string) (core.Project, error) {
 }
 
 func (a *API) listProjects(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	list, err := a.store.Projects(r.Context())
+	q, err := pageQuery(r)
 	if err != nil {
 		return err
 	}
-	return reply(w, http.StatusOK, map[string]any{"projects": list})
+	list, err := a.store.ProjectsPage(r.Context(), q)
+	if err != nil {
+		return fail(err)
+	}
+	return replyPage(w, "projects", list)
 }
 
 func (a *API) createProject(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
@@ -200,11 +208,15 @@ func (a *API) listKeys(w http.ResponseWriter, r *http.Request, _ *gateway.Princi
 		}
 		member = &m.ID
 	}
-	list, err := a.store.Keys(r.Context(), member)
+	q, err := pageQuery(r)
 	if err != nil {
 		return err
 	}
-	return reply(w, http.StatusOK, map[string]any{"keys": list})
+	list, err := a.store.KeysPage(r.Context(), member, q)
+	if err != nil {
+		return fail(err)
+	}
+	return replyPage(w, "keys", list)
 }
 
 func (a *API) createKey(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
@@ -367,15 +379,19 @@ func (a *API) providerRef(r *http.Request, ref string) (core.Provider, error) {
 }
 
 func (a *API) listProviders(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	list, err := a.store.Providers(r.Context())
+	q, err := pageQuery(r)
 	if err != nil {
 		return err
 	}
-	views := make([]providerView, len(list))
-	for i, p := range list {
-		views[i] = viewProvider(p)
+	list, err := a.store.ProvidersPage(r.Context(), q)
+	if err != nil {
+		return fail(err)
 	}
-	return reply(w, http.StatusOK, map[string]any{"providers": views})
+	views := store.Page[providerView]{Items: make([]providerView, len(list.Items)), Next: list.Next}
+	for i, p := range list.Items {
+		views.Items[i] = viewProvider(p)
+	}
+	return replyPage(w, "providers", views)
 }
 
 func (a *API) createProvider(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
@@ -533,11 +549,15 @@ func (a *API) checkTargets(r *http.Request, rt *core.Route) error {
 }
 
 func (a *API) listRoutes(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	list, err := a.store.Routes(r.Context())
+	q, err := pageQuery(r)
 	if err != nil {
 		return err
 	}
-	return reply(w, http.StatusOK, map[string]any{"routes": list})
+	list, err := a.store.RoutesPage(r.Context(), q)
+	if err != nil {
+		return fail(err)
+	}
+	return replyPage(w, "routes", list)
 }
 
 func (a *API) createRoute(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
@@ -612,11 +632,15 @@ func (a *API) deleteRoute(w http.ResponseWriter, r *http.Request, p *gateway.Pri
 // --- models ---
 
 func (a *API) listModels(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	list, err := a.store.Models(r.Context())
+	q, err := pageQuery(r)
 	if err != nil {
 		return err
 	}
-	return reply(w, http.StatusOK, map[string]any{"models": list})
+	list, err := a.store.ModelsPage(r.Context(), q)
+	if err != nil {
+		return fail(err)
+	}
+	return replyPage(w, "models", list)
 }
 
 func (a *API) unpricedModels(w http.ResponseWriter, _ *http.Request, _ *gateway.Principal) error {
@@ -733,19 +757,27 @@ func (a *API) recentUsage(w http.ResponseWriter, r *http.Request, _ *gateway.Pri
 		}
 		member = &m.ID
 	}
-	list, err := a.store.RecentUsage(r.Context(), member, queryInt(r, "limit", 50, 1000))
+	q, err := pageQuery(r)
 	if err != nil {
 		return err
 	}
-	return reply(w, http.StatusOK, map[string]any{"requests": list})
+	list, err := a.store.UsagePage(r.Context(), member, q)
+	if err != nil {
+		return fail(err)
+	}
+	return replyPage(w, "requests", list)
 }
 
 func (a *API) auditLog(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	list, err := a.store.AuditLog(r.Context(), queryInt(r, "limit", 100, 1000))
+	q, err := pageQuery(r)
 	if err != nil {
 		return err
 	}
-	return reply(w, http.StatusOK, map[string]any{"entries": list})
+	list, err := a.store.AuditPage(r.Context(), q)
+	if err != nil {
+		return fail(err)
+	}
+	return replyPage(w, "entries", list)
 }
 
 func (a *API) status(w http.ResponseWriter, _ *http.Request, _ *gateway.Principal) error {
@@ -764,11 +796,15 @@ func (a *API) me(w http.ResponseWriter, _ *http.Request, p *gateway.Principal) e
 }
 
 func (a *API) myKeys(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	list, err := a.store.Keys(r.Context(), &p.Member.ID)
+	q, err := pageQuery(r)
 	if err != nil {
 		return err
 	}
-	return reply(w, http.StatusOK, map[string]any{"keys": list})
+	list, err := a.store.KeysPage(r.Context(), &p.Member.ID, q)
+	if err != nil {
+		return fail(err)
+	}
+	return replyPage(w, "keys", list)
 }
 
 func (a *API) myUsage(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {

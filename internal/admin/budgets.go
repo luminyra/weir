@@ -9,6 +9,7 @@ import (
 	"github.com/luminyra/toll"
 	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/gateway"
+	"github.com/luminyra/weir/internal/store"
 )
 
 // budgetView is a budget with the spending in each window.
@@ -82,20 +83,24 @@ func (a *API) budgetView(r *http.Request, subject string) (budgetView, error) {
 }
 
 func (a *API) listBudgets(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	list, err := a.store.Budgets(r.Context())
+	q, err := pageQuery(r)
 	if err != nil {
 		return err
 	}
-	out := make([]budgetView, 0, len(list))
-	for _, b := range list {
+	list, err := a.store.BudgetsPage(r.Context(), q)
+	if err != nil {
+		return fail(err)
+	}
+	out := store.Page[budgetView]{Items: make([]budgetView, 0, len(list.Items)), Next: list.Next}
+	for _, b := range list.Items {
 		v, err := a.budgetView(r, b.Subject)
 		if err != nil {
 			return err
 		}
 		v.Name = a.subjectName(r, b.Subject)
-		out = append(out, v)
+		out.Items = append(out.Items, v)
 	}
-	return reply(w, http.StatusOK, map[string]any{"budgets": out})
+	return replyPage(w, "budgets", out)
 }
 
 // subjectName names a stored subject for display, empty when unknown.

@@ -222,12 +222,27 @@ func parseID(s string) (uuid.UUID, bool) {
 	return id, err == nil
 }
 
-func queryInt(r *http.Request, name string, def, maxValue int) int {
-	n, err := strconv.Atoi(r.URL.Query().Get(name))
-	if err != nil || n <= 0 {
-		return def
+// pageQuery reads limit and after, the cursor of the previous page.
+func pageQuery(r *http.Request) (store.PageQuery, error) {
+	q := store.PageQuery{After: r.URL.Query().Get("after")}
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return q, badRequest("limit must be a positive number")
+		}
+		q.Limit = min(n, store.MaxPage)
 	}
-	return min(n, maxValue)
+	return q, nil
+}
+
+// replyPage writes a page as {name: items, "next": cursor}, without next
+// on the last page.
+func replyPage[T any](w http.ResponseWriter, name string, p store.Page[T]) error {
+	body := map[string]any{name: p.Items}
+	if p.Next != "" {
+		body["next"] = p.Next
+	}
+	return reply(w, http.StatusOK, body)
 }
 
 // timeRange reads from and to, RFC 3339 or YYYY-MM-DD; the default is the
