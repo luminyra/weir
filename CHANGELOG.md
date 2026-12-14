@@ -16,3 +16,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Asynchronous batched usage logging into monthly partitions, prices from the database, a toll catalog file or a LiteLLM price list, and Prometheus metrics.
 - An admin HTTP/JSON API with an audit log of every change and self-service endpoints for members; changes reach every instance through PostgreSQL notifications.
 - `weir serve`, `migrate`, `keygen`, `admin bootstrap`, `admin <resource> <command>`, `usage`, `connect claude-code|codex` with `-undo`, and `version`.
+- `pricing.fallback`, the price of models no source prices; without it an unpriced model is refused to keys under a budget. `weir admin models unpriced` and `GET /weir/v1/admin/models/unpriced` list them, and startup and reloads warn of them.
+- Shared state across instances: cooldowns in PostgreSQL broadcast on `weir_health`, sticky sessions by weighted rendezvous hashing, and per-key request rates counted with resil's shared limiter on PostgreSQL.
+- Passthrough responses and streams name the route the client asked for, through loom.
+- Token counting at the upstream's own endpoint (Anthropic, Gemini, OpenAI Responses), translated across APIs, with `POST /v1/responses/input_tokens` and the `X-Weir-Token-Count` header.
+- `usage.retention`, which drops old monthly usage partitions.
+- Cursor pagination on every admin list, and `-limit`, `-after` and `-all` in `weir admin`.
+- `-o table|json` in `weir admin` and `weir usage`, tables by default on a terminal.
+- Alerts through hail: provider disabled and recovered, budget thresholds, keys expiring soon, as Standard Webhooks JSON or Feishu, WeCom, DingTalk and Slack messages, managed with `/weir/v1/admin/alerts` and `weir admin alerts`.
+
+### Removed
+
+- `gateway.sticky_ttl`: sticky sessions keep no state.

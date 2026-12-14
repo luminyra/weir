@@ -76,6 +76,8 @@ bin/weir connect claude-code -undo               # puts back what it changed
 | `weir connect claude-code\|codex [-undo]` | points a coding tool at weir |
 | `weir version` | prints the version |
 
+`weir admin` lists come in pages: `-limit` sets the page size, `-after` continues from the cursor a page printed, and `-all` fetches every page. `-o table|json` picks the output of `weir admin` and `weir usage`: tables on a terminal, JSON otherwise.
+
 Commands that call the API read `WEIR_SERVER` (default `http://localhost:8080`) and `WEIR_KEY`, or `-server` and `-key`. Bodies are `-data JSON`, `-f file` (`-` for standard input) or `field=value` pairs whose values are parsed as JSON when they can be, so `rpm=60` is a number and `allowed=["claude-*"]` a list.
 
 ## Configuration
@@ -97,7 +99,6 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `gateway.overload_cooldown` | `10s` | how long a target that answered 503 or 529 is skipped |
 | `gateway.rate_limit_cooldown` | `30s` | how long a rate-limited target is skipped when the provider does not say |
 | `gateway.max_cooldown` | `10m` | the longest cooldown |
-| `gateway.sticky_ttl` | `1h` | how long a session stays on its target |
 | `gateway.allow_direct` | `false` | let every key call `provider/model` directly; admin keys always may |
 | `gateway.key_cache_ttl` | `30s` | how long another instance may keep accepting a revoked key |
 | `gateway.max_body_bytes` | `32 MiB` | largest request body |
@@ -107,8 +108,15 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `budgets.disabled` | `false` | enforce no budgets |
 | `usage.buffer`, `batch`, `interval` | `10000`, `500`, `1s` | the asynchronous usage writer |
 | `usage.partitions_ahead` | `2` | monthly usage partitions created in advance |
+| `usage.retention` | `0` | how long usage records are kept, such as `2160h`; a monthly partition is dropped once all of it is older; `0` keeps them |
 | `pricing.catalog_file` | | JSON array of toll catalog entries; reloads |
 | `pricing.litellm_file` | | a copy of LiteLLM's `model_prices_and_context_window.json`, the last fallback; reloads |
+| `pricing.fallback` | | a price, `rates` in dollars per million by meter, for models no source prices; reloads |
+| `alerts.thresholds` | `[80, 100]` | percentages of a budget limit that alert, once per window |
+| `alerts.key_expiry_warning` | `168h` | how long before a key expires it alerts; `0` never |
+| `alerts.allow_private_networks` | `false` | let alert webhooks reach private, loopback and link-local addresses |
+| `alerts.endpoints` | | webhooks besides those the admin API manages: `name`, `url`, `format`, `secret`, `events` |
+| `alerts.disabled` | `false` | send no alerts |
 | `access_log` | `true` | log every request |
 | `log`, `telemetry`, `lifecycle` | | as in sl, obs and srv |
 | `reload_interval` | `1m` | how often the database configuration is read again in case a notification was missed |
@@ -122,7 +130,8 @@ Sections other than `pricing` take effect at the next start.
 | `POST /v1/chat/completions` | OpenAI Chat Completions |
 | `POST /v1/responses` | OpenAI Responses |
 | `POST /v1/messages` | Anthropic Messages |
-| `POST /v1/messages/count_tokens` | Anthropic token counting: forwarded to an Anthropic provider of the route, else estimated |
+| `POST /v1/messages/count_tokens` | Anthropic token counting |
+| `POST /v1/responses/input_tokens` | OpenAI Responses token counting |
 | `POST /v1beta/models/{model}:generateContent`, `:streamGenerateContent`, `:countTokens` | Gemini |
 | `GET /v1/models`, `GET /v1beta/models` | the routes the key may use, in OpenAI, Anthropic (with `Anthropic-Version`) or Gemini form |
 
@@ -130,11 +139,13 @@ A key goes in `Authorization: Bearer`, `x-api-key`, `x-goog-api-key` or `?key=`,
 
 The `model` a client sends names a route, or `provider/model` for direct access. A key's `allowed` list (patterns such as `claude-*`) limits the routes it may use.
 
-When the client's API and the provider's match, the body passes through with only the model replaced; otherwise loom translates the request, the response and the stream. A Responses request that continues a stored response (`previous_response_id`) needs a provider that speaks the Responses API.
+When the client's API and the provider's match, the body passes through with only the model replaced, and the response and stream name the route the client asked for; otherwise loom translates the request, the response and the stream.
+
+Token counting asks the first available target whose provider counts natively (Anthropic `count_tokens`, Gemini `countTokens`, OpenAI `responses/input_tokens`), preferring the client's API and translating the request otherwise. Only when none can does weir estimate four bytes a token. `X-Weir-Token-Count: upstream` or `estimate` says which. A Responses request that continues a stored response (`previous_response_id`) needs a provider that speaks the Responses API.
 
 ## Routing and failover
 
-A route's targets are tried in order of `priority` (higher first), choosing by `weight` within a priority; the `weighted` strategy chooses by weight among all. A sticky route keeps a session on one target while it is healthy; the session is the key plus `X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`.
+A route's targets are tried in order of `priority` (higher first), choosing by `weight` within a priority; the `weighted` strategy chooses by weight among all. A sticky route keeps a session on one target while it is healthy; the session is the key plus `X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`. The target is chosen by weighted rendezvous hashing of the session over the eligible targets, so every instance picks the same one with no shared state, and only the sessions of a target that leaves move.
 
 weir moves to the next target only before anything has been sent to the client. What an upstream answer does:
 
@@ -148,7 +159,7 @@ weir moves to the next target only before anything has been sent to the client. 
 | 408, 5xx, connection errors | counted for outlier ejection; next target |
 | 400 and other 4xx | returned to the client; no failover |
 
-When every target is cooling down for a rate limit, weir answers 429 with `Retry-After`. Retries draw on a retry budget, so a failing upstream does not multiply the load. Turn a disabled provider back on with `weir admin providers update NAME disabled=false`.
+When every target is cooling down for a rate limit, weir answers 429 with `Retry-After`. Retries draw on a retry budget, so a failing upstream does not multiply the load. Cooldowns are written to PostgreSQL and broadcast with `NOTIFY`, so every instance skips a target another saw rate limited, and per-key request rates are counted in PostgreSQL with resil's shared limiter behind a local one. Turn a disabled provider back on with `weir admin providers update NAME disabled=false`.
 
 ## Budgets
 
@@ -160,7 +171,21 @@ Before a request goes upstream, weir reserves its most expensive outcome: the bo
 
 Every request is logged in `usage_logs`, partitioned by month: member, key, project, route, provider, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, cost, time to first byte and duration. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, and shutdown writes what is left.
 
-A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then `pricing.litellm_file`, trying `preset/model` after `model`. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. A request whose model has no price is logged with `unpriced` set and costs nothing against budgets.
+A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then `pricing.litellm_file`, trying `preset/model` after `model`. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. `pricing.fallback` prices the models no source prices. A model with neither is refused, with a 403 in the client's API, to keys whose key, member or project has budget limits; keys without limits are served and the request is logged with `unpriced` set. `weir admin models unpriced` lists the routed models without a price, and weir logs a warning for each at startup and on every reload.
+
+## Alerts
+
+weir posts alerts to webhooks through a hail queue in PostgreSQL, retried with backoff for up to 72 hours:
+
+| Type | When |
+| --- | --- |
+| `provider.disabled` | a provider refused its credential, or an admin turned it off |
+| `provider.recovered` | an admin turned it on again |
+| `budget.threshold` | spending crossed a threshold of `alerts.thresholds`, once per window period |
+| `key.expiring` | a key expires within `alerts.key_expiry_warning`, once per expiry |
+| `alert.test` | `weir admin alerts test NAME` |
+
+An endpoint's `format` is `standard` (Standard Webhooks JSON, `{"type", "timestamp", "data"}`, signed with a `whsec_` secret that weir generates and shows once when none is given), `feishu`, `wecom`, `dingtalk` or `slack` (the bot's text message). Feishu and DingTalk bots with a signing secret take it as `secret`. `events` filters by type, such as `["budget.*"]`. Manage endpoints with `weir admin alerts create name=ops url=https://... format=slack`; the API shows only the URL's host, since bot URLs carry credentials, and never the secret. Endpoints may not resolve to private addresses unless `alerts.allow_private_networks` is set.
 
 ## Admin API
 
@@ -174,16 +199,22 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/keys/{id}` PATCH | `{"revoked": true}` revokes |
 | `/admin/providers/{id}/test` POST | `{"model": "...", "dialect": ""}` sends a small request to each endpoint and reports status, latency and the reply |
 | `/admin/models`, `/admin/models/{name}` | GET; PUT, DELETE |
+| `/admin/models/unpriced` | GET: route targets whose models have no price |
+| `/admin/alerts`, `/admin/alerts/{id}` | GET, POST; GET, PATCH, DELETE |
+| `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error` |
 | `/admin/budgets`, `/admin/budgets/{subject}` | GET with spending; PUT `{"limits": [...]}`, DELETE |
 | `/admin/usage` | GET `?by=member\|project\|key\|route\|provider\|model\|day&from=&to=&member=&project=` |
-| `/admin/usage/recent`, `/admin/audit` | GET `?limit=` |
+| `/admin/usage/recent`, `/admin/audit` | GET `?member=` on recent usage |
 | `/admin/status`, `/admin/presets` | GET |
+
+Lists take `?limit=` (default 50, at most 500) and `?after=`, and answer with `next`, the cursor of the following page, until the last one.
 
 Provider credentials are write-only: the API shows `has_credential` instead.
 
 ## Operating
 
-- Run several instances against one database for availability; each reloads on notifications and every `reload_interval`.
+- Run several instances against one database for availability; each reloads on notifications and every `reload_interval`. Cooldowns, key request rates and alert deliveries are shared through the database; sticky sessions need no sharing.
+- An hourly task creates the coming usage partitions, drops those past `usage.retention`, and sweeps expired cooldowns, rate counters and alert claims.
 - Keep `internal.address` private. `/metrics` exports `weir.requests`, `weir.tokens`, `weir.cost`, `weir.request.duration` and `weir.time_to_first_byte`, labeled by provider and model, plus route, dialects and status on requests and member on tokens and cost.
 - Rotate the sealing key by moving it to `secrets.previous` under its ID and setting a new `secrets.key` and `secrets.key_id`; weir seals every credential again at startup.
 - Upstream requests use the environment's proxy settings, or a provider's own `proxy`.
