@@ -191,7 +191,7 @@ type Provider struct {
 	// DisabledAdmin. The admin API sets it.
 	DisabledBy string `json:"disabled_by,omitempty"`
 	// NoProbe keeps the prober from testing the provider.
-	NoProbe   bool      `json:"no_probe,omitempty"`
+	NoProbe   bool      `json:"no_probe,omitzero"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }

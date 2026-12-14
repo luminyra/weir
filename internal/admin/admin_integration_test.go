@@ -22,6 +22,7 @@ import (
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/weir/internal/admin"
 	"github.com/luminyra/weir/internal/alerts"
+	"github.com/luminyra/weir/internal/catalog"
 	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/gateway"
 	"github.com/luminyra/weir/internal/pricing"
@@ -38,6 +39,7 @@ type harness struct {
 	root   core.Member
 	prices *pricing.Prices
 	alerts *fakeAlerts
+	cat    *catalog.Catalog
 }
 
 type fakeAlerts struct {
@@ -102,7 +104,30 @@ func newHarness(t *testing.T) *harness {
 		h.gw.Apply(gateway.Build(h.data(ctx), clients))
 		return nil
 	}
-	api := admin.New(admin.Options{Store: st, Gateway: h.gw, Tracker: tracker, Reload: reload, Logger: logger, Alerts: h.alerts})
+	h.cat = &catalog.Catalog{}
+	docs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api.json" {
+			_, _ = io.WriteString(w, `{"openai":{"models":{"gpt-cat":{"name":"GPT Cat","limit":{"context":400000,"output":128000}}}}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"gpt-cat":{"input_cost_per_token":0.000002,"output_cost_per_token":0.000008,"litellm_provider":"openai","mode":"chat"}}`)
+	}))
+	t.Cleanup(docs.Close)
+	syncer := catalog.NewSyncer(catalog.Config{ModelsDevURL: docs.URL + "/api.json", LiteLLMURL: docs.URL + "/prices.json", Interval: time.Hour}, st)
+	syncCatalog := func(ctx context.Context) ([]catalog.Report, error) {
+		reports, err := syncer.Sync(ctx, true)
+		if src, _ := st.CatalogSource(ctx, catalog.ModelsDev); src.Data != nil {
+			info, _ := catalog.DecodeInfo(src.Data)
+			h.cat.Set(info)
+		}
+		if src, _ := st.CatalogSource(ctx, catalog.LiteLLM); src.Data != nil {
+			entries, _ := catalog.DecodeEntries(src.Data)
+			_ = h.prices.SetSynced(entries)
+		}
+		return reports, err
+	}
+	api := admin.New(admin.Options{Store: st, Gateway: h.gw, Tracker: tracker, Reload: reload, Logger: logger, Alerts: h.alerts,
+		Prices: h.prices, Catalog: h.cat, SyncCatalog: syncCatalog})
 	mux := http.NewServeMux()
 	mux.Handle(admin.Prefix, api)
 	mux.Handle("/", h.gw)
@@ -553,4 +578,40 @@ func TestAlertEndpoints(t *testing.T) {
 
 	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/alerts/ops", ""))
 	h.must(404, h.call(h.admin, "DELETE", "/weir/v1/admin/alerts/ops", ""))
+}
+
+func TestCatalog(t *testing.T) {
+	h := newHarness(t)
+	r := h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/catalog", ""))
+	if len(list(r.v, "sources")) != 0 || r.v["models"] != float64(0) {
+		t.Errorf("before a sync: %s", r.body)
+	}
+	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/catalog/models/gpt-cat", ""))
+
+	r = h.must(200, h.call(h.admin, "POST", "/weir/v1/admin/catalog/sync", ""))
+	sources := list(r.v, "sources")
+	if len(sources) != 2 || sources[0].(map[string]any)["first"] != true || sources[1].(map[string]any)["models"] != float64(1) {
+		t.Errorf("sync: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/catalog", ""))
+	if s := list(r.v, "sources"); len(s) != 2 || str(s[0], "source") != "litellm" || str(s[0], "synced_at") == "" || r.v["models"] != float64(1) {
+		t.Errorf("status: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/catalog/models/openai%2Fgpt-cat", ""))
+	if r.v["context_window"] != float64(400000) || str(r.v, "info", "name") != "GPT Cat" || r.v["price"] == nil || r.v["override"] != nil {
+		t.Errorf("model: %s", r.body)
+	}
+	// An admin's model wins.
+	h.must(200, h.call(h.admin, "PUT", "/weir/v1/admin/models/gpt-cat", `{"context_window":1000,"price":{"rates":{"input_tokens":"9"}}}`))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/catalog/models/gpt-cat", ""))
+	if r.v["context_window"] != float64(1000) || r.v["override"] == nil || str(r.v, "price", "rates", "input_tokens") != "9" {
+		t.Errorf("override: %s", r.body)
+	}
+	// A second sync changes nothing.
+	r = h.must(200, h.call(h.admin, "POST", "/weir/v1/admin/catalog/sync", ""))
+	for _, s := range list(r.v, "sources") {
+		if m := s.(map[string]any); m["first"] != nil || m["added"] != nil {
+			t.Errorf("second sync: %s", r.body)
+		}
+	}
 }

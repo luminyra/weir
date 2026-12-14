@@ -42,6 +42,11 @@ pricing:
   #     input_tokens: 3
   #     output_tokens: 15
 
+catalog:
+  # models.dev metadata and LiteLLM prices, synced into the database.
+  interval: 24h
+  # alert: true
+
 log:
   level: info
 

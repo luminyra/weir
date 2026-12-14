@@ -36,6 +36,7 @@ const (
 	ProviderRecovered = "provider.recovered"
 	BudgetThreshold   = "budget.threshold"
 	KeyExpiring       = "key.expiring"
+	CatalogChanged    = "catalog.changed"
 	Test              = "alert.test"
 )
 

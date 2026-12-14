@@ -65,6 +65,15 @@ func TestValidate(t *testing.T) {
 	if err := p.Validate(); err != nil {
 		t.Error(err)
 	}
+	c := Catalog{Interval: time.Hour, Timeout: time.Second, MaxBytes: 1, ModelsDevURL: "https://x"}
+	if err := c.Validate(); err != nil {
+		t.Error(err)
+	}
+	for _, bad := range []Catalog{{}, {Interval: 1, Timeout: 1, MaxBytes: 1, LiteLLMURL: "file:///etc/passwd"}} {
+		if err := bad.Validate(); err == nil {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
 	for _, bad := range []Probe{{}, {Interval: 1, MinBackoff: 2, MaxBackoff: 1, Timeout: 1}} {
 		if err := bad.Validate(); err == nil {
 			t.Errorf("%+v accepted", bad)

@@ -22,6 +22,7 @@ const adminUsage = `usage: weir admin <resource> <command> [flags]
   models                                  list | unpriced | set <name> [data] | delete <name>
   alerts                                  list | get | create | update | delete, as above; test <id>
   budgets                                 list | get <subject> | set <subject> <window>=<usd>... | delete <subject>
+  catalog                                 status | sync | get <model>: the synced models.dev and LiteLLM catalogs
   usage | audit | status | presets        read
 
   Lists come in pages: -limit sets the page size, -after the cursor a previous
@@ -133,6 +134,17 @@ func Admin(ctx context.Context, args []string, env Env) error {
 			method, path = http.MethodDelete, base+"/"+url.PathEscape(pos[0])
 		default:
 			return usageErr("unknown command %q for models", verb)
+		}
+	case "catalog":
+		switch {
+		case (verb == "list" || verb == "status") && len(pos) == 0:
+			method, path = http.MethodGet, base
+		case verb == "sync" && len(pos) == 0:
+			method, path = http.MethodPost, base+"/sync"
+		case verb == "get" && len(pos) == 1:
+			method, path = http.MethodGet, base+"/models/"+url.PathEscape(pos[0])
+		case verb == "get":
+			return usageErr("weir admin catalog get <model>")
 		}
 	case "budgets":
 		method, path, payload, err = budgets(verb, base, pos, body)

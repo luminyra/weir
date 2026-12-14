@@ -70,6 +70,25 @@ func TestLookupOrder(t *testing.T) {
 	if err := p.SetCatalog([]toll.Entry{{Model: "", Price: toll.Price{}}}); err == nil {
 		t.Error("bad catalog accepted")
 	}
+
+	// The synced list comes after the configured catalog, before the file.
+	if err := p.SetSynced([]toll.Entry{{Model: "synced", Price: rates(4*toll.DollarPerMillion, 4*toll.DollarPerMillion)},
+		{Model: "shared", Price: rates(5*toll.DollarPerMillion, 5*toll.DollarPerMillion)}}); err != nil {
+		t.Fatal(err)
+	}
+	if price, ok := p.Lookup("synced", "", now); !ok || price.Rates[toll.InputTokens] != 4*toll.DollarPerMillion {
+		t.Errorf("synced %v %v", price, ok)
+	}
+	if price, _ := p.Lookup("shared", "", now); price.Rates[toll.InputTokens] != 2*toll.DollarPerMillion {
+		t.Errorf("synced beat the catalog: %v", price)
+	}
+	if err := p.SetSynced([]toll.Entry{{Model: ""}}); err == nil {
+		t.Error("bad synced list accepted")
+	}
+	_ = p.SetSynced(nil)
+	if _, ok := p.Lookup("synced", "", now); ok {
+		t.Error("removed synced list still prices")
+	}
 }
 
 func TestCostAndEstimate(t *testing.T) {

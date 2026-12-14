@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/luminyra/cask"
@@ -38,6 +39,7 @@ type Config struct {
 	Pricing   Pricing          `yaml:"pricing" env:"PRICING"`
 	Alerts    Alerts           `yaml:"alerts" env:"ALERTS" reload:"restart"`
 	Probe     Probe            `yaml:"probe" env:"PROBE" reload:"restart"`
+	Catalog   Catalog          `yaml:"catalog" env:"CATALOG" reload:"restart"`
 	Log       sl.Config        `yaml:"log" env:"LOG" reload:"restart"`
 	AccessLog bool             `yaml:"access_log" env:"ACCESS_LOG" default:"true" reload:"restart" usage:"log every request"`
 	Telemetry telemetry.Config `yaml:"telemetry" env:"TELEMETRY" reload:"restart"`
@@ -64,6 +66,33 @@ func (p Probe) Validate() error {
 	}
 	if p.MinBackoff > p.MaxBackoff {
 		return errors.New("probe: min_backoff must not exceed max_backoff")
+	}
+	return nil
+}
+
+// Catalog configures the sync of public model catalogs: models.dev's
+// metadata and LiteLLM's prices.
+type Catalog struct {
+	Disabled     bool          `yaml:"disabled" env:"DISABLED" usage:"sync no catalog on a schedule; weir admin catalog sync still does"`
+	Interval     time.Duration `yaml:"interval" env:"INTERVAL" default:"24h" usage:"how often the catalogs are synced, across all instances"`
+	ModelsDevURL string        `yaml:"models_dev_url" env:"MODELS_DEV_URL" default:"https://models.dev/api.json" usage:"models.dev's API document; empty to skip it"`
+	LiteLLMURL   string        `yaml:"litellm_url" env:"LITELLM_URL" default:"https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json" usage:"LiteLLM's price list; empty to skip it"`
+	Timeout      time.Duration `yaml:"timeout" env:"TIMEOUT" default:"1m" usage:"time one fetch may take"`
+	MaxBytes     int64         `yaml:"max_bytes" env:"MAX_BYTES" default:"67108864" usage:"largest catalog document"`
+	// Alert sends a catalog.changed alert when a sync adds, removes or
+	// reprices models.
+	Alert bool `yaml:"alert" env:"ALERT" usage:"alert when a sync changes models or prices"`
+}
+
+// Validate checks the settings.
+func (c Catalog) Validate() error {
+	if c.Interval <= 0 || c.Timeout <= 0 || c.MaxBytes <= 0 {
+		return errors.New("catalog: interval, timeout and max_bytes must be positive")
+	}
+	for _, u := range []string{c.ModelsDevURL, c.LiteLLMURL} {
+		if u != "" && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
+			return fmt.Errorf("catalog: %q is not an http or https URL", u)
+		}
 	}
 	return nil
 }

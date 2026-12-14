@@ -5,11 +5,13 @@ package store_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/luminyra/resil"
+	"github.com/luminyra/weir/internal/catalog"
 	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/store"
 	"github.com/luminyra/weir/internal/store/dbtest"
@@ -114,5 +116,48 @@ func TestCooldowns(t *testing.T) {
 	}
 	if _, err := counters.DeleteExpired(ctx); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestCatalogSources(t *testing.T) {
+	ctx := t.Context()
+	_, st := dbtest.Store(t)
+	if v, err := st.CatalogVersion(ctx); err != nil || !v.IsZero() {
+		t.Errorf("empty version %v %v", v, err)
+	}
+	if src, err := st.CatalogSource(ctx, catalog.LiteLLM); err != nil || src.Data != nil || src.Name != catalog.LiteLLM {
+		t.Errorf("missing source %+v %v", src, err)
+	}
+	if ok, err := st.ClaimCatalogSync(ctx, catalog.LiteLLM, time.Hour, false); err != nil || !ok {
+		t.Fatalf("first claim %v %v", ok, err)
+	}
+	if ok, _ := st.ClaimCatalogSync(ctx, catalog.LiteLLM, time.Hour, false); ok {
+		t.Error("claimed twice within the interval")
+	}
+	if ok, _ := st.ClaimCatalogSync(ctx, catalog.LiteLLM, time.Hour, true); !ok {
+		t.Error("forced claim refused")
+	}
+	if ok, _ := st.ClaimCatalogSync(ctx, catalog.LiteLLM, 0, false); !ok {
+		t.Error("claim after the interval refused")
+	}
+	if err := st.SaveCatalogSource(ctx, catalog.Source{Name: catalog.LiteLLM, URL: "https://x", Data: []byte(`[{"model":"m","price":{}}]`), Models: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FailCatalogSync(ctx, catalog.LiteLLM, "boom"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FailCatalogSync(ctx, catalog.ModelsDev, "never worked"); err != nil {
+		t.Fatal(err)
+	}
+	src, err := st.CatalogSource(ctx, catalog.LiteLLM)
+	if err != nil || src.Error != "boom" || src.Models != 1 || src.SyncedAt.IsZero() || !strings.Contains(string(src.Data), `"model"`) {
+		t.Errorf("source %+v %v", src, err)
+	}
+	if v, _ := st.CatalogVersion(ctx); !v.Equal(src.SyncedAt) {
+		t.Errorf("version %v, synced %v", v, src.SyncedAt)
+	}
+	list, err := st.CatalogSources(ctx)
+	if err != nil || len(list) != 2 || list[0].Data != nil || list[1].Error != "never worked" {
+		t.Errorf("sources %+v %v", list, err)
 	}
 }

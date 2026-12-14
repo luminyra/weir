@@ -63,6 +63,9 @@ func TestEvents(t *testing.T) {
 	if r := ProviderRecoveredEvent("a"); r.Type != ProviderRecovered {
 		t.Errorf("%+v", r)
 	}
+	if c := CatalogChangedEvent("litellm: 1 new (m)", map[string]any{"x": 1}); c.Type != CatalogChanged || c.Text != "model catalog changed: litellm: 1 new (m)" {
+		t.Errorf("%+v", c)
+	}
 }
 
 func TestSigning(t *testing.T) {

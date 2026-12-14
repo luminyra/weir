@@ -19,6 +19,12 @@ func ProviderRecoveredEvent(provider string) Event {
 		Data: map[string]any{"provider": provider}}
 }
 
+// CatalogChangedEvent tells that a catalog sync added, removed or repriced
+// models.
+func CatalogChangedEvent(summary string, changes map[string]any) Event {
+	return Event{Type: CatalogChanged, Text: "model catalog changed: " + summary, Data: changes}
+}
+
 // BudgetThresholdEvent tells that a subject spent a share of a limit in a
 // window, once per window period and threshold.
 func BudgetThresholdEvent(subject, name, window, period string, threshold int, spent, limit toll.Amount) Event {

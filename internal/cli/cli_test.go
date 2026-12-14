@@ -96,6 +96,10 @@ func TestAdminCommands(t *testing.T) {
 		{[]string{"usage"}, "GET", "/weir/v1/admin/usage", ""},
 		{[]string{"audit"}, "GET", "/weir/v1/admin/audit", ""},
 		{[]string{"status"}, "GET", "/weir/v1/admin/status", ""},
+		{[]string{"catalog"}, "GET", "/weir/v1/admin/catalog", ""},
+		{[]string{"catalog", "status"}, "GET", "/weir/v1/admin/catalog", ""},
+		{[]string{"catalog", "sync"}, "POST", "/weir/v1/admin/catalog/sync", ""},
+		{[]string{"catalog", "get", "openai/gpt-x"}, "GET", "/weir/v1/admin/catalog/models/openai/gpt-x", ""},
 	} {
 		if err := Admin(t.Context(), tc.args, env); err != nil {
 			t.Errorf("%v: %v", tc.args, err)
@@ -149,6 +153,7 @@ func TestAdminUsageErrors(t *testing.T) {
 		{"budgets", "get"}, {"budgets", "set"}, {"budgets", "set", "member:a", "month"}, {"budgets", "fly"},
 		{"members", "create", "-data", "{"}, {"members", "create", "-data", "{}", "a=b"}, {"members", "create", "novalue"},
 		{"members", "create", "-f", "/no/such/file"},
+		{"catalog", "get"}, {"catalog", "sync", "now"}, {"catalog", "fly"},
 	} {
 		if err := Admin(t.Context(), args, env); err == nil {
 			t.Errorf("%v: no error", args)

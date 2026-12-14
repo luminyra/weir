@@ -30,6 +30,7 @@ import (
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/weir/internal/admin"
 	"github.com/luminyra/weir/internal/alerts"
+	"github.com/luminyra/weir/internal/catalog"
 	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/gateway"
@@ -116,6 +117,10 @@ type app struct {
 	spendMu  sync.Mutex
 	checked  map[string]time.Time // budget subjects by when their thresholds were last checked
 
+	syncer    *catalog.Syncer
+	catalog   *catalog.Catalog
+	catalogAt time.Time // when the loaded catalog was synced
+
 	mu        sync.Mutex // serializes reloads
 	lastError string
 }
@@ -177,7 +182,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 	}
 
 	a := &app{cfg: cfg, store: st, prices: pricing.New(), logger: logger,
-		clients: newClients(cfg.Gateway, ins)}
+		clients: newClients(cfg.Gateway, ins), catalog: &catalog.Catalog{}, syncer: newSyncer(cfg.Catalog, st)}
 	if err := a.loadPrices(cfg.Pricing); err != nil {
 		return srv.UsageError(err)
 	}
@@ -252,7 +257,8 @@ func Run(ctx context.Context, args []string, o Options) error {
 		return err
 	}
 	a.report(a.gw.State())
-	adminOpts := admin.Options{Store: st, Gateway: a.gw, Tracker: tracker, Reload: a.reload, Logger: logger}
+	adminOpts := admin.Options{Store: st, Gateway: a.gw, Tracker: tracker, Reload: a.reload, Logger: logger,
+		Prices: a.prices, Catalog: a.catalog, SyncCatalog: func(ctx context.Context) ([]catalog.Report, error) { return a.syncCatalog(ctx, true) }}
 	if a.alerts != nil {
 		adminOpts.Alerts = a.alerts
 	}
@@ -309,6 +315,9 @@ func Run(ctx context.Context, args []string, o Options) error {
 			return nil
 		}),
 	)
+	if !cfg.Catalog.Disabled {
+		service.Add(srv.Worker("catalog", a.syncLoop))
+	}
 	if p := cfg.Probe; !p.Disabled {
 		prober := a.gw.NewProber(gateway.ProberOptions{
 			Interval: p.Interval, MinBackoff: p.MinBackoff, MaxBackoff: p.MaxBackoff, Timeout: p.Timeout,
@@ -378,6 +387,7 @@ func (a *app) data(ctx context.Context) (gateway.Data, error) {
 		return d, err
 	}
 	a.prices.SetModels(d.Models)
+	a.loadCatalog(ctx)
 	return d, nil
 }
 

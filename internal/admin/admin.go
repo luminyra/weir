@@ -22,8 +22,10 @@ import (
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/trans"
 	"github.com/luminyra/weir/internal/alerts"
+	"github.com/luminyra/weir/internal/catalog"
 	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/gateway"
+	"github.com/luminyra/weir/internal/pricing"
 	"github.com/luminyra/weir/internal/store"
 )
 
@@ -41,6 +43,10 @@ type API struct {
 	mux     *http.ServeMux
 	client  *http.Client
 	alerts  Alerts
+	prices  *pricing.Prices
+	catalog *catalog.Catalog
+	// syncCatalogFn syncs the catalogs at once; nil when there is none.
+	syncCatalogFn func(context.Context) ([]catalog.Report, error)
 }
 
 // Alerts queues alerts and tests alert endpoints. *alerts.Notifier
@@ -65,11 +71,18 @@ type Options struct {
 	Client *http.Client
 	// Alerts sends alerts; nil when alerts are off.
 	Alerts Alerts
+	// Prices and Catalog show what weir knows of a model; either may be
+	// nil.
+	Prices  *pricing.Prices
+	Catalog *catalog.Catalog
+	// SyncCatalog syncs the model catalogs at once.
+	SyncCatalog func(context.Context) ([]catalog.Report, error)
 }
 
 // New returns the API.
 func New(o Options) *API {
-	a := &API{store: o.Store, gw: o.Gateway, tracker: o.Tracker, reload: o.Reload, logger: o.Logger, now: time.Now, client: o.Client, alerts: o.Alerts}
+	a := &API{store: o.Store, gw: o.Gateway, tracker: o.Tracker, reload: o.Reload, logger: o.Logger, now: time.Now, client: o.Client, alerts: o.Alerts,
+		prices: o.Prices, catalog: o.Catalog, syncCatalogFn: o.SyncCatalog}
 	if a.logger == nil {
 		a.logger = slog.Default()
 	}
@@ -121,6 +134,10 @@ func New(o Options) *API {
 	admin("GET /weir/v1/admin/models/unpriced", a.unpricedModels)
 	admin("PUT /weir/v1/admin/models/{name}", a.putModel)
 	admin("DELETE /weir/v1/admin/models/{name}", a.deleteModel)
+
+	admin("GET /weir/v1/admin/catalog", a.catalogStatus)
+	admin("POST /weir/v1/admin/catalog/sync", a.syncCatalog)
+	admin("GET /weir/v1/admin/catalog/models/{name}", a.catalogModel)
 
 	admin("GET /weir/v1/admin/budgets", a.listBudgets)
 	admin("GET /weir/v1/admin/budgets/{subject}", a.getBudget)

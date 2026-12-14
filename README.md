@@ -127,6 +127,11 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `probe.min_backoff`, `probe.max_backoff` | `1m`, `30m` | the wait before the first probe, doubling after each failure up to the maximum |
 | `probe.timeout` | `30s` | time one probe may take |
 | `probe.disabled` | `false` | probe nothing; turn providers on by hand |
+| `catalog.interval` | `24h` | how often the model catalogs are synced, by one instance |
+| `catalog.models_dev_url`, `catalog.litellm_url` | models.dev's `api.json`, LiteLLM's price list on GitHub | where the catalogs come from; empty skips one |
+| `catalog.timeout`, `catalog.max_bytes` | `1m`, `64 MiB` | limits of one fetch |
+| `catalog.alert` | `false` | send `catalog.changed` alerts |
+| `catalog.disabled` | `false` | sync only on demand |
 | `access_log` | `true` | log every request |
 | `log`, `telemetry`, `lifecycle` | | as in sl, obs and srv |
 | `reload_interval` | `1m` | how often the database configuration is read again in case a notification was missed |
@@ -210,7 +215,13 @@ Before a request goes upstream, weir reserves its most expensive outcome: the bo
 
 Every request is logged in `usage_logs`, partitioned by month: member, key, project, route, provider, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, cost, time to first byte and duration. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, and shutdown writes what is left.
 
-A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then `pricing.litellm_file`, trying `preset/model` after `model`. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. `pricing.fallback` prices the models no source prices. A model with neither is refused, with a 403 in the client's API, to keys whose key, member or project has budget limits; keys without limits are served and the request is logged with `unpriced` set. `weir admin models unpriced` lists the routed models without a price, and weir logs a warning for each at startup and on every reload.
+A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then the synced LiteLLM catalog, then `pricing.litellm_file`, trying `preset/model` after `model`. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. `pricing.fallback` prices the models no source prices. A model with neither is refused, with a 403 in the client's API, to keys whose key, member or project has budget limits; keys without limits are served and the request is logged with `unpriced` set. `weir admin models unpriced` lists the routed models without a price, and weir logs a warning for each at startup and on every reload.
+
+### Model catalog
+
+weir keeps two public catalogs in PostgreSQL: [models.dev](https://models.dev)'s model metadata (context window, output limit, modalities, reasoning, tool use) and LiteLLM's price list, imported with `toll.ImportLiteLLM`. Every `catalog.interval` one instance fetches them, claimed through the database so the instances do not all fetch, stores what it read and tells the others to load it. A fetch that fails, answers anything but 200, exceeds `catalog.max_bytes` or does not parse keeps the last good copy and records the error. The admin's own models (`weir admin models set`) win over the catalog, for prices and context windows alike.
+
+Each sync logs the models that came, went and changed price, and with `catalog.alert` sends them as a `catalog.changed` alert. `weir admin catalog sync` syncs at once; `weir admin catalog` shows each source's last sync and error; `weir admin catalog get MODEL` shows what weir knows of a model and the price it charges. Fetches use the environment's proxy settings, retry transient failures and time out after `catalog.timeout`.
 
 ## Alerts
 
@@ -222,6 +233,7 @@ weir posts alerts to webhooks through a hail queue in PostgreSQL, retried with b
 | `provider.recovered` | an admin turned it on again, or a probe found it working |
 | `budget.threshold` | spending crossed a threshold of `alerts.thresholds`, once per window period |
 | `key.expiring` | a key expires within `alerts.key_expiry_warning`, once per expiry |
+| `catalog.changed` | a catalog sync added, removed or repriced models, with `catalog.alert` |
 | `alert.test` | `weir admin alerts test NAME` |
 
 An endpoint's `format` is `standard` (Standard Webhooks JSON, `{"type", "timestamp", "data"}`, signed with a `whsec_` secret that weir generates and shows once when none is given), `feishu`, `wecom`, `dingtalk` or `slack` (the bot's text message). Feishu and DingTalk bots with a signing secret take it as `secret`. Feishu, WeCom and DingTalk bots answer HTTP 200 even when they refuse a message, so weir reads their error code and retries a refused alert like a failed one. `events` filters by type, such as `["budget.*"]`. Manage endpoints with `weir admin alerts create name=ops url=https://... format=slack`; the API shows only the URL's host, since bot URLs carry credentials, and never the secret. Endpoints may not resolve to private addresses unless `alerts.allow_private_networks` is set.
@@ -244,6 +256,9 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/budgets`, `/admin/budgets/{subject}` | GET with spending; PUT `{"limits": [...]}`, DELETE |
 | `/admin/usage` | GET `?by=member\|project\|key\|route\|provider\|model\|day&from=&to=&member=&project=` |
 | `/admin/usage/recent`, `/admin/audit` | GET `?member=` on recent usage |
+| `/admin/catalog` | GET: each catalog source's last sync, model count and error |
+| `/admin/catalog/sync` | POST: syncs the catalogs at once and reports what changed |
+| `/admin/catalog/models/{name}` | GET: a model's synced metadata, the admin's override and the price weir charges |
 | `/admin/status`, `/admin/presets` | GET |
 
 Lists take `?limit=` (default 50, at most 500) and `?after=`, and answer with `next`, the cursor of the following page, until the last one.

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -97,7 +98,24 @@ func TestServe(t *testing.T) {
 		"WEIR_USAGE_RETENTION":               "8760h",
 		"WEIR_ALERTS_ALLOW_PRIVATE_NETWORKS": "true",
 		"WEIR_LIFECYCLE_SHUTDOWN_TIMEOUT":    "10s",
+		"WEIR_PROBE_INTERVAL":                "50ms",
+		"WEIR_PROBE_MIN_BACKOFF":             "100ms",
+		"WEIR_CATALOG_ALERT":                 "true",
 	}
+	var priceMu sync.Mutex
+	inputCost := "0.000002"
+	docs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api.json" {
+			_, _ = io.WriteString(w, `{"openai":{"models":{"gpt-cat":{"name":"GPT Cat","limit":{"context":400000}}}}}`)
+			return
+		}
+		priceMu.Lock()
+		defer priceMu.Unlock()
+		_, _ = io.WriteString(w, `{"gpt-cat":{"input_cost_per_token":`+inputCost+`,"output_cost_per_token":0.000008,"litellm_provider":"openai","mode":"chat"}}`)
+	}))
+	defer docs.Close()
+	env["WEIR_CATALOG_MODELS_DEV_URL"] = docs.URL + "/api.json"
+	env["WEIR_CATALOG_LITELLM_URL"] = docs.URL + "/prices.json"
 	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
 
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -105,8 +123,13 @@ func TestServe(t *testing.T) {
 		_, _ = io.WriteString(w, `{"id":"c","object":"chat.completion","created":1,"model":"up-model","choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":100,"total_tokens":1100}}`)
 	}))
 	defer good.Close()
+	var refusedOK atomic.Bool
 	refused := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if refusedOK.Load() {
+			_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
+			return
+		}
 		w.WriteHeader(401)
 		_, _ = io.WriteString(w, `{"error":{"message":"invalid key","type":"invalid_request_error"}}`)
 	}))
@@ -217,6 +240,34 @@ func TestServe(t *testing.T) {
 	eventually(t, "the alerts", func() bool {
 		return alerted("weir test alert") && alerted("provider refused disabled") && alerted("spent 80% of its day budget")
 	})
+
+	// The prober finds the provider working again and turns it on.
+	refusedOK.Store(true)
+	eventually(t, "the provider to be recovered", func() bool {
+		ps, _ := st.Providers(t.Context())
+		for _, p := range ps {
+			if p.Name == "refused" {
+				return !p.Disabled && alerted("provider refused enabled again")
+			}
+		}
+		return false
+	})
+
+	// The catalogs synced at startup; a sync on demand reports a new price.
+	eventually(t, "the startup catalog sync", func() bool {
+		status, body := call(t, adminKey, "GET", public+"/weir/v1/admin/catalog/models/gpt-cat", "")
+		return status == 200 && strings.Contains(body, `"context_window":400000`) && strings.Contains(body, `"input_tokens":"2"`)
+	})
+	priceMu.Lock()
+	inputCost = "0.000003"
+	priceMu.Unlock()
+	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/catalog/sync", ""); status != 200 || !strings.Contains(body, `"repriced":["gpt-cat"]`) {
+		t.Fatalf("catalog sync: %d %s", status, body)
+	}
+	if _, body := call(t, adminKey, "GET", public+"/weir/v1/admin/catalog/models/gpt-cat", ""); !strings.Contains(body, `"input_tokens":"3"`) {
+		t.Errorf("synced price: %s", body)
+	}
+	eventually(t, "the catalog alert", func() bool { return alerted("model catalog changed: litellm: 1 repriced (gpt-cat)") })
 
 	// The usage record is written, priced by the catalog file:
 	// 1000 × $3/M + 100 × $15/M = $0.0045.

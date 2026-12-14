@@ -1,6 +1,6 @@
 // Package pricing prices requests with toll: from the model prices kept in
-// the database, then the configured catalog, then an imported LiteLLM
-// price list.
+// the database, then the configured catalog, then the synced LiteLLM price
+// list, then an imported LiteLLM price list file.
 package pricing
 
 import (
@@ -20,6 +20,7 @@ import (
 type Prices struct {
 	overrides atomic.Pointer[map[string]toll.Price]
 	config    atomic.Pointer[toll.Catalog]
+	synced    atomic.Pointer[toll.Catalog]
 	litellm   atomic.Pointer[toll.Catalog]
 	fallback  atomic.Pointer[toll.Price]
 }
@@ -50,6 +51,20 @@ func (p *Prices) SetCatalog(entries []toll.Entry) error {
 		return err
 	}
 	p.config.Store(c)
+	return nil
+}
+
+// SetSynced replaces the synced price list; nil entries remove it.
+func (p *Prices) SetSynced(entries []toll.Entry) error {
+	if entries == nil {
+		p.synced.Store(nil)
+		return nil
+	}
+	c, err := toll.NewCatalog(entries)
+	if err != nil {
+		return err
+	}
+	p.synced.Store(c)
 	return nil
 }
 
@@ -104,7 +119,7 @@ func (p *Prices) Lookup(model, preset string, at time.Time) (toll.Price, bool) {
 	if price, ok := (*p.overrides.Load())[strings.ToLower(model)]; ok {
 		return price, true
 	}
-	for _, c := range []*toll.Catalog{p.config.Load(), p.litellm.Load()} {
+	for _, c := range []*toll.Catalog{p.config.Load(), p.synced.Load(), p.litellm.Load()} {
 		if c == nil {
 			continue
 		}
