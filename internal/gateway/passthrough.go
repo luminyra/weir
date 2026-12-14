@@ -116,16 +116,15 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 			return
 		}
 		input := estimateTokens(body)
-		seed := ""
-		if rt.Sticky {
-			seed = p.Key.ID + "|" + session(r)
-		}
+		// Embeddings and rerank warm no prompt cache: only session
+		// stickiness applies.
+		stuck := g.sticky(rt, p, r, body, false)
 		tried := map[string]bool{}
 		var last *failure
 		var why unavailable
 		g.retries.Deposit()
 		for attempt := 0; attempt < g.o.MaxAttempts; attempt++ {
-			cand, ok, reason := g.health.pick(cands, rt.Strategy, tried, seed, g.o.rnd)
+			cand, ok, reason := g.health.pick(cands, rt.Strategy, tried, stuck.seed, "", g.o.rnd)
 			if !ok {
 				why = reason
 				break

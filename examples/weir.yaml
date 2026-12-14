@@ -19,6 +19,11 @@ gateway:
   max_attempts: 3
   default_rpm: 0
   allow_direct: false
+  # How long an auto sticky route keeps a session on the target whose
+  # prompt cache it warmed; requests with a 1h cache breakpoint keep it
+  # an hour. share_sessions shares them between instances.
+  cache_ttl: 5m
+  share_sessions: false
 
 budgets:
   time_zone: UTC

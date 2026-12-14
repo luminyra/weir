@@ -361,12 +361,32 @@ type Route struct {
 	Kind     string   `json:"kind"`
 	Strategy Strategy `json:"strategy"`
 	// Sticky keeps a client's requests on the same target while it can
-	// take them, so that provider-side prompt caches keep hitting.
-	Sticky    bool      `json:"sticky"`
-	Targets   []Target  `json:"targets"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	// take them, so that provider-side prompt caches keep hitting. It is
+	// false when Stickiness is StickyOff.
+	Sticky bool `json:"sticky"`
+	// Stickiness says how a sticky route keeps a session: StickyAuto,
+	// the default, StickySession or StickyOff. Empty takes it from
+	// Sticky.
+	Stickiness Stickiness `json:"stickiness"`
+	Targets    []Target   `json:"targets"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
 }
+
+// Stickiness is how a route keeps a client session on one target.
+type Stickiness string
+
+const (
+	// StickyAuto keeps a session on the target and credential that last
+	// served it while their prompt cache is likely warm, and lets the
+	// strategy choose again once it has gone cold.
+	StickyAuto Stickiness = "auto"
+	// StickySession keeps a session on one target and credential for as
+	// long as they are healthy, chosen by rendezvous hashing.
+	StickySession Stickiness = "session"
+	// StickyOff lets the strategy choose for every request.
+	StickyOff Stickiness = "off"
+)
 
 // Target is one provider model behind a route, or another route.
 type Target struct {
@@ -413,6 +433,17 @@ func (r *Route) Validate() error {
 	default:
 		return Invalid("strategy", `must be "priority", "weighted", "fastest" or "quota"`)
 	}
+	switch r.Stickiness {
+	case "":
+		r.Stickiness = StickyOff
+		if r.Sticky {
+			r.Stickiness = StickyAuto
+		}
+	case StickyAuto, StickySession, StickyOff:
+	default:
+		return Invalid("stickiness", `must be "auto", "session" or "off"`)
+	}
+	r.Sticky = r.Stickiness != StickyOff
 	if len(r.Targets) == 0 {
 		return Invalid("targets", "must not be empty")
 	}

@@ -230,7 +230,10 @@ func Run(ctx context.Context, args []string, o Options) error {
 		MaxBodyBytes: g.MaxBodyBytes, MaxAttempts: g.MaxAttempts, DefaultMaxTokens: g.DefaultMaxTokens, MaxOutputTokens: g.MaxOutputTokens, Catalog: a.catalog,
 		DefaultRPM: g.DefaultRPM, OverloadCooldown: g.OverloadCooldown, RateLimitCooldown: g.RateLimitCooldown,
 		MaxCooldown: g.MaxCooldown, AllowDirect: g.AllowDirect, KeyCacheTTL: g.KeyCacheTTL,
-		Cooldowns: st,
+		Cooldowns: st, CacheTTL: g.CacheTTL, MaxSessions: g.MaxSessions,
+	}
+	if g.ShareSessions {
+		opts.Sessions = st
 	}
 	if a.counters, err = resil.NewSQLCounterStore(db.Pool(), store.CounterTable); err != nil {
 		return err
@@ -476,6 +479,9 @@ func (a *app) maintain(ctx context.Context) {
 	}
 	if _, err := a.store.SweepCooldowns(ctx); err != nil {
 		a.logger.WarnContext(ctx, "cannot sweep cooldowns", slog.Any("error", err))
+	}
+	if _, err := a.store.SweepAffinity(ctx); err != nil {
+		a.logger.WarnContext(ctx, "cannot sweep sessions", slog.Any("error", err))
 	}
 	if _, err := a.store.SweepQuotas(ctx); err != nil {
 		a.logger.WarnContext(ctx, "cannot sweep quotas", slog.Any("error", err))

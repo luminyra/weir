@@ -50,7 +50,8 @@ func TestValidate(t *testing.T) {
 	if err := g.Validate(); err != nil {
 		t.Error(err)
 	}
-	for _, bad := range []Gateway{{MaxAttempts: 3}, {MaxBodyBytes: 1, MaxAttempts: 0}, {MaxBodyBytes: 1, MaxAttempts: 11}, {MaxBodyBytes: 1, MaxAttempts: 1, DefaultRPM: -1}} {
+	for _, bad := range []Gateway{{MaxAttempts: 3}, {MaxBodyBytes: 1, MaxAttempts: 0}, {MaxBodyBytes: 1, MaxAttempts: 11}, {MaxBodyBytes: 1, MaxAttempts: 1, DefaultRPM: -1},
+		{MaxBodyBytes: 1, MaxAttempts: 1, CacheTTL: 25 * time.Hour}, {MaxBodyBytes: 1, MaxAttempts: 1, MaxSessions: -1}} {
 		if err := bad.Validate(); err == nil {
 			t.Errorf("%+v accepted", bad)
 		}

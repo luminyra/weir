@@ -652,6 +652,7 @@ type routePO struct {
 	Kind        string                   `db:"kind"`
 	Strategy    string                   `db:"strategy"`
 	Sticky      bool                     `db:"sticky"`
+	Stickiness  string                   `db:"stickiness"`
 	Targets     cask.JSON[[]core.Target] `db:"targets"`
 	CreatedAt   time.Time                `db:"created_at"`
 	UpdatedAt   time.Time                `db:"updated_at"`
@@ -659,12 +660,12 @@ type routePO struct {
 
 func (po routePO) domain() core.Route {
 	return core.Route{ID: po.ID, Name: po.Name, Description: po.Description, Kind: po.Kind, Strategy: core.Strategy(po.Strategy),
-		Sticky: po.Sticky, Targets: po.Targets.V, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
+		Sticky: po.Sticky, Stickiness: core.Stickiness(po.Stickiness), Targets: po.Targets.V, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
 }
 
 func routeRow(r *core.Route) routePO {
 	return routePO{ID: r.ID, Name: r.Name, Description: r.Description, Kind: r.Kind, Strategy: string(r.Strategy), Sticky: r.Sticky,
-		Targets: cask.JSON[[]core.Target]{V: r.Targets}, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+		Stickiness: string(r.Stickiness), Targets: cask.JSON[[]core.Target]{V: r.Targets}, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
 // Routes lists the routes by name.
@@ -698,7 +699,7 @@ func (s *Store) UpdateRoute(ctx context.Context, r *core.Route) error {
 	}
 	r.UpdatedAt = s.stamp()
 	po := routeRow(r)
-	return mapErr(s.routes.Update(ctx, &po, &po.Name, &po.Description, &po.Kind, &po.Strategy, &po.Sticky, &po.Targets, &po.UpdatedAt))
+	return mapErr(s.routes.Update(ctx, &po, &po.Name, &po.Description, &po.Kind, &po.Strategy, &po.Sticky, &po.Stickiness, &po.Targets, &po.UpdatedAt))
 }
 
 // DeleteRoute deletes a route.

@@ -198,9 +198,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	} else {
 		cands = fit
 	}
-	seed := ""
-	if rt.Sticky {
-		seed = p.Key.ID + "|" + session(r)
+	stuck := g.sticky(rt, p, r, body, true)
+	prefer := ""
+	if stuck.key != "" {
+		prefer = g.affinity.get(ctx, stuck.key, start)
 	}
 	budgets = st.Budgets(p.Key)
 	if cands = g.priced(budgets, cands, start); len(cands) == 0 {
@@ -212,7 +213,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	var why unavailable
 	g.retries.Deposit()
 	for attempt := 0; attempt < g.o.MaxAttempts; attempt++ {
-		cand, ok, reason := g.health.pick(cands, rt.Strategy, tried, seed, g.o.rnd)
+		cand, ok, reason := g.health.pick(cands, rt.Strategy, tried, stuck.seed, prefer, g.o.rnd)
 		if !ok {
 			why = reason
 			break
@@ -294,6 +295,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		rec.Cost, rec.Unpriced = pricing.Cost(price, found, usage)
 		rec.Unpriced = rec.Unpriced || fallback
 		g.measure(cand, rec, start, sent, usage.Output, stream)
+		if stuck.key != "" && rec.Status == http.StatusOK {
+			g.affinity.set(ctx, stuck.key, cand.id(), g.o.now(), stuck.ttl)
+		}
 		return
 	}
 	g.giveUp(w, c.dialect, rec, model, last, why, false)

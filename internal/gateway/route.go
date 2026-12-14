@@ -366,8 +366,10 @@ type unavailable struct {
 // strategy is the route's, for candidates without a path. A non-empty
 // seed, the session of a sticky route, chooses by rendezvous hashing
 // instead, so every instance sends a session to the same target and
-// credential, and only the sessions of one that leaves move.
-func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[string]bool, seed string, rnd func(int) int) (candidate, bool, unavailable) {
+// credential, and only the sessions of one that leaves move. A usable
+// candidate whose id is prefer, the one whose prompt cache is warm for
+// the session, goes before any choice.
+func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[string]bool, seed, prefer string, rnd func(int) int) (candidate, bool, unavailable) {
 	var why unavailable
 	why.rateLimit = true
 	usable := make([]candidate, 0, len(cands))
@@ -391,6 +393,11 @@ func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[strin
 			why.rateLimit = false
 		}
 		return candidate{}, false, why
+	}
+	if prefer != "" {
+		if i := slices.IndexFunc(usable, func(c candidate) bool { return c.id() == prefer }); i >= 0 {
+			return usable[i], true, unavailable{}
+		}
 	}
 	return h.choose(usable, strategy, 0, seed, rnd), true, unavailable{}
 }

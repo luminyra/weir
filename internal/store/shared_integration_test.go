@@ -198,3 +198,32 @@ func TestLeases(t *testing.T) {
 		t.Error("released lease not taken")
 	}
 }
+
+func TestAffinity(t *testing.T) {
+	ctx := t.Context()
+	_, st := dbtest.Store(t)
+	now := time.Now()
+	if _, _, ok, err := st.Affinity(ctx, "k"); err != nil || ok {
+		t.Fatalf("unknown session %v %v", ok, err)
+	}
+	if err := st.SaveAffinity(ctx, "k", "a|m|c", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// A shorter time for the same target keeps the longer one; another
+	// target takes over.
+	_ = st.SaveAffinity(ctx, "k", "a|m|c", now.Add(time.Minute))
+	if target, until, ok, err := st.Affinity(ctx, "k"); err != nil || !ok || target != "a|m|c" || until.Before(now.Add(59*time.Minute)) {
+		t.Errorf("kept %q %v %v %v", target, until, ok, err)
+	}
+	_ = st.SaveAffinity(ctx, "k", "b|m|c", now.Add(time.Minute))
+	if target, _, _, _ := st.Affinity(ctx, "k"); target != "b|m|c" {
+		t.Errorf("moved to %q", target)
+	}
+	_ = st.SaveAffinity(ctx, "cold", "a|m|c", now.Add(-time.Minute))
+	if _, _, ok, _ := st.Affinity(ctx, "cold"); ok {
+		t.Error("a cold session was returned")
+	}
+	if n, err := st.SweepAffinity(ctx); err != nil || n != 1 {
+		t.Errorf("swept %d, %v", n, err)
+	}
+}

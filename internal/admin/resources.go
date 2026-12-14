@@ -934,8 +934,12 @@ func (a *API) updateRoute(w http.ResponseWriter, r *http.Request, p *gateway.Pri
 	if err != nil {
 		return err
 	}
-	if members(data)["targets"] {
+	m := members(data)
+	if m["targets"] {
 		rt.Targets = nil
+	}
+	if m["sticky"] && !m["stickiness"] {
+		rt.Stickiness = "" // taken from sticky
 	}
 	if err := json.Unmarshal(data, &rt, json.RejectUnknownMembers(true)); err != nil {
 		return badRequest("request body does not fit: " + err.Error())

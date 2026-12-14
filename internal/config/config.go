@@ -251,6 +251,10 @@ type Gateway struct {
 	MaxCooldown       time.Duration `yaml:"max_cooldown" env:"MAX_COOLDOWN" default:"10m" usage:"longest cooldown"`
 	AllowDirect       bool          `yaml:"allow_direct" env:"ALLOW_DIRECT" usage:"let every key call provider/model directly"`
 	KeyCacheTTL       time.Duration `yaml:"key_cache_ttl" env:"KEY_CACHE_TTL" default:"30s" usage:"how long a key record is cached"`
+	// Auto sticky routes.
+	CacheTTL      time.Duration `yaml:"cache_ttl" env:"CACHE_TTL" default:"5m" usage:"how long an auto sticky route keeps a session on its target after a request; 1h for requests with a 1h cache breakpoint"`
+	MaxSessions   int           `yaml:"max_sessions" env:"MAX_SESSIONS" default:"100000" usage:"most sessions of auto sticky routes each instance remembers"`
+	ShareSessions bool          `yaml:"share_sessions" env:"SHARE_SESSIONS" usage:"share the sessions of auto sticky routes through PostgreSQL"`
 	// Upstream connections.
 	DialTimeout           time.Duration `yaml:"dial_timeout" env:"DIAL_TIMEOUT" default:"10s" usage:"upstream connect timeout"`
 	ResponseHeaderTimeout time.Duration `yaml:"response_header_timeout" env:"RESPONSE_HEADER_TIMEOUT" default:"10m" usage:"time an upstream may take to answer"`
@@ -265,6 +269,12 @@ func (g Gateway) Validate() error {
 	}
 	if g.MaxAttempts < 1 || g.MaxAttempts > 10 {
 		errs = append(errs, errors.New("gateway.max_attempts: must be between 1 and 10"))
+	}
+	if g.CacheTTL < 0 || g.CacheTTL > 24*time.Hour {
+		errs = append(errs, errors.New("gateway.cache_ttl: must be at most 24h"))
+	}
+	if g.MaxSessions < 0 {
+		errs = append(errs, errors.New("gateway.max_sessions: must not be negative"))
 	}
 	if g.DefaultRPM < 0 || g.DefaultMaxTokens < 0 || g.MaxOutputTokens < 0 {
 		errs = append(errs, errors.New("gateway: limits must not be negative"))

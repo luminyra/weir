@@ -416,7 +416,7 @@ func TestServerErrorsAndNoProvider(t *testing.T) {
 func TestWeightedAndSticky(t *testing.T) {
 	a, b := newFake(t, openAIUpstream), newFake(t, openAIUpstream)
 	rt := newRoute("m", core.StrategyWeighted, target("a", "up-model", 0, 1), target("b", "up-model", 0, 3))
-	rt.Sticky = true
+	rt.Sticky, rt.Stickiness = true, core.StickySession
 	n := 0
 	e := newEnv(t, []core.Provider{
 		newProvider("a", "openai-compatible", map[string]string{"openai": a.srv.URL + "/v1"}),

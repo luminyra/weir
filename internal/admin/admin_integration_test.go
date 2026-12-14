@@ -382,8 +382,18 @@ func TestProvidersRoutesAndTraffic(t *testing.T) {
 	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"chat","targets":[{"provider":"ghost","model":"m"}]}`))
 	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"chat","targets":[]}`))
 	r = h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"chat","targets":[{"provider":"compat","model":"m"}]}`))
-	if r.v["sticky"] != true || str(r.v, "strategy") != "priority" {
+	if r.v["sticky"] != true || str(r.v, "strategy") != "priority" || str(r.v, "stickiness") != "auto" {
 		t.Errorf("route defaults: %s", r.body)
+	}
+	for _, c := range [][2]string{{`{"sticky":false}`, "off"}, {`{"stickiness":"session"}`, "session"}, {`{"sticky":true}`, "auto"}} {
+		body, want := c[0], c[1]
+		if r := h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/routes/chat", body)); str(r.v, "stickiness") != want || r.v["sticky"] != (want != "off") {
+			t.Errorf("%s: %s", body, r.body)
+		}
+	}
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/routes/chat", `{"stickiness":"always"}`))
+	if r := h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/routes/chat", "")); str(r.v, "stickiness") != "auto" {
+		t.Errorf("stored stickiness: %s", r.body)
 	}
 	// The route serves at once.
 	r = h.must(200, h.call(h.admin, "POST", "/v1/chat/completions", `{"model":"chat","messages":[{"role":"user","content":"ping"}]}`))
@@ -479,7 +489,7 @@ func TestProvidersRoutesAndTraffic(t *testing.T) {
 	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/routes/chat", ""))
 
 	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/audit?limit=100", ""))
-	if n := len(list(r.v, "entries")); n != 18 {
+	if n := len(list(r.v, "entries")); n != 21 {
 		t.Errorf("audit has %d entries", n)
 	}
 	if strings.Contains(r.body, "sk-test") || strings.Contains(r.body, "sk-wrong") {

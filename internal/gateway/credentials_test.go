@@ -122,7 +122,7 @@ func TestStickySessionsKeepTheirCredential(t *testing.T) {
 	up := newFake(t, keys.handle)
 	p := pooled("pool", up.srv.URL, "k1", "k2", "k3")
 	rt := newRoute("m", core.StrategyPriority, target("pool", "up-model", 0, 0))
-	rt.Sticky = true
+	rt.Sticky, rt.Stickiness = true, core.StickySession
 	e := newEnv(t, []core.Provider{p}, []core.Route{rt})
 	session := func(i int) string {
 		r := e.do(http.MethodPost, "/v1/chat/completions", fmt.Sprintf(chatBody, "m"),

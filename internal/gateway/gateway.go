@@ -109,6 +109,17 @@ type Options struct {
 	// KeyCacheTTL is how long a key record is reused, which is how long a
 	// revoked key keeps working. Zero means 30s.
 	KeyCacheTTL time.Duration
+	// CacheTTL is how long an auto sticky route keeps a session on the
+	// target that last served it, the time a prompt cache stays warm;
+	// a request with a 1h cache breakpoint keeps it an hour. Zero means
+	// 5 minutes.
+	CacheTTL time.Duration
+	// MaxSessions bounds the sessions of auto sticky routes remembered in
+	// this process. Zero means 100000.
+	MaxSessions int
+	// Sessions shares the sessions of auto sticky routes with other
+	// instances; nil keeps them in this process.
+	Sessions AffinityStore
 	// Outlier ejects failing providers.
 	Outlier resil.OutlierConfig[string]
 	// RetryBudget bounds failover attempts.
@@ -125,6 +136,7 @@ type Gateway struct {
 	keys     *memo.Cache[string, *core.Key]
 	verifier *seal.APIKeyVerifier
 	health   *health
+	affinity *affinity
 	tokens   tokens
 	retries  *resil.RetryBudget
 	mux      *http.ServeMux
@@ -178,13 +190,16 @@ func New(st *State, o Options) (*Gateway, error) {
 	if o.MaxCooldown == 0 {
 		o.MaxCooldown = 10 * time.Minute
 	}
+	if o.CacheTTL == 0 {
+		o.CacheTTL = defaultCacheTTL
+	}
 	if o.KeyCacheTTL == 0 {
 		o.KeyCacheTTL = 30 * time.Second
 	}
 	if o.Prices == nil {
 		o.Prices = pricing.New()
 	}
-	g := &Gateway{o: o, limiters: map[int]*keyLimiter{}}
+	g := &Gateway{o: o, limiters: map[int]*keyLimiter{}, affinity: newAffinity(o.MaxSessions, o.Sessions, o.Logger)}
 	g.state.Store(st)
 	var err error
 	g.keys, err = memo.New(memo.Config[string, *core.Key]{

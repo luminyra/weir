@@ -105,3 +105,41 @@ func (s *Store) ReleaseLease(ctx context.Context, name, holder string) error {
 	_, err := s.db.Exec(ctx, "DELETE FROM leases WHERE name = @name AND holder = @holder", cask.Args{"name": name, "holder": holder})
 	return err
 }
+
+// SaveAffinity records that target served the session under key, warm
+// until then, unless a later time is already recorded for the same
+// target.
+func (s *Store) SaveAffinity(ctx context.Context, key, target string, until time.Time) error {
+	_, err := s.db.Exec(ctx, `
+INSERT INTO session_affinity (key, target, until) VALUES (@key, @target, @until)
+ON CONFLICT (key) DO UPDATE SET target = EXCLUDED.target, until = EXCLUDED.until
+WHERE session_affinity.target <> EXCLUDED.target OR session_affinity.until < EXCLUDED.until`,
+		cask.Args{"key": key, "target": target, "until": until.UTC()})
+	return err
+}
+
+// Affinity returns the target that last served the session under key
+// and until when, or ok false when none has or its time has passed.
+func (s *Store) Affinity(ctx context.Context, key string) (target string, until time.Time, ok bool, err error) {
+	type row struct {
+		Target string    `db:"target"`
+		Until  time.Time `db:"until"`
+	}
+	r, err := s.db.Get[row](ctx, "SELECT target, until FROM session_affinity WHERE key = @key AND until > @now", cask.Args{"key": key, "now": s.stamp()})
+	if errors.Is(err, cask.ErrNotFound) {
+		return "", time.Time{}, false, nil
+	}
+	if err != nil {
+		return "", time.Time{}, false, err
+	}
+	return r.Target, r.Until, true, nil
+}
+
+// SweepAffinity deletes the sessions whose time has passed.
+func (s *Store) SweepAffinity(ctx context.Context) (int64, error) {
+	res, err := s.db.Exec(ctx, "DELETE FROM session_affinity WHERE until <= @now", cask.Args{"now": s.stamp()})
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
