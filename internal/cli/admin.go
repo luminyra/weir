@@ -1,0 +1,268 @@
+package cli
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+)
+
+const adminUsage = `usage: weir admin <resource> <command> [flags]
+
+  members|projects|keys|providers|routes  list | get <id> | create [data] | update <id> [data] | delete <id>
+  keys revoke <id>                        revoke a key
+  providers test <id> -model <model>      send a test request
+  models                                  list | set <name> [data] | delete <name>
+  budgets                                 list | get <subject> | set <subject> <window>=<usd>... | delete <subject>
+  usage | audit | status | presets        read
+
+  An <id> is an ID or a name. [data] is -data JSON, -f file ("-" for standard
+  input), or field=value pairs whose values are JSON or else strings. A budget
+  subject is key:<id>, member:<id or name> or project:<id or name>; a window is
+  day, week, month or a duration such as 5h.
+`
+
+// Admin runs "weir admin <resource> <command>" against the admin API.
+func Admin(ctx context.Context, args []string, env Env) error {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "help" {
+		_, _ = io.WriteString(env.Stderr, adminUsage)
+		return usageErr("weir admin needs a resource")
+	}
+	resource, args := args[0], args[1:]
+	var conn connection
+	fs := newFlags("weir admin "+resource, env)
+	conn.flags(fs, env)
+	data := fs.String("data", "", "request body, JSON")
+	file := fs.String("f", "", "file holding the request body; - for standard input")
+	model := fs.String("model", "", "model to test with (providers test)")
+	dialect := fs.String("dialect", "", "endpoint to test (providers test); all when empty")
+	query := fs.String("query", "", "query string for list commands, such as member=alice")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	c, err := conn.client(env)
+	if err != nil {
+		return err
+	}
+	verb := "list"
+	if len(pos) > 0 {
+		verb, pos = pos[0], pos[1:]
+	}
+	base := "/weir/v1/admin/" + resource
+	body := func(fields []string) ([]byte, error) { return requestBody(*data, *file, fields, env.Stdin) }
+	var method, path string
+	var payload []byte
+	switch resource {
+	case "status", "presets", "audit":
+		method, path = http.MethodGet, base
+		if verb != "list" {
+			return usageErr("weir admin %s takes no command", resource)
+		}
+	case "usage":
+		method, path = http.MethodGet, base
+		if verb == "recent" {
+			path += "/recent"
+		}
+	case "members", "projects", "keys", "providers", "routes":
+		method, path, payload, err = crud(verb, base, pos, body)
+		if err != nil {
+			return err
+		}
+		switch {
+		case resource == "keys" && verb == "revoke":
+			if len(pos) != 1 {
+				return usageErr("weir admin keys revoke <id>")
+			}
+			method, path, payload = http.MethodPatch, base+"/"+url.PathEscape(pos[0]), []byte(`{"revoked":true}`)
+		case resource == "providers" && verb == "test":
+			if len(pos) != 1 || *model == "" {
+				return usageErr("weir admin providers test <id> -model <model>")
+			}
+			payload, _ = json.Marshal(map[string]string{"model": *model, "dialect": *dialect})
+			method, path = http.MethodPost, base+"/"+url.PathEscape(pos[0])+"/test"
+		}
+	case "models":
+		switch verb {
+		case "list":
+			method, path = http.MethodGet, base
+		case "set", "create", "update":
+			if len(pos) < 1 {
+				return usageErr("weir admin models set <name> [data]")
+			}
+			if payload, err = body(pos[1:]); err != nil {
+				return err
+			}
+			method, path = http.MethodPut, base+"/"+url.PathEscape(pos[0])
+		case "delete":
+			if len(pos) != 1 {
+				return usageErr("weir admin models delete <name>")
+			}
+			method, path = http.MethodDelete, base+"/"+url.PathEscape(pos[0])
+		default:
+			return usageErr("unknown command %q for models", verb)
+		}
+	case "budgets":
+		method, path, payload, err = budgets(verb, base, pos, body)
+		if err != nil {
+			return err
+		}
+	default:
+		_, _ = io.WriteString(env.Stderr, adminUsage)
+		return usageErr("unknown resource %q", resource)
+	}
+	if method == "" {
+		return usageErr("unknown command %q for %s", verb, resource)
+	}
+	if *query != "" && method == http.MethodGet {
+		path += "?" + *query
+	}
+	out, err := c.do(ctx, method, path, payload)
+	if err != nil {
+		return err
+	}
+	if resource == "keys" && verb == "create" {
+		var created struct {
+			Key string `json:"key"`
+		}
+		if json.Unmarshal(out, &created) == nil && created.Key != "" {
+			_, _ = fmt.Fprintf(env.Stderr, "The key is shown only once; store it now.\n")
+		}
+	}
+	if method == http.MethodDelete {
+		_, err = fmt.Fprintln(env.Stdout, "deleted")
+		return err
+	}
+	return printJSON(env.Stdout, out)
+}
+
+func crud(verb, base string, pos []string, body func([]string) ([]byte, error)) (method, path string, payload []byte, err error) {
+	one := func() (string, error) {
+		if len(pos) < 1 {
+			return "", usageErr("%s needs an <id>", verb)
+		}
+		return base + "/" + url.PathEscape(pos[0]), nil
+	}
+	switch verb {
+	case "list":
+		return http.MethodGet, base, nil, nil
+	case "get", "show":
+		path, err = one()
+		return http.MethodGet, path, nil, err
+	case "create":
+		payload, err = body(pos)
+		return http.MethodPost, base, payload, err
+	case "update":
+		if path, err = one(); err != nil {
+			return "", "", nil, err
+		}
+		payload, err = body(pos[1:])
+		return http.MethodPatch, path, payload, err
+	case "delete", "rm":
+		path, err = one()
+		return http.MethodDelete, path, nil, err
+	}
+	return "", "", nil, nil // a resource-specific verb
+}
+
+func budgets(verb, base string, pos []string, body func([]string) ([]byte, error)) (method, path string, payload []byte, err error) {
+	switch verb {
+	case "list":
+		return http.MethodGet, base, nil, nil
+	case "get", "delete":
+		if len(pos) != 1 {
+			return "", "", nil, usageErr("weir admin budgets %s <subject>", verb)
+		}
+		method = http.MethodGet
+		if verb == "delete" {
+			method = http.MethodDelete
+		}
+		return method, base + "/" + url.PathEscape(pos[0]), nil, nil
+	case "set":
+		if len(pos) < 1 {
+			return "", "", nil, usageErr("weir admin budgets set <subject> <window>=<usd>...")
+		}
+		path = base + "/" + url.PathEscape(pos[0])
+		if len(pos) == 1 {
+			payload, err = body(nil)
+			return http.MethodPut, path, payload, err
+		}
+		type limit struct {
+			Window string `json:"window"`
+			Max    string `json:"max"`
+		}
+		var limits []limit
+		for _, p := range pos[1:] {
+			w, m, ok := strings.Cut(p, "=")
+			if !ok || w == "" || m == "" {
+				return "", "", nil, usageErr("a limit is <window>=<usd>, such as month=200, not %q", p)
+			}
+			limits = append(limits, limit{w, strings.TrimPrefix(m, "$")})
+		}
+		payload, err = json.Marshal(map[string]any{"limits": limits})
+		return http.MethodPut, path, payload, err
+	}
+	return "", "", nil, usageErr("unknown command %q for budgets", verb)
+}
+
+// requestBody builds a JSON body from -data, -f or field=value pairs.
+func requestBody(data, file string, fields []string, stdin io.Reader) ([]byte, error) {
+	switch {
+	case data != "" && (file != "" || len(fields) > 0), file != "" && len(fields) > 0:
+		return nil, usageErr("give the body one way: -data, -f or field=value pairs")
+	case data != "":
+		return checkJSON([]byte(data))
+	case file == "-":
+		b, err := io.ReadAll(stdin)
+		if err != nil {
+			return nil, err
+		}
+		return checkJSON(b)
+	case file != "":
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		return checkJSON(b)
+	}
+	obj := map[string]jsontext.Value{}
+	names := make([]string, 0, len(fields))
+	for _, f := range fields {
+		k, v, ok := strings.Cut(f, "=")
+		if !ok || k == "" {
+			return nil, usageErr("expected field=value, not %q", f)
+		}
+		val := jsontext.Value(v)
+		if !val.IsValid() {
+			val, _ = json.Marshal(v)
+		}
+		if !slices.Contains(names, k) {
+			names = append(names, k)
+		}
+		obj[k] = val
+	}
+	out := []byte{'{'}
+	for i, k := range names {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		key, _ := json.Marshal(k)
+		out = append(out, key...)
+		out = append(out, ':')
+		out = append(out, obj[k]...)
+	}
+	return append(out, '}'), nil
+}
+
+func checkJSON(b []byte) ([]byte, error) {
+	if !jsontext.Value(b).IsValid() {
+		return nil, usageErr("the request body is not valid JSON")
+	}
+	return b, nil
+}

@@ -1,0 +1,237 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+type seen struct {
+	method, path, query, auth, body string
+}
+
+// api is a fake admin API that records requests and answers with reply.
+type api struct {
+	mu    sync.Mutex
+	reqs  []seen
+	reply func(r *http.Request) (int, string)
+	srv   *httptest.Server
+}
+
+func newAPI(t *testing.T) *api {
+	a := &api{reply: func(*http.Request) (int, string) { return 200, `{"ok":true}` }}
+	a.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		a.mu.Lock()
+		a.reqs = append(a.reqs, seen{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("Authorization"), string(body)})
+		reply := a.reply
+		a.mu.Unlock()
+		status, out := reply(r)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, out)
+	}))
+	t.Cleanup(a.srv.Close)
+	return a
+}
+
+func (a *api) last() seen {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.reqs[len(a.reqs)-1]
+}
+
+func testEnv(t *testing.T, vars map[string]string) (Env, *bytes.Buffer, *bytes.Buffer) {
+	var out, errOut bytes.Buffer
+	return Env{
+		Lookup: func(k string) (string, bool) { v, ok := vars[k]; return v, ok },
+		Stdin:  strings.NewReader(`{"from":"stdin"}`), Stdout: &out, Stderr: &errOut,
+		Home: t.TempDir(), HTTP: http.DefaultClient,
+	}, &out, &errOut
+}
+
+func TestAdminCommands(t *testing.T) {
+	a := newAPI(t)
+	env, out, _ := testEnv(t, map[string]string{"WEIR_SERVER": a.srv.URL, "WEIR_KEY": "weir_k_s"})
+	file := filepath.Join(t.TempDir(), "p.json")
+	_ = os.WriteFile(file, []byte(`{"from":"file"}`), 0o600)
+	for _, tc := range []struct {
+		args               []string
+		method, path, body string
+	}{
+		{[]string{"members"}, "GET", "/weir/v1/admin/members", ""},
+		{[]string{"members", "list", "-query", "x=1"}, "GET", "/weir/v1/admin/members", ""},
+		{[]string{"members", "get", "alice"}, "GET", "/weir/v1/admin/members/alice", ""},
+		{[]string{"members", "create", "name=alice", "role=admin"}, "POST", "/weir/v1/admin/members", `{"name":"alice","role":"admin"}`},
+		{[]string{"members", "update", "alice", "disabled=true"}, "PATCH", "/weir/v1/admin/members/alice", `{"disabled":true}`},
+		{[]string{"members", "delete", "alice"}, "DELETE", "/weir/v1/admin/members/alice", ""},
+		{[]string{"keys", "create", "member=alice", "rpm=60", `allowed=["claude-*"]`}, "POST", "/weir/v1/admin/keys", `{"member":"alice","rpm":60,"allowed":["claude-*"]}`},
+		{[]string{"keys", "revoke", "kid"}, "PATCH", "/weir/v1/admin/keys/kid", `{"revoked":true}`},
+		{[]string{"providers", "create", "-data", `{"name":"a"}`}, "POST", "/weir/v1/admin/providers", `{"name":"a"}`},
+		{[]string{"providers", "create", "-f", file}, "POST", "/weir/v1/admin/providers", `{"from":"file"}`},
+		{[]string{"providers", "update", "a", "-f", "-"}, "PATCH", "/weir/v1/admin/providers/a", `{"from":"stdin"}`},
+		{[]string{"providers", "test", "a", "-model", "m"}, "POST", "/weir/v1/admin/providers/a/test", `{"dialect":"","model":"m"}`},
+		{[]string{"routes", "show", "chat"}, "GET", "/weir/v1/admin/routes/chat", ""},
+		{[]string{"models", "set", "gpt-x", `price={"rates":{"input_tokens":"1"}}`}, "PUT", "/weir/v1/admin/models/gpt-x", `{"price":{"rates":{"input_tokens":"1"}}}`},
+		{[]string{"models"}, "GET", "/weir/v1/admin/models", ""},
+		{[]string{"models", "delete", "gpt-x"}, "DELETE", "/weir/v1/admin/models/gpt-x", ""},
+		{[]string{"budgets", "set", "member:alice", "month=200", "5h=$20"}, "PUT", "/weir/v1/admin/budgets/member:alice", `{"limits":[{"window":"month","max":"200"},{"window":"5h","max":"20"}]}`},
+		{[]string{"budgets", "set", "member:alice", "-data", `{"limits":[]}`}, "PUT", "/weir/v1/admin/budgets/member:alice", `{"limits":[]}`},
+		{[]string{"budgets", "get", "member:alice"}, "GET", "/weir/v1/admin/budgets/member:alice", ""},
+		{[]string{"budgets", "delete", "member:alice"}, "DELETE", "/weir/v1/admin/budgets/member:alice", ""},
+		{[]string{"budgets"}, "GET", "/weir/v1/admin/budgets", ""},
+		{[]string{"usage", "recent"}, "GET", "/weir/v1/admin/usage/recent", ""},
+		{[]string{"usage"}, "GET", "/weir/v1/admin/usage", ""},
+		{[]string{"audit"}, "GET", "/weir/v1/admin/audit", ""},
+		{[]string{"status"}, "GET", "/weir/v1/admin/status", ""},
+	} {
+		if err := Admin(t.Context(), tc.args, env); err != nil {
+			t.Errorf("%v: %v", tc.args, err)
+			continue
+		}
+		got := a.last()
+		if got.method != tc.method || got.path != tc.path || got.auth != "Bearer weir_k_s" {
+			t.Errorf("%v: sent %s %s (%s)", tc.args, got.method, got.path, got.auth)
+		}
+		if tc.body != "" && !sameJSON(got.body, tc.body) {
+			t.Errorf("%v: body %s, want %s", tc.args, got.body, tc.body)
+		}
+	}
+	if !strings.Contains(out.String(), `"ok": true`) || !strings.Contains(out.String(), "deleted") {
+		t.Errorf("output:\n%s", out.String())
+	}
+
+	a.reply = func(*http.Request) (int, string) { return 201, `{"key":"weir_new_key","record":{}}` }
+	_, _, errOut := func() (Env, *bytes.Buffer, *bytes.Buffer) { return testEnv(t, nil) }()
+	env.Stderr = errOut
+	if err := Admin(t.Context(), []string{"keys", "create", "member=a"}, env); err != nil || !strings.Contains(errOut.String(), "only once") {
+		t.Errorf("key create: %v %q", err, errOut.String())
+	}
+
+	a.reply = func(*http.Request) (int, string) {
+		return 403, `{"title":"Forbidden","status":403,"detail":"this key may not use the admin API","message":"this key may not use the admin API"}`
+	}
+	err := Admin(t.Context(), []string{"members"}, env)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != 403 || !strings.Contains(apiErr.Error(), "may not") {
+		t.Errorf("api error: %v", err)
+	}
+}
+
+func sameJSON(a, b string) bool {
+	var x, y any
+	if json.Unmarshal([]byte(a), &x) != nil || json.Unmarshal([]byte(b), &y) != nil {
+		return false
+	}
+	xa, _ := json.Marshal(x, json.Deterministic(true))
+	ya, _ := json.Marshal(y, json.Deterministic(true))
+	return string(xa) == string(ya)
+}
+
+func TestAdminUsageErrors(t *testing.T) {
+	a := newAPI(t)
+	env, _, _ := testEnv(t, map[string]string{"WEIR_SERVER": a.srv.URL, "WEIR_KEY": "k"})
+	for _, args := range [][]string{
+		nil, {"help"}, {"planets"}, {"status", "now"}, {"members", "get"}, {"members", "update"}, {"members", "fly"},
+		{"keys", "revoke"}, {"providers", "test", "a"}, {"models", "set"}, {"models", "delete"}, {"models", "fly"},
+		{"budgets", "get"}, {"budgets", "set"}, {"budgets", "set", "member:a", "month"}, {"budgets", "fly"},
+		{"members", "create", "-data", "{"}, {"members", "create", "-data", "{}", "a=b"}, {"members", "create", "novalue"},
+		{"members", "create", "-f", "/no/such/file"},
+	} {
+		if err := Admin(t.Context(), args, env); err == nil {
+			t.Errorf("%v: no error", args)
+		}
+	}
+	env2, _, _ := testEnv(t, map[string]string{"WEIR_SERVER": a.srv.URL})
+	if err := Admin(t.Context(), []string{"members"}, env2); !errors.Is(err, ErrUsage) {
+		t.Errorf("no key: %v", err)
+	}
+	if err := Admin(t.Context(), []string{"members", "-nope"}, env); err == nil {
+		t.Error("bad flag accepted")
+	}
+	env3, _, _ := testEnv(t, map[string]string{"WEIR_SERVER": "http://127.0.0.1:1", "WEIR_KEY": "k"})
+	if err := Admin(t.Context(), []string{"members"}, env3); err == nil {
+		t.Error("unreachable server accepted")
+	}
+}
+
+func TestErrorMessage(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"message":"m1"}`:           "m1",
+		`{"error":"m2"}`:             "m2",
+		`{"error":{"message":"m3"}}`: "m3",
+		"plain text\n":               "plain text",
+		`{"error":{"code":5}}`:       `{"error":{"code":5}}`,
+	} {
+		if got := errorMessage([]byte(body)); got != want {
+			t.Errorf("%s: %q", body, got)
+		}
+	}
+	var b bytes.Buffer
+	if err := printJSON(&b, []byte("not json")); err != nil || b.String() != "not json" {
+		t.Errorf("printJSON fallback %q %v", b.String(), err)
+	}
+	if err := printJSON(&b, nil); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestUsage(t *testing.T) {
+	a := newAPI(t)
+	a.reply = func(r *http.Request) (int, string) {
+		return 200, `{"rows":[{"group":"0193","name":"alice","requests":3,"errors":1,"input_tokens":10,"output_tokens":5,"cost":"1.50"},{"group":"","requests":1,"cost":"0"}],"total_cost":"1.50","total_requests":4}`
+	}
+	env, out, _ := testEnv(t, map[string]string{"WEIR_SERVER": a.srv.URL, "WEIR_KEY": "k"})
+	if err := Usage(t.Context(), nil, env); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.last(); got.path != "/weir/v1/me/usage" {
+		t.Errorf("path %s", got.path)
+	}
+	if s := out.String(); !strings.Contains(s, "alice") || !strings.Contains(s, "TOTAL") || !strings.Contains(s, "1.50") {
+		t.Errorf("table:\n%s", s)
+	}
+	if err := Usage(t.Context(), []string{"-all", "-by", "model", "-from", "2026-12-01"}, env); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.last(); got.path != "/weir/v1/admin/usage" || !strings.Contains(got.query, "by=model") || !strings.Contains(got.query, "from=2026-12-01") {
+		t.Errorf("admin usage %s?%s", got.path, got.query)
+	}
+	out.Reset()
+	if err := Usage(t.Context(), []string{"-member", "alice", "-json"}, env); err != nil || !strings.Contains(out.String(), `"total_requests": 4`) {
+		t.Errorf("json: %v %s", err, out.String())
+	}
+	a.reply = func(*http.Request) (int, string) { return 200, `not json` }
+	if err := Usage(t.Context(), nil, env); err == nil {
+		t.Error("bad body accepted")
+	}
+	a.reply = func(*http.Request) (int, string) { return 500, `{"message":"boom"}` }
+	if err := Usage(t.Context(), nil, env); err == nil {
+		t.Error("error accepted")
+	}
+	env2, _, _ := testEnv(t, nil)
+	if err := Usage(t.Context(), nil, env2); !errors.Is(err, ErrUsage) {
+		t.Errorf("no key: %v", err)
+	}
+	if err := Usage(t.Context(), []string{"-bogus"}, env); err == nil {
+		t.Error("bad flag accepted")
+	}
+}
+
+func TestDefaultEnv(t *testing.T) {
+	e := DefaultEnv()
+	if e.Lookup == nil || e.HTTP == nil || e.Stdout == nil {
+		t.Errorf("%+v", e)
+	}
+	if (Env{}).get("X") != "" {
+		t.Error("nil lookup")
+	}
+}

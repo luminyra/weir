@@ -1,0 +1,242 @@
+//go:build integration
+
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/luminyra/cask"
+	"github.com/luminyra/seal"
+	"github.com/luminyra/weir/internal/core"
+	"github.com/luminyra/weir/internal/gateway"
+	"github.com/luminyra/weir/internal/secret"
+	"github.com/luminyra/weir/internal/store"
+	"github.com/luminyra/weir/internal/store/dbtest"
+)
+
+// syncBuffer is a log that tests read while weir writes it.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func call(t *testing.T, key, method, url, body string) (int, string) {
+	t.Helper()
+	var r io.Reader
+	if body != "" {
+		r = strings.NewReader(body)
+	}
+	req, _ := http.NewRequest(method, url, r)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(data)
+}
+
+func TestServe(t *testing.T) {
+	dsn := dbtest.URL(t)
+	key := secret.NewKey()
+	dir := t.TempDir()
+	catalog := filepath.Join(dir, "prices.json")
+	if err := os.WriteFile(catalog, []byte(`[{"model":"up-model","price":{"rates":{"input_tokens":"3","output_tokens":"15"}}}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"WEIR_DATABASE_URL":               dsn,
+		"WEIR_SECRETS_KEY":                key,
+		"WEIR_LISTEN":                     "127.0.0.1:0",
+		"WEIR_INTERNAL_ADDRESS":           "127.0.0.1:0",
+		"WEIR_USAGE_INTERVAL":             "50ms",
+		"WEIR_PRICING_CATALOG_FILE":       catalog,
+		"WEIR_RELOAD_INTERVAL":            "1h",
+		"WEIR_LIFECYCLE_SHUTDOWN_TIMEOUT": "10s",
+	}
+	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
+
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"c","object":"chat.completion","created":1,"model":"up-model","choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":100,"total_tokens":1100}}`)
+	}))
+	defer good.Close()
+	refused := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(401)
+		_, _ = io.WriteString(w, `{"error":{"message":"invalid key","type":"invalid_request_error"}}`)
+	}))
+	defer refused.Close()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	addrs := make(chan map[string]net.Addr, 1)
+	log := &syncBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, nil, Options{Version: "test", Log: log, Lookup: lookup, Started: func(a map[string]net.Addr) { addrs <- a }})
+	}()
+	var public, internal string
+	select {
+	case a := <-addrs:
+		public, internal = "http://"+a["public"].String(), "http://"+a["internal"].String()
+	case err := <-done:
+		t.Fatalf("weir stopped: %v\n%s", err, log.String())
+	case <-time.After(30 * time.Second):
+		t.Fatalf("weir did not start\n%s", log.String())
+	}
+
+	// Bootstrap an admin straight in the database, as weir admin bootstrap
+	// does.
+	db, err := cask.Open("pgx", cask.PoolConfig{URL: dsn}, cask.Config{Dialect: cask.Postgres})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	raw, _ := secret.ParseKey(key)
+	ring, _ := secret.NewKeyring("1", map[string][]byte{"1": raw})
+	st := store.New(db, ring)
+	root := core.Member{Name: "root", Role: core.RoleAdmin}
+	if err := st.CreateMember(t.Context(), &root); err != nil {
+		t.Fatal(err)
+	}
+	adminKey, rec, _ := seal.GenerateAPIKey(gateway.KeyPrefix)
+	if err := st.CreateKey(t.Context(), &core.Key{ID: rec.ID, Hash: rec.Hash, MemberID: root.ID, Admin: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Notify(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the admin to be known", func() bool {
+		status, _ := call(t, adminKey, "GET", public+"/weir/v1/me", "")
+		return status == 200
+	})
+
+	for _, p := range []string{
+		fmt.Sprintf(`{"name":"good","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-1"}`, good.URL+"/v1"),
+		fmt.Sprintf(`{"name":"refused","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-2"}`, refused.URL+"/v1"),
+	} {
+		if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/providers", p); status != 201 {
+			t.Fatalf("create provider: %d %s\n%s", status, body, log.String())
+		}
+	}
+	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/routes",
+		`{"name":"chat","targets":[{"provider":"refused","model":"up-model","priority":10},{"provider":"good","model":"up-model"}]}`); status != 201 {
+		t.Fatalf("create route: %d %s", status, body)
+	}
+	status, body := call(t, adminKey, "POST", public+"/v1/chat/completions", `{"model":"chat","messages":[{"role":"user","content":"ping"}]}`)
+	if status != 200 || !strings.Contains(body, "pong") {
+		t.Fatalf("chat: %d %s", status, body)
+	}
+
+	// The refused credential turns the provider off in the database.
+	eventually(t, "the provider to be disabled", func() bool {
+		ps, _ := st.Providers(t.Context())
+		for _, p := range ps {
+			if p.Name == "refused" {
+				return p.Disabled && strings.Contains(p.DisabledReason, "401")
+			}
+		}
+		return false
+	})
+
+	// The usage record is written, priced by the catalog file:
+	// 1000 × $3/M + 100 × $15/M = $0.0045.
+	eventually(t, "the usage record", func() bool {
+		_, body := call(t, adminKey, "GET", public+"/weir/v1/admin/usage?by=route", "")
+		var rep struct {
+			TotalCost string `json:"total_cost"`
+		}
+		_ = json.Unmarshal([]byte(body), &rep)
+		return rep.TotalCost == "0.0045"
+	})
+
+	// A change made by another instance arrives by notification.
+	if err := st.CreateRoute(t.Context(), &core.Route{Name: "late", Strategy: core.StrategyPriority, Targets: []core.Target{{Provider: "good", Model: "up-model"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Notify(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the notified route", func() bool {
+		_, body := call(t, adminKey, "GET", public+"/v1/models", "")
+		return strings.Contains(body, `"late"`)
+	})
+
+	for _, path := range []string{"/livez", "/readyz"} {
+		if status, body := call(t, "", "GET", internal+path, ""); status != 200 {
+			t.Errorf("%s: %d %s", path, status, body)
+		}
+	}
+	if _, body := call(t, "", "GET", internal+"/metrics", ""); !strings.Contains(body, "weir_requests") {
+		t.Errorf("metrics lack weir_requests:\n%.2000s", body)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Run: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("weir did not stop")
+	}
+	if !strings.Contains(log.String(), "listening") {
+		t.Errorf("log:\n%s", log.String())
+	}
+}
+
+func TestDSN(t *testing.T) {
+	got, err := DSN(cask.PoolConfig{URL: "postgres://weir@db/weir", Password: "p@ss"})
+	if err != nil || got != "postgres://weir:p%40ss@db/weir" {
+		t.Errorf("DSN = %q, %v", got, err)
+	}
+	if got, _ := DSN(cask.PoolConfig{URL: "postgres://x"}); got != "postgres://x" {
+		t.Errorf("DSN = %q", got)
+	}
+	if _, err := DSN(cask.PoolConfig{URL: "postgres://db/weir", Password: "p"}); err == nil {
+		t.Error("no user accepted")
+	}
+}

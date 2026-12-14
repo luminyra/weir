@@ -1,0 +1,180 @@
+// Package config is weir's configuration file: its types, defaults and
+// validation. Members, keys, providers, routes and budgets live in the
+// database, not here.
+package config
+
+import (
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/luminyra/cask"
+	"github.com/luminyra/codec/yaml"
+	"github.com/luminyra/obs/telemetry"
+	"github.com/luminyra/sl"
+	"github.com/luminyra/srv"
+	"github.com/luminyra/toll"
+	"github.com/luminyra/weir/internal/secret"
+)
+
+// Config is the whole configuration file. Sections tagged reload:"restart"
+// keep their value until the next start.
+type Config struct {
+	// Listen is the address of the model APIs and the admin API.
+	Listen string `yaml:"listen" env:"LISTEN" default:":8080" reload:"restart" usage:"address of the model and admin APIs"`
+	// Internal is the address of the probes and the metrics.
+	Internal  Internal         `yaml:"internal" env:"INTERNAL" reload:"restart"`
+	Database  cask.PoolConfig  `yaml:"database" env:"DATABASE" reload:"restart"`
+	Migrate   bool             `yaml:"migrate" env:"MIGRATE" default:"true" reload:"restart" usage:"apply the database schema at startup"`
+	Secrets   Secrets          `yaml:"secrets" env:"SECRETS" reload:"restart"`
+	Gateway   Gateway          `yaml:"gateway" env:"GATEWAY" reload:"restart"`
+	Budgets   Budgets          `yaml:"budgets" env:"BUDGETS" reload:"restart"`
+	Usage     Usage            `yaml:"usage" env:"USAGE" reload:"restart"`
+	Pricing   Pricing          `yaml:"pricing" env:"PRICING"`
+	Log       sl.Config        `yaml:"log" env:"LOG" reload:"restart"`
+	AccessLog bool             `yaml:"access_log" env:"ACCESS_LOG" default:"true" reload:"restart" usage:"log every request"`
+	Telemetry telemetry.Config `yaml:"telemetry" env:"TELEMETRY" reload:"restart"`
+	Lifecycle srv.Config       `yaml:"lifecycle" env:"LIFECYCLE" reload:"restart"`
+	// ReloadInterval is how often the database configuration is read again
+	// in case a notification was missed.
+	ReloadInterval time.Duration `yaml:"reload_interval" env:"RELOAD_INTERVAL" default:"1m" reload:"restart" usage:"how often to read members, keys and routes again"`
+}
+
+// Internal is the listener of probes and metrics.
+type Internal struct {
+	Address  string `yaml:"address" env:"ADDRESS" default:"127.0.0.1:9902" usage:"address of probes and metrics"`
+	Disabled bool   `yaml:"disabled" env:"DISABLED" usage:"turn the internal listener off"`
+}
+
+// Secrets holds the keys that seal provider credentials.
+type Secrets struct {
+	// Key is the current 32-byte key, base64. KeyFile reads it from a file
+	// instead.
+	Key     string `yaml:"key" env:"KEY" secret:"true" usage:"base64 32-byte key that seals provider credentials"`
+	KeyFile string `yaml:"key_file" env:"KEY_FILE" usage:"file holding the key"`
+	// KeyID names the current key in sealed values.
+	KeyID string `yaml:"key_id" env:"KEY_ID" default:"1" usage:"ID of the current key"`
+	// Previous are the keys before a rotation, by ID, so values they sealed
+	// still open; weir seals them again with the current key at startup.
+	Previous map[string]string `yaml:"previous" secret:"true"`
+}
+
+// Keyring builds the keyring.
+func (s Secrets) Keyring() (*secret.Keyring, error) {
+	raw := s.Key
+	if s.KeyFile != "" {
+		data, err := os.ReadFile(s.KeyFile)
+		if err != nil {
+			return nil, fmt.Errorf("secrets.key_file: %w", err)
+		}
+		raw = string(data)
+	}
+	if raw == "" {
+		return nil, errors.New("secrets.key: required; generate one with `weir keygen`")
+	}
+	key, err := secret.ParseKey(raw)
+	if err != nil {
+		return nil, fmt.Errorf("secrets.key: %w", err)
+	}
+	keys := map[string][]byte{s.KeyID: key}
+	for id, v := range s.Previous {
+		if id == s.KeyID {
+			continue
+		}
+		k, err := secret.ParseKey(v)
+		if err != nil {
+			return nil, fmt.Errorf("secrets.previous.%s: %w", id, err)
+		}
+		keys[id] = k
+	}
+	return secret.NewKeyring(s.KeyID, keys)
+}
+
+// Gateway tunes request handling.
+type Gateway struct {
+	MaxBodyBytes      int64         `yaml:"max_body_bytes" env:"MAX_BODY_BYTES" default:"33554432" usage:"largest request body"`
+	MaxAttempts       int           `yaml:"max_attempts" env:"MAX_ATTEMPTS" default:"3" usage:"most targets one request tries"`
+	DefaultMaxTokens  int           `yaml:"default_max_tokens" env:"DEFAULT_MAX_TOKENS" default:"8192" usage:"output limit when a request sets none"`
+	DefaultRPM        int           `yaml:"default_rpm" env:"DEFAULT_RPM" usage:"requests per minute per key when the key sets none; zero for no limit"`
+	OverloadCooldown  time.Duration `yaml:"overload_cooldown" env:"OVERLOAD_COOLDOWN" default:"10s" usage:"how long an overloaded target is skipped"`
+	RateLimitCooldown time.Duration `yaml:"rate_limit_cooldown" env:"RATE_LIMIT_COOLDOWN" default:"30s" usage:"how long a rate-limited target is skipped when the provider does not say"`
+	MaxCooldown       time.Duration `yaml:"max_cooldown" env:"MAX_COOLDOWN" default:"10m" usage:"longest cooldown"`
+	StickyTTL         time.Duration `yaml:"sticky_ttl" env:"STICKY_TTL" default:"1h" usage:"how long a client stays on a target of a sticky route"`
+	AllowDirect       bool          `yaml:"allow_direct" env:"ALLOW_DIRECT" usage:"let every key call provider/model directly"`
+	KeyCacheTTL       time.Duration `yaml:"key_cache_ttl" env:"KEY_CACHE_TTL" default:"30s" usage:"how long a key record is cached"`
+	// Upstream connections.
+	DialTimeout           time.Duration `yaml:"dial_timeout" env:"DIAL_TIMEOUT" default:"10s" usage:"upstream connect timeout"`
+	ResponseHeaderTimeout time.Duration `yaml:"response_header_timeout" env:"RESPONSE_HEADER_TIMEOUT" default:"10m" usage:"time an upstream may take to answer"`
+	MaxIdleConnsPerHost   int           `yaml:"max_idle_conns_per_host" env:"MAX_IDLE_CONNS_PER_HOST" default:"64" usage:"idle connections kept per upstream host"`
+}
+
+// Validate checks the settings.
+func (g Gateway) Validate() error {
+	var errs []error
+	if g.MaxBodyBytes <= 0 {
+		errs = append(errs, errors.New("gateway.max_body_bytes: must be positive"))
+	}
+	if g.MaxAttempts < 1 || g.MaxAttempts > 10 {
+		errs = append(errs, errors.New("gateway.max_attempts: must be between 1 and 10"))
+	}
+	if g.DefaultRPM < 0 || g.DefaultMaxTokens < 0 {
+		errs = append(errs, errors.New("gateway: limits must not be negative"))
+	}
+	return errors.Join(errs...)
+}
+
+// Budgets configures spending limits.
+type Budgets struct {
+	// TimeZone is the zone of daily, weekly and monthly windows.
+	TimeZone string        `yaml:"time_zone" env:"TIME_ZONE" default:"UTC" usage:"IANA time zone of calendar budget windows"`
+	HoldTTL  time.Duration `yaml:"hold_ttl" env:"HOLD_TTL" default:"30m" usage:"how long an unfinished request holds budget"`
+	Disabled bool          `yaml:"disabled" env:"DISABLED" usage:"enforce no budgets"`
+}
+
+// Location parses the time zone.
+func (b Budgets) Location() (*time.Location, error) { return time.LoadLocation(b.TimeZone) }
+
+// Validate checks the time zone.
+func (b Budgets) Validate() error {
+	if _, err := b.Location(); err != nil {
+		return fmt.Errorf("budgets.time_zone: %w", err)
+	}
+	return nil
+}
+
+// Usage configures usage logging.
+type Usage struct {
+	Buffer          int           `yaml:"buffer" env:"BUFFER" default:"10000" usage:"usage records that may wait to be written"`
+	Batch           int           `yaml:"batch" env:"BATCH" default:"500" usage:"usage records per insert"`
+	Interval        time.Duration `yaml:"interval" env:"INTERVAL" default:"1s" usage:"longest a usage record waits"`
+	PartitionsAhead int           `yaml:"partitions_ahead" env:"PARTITIONS_AHEAD" default:"2" usage:"monthly usage partitions created in advance"`
+}
+
+// Pricing names the price lists. It reloads.
+type Pricing struct {
+	// CatalogFile is a JSON array of toll.Entry values.
+	CatalogFile string `yaml:"catalog_file" env:"CATALOG_FILE" usage:"JSON price catalog"`
+	// LiteLLMFile is a copy of LiteLLM's model_prices_and_context_window.json.
+	LiteLLMFile string `yaml:"litellm_file" env:"LITELLM_FILE" usage:"LiteLLM price list"`
+}
+
+// Catalog reads the catalog file.
+func (p Pricing) Catalog() ([]toll.Entry, error) {
+	if p.CatalogFile == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(p.CatalogFile)
+	if err != nil {
+		return nil, err
+	}
+	var entries []toll.Entry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return nil, fmt.Errorf("pricing.catalog_file: %w", err)
+	}
+	return entries, nil
+}
+
+// Decode decodes a YAML configuration file.
+func Decode(data []byte, v any) error { return yaml.Unmarshal(data, v) }
