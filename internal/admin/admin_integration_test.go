@@ -1,0 +1,418 @@
+//go:build integration
+
+package admin_test
+
+import (
+	"context"
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+	"uuid"
+
+	"github.com/luminyra/seal"
+	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/weir/internal/admin"
+	"github.com/luminyra/weir/internal/core"
+	"github.com/luminyra/weir/internal/gateway"
+	"github.com/luminyra/weir/internal/pricing"
+	"github.com/luminyra/weir/internal/store"
+	"github.com/luminyra/weir/internal/store/dbtest"
+)
+
+type harness struct {
+	t      *testing.T
+	st     *store.Store
+	gw     *gateway.Gateway
+	srv    *httptest.Server
+	admin  string // admin key
+	root   core.Member
+	prices *pricing.Prices
+}
+
+func clients(string) (*http.Client, error) { return http.DefaultClient, nil }
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	ctx := t.Context()
+	db, st := dbtest.Store(t)
+	h := &harness{t: t, st: st, prices: pricing.New()}
+	h.root = core.Member{Name: "root", Role: core.RoleAdmin}
+	if err := st.CreateMember(ctx, &h.root); err != nil {
+		t.Fatal(err)
+	}
+	raw, rec, _ := seal.GenerateAPIKey(gateway.KeyPrefix)
+	if err := st.CreateKey(ctx, &core.Key{ID: rec.ID, Hash: rec.Hash, MemberID: h.root.ID, Admin: true}); err != nil {
+		t.Fatal(err)
+	}
+	h.admin = raw
+	bs, _ := budget.NewPostgresStore(db.Pool())
+	tracker, err := budget.New(bs, budget.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tracker.Close() })
+	logger := slog.New(slog.DiscardHandler)
+	h.gw, err = gateway.New(gateway.Build(h.data(ctx), clients), gateway.Options{Keys: st, Prices: h.prices, Budget: tracker, Logger: logger, KeyCacheTTL: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reload := func(ctx context.Context) error {
+		h.gw.Apply(gateway.Build(h.data(ctx), clients))
+		return nil
+	}
+	api := admin.New(admin.Options{Store: st, Gateway: h.gw, Tracker: tracker, Reload: reload, Logger: logger})
+	mux := http.NewServeMux()
+	mux.Handle(admin.Prefix, api)
+	mux.Handle("/", h.gw)
+	h.srv = httptest.NewServer(mux)
+	t.Cleanup(h.srv.Close)
+	return h
+}
+
+func (h *harness) data(ctx context.Context) gateway.Data {
+	var d gateway.Data
+	d.Members, _ = h.st.Members(ctx)
+	d.Projects, _ = h.st.Projects(ctx)
+	d.Providers, _ = h.st.Providers(ctx)
+	d.Routes, _ = h.st.Routes(ctx)
+	d.Models, _ = h.st.Models(ctx)
+	d.Budgets, _ = h.st.Budgets(ctx)
+	h.prices.SetModels(d.Models)
+	return d
+}
+
+type reply struct {
+	status int
+	body   string
+	v      map[string]any
+}
+
+func (h *harness) call(key, method, path, body string) reply {
+	h.t.Helper()
+	var r io.Reader
+	if body != "" {
+		r = strings.NewReader(body)
+	}
+	req, _ := http.NewRequest(method, h.srv.URL+path, r)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	out := reply{status: resp.StatusCode, body: string(data)}
+	_ = json.Unmarshal(data, &out.v)
+	return out
+}
+
+func (h *harness) must(status int, r reply) reply {
+	h.t.Helper()
+	if r.status != status {
+		h.t.Fatalf("status %d, want %d: %s", r.status, status, r.body)
+	}
+	return r
+}
+
+func str(v any, path ...string) string {
+	for _, p := range path {
+		m, _ := v.(map[string]any)
+		v = m[p]
+	}
+	s, _ := v.(string)
+	return s
+}
+
+func list(v map[string]any, name string) []any {
+	l, _ := v[name].([]any)
+	return l
+}
+
+func TestAccess(t *testing.T) {
+	h := newHarness(t)
+	h.must(401, h.call("", "GET", "/weir/v1/admin/members", ""))
+	h.must(401, h.call("weir_bad_key", "GET", "/weir/v1/me", ""))
+	h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/status", ""))
+	r := h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/presets", ""))
+	if len(list(r.v, "presets")) < 5 {
+		t.Errorf("presets: %s", r.body)
+	}
+
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/members", `{"name":"alice","email":"alice@example.com"}`))
+	r = h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/keys", `{"member":"alice","name":"laptop"}`))
+	key := str(r.v, "key")
+	if !strings.HasPrefix(key, "weir_") {
+		t.Fatalf("created key %q", key)
+	}
+	// A member key reads its own records but not the admin API.
+	h.must(403, h.call(key, "GET", "/weir/v1/admin/members", ""))
+	r = h.must(200, h.call(key, "GET", "/weir/v1/me", ""))
+	if str(r.v, "member", "name") != "alice" {
+		t.Errorf("me: %s", r.body)
+	}
+	r = h.must(200, h.call(key, "GET", "/weir/v1/me/keys", ""))
+	if len(list(r.v, "keys")) != 1 {
+		t.Errorf("my keys: %s", r.body)
+	}
+	// Only an admin member's key can be an admin key.
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/keys", `{"member":"alice","admin":true}`))
+	// Revoking a key ends it at once on this instance.
+	id := str(r.v["keys"].([]any)[0], "id")
+	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/keys/"+id, `{"revoked":true}`))
+	h.must(401, h.call(key, "GET", "/weir/v1/me", ""))
+	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/keys/"+id, `{"revoked":false,"rpm":5,"allowed":["claude-*"],"expires_at":"2099-01-01T00:00:00Z","name":"renamed"}`))
+	r = h.must(200, h.call(key, "GET", "/weir/v1/me", ""))
+	if str(r.v, "key", "name") != "renamed" {
+		t.Errorf("updated key: %s", r.body)
+	}
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/keys/"+id, `{"expires_at":"tomorrow"}`))
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/keys/"+id, ""))
+	h.must(401, h.call(key, "GET", "/weir/v1/me", ""))
+
+	// An admin cannot lock themselves out.
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/me", ""))
+	self := str(r.v, "key", "id")
+	h.must(400, h.call(h.admin, "DELETE", "/weir/v1/admin/keys/"+self, ""))
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/keys/"+self, `{"revoked":true}`))
+	h.must(400, h.call(h.admin, "DELETE", "/weir/v1/admin/members/root", ""))
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/members/root", `{"role":"member"}`))
+}
+
+func TestBodies(t *testing.T) {
+	h := newHarness(t)
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/members", `{"name":`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/members", `{"name":"x","nope":1}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/members", `{"name":""}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/members", `{"name":"x","role":"king"}`))
+	req, _ := http.NewRequest("POST", h.srv.URL+"/weir/v1/admin/members", strings.NewReader(`{"name":"x"}`))
+	req.Header.Set("Authorization", "Bearer "+h.admin)
+	req.Header.Set("Content-Type", "text/plain")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 400 {
+		t.Errorf("text/plain: %d", resp.StatusCode)
+	}
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/members", `{"name":"`+strings.Repeat("x", 2<<20)+`"}`))
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/members", `{"name":"bob"}`))
+	h.must(409, h.call(h.admin, "POST", "/weir/v1/admin/members", `{"name":"BOB"}`))
+	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/members/nobody", ""))
+	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/members/"+uuid.NewV7().String(), ""))
+	h.must(400, h.call(h.admin, "GET", "/weir/v1/admin/usage?from=yesterday", ""))
+	h.must(400, h.call(h.admin, "GET", "/weir/v1/admin/usage?to=soon", ""))
+	h.must(400, h.call(h.admin, "GET", "/weir/v1/admin/usage?by=planet", ""))
+}
+
+func TestMembersAndProjects(t *testing.T) {
+	h := newHarness(t)
+	r := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/members", `{"name":"carol","role":"member"}`))
+	id := str(r.v, "id")
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/members/carol", `{"email":"c@example.com","id":"`+uuid.NewV7().String()+`"}`))
+	if str(r.v, "id") != id || str(r.v, "email") != "c@example.com" {
+		t.Errorf("patched member: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/members/"+id, ""))
+	if str(r.v, "name") != "carol" {
+		t.Errorf("get by id: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/members", ""))
+	if len(list(r.v, "members")) != 2 {
+		t.Errorf("members: %s", r.body)
+	}
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/members/carol", ""))
+	h.must(404, h.call(h.admin, "DELETE", "/weir/v1/admin/members/carol", ""))
+
+	r = h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/projects", `{"name":"web","description":"site"}`))
+	pid := str(r.v, "id")
+	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/projects/web", `{"description":"the site"}`))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/projects/"+pid, ""))
+	if str(r.v, "description") != "the site" {
+		t.Errorf("project: %s", r.body)
+	}
+	h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/projects", ""))
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/keys", `{"member":"root","project":"web"}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/keys", `{"member":"root","project":"nope"}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/keys", `{"member":"nobody"}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/keys", `{}`))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/keys?member=root", ""))
+	if len(list(r.v, "keys")) != 2 {
+		t.Errorf("root's keys: %s", r.body)
+	}
+	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/keys?member=nobody", ""))
+	kid := str(list(r.v, "keys")[0], "id")
+	h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/keys/"+kid, ""))
+	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/keys/"+kid, `{"project":""}`))
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/keys/"+kid, `{"project":"nope"}`))
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/projects/web", ""))
+	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/projects/web", ""))
+}
+
+// upstream is an OpenAI-compatible fake.
+func upstream(t *testing.T) *httptest.Server {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sk-test" {
+			w.WriteHeader(401)
+			_, _ = io.WriteString(w, `{"error":{"message":"bad key","type":"invalid_request_error"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"c","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}`)
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func TestProvidersRoutesAndTraffic(t *testing.T) {
+	h := newHarness(t)
+	up := upstream(t)
+	body := fmt.Sprintf(`{"name":"compat","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-test","headers":{"X-Team":"a"}}`, up.URL+"/v1")
+	r := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers", body))
+	if strings.Contains(r.body, "sk-test") || r.v["has_credential"] != true {
+		t.Errorf("provider view leaks or lacks the credential flag: %s", r.body)
+	}
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/providers", `{"name":"x","preset":"no-such-preset"}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/providers", `{"name":"x/y","preset":"openai"}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/providers", `{"name":"x","preset":"openai","headers":{"Authorization":"Bearer z"}}`))
+
+	r = h.must(200, h.call(h.admin, "POST", "/weir/v1/admin/providers/compat/test", `{"model":"m"}`))
+	res := list(r.v, "results")
+	if len(res) != 1 || res[0].(map[string]any)["ok"] != true {
+		t.Errorf("provider test: %s", r.body)
+	}
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/providers/compat/test", `{}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/providers/compat/test", `{"model":"m","dialect":"gemini"}`))
+
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"chat","targets":[{"provider":"ghost","model":"m"}]}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"chat","targets":[]}`))
+	r = h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"chat","targets":[{"provider":"compat","model":"m"}]}`))
+	if r.v["sticky"] != true || str(r.v, "strategy") != "priority" {
+		t.Errorf("route defaults: %s", r.body)
+	}
+	// The route serves at once.
+	r = h.must(200, h.call(h.admin, "POST", "/v1/chat/completions", `{"model":"chat","messages":[{"role":"user","content":"ping"}]}`))
+	if !strings.Contains(r.body, "pong") {
+		t.Errorf("traffic: %s", r.body)
+	}
+	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/routes/chat", `{"description":"main","targets":[{"provider":"compat","model":"m2"}]}`))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/routes/chat", ""))
+	if len(r.v["targets"].([]any)) != 1 || str(r.v["targets"].([]any)[0], "model") != "m2" {
+		t.Errorf("patched route: %s", r.body)
+	}
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/routes/chat", `{"strategy":"random"}`))
+	h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/routes", ""))
+
+	// A wrong credential fails the test, and an update fixes it.
+	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/compat", `{"credential":"sk-wrong"}`))
+	r = h.must(200, h.call(h.admin, "POST", "/weir/v1/admin/providers/compat/test", `{"model":"m"}`))
+	if list(r.v, "results")[0].(map[string]any)["ok"] != false {
+		t.Errorf("test with a wrong key: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/compat", `{"credential":"sk-test","headers":{},"disabled":false}`))
+	if hs, ok := r.v["headers"].(map[string]any); ok && len(hs) != 0 {
+		t.Errorf("headers not replaced: %s", r.body)
+	}
+	h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/providers/compat", ""))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/providers", ""))
+	if len(list(r.v, "providers")) != 1 {
+		t.Errorf("providers: %s", r.body)
+	}
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/compat", `{"endpoints":{"klingon":"http://x"}}`))
+
+	h.must(200, h.call(h.admin, "PUT", "/weir/v1/admin/models/m", `{"price":{"rates":{"input_tokens":"3","output_tokens":"15"}},"context_window":1000}`))
+	h.must(400, h.call(h.admin, "PUT", "/weir/v1/admin/models/m", `{"price":{"rates":{"input_tokens":"-3"}}}`))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/models", ""))
+	if len(list(r.v, "models")) != 1 {
+		t.Errorf("models: %s", r.body)
+	}
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/models/m", ""))
+	h.must(404, h.call(h.admin, "DELETE", "/weir/v1/admin/models/m", ""))
+
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/routes/chat", ""))
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/providers/compat", ""))
+	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/providers/compat", ""))
+	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/routes/chat", ""))
+
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/audit?limit=100", ""))
+	if n := len(list(r.v, "entries")); n != 9 {
+		t.Errorf("audit has %d entries", n)
+	}
+	if strings.Contains(r.body, "sk-test") || strings.Contains(r.body, "sk-wrong") {
+		t.Error("the audit log holds a credential")
+	}
+}
+
+func TestBudgetsAndUsage(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/members", `{"name":"dave"}`))
+	r := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/keys", `{"member":"dave"}`))
+	key := str(r.v, "key")
+	kid := str(r.v, "record", "id")
+
+	h.must(400, h.call(h.admin, "PUT", "/weir/v1/admin/budgets/member:dave", `{"limits":[{"window":"fortnight","max":"10"}]}`))
+	h.must(400, h.call(h.admin, "PUT", "/weir/v1/admin/budgets/member:dave", `{"limits":[]}`))
+	h.must(400, h.call(h.admin, "PUT", "/weir/v1/admin/budgets/planet:mars", `{"limits":[{"window":"day","max":"1"}]}`))
+	h.must(404, h.call(h.admin, "PUT", "/weir/v1/admin/budgets/member:nobody", `{"limits":[{"window":"day","max":"1"}]}`))
+	r = h.must(200, h.call(h.admin, "PUT", "/weir/v1/admin/budgets/member:dave", `{"limits":[{"window":"month","max":"200"},{"window":"5h","max":"20"}]}`))
+	if str(r.v, "name") != "dave" || len(r.v["limits"].([]any)) != 2 || str(r.v["limits"].([]any)[0], "spent") != "0.00" {
+		t.Errorf("put budget: %s", r.body)
+	}
+	h.must(200, h.call(h.admin, "PUT", "/weir/v1/admin/budgets/key:"+kid, `{"limits":[{"window":"day","max":"1"}]}`))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/budgets", ""))
+	if len(list(r.v, "budgets")) != 2 {
+		t.Errorf("budgets: %s", r.body)
+	}
+	h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/budgets/member:dave", ""))
+	r = h.must(200, h.call(key, "GET", "/weir/v1/me/budgets", ""))
+	if len(list(r.v, "budgets")) != 2 {
+		t.Errorf("my budgets: %s", r.body)
+	}
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/budgets/key:"+kid, ""))
+	h.must(404, h.call(h.admin, "DELETE", "/weir/v1/admin/budgets/key:"+kid, ""))
+	h.must(400, h.call(h.admin, "GET", "/weir/v1/admin/budgets/dave", ""))
+
+	dave, _ := h.st.MemberByName(ctx, "dave")
+	now := time.Now().UTC()
+	if err := h.st.InsertUsage(ctx, []store.Usage{
+		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &dave.ID, KeyID: kid, Route: "chat", UpstreamModel: "m", Status: 200, InputTokens: 5, Cost: 1000},
+		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &h.root.ID, KeyID: "x", Route: "chat", UpstreamModel: "m", Status: 200, Cost: 500},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage", ""))
+	rows := list(r.v, "rows")
+	if len(rows) != 2 || str(rows[0], "name") != "dave" || r.v["total_requests"] != float64(2) {
+		t.Errorf("usage by member: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage?by=model&member=dave&from="+now.Format("2006-01-02"), ""))
+	if rows := list(r.v, "rows"); len(rows) != 1 || str(rows[0], "group") != "m" {
+		t.Errorf("dave by model: %s", r.body)
+	}
+	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/usage?member=nobody", ""))
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/projects", `{"name":"p"}`))
+	h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage?by=project&project=p", ""))
+	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/usage?project=nope", ""))
+	r = h.must(200, h.call(key, "GET", "/weir/v1/me/usage", ""))
+	if rows := list(r.v, "rows"); len(rows) != 1 || r.v["total_cost"] != "0.000001" {
+		t.Errorf("my usage: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage/recent?member=dave&limit=5", ""))
+	if len(list(r.v, "requests")) != 1 {
+		t.Errorf("recent: %s", r.body)
+	}
+	h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage/recent", ""))
+	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/usage/recent?member=nobody", ""))
+}

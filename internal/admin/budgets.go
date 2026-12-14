@@ -1,0 +1,164 @@
+package admin
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/luminyra/toll"
+	"github.com/luminyra/weir/internal/core"
+	"github.com/luminyra/weir/internal/gateway"
+)
+
+// budgetView is a budget with the spending in each window.
+type budgetView struct {
+	Subject   string      `json:"subject"`
+	Name      string      `json:"name,omitempty"`
+	Limits    []limitView `json:"limits"`
+	UpdatedAt time.Time   `json:"updated_at,omitzero"`
+}
+
+type limitView struct {
+	core.Limit
+	// Spent and Reserved are present when budgets are on.
+	Spent    *toll.Amount `json:"spent,omitempty"`
+	Reserved *toll.Amount `json:"reserved,omitempty"`
+}
+
+// subject resolves a subject reference: "kind:<id or name>".
+func (a *API) subject(r *http.Request, ref string) (string, string, error) {
+	kind, id, ok := strings.Cut(ref, ":")
+	if !ok || id == "" {
+		return "", "", core.Invalid("subject", `must be "key:<id>", "member:<id or name>" or "project:<id or name>"`)
+	}
+	switch kind {
+	case core.SubjectKey:
+		k, err := a.store.Key(r.Context(), id)
+		if err != nil {
+			return "", "", err
+		}
+		return core.Subject(kind, k.ID), k.Name, nil
+	case core.SubjectMember:
+		m, err := a.member(r, id)
+		if err != nil {
+			return "", "", err
+		}
+		return core.Subject(kind, m.ID.String()), m.Name, nil
+	case core.SubjectProject:
+		p, err := a.project(r, id)
+		if err != nil {
+			return "", "", err
+		}
+		return core.Subject(kind, p.ID.String()), p.Name, nil
+	}
+	return "", "", core.Invalid("subject", "unknown kind "+kind)
+}
+
+// budgetView reads a subject's limits and spending; no budget gives no
+// limits.
+func (a *API) budgetView(r *http.Request, subject string) (budgetView, error) {
+	v := budgetView{Subject: subject, Limits: []limitView{}}
+	b, err := a.store.Budget(r.Context(), subject)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		return v, nil
+	case err != nil:
+		return v, err
+	}
+	v.UpdatedAt = b.UpdatedAt
+	for _, l := range b.Limits {
+		lv := limitView{Limit: l}
+		if a.tracker != nil {
+			if w, err := l.BudgetWindow(); err == nil {
+				if s, err := a.tracker.Spent(r.Context(), subject, w); err == nil {
+					lv.Spent, lv.Reserved = &s.Spent, &s.Reserved
+				}
+			}
+		}
+		v.Limits = append(v.Limits, lv)
+	}
+	return v, nil
+}
+
+func (a *API) listBudgets(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
+	list, err := a.store.Budgets(r.Context())
+	if err != nil {
+		return err
+	}
+	out := make([]budgetView, 0, len(list))
+	for _, b := range list {
+		v, err := a.budgetView(r, b.Subject)
+		if err != nil {
+			return err
+		}
+		v.Name = a.subjectName(r, b.Subject)
+		out = append(out, v)
+	}
+	return reply(w, http.StatusOK, map[string]any{"budgets": out})
+}
+
+// subjectName names a stored subject for display, empty when unknown.
+func (a *API) subjectName(r *http.Request, subject string) string {
+	_, name, err := a.subject(r, subject)
+	if err != nil {
+		return ""
+	}
+	return name
+}
+
+func (a *API) getBudget(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
+	subject, name, err := a.subject(r, r.PathValue("subject"))
+	if err != nil {
+		return fail(err)
+	}
+	v, err := a.budgetView(r, subject)
+	if err != nil {
+		return err
+	}
+	v.Name = name
+	return reply(w, http.StatusOK, v)
+}
+
+func (a *API) putBudget(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
+	subject, name, err := a.subject(r, r.PathValue("subject"))
+	if err != nil {
+		return fail(err)
+	}
+	var body struct {
+		Limits []core.Limit `json:"limits"`
+	}
+	if err := decode(r, &body); err != nil {
+		return err
+	}
+	b := core.Budget{Subject: subject, Limits: body.Limits}
+	if err := b.Validate(); err != nil {
+		return fail(err)
+	}
+	if len(b.Limits) == 0 {
+		return badRequest("limits must not be empty; delete the budget to remove it")
+	}
+	if err := a.store.PutBudget(r.Context(), &b); err != nil {
+		return fail(err)
+	}
+	a.changed(r.Context(), p, "put", "budget", subject, map[string]any{"limits": b.Limits})
+	v, err := a.budgetView(r, subject)
+	if err != nil {
+		return err
+	}
+	v.Name = name
+	return reply(w, http.StatusOK, v)
+}
+
+func (a *API) deleteBudget(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
+	subject, _, err := a.subject(r, r.PathValue("subject"))
+	if err != nil {
+		return fail(err)
+	}
+	if err := a.store.DeleteBudget(r.Context(), subject); err != nil {
+		return fail(err)
+	}
+	a.changed(r.Context(), p, "delete", "budget", subject, nil)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
