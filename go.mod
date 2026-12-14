@@ -8,7 +8,7 @@ require (
 	github.com/luminyra/codec v0.3.0
 	github.com/luminyra/conf v0.3.0
 	github.com/luminyra/errs v0.2.0
-	github.com/luminyra/hail v0.1.0
+	github.com/luminyra/hail v0.2.0
 	github.com/luminyra/loom v0.1.0
 	github.com/luminyra/memo v0.3.0
 	github.com/luminyra/obs/otelcask v0.1.1
@@ -59,11 +59,4 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
-)
-
-replace (
-	github.com/luminyra/hail => ../hail
-	github.com/luminyra/loom => ../loom
-	github.com/luminyra/toll => ../toll
-	github.com/luminyra/trans/sse => ../trans/sse
 )
