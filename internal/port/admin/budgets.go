@@ -31,9 +31,15 @@ type limitView struct {
 func (a *API) subject(r *http.Request, ref string) (string, string, error) {
 	kind, id, ok := strings.Cut(ref, ":")
 	if !ok || id == "" {
-		return "", "", core.Invalid("subject", `must be "key:<id>", "member:<id or name>" or "project:<id or name>"`)
+		return "", "", core.Invalid("subject", `must be "key:<id>", "member:<id or name>" "application:<id or name>" or "project:<id or name>"`)
 	}
 	switch kind {
+	case core.SubjectApplication:
+		item, err := a.appQueries.Get(r.Context(), id)
+		if err != nil {
+			return "", "", err
+		}
+		return core.Subject(kind, item.ID.String()), item.Name, nil
 	case core.SubjectKey:
 		k, err := a.store.Key(r.Context(), id)
 		if err != nil {

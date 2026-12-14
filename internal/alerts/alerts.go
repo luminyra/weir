@@ -23,15 +23,14 @@ import (
 	"time"
 	"uuid"
 
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
-	"go.opentelemetry.io/otel/trace/noop"
-
 	"github.com/luminyra/hail"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/trans"
 	"github.com/luminyra/weir/internal/domain/core"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 // Table is the hail queue table of the deliveries.

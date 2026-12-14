@@ -6,11 +6,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/usage"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
-
-	store "github.com/luminyra/weir/internal/adapter/persistence"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 // Metrics records weir's request metrics with OpenTelemetry.
@@ -106,7 +105,7 @@ func (m *Metrics) probe(ctx context.Context, provider, kind string, ok bool) {
 		attribute.String("kind", kind), attribute.String("result", result)))
 }
 
-func (m *Metrics) request(ctx context.Context, rec *store.Usage, member string) {
+func (m *Metrics) request(ctx context.Context, rec *usage.Record, member string) {
 	if m == nil {
 		return
 	}

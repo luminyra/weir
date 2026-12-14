@@ -1,0 +1,47 @@
+// Package usage defines the immutable record of a model request.
+package usage
+
+import (
+	"github.com/luminyra/toll"
+	"time"
+	"uuid"
+)
+
+// Record is one request's record.
+type Record struct {
+	ApplicationID *uuid.UUID `json:"application_id,omitempty"`
+	ID            uuid.UUID  `json:"id"`
+	CreatedAt     time.Time  `json:"created_at"`
+	RequestID     string     `json:"request_id,omitempty"`
+	MemberID      *uuid.UUID `json:"member_id,omitempty"`
+	KeyID         string     `json:"key_id,omitempty"`
+	ProjectID     *uuid.UUID `json:"project_id,omitempty"`
+	Route         string     `json:"route,omitempty"`
+	Provider      string     `json:"provider,omitempty"`
+	Credential    string     `json:"credential,omitempty"`
+	// Session is the client's session, from X-Session-Id, Session_id or
+	// X-Claude-Code-Session-Id.
+	Session string `json:"session,omitempty"`
+	// TraceID is the request's W3C trace ID, which its spans and log
+	// records carry as trace_id.
+	TraceID         string      `json:"trace_id,omitempty"`
+	UpstreamModel   string      `json:"upstream_model,omitempty"`
+	ClientDialect   string      `json:"client_dialect,omitempty"`
+	UpstreamDialect string      `json:"upstream_dialect,omitempty"`
+	Stream          bool        `json:"stream,omitempty"`
+	Status          int         `json:"status"`
+	ErrorKind       string      `json:"error_kind,omitempty"`
+	Attempts        int         `json:"attempts"`
+	InputTokens     int64       `json:"input_tokens"`
+	CacheReadTokens int64       `json:"cache_read_tokens"`
+	CacheWrite5m    int64       `json:"cache_write_5m_tokens"`
+	CacheWrite1h    int64       `json:"cache_write_1h_tokens"`
+	OutputTokens    int64       `json:"output_tokens"`
+	ReasoningTokens int64       `json:"reasoning_tokens"`
+	Cost            toll.Amount `json:"cost"`
+	Unpriced        bool        `json:"unpriced,omitempty"`
+	TTFTMillis      int         `json:"ttft_ms,omitempty"`
+	DurationMillis  int         `json:"duration_ms"`
+	ClientIP        string      `json:"client_ip,omitempty"`
+	UserAgent       string      `json:"user_agent,omitempty"`
+}

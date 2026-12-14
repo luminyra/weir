@@ -11,9 +11,9 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/luminyra/toll/budget"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/usage"
 	"github.com/luminyra/weir/internal/pricing"
 	"github.com/luminyra/weir/internal/provider"
 	"github.com/luminyra/weir/internal/translate"
@@ -57,7 +57,7 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 		start := g.o.now()
 		reqID := requestID(r)
 		w.Header().Set("X-Request-Id", reqID)
-		rec := &store.Usage{
+		rec := &usage.Record{
 			ID: uuid.NewV7(), CreatedAt: start, RequestID: reqID, ClientDialect: api.kind,
 			ClientIP: clientIP(r), UserAgent: truncate(r.UserAgent(), 256), Session: session(r),
 		}
@@ -69,11 +69,8 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		member := p.Member.ID
-		rec.MemberID, rec.KeyID, rec.ProjectID = &member, p.Key.ID, p.Key.ProjectID
-		var hold *budget.Hold
-		var budgets []budget.Budget
-		defer func() { g.finish(ctx, rec, hold, budgets, p, start) }()
+		call := inference.Begin(p, rec)
+		defer g.finish(ctx, call)
 
 		body, ok := g.readBody(w, r, d)
 		if !ok {
@@ -93,13 +90,18 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 			return
 		}
 		st := g.State()
-		if !p.Key.Allows(model) {
+		if !p.Allows(model) {
 			rec.Status = g.fail(w, d, translate.KindPermission, http.StatusForbidden, "this key may not use model "+strconvQuote(model), 0)
 			return
 		}
 		rt, ok := st.RouteFor(model, g.o.AllowDirect || p.IsAdmin(), api.kind)
 		if !ok {
 			rec.Status = g.fail(w, d, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
+			return
+		}
+		rt, ok = st.selectAccount(rt, r.Header.Get("X-Weir-Account"))
+		if !ok {
+			rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest, accountRequired, 0)
 			return
 		}
 		if !g.limit(ctx, p.Key) {
@@ -114,8 +116,8 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 				"no provider of model "+strconvQuote(model)+" serves "+api.kind+" requests", 0)
 			return
 		}
-		budgets = st.Budgets(p.Key)
-		if cands = g.priced(budgets, cands, start); len(cands) == 0 {
+
+		if cands = g.priced(call.Budgets, cands, start); len(cands) == 0 {
 			g.unpriced(w, d, rec, model)
 			return
 		}
@@ -140,8 +142,8 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 			rec.Attempts = attempt + 1
 			rec.Provider, rec.Credential, rec.UpstreamModel, rec.UpstreamDialect = cand.up.Name, cand.label(), cand.target.Model, cand.endpoint.Dialect
 			price, found, fallback := g.o.Prices.Resolve(cand.target.Model, cand.up.Preset, start)
-			if hold == nil && g.o.Budget != nil {
-				if hold, ok = g.reserve(ctx, w, d, rec, budgets, st, pricing.Estimate(price, found, input, 0)); !ok {
+			if !call.Reserved() && g.o.Budget != nil {
+				if !g.reserve(ctx, w, d, call, st, pricing.Estimate(price, found, input, 0)) {
 					return
 				}
 			}
@@ -167,6 +169,12 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 				last = &failure{kind: translate.KindServer}
 				g.o.Logger.WarnContext(actx, "upstream request failed", slog.String("target", cand.targetID()),
 					slog.String("credential", cand.label()), slog.Any("error", err))
+				if !definitelyUnsent(err) {
+					at.fail(outcomeFailed, "uncertain")
+					rec.ErrorKind = "uncertain"
+					rec.Status = g.fail(w, d, translate.KindServer, http.StatusBadGateway, "upstream outcome unknown", 0)
+					return
+				}
 				at.fail(outcomeFailover, "connection")
 				continue
 			}

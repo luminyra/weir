@@ -184,6 +184,9 @@ func Run(ctx context.Context, args []string, o Options) error {
 			return err
 		}
 	}
+	if err := st.ClaimWorkspace(ctx, "team"); err != nil {
+		return err
+	}
 	if n, err := st.ResealCredentials(ctx); err != nil {
 		return fmt.Errorf("reseal credentials: %w", err)
 	} else if n > 0 {
@@ -279,7 +282,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 		},
 		Release: func(ctx context.Context) error { return st.ReleaseLease(ctx, quotaLease, a.instance) },
 	})
-	adminOpts := admin.Options{Store: st, Gateway: a.gw, Tracker: tracker, Reload: a.reload, Logger: logger, ReadQuota: poller.ReadProvider,
+	adminOpts := admin.Options{TrustedWard: cfg.TrustedWard, Store: st, Gateway: a.gw, Tracker: tracker, Reload: a.reload, Logger: logger, ReadQuota: poller.ReadProvider,
 		Prices: a.prices, Catalog: a.catalog, SyncCatalog: func(ctx context.Context) ([]catalog.Report, error) { return a.syncCatalog(ctx, true) }}
 	if a.alerts != nil {
 		adminOpts.Alerts = a.alerts
@@ -422,9 +425,7 @@ func (a *app) data(ctx context.Context) (gateway.Data, error) {
 	if d.Models, err = a.store.Models(ctx); err != nil {
 		return d, err
 	}
-	if d.Budgets, err = a.store.Budgets(ctx); err != nil {
-		return d, err
-	}
+
 	a.prices.SetModels(d.Models)
 	a.loadCatalog(ctx)
 	return d, nil

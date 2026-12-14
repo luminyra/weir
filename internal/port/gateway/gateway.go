@@ -18,17 +18,15 @@ import (
 	"time"
 	"uuid"
 
-	"go.opentelemetry.io/otel/trace"
-
 	"github.com/luminyra/memo"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/seal"
-	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/catalog"
 	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/pricing"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // KeyPrefix is the prefix of weir's API keys.
@@ -36,13 +34,12 @@ const KeyPrefix = "weir"
 
 // KeyStore reads keys by ID.
 type KeyStore interface {
+	inference.Reader
 	Key(ctx context.Context, id string) (core.Key, error)
 }
 
 // Recorder takes usage records; it must not block.
-type Recorder interface {
-	Record(store.Usage)
-}
+type Recorder = inference.Recorder
 
 // Disabler turns off a credential the upstream refused, or a provider
 // without credentials whose requests it refused.
@@ -53,9 +50,7 @@ type Disabler interface {
 
 // Budget reserves spending before a request and settles it after.
 // *budget.Tracker implements it.
-type Budget interface {
-	Reserve(ctx context.Context, requestID string, budgets []budget.Budget, estimate toll.Amount) (*budget.Hold, error)
-}
+type Budget = inference.Budget
 
 // Options configure a [Gateway].
 type Options struct {
@@ -306,13 +301,7 @@ func (s sealStore) APIKey(ctx context.Context, id string) (*seal.APIKey, error) 
 }
 
 // Principal is an authenticated caller.
-type Principal struct {
-	Key    *core.Key
-	Member core.Member
-}
-
-// IsAdmin reports whether the caller may use the admin API.
-func (p *Principal) IsAdmin() bool { return p.Key.Admin && p.Member.Role == core.RoleAdmin }
+type Principal = inference.Principal
 
 // ErrUnavailable reports that keys cannot be checked because the database
 // does not answer.
@@ -342,13 +331,15 @@ func (g *Gateway) Authenticate(r *http.Request) (*Principal, error) {
 	if !found || !k.Usable(g.o.now()) {
 		return nil, seal.ErrUnauthenticated
 	}
-	m, ok := g.State().Member(k.MemberID)
-	if !ok || m.Disabled {
+	p, err := inference.Admit(ctx, g.o.Keys, k, g.o.now())
+	if errors.Is(err, core.ErrNotFound) {
 		return nil, seal.ErrUnauthenticated
 	}
-	return &Principal{Key: k, Member: m}, nil
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	return p, nil
 }
-
 func requestKey(r *http.Request) string {
 	if v, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 		return strings.TrimSpace(v)

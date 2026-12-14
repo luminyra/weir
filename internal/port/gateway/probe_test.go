@@ -8,13 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/domain/core"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
-
-	store "github.com/luminyra/weir/internal/adapter/persistence"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 func TestProbe(t *testing.T) {

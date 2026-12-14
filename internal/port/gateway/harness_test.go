@@ -18,6 +18,7 @@ import (
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/domain/app"
 	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/pricing"
 )
@@ -145,9 +146,11 @@ func geminiUpstream(w http.ResponseWriter, r *http.Request, body []byte) {
 }
 
 type keyStore struct {
-	mu   sync.Mutex
-	keys map[string]core.Key
-	err  error
+	limits map[string][]budget.Limit
+	state  func() *State
+	mu     sync.Mutex
+	keys   map[string]core.Key
+	err    error
 }
 
 func (s *keyStore) Key(_ context.Context, id string) (core.Key, error) {
@@ -161,6 +164,20 @@ func (s *keyStore) Key(_ context.Context, id string) (core.Key, error) {
 		return core.Key{}, core.ErrNotFound
 	}
 	return k, nil
+}
+
+func (s *keyStore) Access(ctx context.Context, id string) (Principal, error) {
+	k, err := s.Key(ctx, id)
+	if err != nil {
+		return Principal{}, err
+	}
+	m, ok := s.state().Member(k.MemberID)
+	if !ok {
+		return Principal{}, core.ErrNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return Principal{Key: &k, Member: m, Limits: s.limits, Application: app.Application{Allowed: []string{"*"}}}, nil
 }
 
 type recorder struct {
@@ -274,6 +291,7 @@ func newEnv(t *testing.T, providers []core.Provider, routes []core.Route, config
 		t.Fatal(err)
 	}
 	e.gw = gw
+	e.keys.state = gw.State
 	e.srv = httptest.NewServer(gw)
 	t.Cleanup(e.srv.Close)
 	return e
@@ -366,3 +384,9 @@ const (
 	responsesBody = `{"model":"%s","input":"hi"}`
 	geminiBody    = `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
 )
+
+func (e *env) setBudget(b core.Budget) {
+	e.keys.mu.Lock()
+	defer e.keys.mu.Unlock()
+	e.keys.limits = map[string][]budget.Limit{b.Subject: b.BudgetLimits()}
+}

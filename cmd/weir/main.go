@@ -144,6 +144,9 @@ func bootstrap(ctx context.Context, args []string, env cli.Env) error {
 			return err
 		}
 	}
+	if err := st.ClaimWorkspace(ctx, "team"); err != nil {
+		return err
+	}
 	n, err := st.CountAdmins(ctx)
 	if err != nil {
 		return err

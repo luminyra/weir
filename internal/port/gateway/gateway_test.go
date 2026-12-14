@@ -483,7 +483,7 @@ func TestBudgetExceeded(t *testing.T) {
 	t.Cleanup(func() { _ = tracker.Close() })
 	// $0.01 a day for alice: the first request's estimate fits, its cost
 	// is settled, and a large request no longer fits.
-	e.data.Budgets = []core.Budget{{Subject: core.Subject(core.SubjectMember, e.member.ID.String()), Limits: []core.Limit{{Window: "day", Max: toll.Cent}}}}
+	e.setBudget(core.Budget{Subject: core.Subject(core.SubjectMember, e.member.ID.String()), Limits: []core.Limit{{Window: "day", Max: toll.Cent}}})
 	e.apply()
 	if r := e.post("/v1/chat/completions", fmt.Sprintf(messagesBody, "m")); r.status != 200 {
 		t.Fatalf("first: %d %s", r.status, r.body)
@@ -686,7 +686,7 @@ func TestUnpricedModel(t *testing.T) {
 	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "free")); r.status != 200 || !e.rec.last(t).Unpriced {
 		t.Fatalf("unbudgeted: %d %s", r.status, r.body)
 	}
-	e.data.Budgets = []core.Budget{{Subject: core.Subject(core.SubjectKey, e.keyRec.ID), Limits: []core.Limit{{Window: "day", Max: toll.Dollar}}}}
+	e.setBudget(core.Budget{Subject: core.Subject(core.SubjectKey, e.keyRec.ID), Limits: []core.Limit{{Window: "day", Max: toll.Dollar}}})
 	e.apply()
 	r := e.do(http.MethodPost, "/v1/messages", fmt.Sprintf(messagesBody, "free"), map[string]string{"X-Api-Key": e.key})
 	if r.status != 403 || dig(r.json, "error", "type") != "permission_error" || !strings.Contains(r.body, "no price") || e.rec.last(t).ErrorKind != "unpriced" {
@@ -703,5 +703,18 @@ func TestUnpricedModel(t *testing.T) {
 	}
 	if got := e.gw.Unpriced(time.Now()); len(got) != 2 || !got[0].Fallback {
 		t.Errorf("unpriced with fallback = %+v", got)
+	}
+}
+
+func TestUncertainDispatchDoesNotReplay(t *testing.T) {
+	lost := newFake(t, func(http.ResponseWriter, *http.Request, []byte) { panic(http.ErrAbortHandler) })
+	second := newFake(t, openAIUpstream)
+	e := newEnv(t, []core.Provider{
+		newProvider("a", "openai-compatible", map[string]string{"openai": lost.srv.URL + "/v1"}),
+		newProvider("b", "openai-compatible", map[string]string{"openai": second.srv.URL + "/v1"}),
+	}, []core.Route{newRoute("m", core.StrategyPriority, target("a", "up-model", 10, 0), target("b", "up-model", 1, 0))})
+	r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
+	if r.status != 500 || lost.calls.Load() != 1 || second.calls.Load() != 0 || e.rec.last(t).ErrorKind != "uncertain" {
+		t.Fatalf("unexpected replay %d %s %+v", r.status, r.body, e.rec.last(t))
 	}
 }

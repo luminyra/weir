@@ -11,47 +11,13 @@ import (
 
 	"github.com/luminyra/cask"
 	"github.com/luminyra/toll"
+	"github.com/luminyra/weir/internal/domain/usage"
 )
 
-// Usage is one request's record.
-type Usage struct {
-	ID         uuid.UUID  `json:"id"`
-	CreatedAt  time.Time  `json:"created_at"`
-	RequestID  string     `json:"request_id,omitempty"`
-	MemberID   *uuid.UUID `json:"member_id,omitempty"`
-	KeyID      string     `json:"key_id,omitempty"`
-	ProjectID  *uuid.UUID `json:"project_id,omitempty"`
-	Route      string     `json:"route,omitempty"`
-	Provider   string     `json:"provider,omitempty"`
-	Credential string     `json:"credential,omitempty"`
-	// Session is the client's session, from X-Session-Id, Session_id or
-	// X-Claude-Code-Session-Id.
-	Session string `json:"session,omitempty"`
-	// TraceID is the request's W3C trace ID, which its spans and log
-	// records carry as trace_id.
-	TraceID         string      `json:"trace_id,omitempty"`
-	UpstreamModel   string      `json:"upstream_model,omitempty"`
-	ClientDialect   string      `json:"client_dialect,omitempty"`
-	UpstreamDialect string      `json:"upstream_dialect,omitempty"`
-	Stream          bool        `json:"stream,omitempty"`
-	Status          int         `json:"status"`
-	ErrorKind       string      `json:"error_kind,omitempty"`
-	Attempts        int         `json:"attempts"`
-	InputTokens     int64       `json:"input_tokens"`
-	CacheReadTokens int64       `json:"cache_read_tokens"`
-	CacheWrite5m    int64       `json:"cache_write_5m_tokens"`
-	CacheWrite1h    int64       `json:"cache_write_1h_tokens"`
-	OutputTokens    int64       `json:"output_tokens"`
-	ReasoningTokens int64       `json:"reasoning_tokens"`
-	Cost            toll.Amount `json:"cost"`
-	Unpriced        bool        `json:"unpriced,omitempty"`
-	TTFTMillis      int         `json:"ttft_ms,omitempty"`
-	DurationMillis  int         `json:"duration_ms"`
-	ClientIP        string      `json:"client_ip,omitempty"`
-	UserAgent       string      `json:"user_agent,omitempty"`
-}
+type Usage = usage.Record
 
 type usagePO struct {
+	ApplicationID   *uuid.UUID  `db:"application_id"`
 	ID              uuid.UUID   `db:"id,pk"`
 	CreatedAt       time.Time   `db:"created_at,pk"`
 	RequestID       string      `db:"request_id"`
@@ -148,11 +114,12 @@ type GroupBy string
 
 // The dimensions.
 const (
-	ByMember   GroupBy = "member"
-	ByProject  GroupBy = "project"
-	ByKey      GroupBy = "key"
-	ByRoute    GroupBy = "route"
-	ByProvider GroupBy = "provider"
+	ByApplication GroupBy = "application"
+	ByMember      GroupBy = "member"
+	ByProject     GroupBy = "project"
+	ByKey         GroupBy = "key"
+	ByRoute       GroupBy = "route"
+	ByProvider    GroupBy = "provider"
 	// ByCredential groups by provider and credential label, as
 	// "provider/label".
 	ByCredential GroupBy = "credential"
@@ -164,21 +131,23 @@ const (
 )
 
 var groupColumns = map[GroupBy]string{
-	ByMember:     "COALESCE(member_id::text, '')",
-	ByProject:    "COALESCE(project_id::text, '')",
-	ByKey:        "key_id",
-	ByRoute:      "route",
-	ByProvider:   "provider",
-	ByCredential: "provider || '/' || credential",
-	ByModel:      "upstream_model",
-	ByDay:        "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')",
-	BySession:    "session",
+	ByApplication: "COALESCE(application_id::text, '')",
+	ByMember:      "COALESCE(member_id::text, '')",
+	ByProject:     "COALESCE(project_id::text, '')",
+	ByKey:         "key_id",
+	ByRoute:       "route",
+	ByProvider:    "provider",
+	ByCredential:  "provider || '/' || credential",
+	ByModel:       "upstream_model",
+	ByDay:         "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')",
+	BySession:     "session",
 }
 
 // UsageQuery selects requests for a summary.
 type UsageQuery struct {
-	From, To time.Time
-	By       GroupBy
+	Application *uuid.UUID
+	From, To    time.Time
+	By          GroupBy
 	// Member and Project, when set, keep only their requests.
 	Member  *uuid.UUID
 	Project *uuid.UUID
@@ -217,6 +186,10 @@ func (s *Store) SummarizeUsage(ctx context.Context, q UsageQuery) ([]UsageRow, e
 		COALESCE(sum(cost), 0) AS cost
 		FROM usage_logs WHERE created_at >= @from AND created_at < @to`
 	args := cask.Args{"from": q.From, "to": q.To}
+	if q.Application != nil {
+		query += " AND application_id = @app"
+		args["app"] = *q.Application
+	}
 	if q.Member != nil {
 		query += " AND member_id = @member"
 		args["member"] = *q.Member

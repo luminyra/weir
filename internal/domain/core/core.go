@@ -57,7 +57,7 @@ type Member struct {
 
 // Validate checks the member's fields.
 func (m *Member) Validate() error {
-	if err := name("name", m.Name); err != nil {
+	if err := ValidateName("name", m.Name); err != nil {
 		return err
 	}
 	if m.Role != RoleAdmin && m.Role != RoleMember {
@@ -76,10 +76,12 @@ type Project struct {
 }
 
 // Validate checks the project's fields.
-func (p *Project) Validate() error { return name("name", p.Name) }
+func (p *Project) Validate() error { return ValidateName("name", p.Name) }
 
 // Key is an API key of a member. Only its hash is stored.
 type Key struct {
+	ApplicationID uuid.UUID `json:"application_id"`
+	DenyAll       bool      `json:"deny_all,omitempty"`
 	// ID is the key's public identifier, the part of the key between its
 	// prefix and its secret.
 	ID        string     `json:"id"`
@@ -90,7 +92,7 @@ type Key struct {
 	// Admin lets the key use the admin API.
 	Admin bool `json:"admin,omitempty"`
 	// Allowed lists the routes the key may use, as names or patterns with
-	// *; empty allows every route.
+	// *; empty inherits the application unless DenyAll is set.
 	Allowed []string `json:"allowed,omitempty"`
 	// RPM caps the requests per minute; zero uses the gateway's default.
 	RPM        int        `json:"rpm,omitempty"`
@@ -115,6 +117,9 @@ func (k *Key) Validate() error {
 
 // Allows reports whether the key may use the route or model name.
 func (k *Key) Allows(name string) bool {
+	if k.DenyAll {
+		return false
+	}
 	if len(k.Allowed) == 0 {
 		return true
 	}
@@ -211,7 +216,7 @@ type Provider struct {
 // Validate checks the provider's own fields; the gateway checks it against
 // the presets.
 func (p *Provider) Validate() error {
-	if err := name("name", p.Name); err != nil {
+	if err := ValidateName("name", p.Name); err != nil {
 		return err
 	}
 	if strings.Contains(p.Name, "/") {
@@ -303,7 +308,7 @@ type Credential struct {
 
 // Validate checks the credential's fields.
 func (c *Credential) Validate() error {
-	if err := name("label", c.Label); err != nil {
+	if err := ValidateName("label", c.Label); err != nil {
 		return err
 	}
 	if strings.ContainsAny(c.Label, "/|") {
@@ -413,7 +418,7 @@ func (r *Route) Is(kind string) bool {
 
 // Validate checks the route's fields.
 func (r *Route) Validate() error {
-	if err := name("name", r.Name); err != nil {
+	if err := ValidateName("name", r.Name); err != nil {
 		return err
 	}
 	if strings.Contains(r.Name, "/") {
@@ -531,7 +536,7 @@ type Model struct {
 
 // Validate checks the model's fields.
 func (m *Model) Validate() error {
-	if err := name("name", m.Name); err != nil {
+	if err := ValidateName("name", m.Name); err != nil {
 		return err
 	}
 	if m.Price != nil {
@@ -547,9 +552,10 @@ func (m *Model) Validate() error {
 
 // Subject kinds of budgets.
 const (
-	SubjectKey     = "key"
-	SubjectMember  = "member"
-	SubjectProject = "project"
+	SubjectApplication = "application"
+	SubjectKey         = "key"
+	SubjectMember      = "member"
+	SubjectProject     = "project"
 )
 
 // Subject returns the budget subject of a kind and ID, such as
@@ -590,8 +596,8 @@ type Budget struct {
 // Validate checks the budget's fields.
 func (b *Budget) Validate() error {
 	kind, id, ok := strings.Cut(b.Subject, ":")
-	if !ok || id == "" || (kind != SubjectKey && kind != SubjectMember && kind != SubjectProject) {
-		return Invalid("subject", `must be "key:<id>", "member:<id>" or "project:<id>"`)
+	if !ok || id == "" || (kind != SubjectKey && kind != SubjectMember && kind != SubjectProject && kind != SubjectApplication) {
+		return Invalid("subject", `must be "key:<id>", "member:<id>", "application:<id>" or "project:<id>"`)
 	}
 	for i, l := range b.Limits {
 		if _, err := l.BudgetWindow(); err != nil {
@@ -616,7 +622,7 @@ func (b *Budget) BudgetLimits() []budget.Limit {
 	return out
 }
 
-func name(field, s string) error {
+func ValidateName(field, s string) error {
 	switch {
 	case strings.TrimSpace(s) == "":
 		return Invalid(field, "must not be empty")
@@ -673,7 +679,7 @@ type AlertEndpoint struct {
 
 // Validate checks the endpoint's fields.
 func (e *AlertEndpoint) Validate() error {
-	if err := name("name", e.Name); err != nil {
+	if err := ValidateName("name", e.Name); err != nil {
 		return err
 	}
 	u, err := url.Parse(e.URL)
@@ -694,4 +700,17 @@ func (e *AlertEndpoint) Validate() error {
 		}
 	}
 	return nil
+}
+
+// Subjects returns each spending scope of a key once.
+func (k *Key) Subjects() []string {
+	subjects := []string{Subject(SubjectKey, k.ID), Subject(SubjectMember, k.MemberID.String())}
+	if k.ApplicationID != (uuid.UUID{}) {
+		subjects = append(subjects, Subject(SubjectApplication, k.ApplicationID.String()))
+	}
+	if k.ProjectID != nil {
+		subjects = append(subjects, Subject(SubjectProject, k.ProjectID.String()))
+	}
+
+	return subjects
 }

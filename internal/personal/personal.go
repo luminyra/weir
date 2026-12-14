@@ -18,10 +18,16 @@ import (
 	"uuid"
 
 	"github.com/luminyra/seal"
+	"github.com/luminyra/weir/internal/domain/app"
 	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/port/cli"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
+
+func (k localKey) Access(ctx context.Context, id string) (gateway.Principal, error) {
+	key, err := k.Key(ctx, id)
+	return gateway.Principal{Key: &key, Member: core.Member{ID: key.MemberID, Name: "local", Role: core.RoleMember}, Application: app.Application{Allowed: []string{"*"}}}, err
+}
 
 type localKey struct{ key core.Key }
 

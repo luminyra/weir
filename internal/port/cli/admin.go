@@ -16,7 +16,7 @@ import (
 
 const adminUsage = `usage: weir admin <resource> <command> [flags]
 
-  members|projects|keys|providers|routes  list | get <id> | create [data] | update <id> [data] | delete <id>
+  apps|members|projects|keys|providers|routes  list | get <id> | create [data] | update <id> [data] | delete <id>
   keys revoke <id>                        revoke a key
   providers test <id> -model <model>      send a test request; -credential picks the key
   providers quota [<id>] [refresh]        balances and allowance windows, of all or one provider;
@@ -38,7 +38,7 @@ const adminUsage = `usage: weir admin <resource> <command> [flags]
 
   An <id> is an ID or a name. [data] is -data JSON, -f file ("-" for standard
   input), or field=value pairs whose values are JSON or else strings. A budget
-  subject is key:<id>, member:<id or name> or project:<id or name>; a window is
+  subject is key:<id>, member:<id or name>, application:<id or name> or project:<id or name>; a window is
   day, week, month or a duration such as 5h.
 `
 
@@ -104,7 +104,7 @@ func Admin(ctx context.Context, args []string, env Env) error {
 			}
 			method, path = http.MethodPost, base+"/"+url.PathEscape(pos[0])+"/test"
 		}
-	case "members", "projects", "keys", "providers", "routes":
+	case "apps", "members", "projects", "keys", "providers", "routes":
 		method, path, payload, err = crud(verb, base, pos, body)
 		if err != nil {
 			return err

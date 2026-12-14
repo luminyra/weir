@@ -13,10 +13,10 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/luminyra/seal"
 	"github.com/luminyra/toll"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/alerts"
+	"github.com/luminyra/weir/internal/application/apps"
 	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/port/gateway"
 	"github.com/luminyra/weir/internal/provider"
@@ -185,16 +185,18 @@ func (a *API) deleteProject(w http.ResponseWriter, r *http.Request, p *gateway.P
 // --- keys ---
 
 type keyRequest struct {
-	Member    string     `json:"member"`
-	Name      string     `json:"name"`
-	Project   string     `json:"project"`
-	Admin     bool       `json:"admin"`
-	Allowed   []string   `json:"allowed"`
-	RPM       int        `json:"rpm"`
-	ExpiresAt *time.Time `json:"expires_at"`
+	Application string     `json:"application"`
+	Member      string     `json:"member"`
+	Name        string     `json:"name"`
+	Project     string     `json:"project"`
+	Admin       bool       `json:"admin"`
+	Allowed     []string   `json:"allowed"`
+	RPM         int        `json:"rpm"`
+	ExpiresAt   *time.Time `json:"expires_at"`
 }
 
 type keyPatch struct {
+	Inherit   bool      `json:"inherit"`
 	Name      *string   `json:"name"`
 	Project   *string   `json:"project"` // "" clears
 	Admin     *bool     `json:"admin"`
@@ -217,7 +219,15 @@ func (a *API) listKeys(w http.ResponseWriter, r *http.Request, _ *gateway.Princi
 	if err != nil {
 		return err
 	}
-	list, err := a.store.KeysPage(r.Context(), member, q)
+	var application *uuid.UUID
+	if ref := r.URL.Query().Get("application"); ref != "" {
+		item, err := a.appQueries.Get(r.Context(), ref)
+		if err != nil {
+			return fail(err)
+		}
+		application = &item.ID
+	}
+	list, err := a.store.ApplicationKeys(r.Context(), member, application, q)
 	if err != nil {
 		return fail(err)
 	}
@@ -229,6 +239,12 @@ func (a *API) createKey(w http.ResponseWriter, r *http.Request, p *gateway.Princ
 	if err := decode(r, &req); err != nil {
 		return err
 	}
+	if a.private != nil {
+		if req.Member != "" && req.Member != a.private.Owner.Name && req.Member != a.private.Owner.ID.String() {
+			return badRequest("invalid private member")
+		}
+		req.Member = a.private.Owner.Name
+	}
 	if req.Member == "" {
 		return badRequest("member is required")
 	}
@@ -236,25 +252,19 @@ func (a *API) createKey(w http.ResponseWriter, r *http.Request, p *gateway.Princ
 	if err != nil {
 		return fail(core.Invalid("member", "names no member"))
 	}
-	if req.Admin && m.Role != core.RoleAdmin {
-		return badRequest("only an admin member can have an admin key")
-	}
-	raw, rec, err := seal.GenerateAPIKey(gateway.KeyPrefix)
-	if err != nil {
-		return err
-	}
-	k := core.Key{ID: rec.ID, Hash: rec.Hash, Name: req.Name, MemberID: m.ID, Admin: req.Admin, Allowed: req.Allowed, RPM: req.RPM, ExpiresAt: req.ExpiresAt}
+	in := apps.Issue{Member: m.ID, Application: req.Application, Name: req.Name, Admin: req.Admin, Allowed: req.Allowed, RPM: req.RPM, ExpiresAt: req.ExpiresAt}
 	if req.Project != "" {
 		proj, err := a.project(r, req.Project)
 		if err != nil {
 			return fail(core.Invalid("project", "names no project"))
 		}
-		k.ProjectID = &proj.ID
+		in.Project = &proj.ID
 	}
-	if err := a.store.CreateKey(r.Context(), &k); err != nil {
+	raw, k, err := a.appKeys.Issue(r.Context(), actorOf(p), in)
+	if err != nil {
 		return fail(err)
 	}
-	a.changed(r.Context(), p, "create", "key", k.ID, map[string]any{"member": m.Name, "name": k.Name, "admin": k.Admin})
+	a.gw.ForgetKey(k.ID)
 	return reply(w, http.StatusCreated, map[string]any{"key": raw, "record": k})
 }
 
@@ -267,81 +277,46 @@ func (a *API) getKey(w http.ResponseWriter, r *http.Request, _ *gateway.Principa
 }
 
 func (a *API) updateKey(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	k, err := a.store.Key(r.Context(), r.PathValue("id"))
-	if err != nil {
-		return fail(err)
+	if a.private != nil && r.PathValue("id") == a.private.BootstrapKey {
+		return badRequest("cannot edit the workspace ownership key")
 	}
 	var patch keyPatch
 	if err := decode(r, &patch); err != nil {
 		return err
 	}
-	if patch.Name != nil {
-		k.Name = *patch.Name
-	}
-	if patch.Project != nil {
-		k.ProjectID = nil
-		if *patch.Project != "" {
-			proj, err := a.project(r, *patch.Project)
-			if err != nil {
-				return fail(core.Invalid("project", "names no project"))
-			}
-			k.ProjectID = &proj.ID
+	in := apps.Patch{Name: patch.Name, Admin: patch.Admin, RPM: patch.RPM, Allowed: patch.Allowed, Inherit: patch.Inherit,
+		Revoked: patch.Revoked, SetProject: patch.Project != nil, SetExpiry: patch.ExpiresAt != nil}
+	if patch.Project != nil && *patch.Project != "" {
+		proj, err := a.project(r, *patch.Project)
+		if err != nil {
+			return fail(core.Invalid("project", "names no project"))
 		}
+		in.Project = &proj.ID
 	}
-	if patch.Admin != nil {
-		if *patch.Admin {
-			m, err := a.store.Member(r.Context(), k.MemberID)
-			if err != nil || m.Role != core.RoleAdmin {
-				return badRequest("only an admin member can have an admin key")
-			}
+	if patch.ExpiresAt != nil && *patch.ExpiresAt != "" {
+		t, err := time.Parse(time.RFC3339, *patch.ExpiresAt)
+		if err != nil {
+			return badRequest("expires_at must be RFC 3339")
 		}
-		k.Admin = *patch.Admin
+		in.ExpiresAt = &t
 	}
-	if patch.Allowed != nil {
-		k.Allowed = *patch.Allowed
-	}
-	if patch.RPM != nil {
-		k.RPM = *patch.RPM
-	}
-	if patch.ExpiresAt != nil {
-		k.ExpiresAt = nil
-		if *patch.ExpiresAt != "" {
-			t, err := time.Parse(time.RFC3339, *patch.ExpiresAt)
-			if err != nil {
-				return badRequest("expires_at must be RFC 3339")
-			}
-			k.ExpiresAt = &t
-		}
-	}
-	if patch.Revoked != nil {
-		if *patch.Revoked && k.RevokedAt == nil {
-			t := a.now().UTC()
-			k.RevokedAt = &t
-		} else if !*patch.Revoked {
-			k.RevokedAt = nil
-		}
-	}
-	if k.ID == p.Key.ID && (k.RevokedAt != nil || !k.Admin) {
-		return badRequest("you cannot revoke or demote the key you are using")
-	}
-	if err := a.store.UpdateKey(r.Context(), &k); err != nil {
+	k, err := a.appKeys.Update(r.Context(), actorOf(p), r.PathValue("id"), in, a.now())
+	if err != nil {
 		return fail(err)
 	}
 	a.gw.ForgetKey(k.ID)
-	a.changed(r.Context(), p, "update", "key", k.ID, map[string]any{"revoked": k.RevokedAt != nil, "admin": k.Admin})
 	return reply(w, http.StatusOK, k)
 }
 
 func (a *API) deleteKey(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
 	id := r.PathValue("id")
-	if id == p.Key.ID {
-		return badRequest("you cannot delete the key you are using")
+	if a.private != nil && id == a.private.BootstrapKey {
+		return badRequest("cannot delete the workspace ownership key")
 	}
-	if err := a.store.DeleteKey(r.Context(), id); err != nil {
+	if err := a.appKeys.Delete(r.Context(), actorOf(p), id); err != nil {
 		return fail(err)
 	}
 	a.gw.ForgetKey(id)
-	a.changed(r.Context(), p, "delete", "key", id, nil)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -1063,7 +1038,7 @@ func (a *API) deleteModel(w http.ResponseWriter, r *http.Request, p *gateway.Pri
 
 // --- usage and audit ---
 
-func (a *API) summary(r *http.Request, member *uuid.UUID, def store.GroupBy) ([]store.UsageRow, time.Time, time.Time, error) {
+func (a *API) summary(r *http.Request, member, application *uuid.UUID, def store.GroupBy) ([]store.UsageRow, time.Time, time.Time, error) {
 	from, to, err := a.timeRange(r)
 	if err != nil {
 		return nil, from, to, err
@@ -1072,13 +1047,20 @@ func (a *API) summary(r *http.Request, member *uuid.UUID, def store.GroupBy) ([]
 	if by == "" {
 		by = def
 	}
-	q := store.UsageQuery{From: from, To: to, By: by, Member: member, Session: r.URL.Query().Get("session")}
+	q := store.UsageQuery{Application: application, From: from, To: to, By: by, Member: member, Session: r.URL.Query().Get("session")}
 	if ref := r.URL.Query().Get("member"); ref != "" && member == nil {
 		m, err := a.member(r, ref)
 		if err != nil {
 			return nil, from, to, fail(err)
 		}
 		q.Member = &m.ID
+	}
+	if ref := r.URL.Query().Get("application"); ref != "" && application == nil {
+		item, err := a.appQueries.Get(r.Context(), ref)
+		if err != nil {
+			return nil, from, to, fail(err)
+		}
+		q.Application = &item.ID
 	}
 	if ref := r.URL.Query().Get("project"); ref != "" {
 		proj, err := a.project(r, ref)
@@ -1090,7 +1072,7 @@ func (a *API) summary(r *http.Request, member *uuid.UUID, def store.GroupBy) ([]
 	rows, err := a.store.SummarizeUsage(r.Context(), q)
 	if err != nil {
 		if strings.Contains(err.Error(), store.ErrBadGroup.Error()) {
-			return nil, from, to, badRequest("by must be member, project, key, route, provider, credential, model, day or session")
+			return nil, from, to, badRequest("by must be member, application, project, key, route, provider, credential, model, day or session")
 		}
 		return nil, from, to, err
 	}
@@ -1115,7 +1097,7 @@ func (a *API) summary(r *http.Request, member *uuid.UUID, def store.GroupBy) ([]
 }
 
 func (a *API) usageSummary(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	rows, from, to, err := a.summary(r, nil, store.ByMember)
+	rows, from, to, err := a.summary(r, nil, nil, store.ByMember)
 	if err != nil {
 		return err
 	}
@@ -1146,6 +1128,13 @@ func (a *API) recentUsage(w http.ResponseWriter, r *http.Request, _ *gateway.Pri
 		return err
 	}
 	f := store.UsageFilter{Member: member, Session: r.URL.Query().Get("session"), TraceID: r.URL.Query().Get("trace_id")}
+	if ref := r.URL.Query().Get("application"); ref != "" {
+		item, err := a.appQueries.Get(r.Context(), ref)
+		if err != nil {
+			return fail(err)
+		}
+		f.Application = &item.ID
+	}
 	list, err := a.store.UsagePage(r.Context(), f, q)
 	if err != nil {
 		return fail(err)
@@ -1177,7 +1166,7 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request, _ *gateway.Principa
 // --- self service ---
 
 func (a *API) me(w http.ResponseWriter, _ *http.Request, p *gateway.Principal) error {
-	return reply(w, http.StatusOK, map[string]any{"member": p.Member, "key": p.Key})
+	return reply(w, http.StatusOK, map[string]any{"member": p.Member, "key": p.Key, "application": map[string]any{"id": p.Application.ID, "name": p.Application.Name}})
 }
 
 func (a *API) myKeys(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
@@ -1185,7 +1174,7 @@ func (a *API) myKeys(w http.ResponseWriter, r *http.Request, p *gateway.Principa
 	if err != nil {
 		return err
 	}
-	list, err := a.store.KeysPage(r.Context(), &p.Member.ID, q)
+	list, err := a.store.ApplicationKeys(r.Context(), &p.Member.ID, &p.Key.ApplicationID, q)
 	if err != nil {
 		return fail(err)
 	}
@@ -1193,7 +1182,7 @@ func (a *API) myKeys(w http.ResponseWriter, r *http.Request, p *gateway.Principa
 }
 
 func (a *API) myUsage(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	rows, from, to, err := a.summary(r, &p.Member.ID, store.ByDay)
+	rows, from, to, err := a.summary(r, &p.Member.ID, &p.Key.ApplicationID, store.ByDay)
 	if err != nil {
 		return err
 	}
@@ -1201,10 +1190,7 @@ func (a *API) myUsage(w http.ResponseWriter, r *http.Request, p *gateway.Princip
 }
 
 func (a *API) myBudgets(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	subjects := []string{core.Subject(core.SubjectKey, p.Key.ID), core.Subject(core.SubjectMember, p.Member.ID.String())}
-	if p.Key.ProjectID != nil {
-		subjects = append(subjects, core.Subject(core.SubjectProject, p.Key.ProjectID.String()))
-	}
+	subjects := p.Key.Subjects()
 	out := make([]budgetView, 0, len(subjects))
 	for _, s := range subjects {
 		v, err := a.budgetView(r, s)

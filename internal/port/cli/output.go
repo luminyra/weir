@@ -45,13 +45,14 @@ func isTerminal(f *os.File) bool {
 // list's member name.
 var columns = map[string][]string{
 	"members":   {"id", "name", "email", "role", "disabled"},
+	"apps":      {"id", "name", "disabled", "allowed", "ward_issuer", "ward_app_id", "revision"},
 	"projects":  {"id", "name", "description"},
-	"keys":      {"id", "name", "member_id", "project_id", "admin", "rpm", "expires_at", "revoked_at", "last_used_at"},
+	"keys":      {"id", "name", "member_id", "application_id", "project_id", "admin", "rpm", "expires_at", "revoked_at", "last_used_at"},
 	"providers": {"id", "name", "preset", "has_credential", "disabled", "disabled_reason"},
 	"routes":    {"id", "name", "strategy", "stickiness", "targets"},
 	"models":    {"name", "context_window", "price"},
 	"budgets":   {"subject", "name", "limits"},
-	"requests":  {"created_at", "route", "provider", "upstream_model", "status", "input_tokens", "output_tokens", "cost", "duration_ms", "trace_id"},
+	"requests":  {"created_at", "application_id", "route", "provider", "upstream_model", "status", "input_tokens", "output_tokens", "cost", "duration_ms", "trace_id"},
 	"entries":   {"created_at", "action", "resource", "resource_id"},
 	"targets":   {"route", "provider", "model", "fallback"},
 	"endpoints": {"id", "name", "format", "url", "events", "disabled"},

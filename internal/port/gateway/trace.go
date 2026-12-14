@@ -8,14 +8,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/luminyra/obs/telemetry"
+	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/usage"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
-
-	"github.com/luminyra/obs/telemetry"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 // Instrumentation names weir's tracer and meter.
@@ -42,6 +41,7 @@ const (
 	attrRoute          = attribute.Key("weir.route")
 	attrClientAPI      = attribute.Key("weir.client_api")
 	attrRequestID      = attribute.Key("weir.request_id")
+	attrAppID          = attribute.Key("weir.application_id")
 	attrMember         = attribute.Key("weir.member")
 	attrKeyID          = attribute.Key("weir.key_id")
 	attrSession        = attribute.Key("weir.session")
@@ -104,7 +104,7 @@ func operation(clientAPI string) string {
 
 // startRequest starts the span of a gateway request, a child of the
 // server span, and returns the trace ID the usage record keeps.
-func (g *Gateway) startRequest(ctx context.Context, rec *store.Usage) (context.Context, trace.Span) {
+func (g *Gateway) startRequest(ctx context.Context, rec *usage.Record) (context.Context, trace.Span) {
 	ctx, span := g.tracer.Start(ctx, "gateway", trace.WithAttributes(
 		attrOperation.String(operation(rec.ClientDialect)),
 		attrClientAPI.String(rec.ClientDialect),
@@ -129,14 +129,14 @@ func resolved(span trace.Span, route string, candidates int) {
 // endRequest records how a request ended on its span. Only a failure of
 // weir or of every provider, a 5xx, is a span error: a 4xx is the
 // client's.
-func endRequest(span trace.Span, rec *store.Usage, p *Principal) {
+func endRequest(span trace.Span, rec *usage.Record, p *Principal) {
 	defer span.End()
 	if !span.IsRecording() {
 		return
 	}
 	attrs := []attribute.KeyValue{attrAttempts.Int(rec.Attempts)}
 	if p != nil {
-		attrs = append(attrs, attrMember.String(p.Member.Name), attrKeyID.String(p.Key.ID))
+		attrs = append(attrs, attrMember.String(p.Member.Name), attrKeyID.String(p.Key.ID), attrAppID.String(p.Key.ApplicationID.String()))
 	}
 	if rec.Stream {
 		attrs = append(attrs, attrRequestStream.Bool(true))
@@ -207,7 +207,7 @@ func (a *attempt) canceled() {
 
 // succeed ends the attempt that answered, with the request's usage, once
 // its response has reached the client.
-func (a *attempt) succeed(rec *store.Usage) {
+func (a *attempt) succeed(rec *usage.Record) {
 	attrs := []attribute.KeyValue{attrOutcome.String(outcomeSuccess),
 		attrInputTokens.Int64(rec.InputTokens + rec.CacheReadTokens + rec.CacheWrite5m + rec.CacheWrite1h),
 		attrOutputTokens.Int64(rec.OutputTokens)}

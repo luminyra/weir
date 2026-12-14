@@ -171,7 +171,7 @@ func TestPassthroughBudget(t *testing.T) {
 		func(o *Options) { o.Budget = tracker })
 	e.prices.SetModels([]core.Model{{Name: "emb-up", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: 1000 * toll.DollarPerMillion}}}})
 	subject := core.Subject(core.SubjectMember, e.member.ID.String())
-	e.data.Budgets = []core.Budget{{Subject: subject, Limits: []core.Limit{{Window: "day", Max: toll.Cent}}}}
+	e.setBudget(core.Budget{Subject: subject, Limits: []core.Limit{{Window: "day", Max: toll.Cent}}})
 	e.apply()
 	if r := e.post("/v1/embeddings", `{"model":"emb","input":"x"}`); r.status != 200 {
 		t.Fatalf("first: %d %s", r.status, r.body)

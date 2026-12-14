@@ -8,19 +8,19 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/provider"
 )
 
 // Data is what the gateway serves from, as the store holds it.
 type Data struct {
+	// Accounts maps private upstream names to the owner’s account references.
+	Accounts  map[string]string
 	Members   []core.Member
 	Projects  []core.Project
 	Providers []core.Provider
 	Routes    []core.Route
 	Models    []core.Model
-	Budgets   []core.Budget
 }
 
 // Upstream is a provider ready to send to.
@@ -35,13 +35,14 @@ type Upstream struct {
 
 // State is an immutable snapshot of the configuration the gateway serves.
 type State struct {
+	accounts  map[string]string
 	upstreams map[string]*Upstream // by lower-case name
 	routes    map[string]*core.Route
 	routeList []*core.Route
 	members   map[uuid.UUID]core.Member
 	projects  map[uuid.UUID]core.Project
-	budgets   map[string][]budget.Limit
-	models    map[string]core.Model // the admin's model settings, by lower-case name
+
+	models map[string]core.Model // the admin's model settings, by lower-case name
 	// Problems lists configuration that the gateway ignores, such as a
 	// route target that names no provider.
 	Problems []string
@@ -55,13 +56,13 @@ type Clients func(proxy string) (*http.Client, error)
 // and a target that names no provider are left out and reported in
 // Problems; they do not fail the build.
 func Build(d Data, clients Clients) *State {
-	s := &State{
+	s := &State{accounts: d.Accounts,
 		upstreams: map[string]*Upstream{},
 		routes:    map[string]*core.Route{},
 		members:   map[uuid.UUID]core.Member{},
 		projects:  map[uuid.UUID]core.Project{},
-		budgets:   map[string][]budget.Limit{},
-		models:    map[string]core.Model{},
+
+		models: map[string]core.Model{},
 	}
 	for _, m := range d.Models {
 		s.models[strings.ToLower(m.Name)] = m
@@ -72,9 +73,7 @@ func Build(d Data, clients Clients) *State {
 	for _, p := range d.Projects {
 		s.projects[p.ID] = p
 	}
-	for _, b := range d.Budgets {
-		s.budgets[b.Subject] = b.BudgetLimits()
-	}
+
 	for _, p := range d.Providers {
 		endpoints, err := provider.Endpoints(&p)
 		if err != nil {
@@ -195,20 +194,6 @@ func (s *State) Project(id uuid.UUID) (core.Project, bool) {
 	return p, ok
 }
 
-// Budgets returns the budgets a key's requests are charged to: the key's,
-// its member's and its project's.
-func (s *State) Budgets(k *core.Key) []budget.Budget {
-	subjects := []string{core.Subject(core.SubjectKey, k.ID), core.Subject(core.SubjectMember, k.MemberID.String())}
-	if k.ProjectID != nil {
-		subjects = append(subjects, core.Subject(core.SubjectProject, k.ProjectID.String()))
-	}
-	out := make([]budget.Budget, len(subjects))
-	for i, sub := range subjects {
-		out[i] = budget.Budget{Subject: sub, Limits: s.budgets[sub]}
-	}
-	return out
-}
-
 // UnpricedTarget is a route target whose model has no price of its own.
 type UnpricedTarget struct {
 	Route    string `json:"route"`
@@ -263,4 +248,22 @@ func (s *State) SubjectName(subject string) string {
 		return s.projects[id].Name
 	}
 	return ""
+}
+
+// selectAccount narrows private routes before ranking or failover. Multi-account
+// routing requires an explicit choice by the caller for this request.
+func (s *State) selectAccount(rt *core.Route, choice string) (*core.Route, bool) {
+	if s.accounts == nil || choice == "pool" || (choice == "" && len(rt.Targets) == 1) {
+		return rt, true
+	}
+	if choice != "" {
+		for _, t := range rt.Targets {
+			if s.accounts[t.Provider] == choice {
+				single := *rt
+				single.Targets = []core.Target{t}
+				return &single, true
+			}
+		}
+	}
+	return nil, false
 }

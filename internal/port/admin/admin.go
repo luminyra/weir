@@ -25,7 +25,9 @@ import (
 	"github.com/luminyra/trans"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/alerts"
+	"github.com/luminyra/weir/internal/application/apps"
 	"github.com/luminyra/weir/internal/catalog"
+	"github.com/luminyra/weir/internal/domain/app"
 	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/port/gateway"
 	"github.com/luminyra/weir/internal/pricing"
@@ -36,17 +38,21 @@ const Prefix = "/weir/v1/"
 
 // API serves the management API.
 type API struct {
-	store   *store.Store
-	gw      *gateway.Gateway
-	tracker *budget.Tracker
-	reload  func(context.Context) error
-	logger  *slog.Logger
-	now     func() time.Time
-	mux     *http.ServeMux
-	client  *http.Client
-	alerts  Alerts
-	prices  *pricing.Prices
-	catalog *catalog.Catalog
+	private     *PrivateControl
+	appKeys     apps.Keys
+	appCommands apps.Commands
+	appQueries  apps.Queries
+	store       *store.Store
+	gw          *gateway.Gateway
+	tracker     *budget.Tracker
+	reload      func(context.Context) error
+	logger      *slog.Logger
+	now         func() time.Time
+	mux         *http.ServeMux
+	client      *http.Client
+	alerts      Alerts
+	prices      *pricing.Prices
+	catalog     *catalog.Catalog
 	// syncCatalogFn syncs the catalogs at once; nil when there is none.
 	syncCatalogFn func(context.Context) ([]catalog.Report, error)
 	readQuota     func(ctx context.Context, provider string) []core.Quota
@@ -59,10 +65,20 @@ type Alerts interface {
 	SendTest(ctx context.Context, ep core.AlertEndpoint) error
 }
 
+// PrivateControl authorizes only the local operator and limits the available
+// management resources to the capabilities of a private workspace.
+type PrivateControl struct {
+	Authorize    func(*http.Request) bool
+	Owner        core.Member
+	BootstrapKey string
+}
+
 // Options configure an [API].
 type Options struct {
-	Store   *store.Store
-	Gateway *gateway.Gateway
+	Private     *PrivateControl
+	TrustedWard func(string, string) bool
+	Store       *store.Store
+	Gateway     *gateway.Gateway
 	// Tracker reads spending for budget endpoints; nil when budgets are
 	// off.
 	Tracker *budget.Tracker
@@ -86,7 +102,12 @@ type Options struct {
 
 // New returns the API.
 func New(o Options) *API {
-	a := &API{store: o.Store, gw: o.Gateway, tracker: o.Tracker, reload: o.Reload, logger: o.Logger, now: time.Now, client: o.Client, alerts: o.Alerts,
+	a := &API{
+		private:     o.Private,
+		appKeys:     apps.Keys{Repository: o.Store, Prefix: gateway.KeyPrefix},
+		appCommands: apps.Commands{Repository: o.Store, TrustedWard: o.TrustedWard},
+		appQueries:  apps.Queries{Reader: o.Store},
+		store:       o.Store, gw: o.Gateway, tracker: o.Tracker, reload: o.Reload, logger: o.Logger, now: time.Now, client: o.Client, alerts: o.Alerts,
 		prices: o.Prices, catalog: o.Catalog, syncCatalogFn: o.SyncCatalog, readQuota: o.ReadQuota}
 	if a.logger == nil {
 		a.logger = slog.Default()
@@ -101,7 +122,25 @@ func New(o Options) *API {
 	self("GET /weir/v1/me/usage", a.myUsage)
 	self("GET /weir/v1/me/budgets", a.myBudgets)
 
+	for _, method := range []string{"GET", "POST"} {
+		admin(method+" /weir/v1/admin/apps", a.applications)
+	}
+	for _, method := range []string{"GET", "PATCH", "DELETE"} {
+		admin(method+" /weir/v1/admin/apps/{id}", a.applications)
+	}
 	admin("GET /weir/v1/admin/status", a.status)
+	admin("GET /weir/v1/admin/keys", a.listKeys)
+	admin("POST /weir/v1/admin/keys", a.createKey)
+	admin("GET /weir/v1/admin/keys/{id}", a.getKey)
+	admin("PATCH /weir/v1/admin/keys/{id}", a.updateKey)
+	admin("DELETE /weir/v1/admin/keys/{id}", a.deleteKey)
+
+	admin("GET /weir/v1/admin/usage", a.usageSummary)
+	admin("GET /weir/v1/admin/usage/recent", a.recentUsage)
+	admin("GET /weir/v1/admin/audit", a.auditLog)
+	if o.Private != nil {
+		return a
+	}
 	admin("GET /weir/v1/admin/presets", a.presets)
 
 	admin("GET /weir/v1/admin/members", a.listMembers)
@@ -115,12 +154,6 @@ func New(o Options) *API {
 	admin("GET /weir/v1/admin/projects/{id}", a.getProject)
 	admin("PATCH /weir/v1/admin/projects/{id}", a.updateProject)
 	admin("DELETE /weir/v1/admin/projects/{id}", a.deleteProject)
-
-	admin("GET /weir/v1/admin/keys", a.listKeys)
-	admin("POST /weir/v1/admin/keys", a.createKey)
-	admin("GET /weir/v1/admin/keys/{id}", a.getKey)
-	admin("PATCH /weir/v1/admin/keys/{id}", a.updateKey)
-	admin("DELETE /weir/v1/admin/keys/{id}", a.deleteKey)
 
 	admin("GET /weir/v1/admin/providers", a.listProviders)
 	admin("POST /weir/v1/admin/providers", a.createProvider)
@@ -166,9 +199,6 @@ func New(o Options) *API {
 	admin("DELETE /weir/v1/admin/alerts/{id}", a.deleteAlert)
 	admin("POST /weir/v1/admin/alerts/{id}/test", a.testAlert)
 
-	admin("GET /weir/v1/admin/usage", a.usageSummary)
-	admin("GET /weir/v1/admin/usage/recent", a.recentUsage)
-	admin("GET /weir/v1/admin/audit", a.auditLog)
 	return a
 }
 
@@ -182,6 +212,12 @@ func (a *API) wrap(h handler, adminOnly bool) http.Handler {
 		// The server span and its metrics take the pattern's route.
 		_, route, _ := strings.Cut(r.Pattern, " ")
 		telemetry.SetHTTPRoute(r, route)
+		if adminOnly && a.private != nil {
+			if !a.private.Authorize(r) {
+				return errs.New("invalid control key", trans.Status(trans.Unauthenticated), errs.Public.Attr("invalid control key"))
+			}
+			return h(w, r, &gateway.Principal{Member: a.private.Owner, Key: &core.Key{ID: "personal-control", MemberID: a.private.Owner.ID, ApplicationID: app.DefaultID}})
+		}
 		p, err := a.gw.Authenticate(r)
 		switch {
 		case errors.Is(err, gateway.ErrUnavailable):

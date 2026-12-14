@@ -24,6 +24,7 @@ import (
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/alerts"
 	"github.com/luminyra/weir/internal/catalog"
+	"github.com/luminyra/weir/internal/domain/app"
 	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/port/admin"
 	"github.com/luminyra/weir/internal/port/gateway"
@@ -126,7 +127,7 @@ func newHarness(t *testing.T) *harness {
 		}
 		return reports, err
 	}
-	api := admin.New(admin.Options{Store: st, Gateway: h.gw, Tracker: tracker, Reload: reload, Logger: logger, Alerts: h.alerts,
+	api := admin.New(admin.Options{TrustedWard: func(issuer, id string) bool { return issuer == "https://ward.example" && id == "editor" }, Store: st, Gateway: h.gw, Tracker: tracker, Reload: reload, Logger: logger, Alerts: h.alerts,
 		Prices: h.prices, Catalog: h.cat, SyncCatalog: syncCatalog, ReadQuota: h.gw.NewQuotaPoller(gateway.QuotaOptions{}).ReadProvider})
 	mux := http.NewServeMux()
 	mux.Handle(admin.Prefix, api)
@@ -143,7 +144,7 @@ func (h *harness) data(ctx context.Context) gateway.Data {
 	d.Providers, _ = h.st.Providers(ctx)
 	d.Routes, _ = h.st.Routes(ctx)
 	d.Models, _ = h.st.Models(ctx)
-	d.Budgets, _ = h.st.Budgets(ctx)
+
 	h.prices.SetModels(d.Models)
 	return d
 }
@@ -530,7 +531,7 @@ func TestBudgetsAndUsage(t *testing.T) {
 	dave, _ := h.st.MemberByName(ctx, "dave")
 	now := time.Now().UTC()
 	if err := h.st.InsertUsage(ctx, []store.Usage{
-		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &dave.ID, KeyID: kid, Route: "chat", Provider: "p", Credential: "k1", Session: "sess-1", UpstreamModel: "m", Status: 200, InputTokens: 5, Cost: 1000},
+		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &dave.ID, ApplicationID: &app.DefaultID, KeyID: kid, Route: "chat", Provider: "p", Credential: "k1", Session: "sess-1", UpstreamModel: "m", Status: 200, InputTokens: 5, Cost: 1000},
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &h.root.ID, KeyID: "x", Route: "chat", UpstreamModel: "m", Status: 200, Cost: 500},
 	}); err != nil {
 		t.Fatal(err)
@@ -844,4 +845,90 @@ func TestNestedRoutes(t *testing.T) {
 	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/routes/top", `{"targets":[{"provider":"compat","model":"m"}]}`))
 	h.must(400, h.call(h.admin, "DELETE", "/weir/v1/admin/routes/top", ""))
 	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/routes/pool", ""))
+}
+
+func TestApplicationScope(t *testing.T) {
+	h := newHarness(t)
+	const admin = "/weir/v1/admin/"
+	op := func(status int, method, path, body string) reply {
+		t.Helper()
+		return h.must(status, h.call(h.admin, method, admin+path, body))
+	}
+	op(201, "POST", "providers", `{"name":"p","preset":"openai","credential":"fake"}`)
+	for _, name := range []string{"fast", "long", "other"} {
+		op(201, "POST", "routes", fmt.Sprintf(`{"name":%q,"targets":[{"provider":"p","model":"upstream"}]}`, name))
+	}
+	item := op(201, "POST", "apps", `{"name":"editor","allowed":["fast","long"]}`)
+	id := str(item.v, "id")
+	if id == "" {
+		t.Fatal(item.body)
+	}
+	op(400, "PATCH", "apps/default", `{"disabled":true}`)
+	op(400, "PATCH", "apps/editor", `{"ward_issuer":"https://wrong.example","ward_app_id":"editor"}`)
+	op(200, "PATCH", "apps/editor", `{"ward_issuer":"https://ward.example","ward_app_id":"editor"}`)
+	op(200, "GET", "apps?limit=1", "")
+	create := func(extra string) reply {
+		return op(201, "POST", "keys", `{"member":"root","application":"editor"`+extra+"}")
+	}
+	k := create("")
+	broad := str(k.v, "key")
+	short := str(create(`,"allowed":["fast","other"]`).v, "key")
+	blocked := create(`,"allowed":[]`)
+	if str(k.v, "record", "application_id") != id {
+		t.Fatal("application binding lost")
+	}
+	check := func(key string, n int) {
+		t.Helper()
+		r := h.must(200, h.call(key, "GET", "/v1/models", ""))
+		if len(list(r.v, "data")) != n || strings.Contains(r.body, "other") {
+			t.Fatal(r.body)
+		}
+	}
+	check(broad, 2)
+	check(short, 1)
+	check(str(blocked.v, "key"), 0)
+	op(200, "PATCH", "keys/"+str(blocked.v, "record", "id"), `{"inherit":true}`)
+	check(str(blocked.v, "key"), 2)
+	h.must(403, h.call(short, "POST", "/v1/chat/completions", `{"model":"long","messages":[]}`))
+	h.must(403, h.call(short, "POST", "/v1/embeddings", `{"model":"long","input":"a"}`))
+	h.must(404, h.call(short, "POST", "/v1/messages/count_tokens", `{"model":"long","messages":[]}`))
+	h.must(403, h.call(short, "POST", "/v1/responses", `{"model":"p/upstream","input":"a"}`))
+	op(200, "PUT", "budgets/application:editor", `{"limits":[{"window":"day","max":"5"}]}`)
+	principal, err := h.st.Access(t.Context(), str(k.v, "record", "id"))
+	if err != nil || len(principal.Limits["application:"+id]) != 1 {
+		t.Fatal("missing application policy", err)
+	}
+	op(200, "PATCH", "apps/"+id, `{"ward_issuer":"","ward_app_id":"","allowed":["long"]}`)
+	check(broad, 1)
+	check(short, 0)
+	r := h.must(200, h.call(broad, "GET", "/weir/v1/me/budgets", ""))
+	if !strings.Contains(r.body, "application:"+id) {
+		t.Fatal(r.body)
+	}
+	r = h.must(200, h.call(broad, "GET", "/weir/v1/me/keys", ""))
+	if len(list(r.v, "keys")) != 3 {
+		t.Fatal("cross application key list", r.body)
+	}
+	aid, _ := uuid.Parse(id)
+	if err := h.st.InsertUsage(t.Context(), []store.Usage{
+		{ID: uuid.NewV7(), CreatedAt: time.Now(), ApplicationID: &aid, MemberID: &h.root.ID, Status: 200},
+		{ID: uuid.NewV7(), CreatedAt: time.Now(), ApplicationID: &app.DefaultID, MemberID: &h.root.ID, Status: 200},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r = h.must(200, h.call(short, "GET", "/weir/v1/me/usage?application=default&by=application", ""))
+	if r.v["total_requests"] != float64(1) || !strings.Contains(r.body, id) {
+		t.Fatal(r.body)
+	}
+	r = op(200, "GET", "usage/recent?application=editor", "")
+	if len(list(r.v, "requests")) != 1 {
+		t.Fatal(r.body)
+	}
+	op(200, "PATCH", "apps/editor", `{"allowed":[]}`)
+	check(broad, 0)
+	op(200, "PATCH", "apps/editor", `{"disabled":true}`)
+	h.must(401, h.call(broad, "GET", "/v1/models", ""))
+	op(400, "DELETE", "apps/editor", "")
+	op(201, "POST", "apps", `{"name":"spare"}`)
+	op(204, "DELETE", "apps/spare", "")
 }

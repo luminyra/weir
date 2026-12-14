@@ -9,12 +9,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
-
-	store "github.com/luminyra/weir/internal/adapter/persistence"
 )
 
 // Sink stores records.

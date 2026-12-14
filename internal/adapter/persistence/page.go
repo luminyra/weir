@@ -71,9 +71,13 @@ func (s *Store) ProjectsPage(ctx context.Context, q PageQuery) (Page[core.Projec
 // KeysPage lists keys, those of one member when member is not nil, newest
 // first.
 func (s *Store) KeysPage(ctx context.Context, member *uuid.UUID, q PageQuery) (Page[core.Key], error) {
+	return s.ApplicationKeys(ctx, member, nil, q)
+}
+func (s *Store) ApplicationKeys(ctx context.Context, member, application *uuid.UUID, q PageQuery) (Page[core.Key], error) {
 	filter := struct {
-		MemberID *uuid.UUID `db:"member_id"`
-	}{member}
+		MemberID      *uuid.UUID `db:"member_id"`
+		ApplicationID *uuid.UUID `db:"application_id"`
+	}{member, application}
 	return page(ctx, s.apiKeys, filter, "-created_at", q, plain(keyPO.domain))
 }
 
@@ -109,6 +113,7 @@ func (s *Store) AuditPage(ctx context.Context, q PageQuery) (Page[AuditEntry], e
 
 // UsageFilter selects usage records; its zero value selects all.
 type UsageFilter struct {
+	Application *uuid.UUID
 	// Member keeps one member's records.
 	Member *uuid.UUID
 	// Session keeps one client session's records.
@@ -120,10 +125,11 @@ type UsageFilter struct {
 // UsagePage lists the usage records f selects, newest first.
 func (s *Store) UsagePage(ctx context.Context, f UsageFilter, q PageQuery) (Page[Usage], error) {
 	filter := struct {
-		MemberID *uuid.UUID `db:"member_id"`
-		Session  *string    `db:"session"`
-		TraceID  *string    `db:"trace_id"`
-	}{MemberID: f.Member}
+		MemberID      *uuid.UUID `db:"member_id"`
+		ApplicationID *uuid.UUID `db:"application_id"`
+		Session       *string    `db:"session"`
+		TraceID       *string    `db:"trace_id"`
+	}{MemberID: f.Member, ApplicationID: f.Application}
 	if f.Session != "" {
 		filter.Session = &f.Session
 	}

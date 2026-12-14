@@ -8,9 +8,8 @@ import (
 	"testing"
 
 	"github.com/luminyra/obs/telemetry"
-	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
-
 	"github.com/luminyra/weir/internal/domain/core"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 )
 
 // TestPrometheusNames checks that the units of the instruments leave the

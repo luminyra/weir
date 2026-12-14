@@ -15,23 +15,24 @@ import (
 	"time"
 	"uuid"
 
-	"go.opentelemetry.io/otel/trace"
-
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/cloud"
 	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/usage"
 	"github.com/luminyra/weir/internal/pricing"
 	"github.com/luminyra/weir/internal/provider"
 	"github.com/luminyra/weir/internal/translate"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // maxErrorBody caps the upstream error body weir reads, and maxResponse a
 // non-streamed response.
 const (
-	maxErrorBody = 1 << 20
-	maxResponse  = 64 << 20
+	accountRequired = "select an eligible provider:profile with X-Weir-Account, or explicitly allow pool routing with X-Weir-Account: pool"
+	maxErrorBody    = 1 << 20
+	maxResponse     = 64 << 20
 )
 
 // clientAPI is the API a client called.
@@ -126,7 +127,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	start := g.o.now()
 	reqID := requestID(r)
 	w.Header().Set("X-Request-Id", reqID)
-	rec := &store.Usage{
+	rec := &usage.Record{
 		ID: uuid.NewV7(), CreatedAt: start, RequestID: reqID, ClientDialect: c.name,
 		ClientIP: clientIP(r), UserAgent: truncate(r.UserAgent(), 256), Session: session(r),
 	}
@@ -138,11 +139,8 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	if !ok {
 		return // not recorded: the caller is unknown
 	}
-	member := p.Member.ID
-	rec.MemberID, rec.KeyID, rec.ProjectID = &member, p.Key.ID, p.Key.ProjectID
-	var hold *budget.Hold
-	var budgets []budget.Budget
-	defer func() { g.finish(ctx, rec, hold, budgets, p, start) }()
+	call := inference.Begin(p, rec)
+	defer g.finish(ctx, call)
 
 	body, ok := g.readBody(w, r, c.dialect)
 	if !ok {
@@ -164,13 +162,18 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		return
 	}
 	st := g.State()
-	if !p.Key.Allows(model) {
+	if !p.Allows(model) {
 		rec.Status = g.fail(w, c.dialect, translate.KindPermission, http.StatusForbidden, "this key may not use model "+strconvQuote(model), 0)
 		return
 	}
 	rt, ok := st.RouteFor(model, g.o.AllowDirect || p.IsAdmin(), core.KindChat)
 	if !ok {
 		rec.Status = g.fail(w, c.dialect, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
+		return
+	}
+	rt, ok = st.selectAccount(rt, r.Header.Get("X-Weir-Account"))
+	if !ok {
+		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, accountRequired, 0)
 		return
 	}
 	if !g.limit(ctx, p.Key) {
@@ -209,8 +212,8 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	if stuck.key != "" {
 		prefer = g.affinity.get(ctx, stuck.key, start)
 	}
-	budgets = st.Budgets(p.Key)
-	if cands = g.priced(budgets, cands, start); len(cands) == 0 {
+
+	if cands = g.priced(call.Budgets, cands, start); len(cands) == 0 {
 		g.unpriced(w, c.dialect, rec, model)
 		return
 	}
@@ -233,8 +236,8 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		upD := translate.For(cand.endpoint.Dialect, cand.endpoint.Compat)
 		price, found, fallback := g.o.Prices.Resolve(cand.target.Model, cand.up.Preset, start)
 
-		if hold == nil && g.o.Budget != nil {
-			if hold, ok = g.reserve(ctx, w, c.dialect, rec, budgets, st, pricing.Estimate(price, found, input, maxTokens)); !ok {
+		if !call.Reserved() && g.o.Budget != nil {
+			if !g.reserve(ctx, w, c.dialect, call, st, pricing.Estimate(price, found, input, maxTokens)) {
 				return
 			}
 		}
@@ -269,6 +272,12 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			last = &failure{kind: translate.KindServer}
 			g.o.Logger.WarnContext(actx, "upstream request failed", slog.String("target", cand.targetID()),
 				slog.String("credential", cand.label()), slog.Any("error", err))
+			if !definitelyUnsent(err) {
+				at.fail(outcomeFailed, "uncertain")
+				rec.ErrorKind = "uncertain"
+				rec.Status = g.fail(w, c.dialect, translate.KindServer, http.StatusBadGateway, "upstream outcome unknown", 0)
+				return
+			}
 			at.fail(outcomeFailover, "connection")
 			continue
 		}
@@ -327,7 +336,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 // measure records how fast c answered a request that succeeded, which
 // it sent at sent: the time to the first byte the client got, and for a
 // stream the output speed after it.
-func (g *Gateway) measure(c candidate, rec *store.Usage, start, sent time.Time, output int64, stream bool) {
+func (g *Gateway) measure(c candidate, rec *usage.Record, start, sent time.Time, output int64, stream bool) {
 	if rec.Status != http.StatusOK || rec.ErrorKind != "" {
 		return
 	}
@@ -346,7 +355,7 @@ func (g *Gateway) measure(c candidate, rec *store.Usage, start, sent time.Time, 
 // giveUp answers a request no target served: with the last upstream
 // error, in the client's dialect or with raw as the upstream sent it, or
 // else weir's own.
-func (g *Gateway) giveUp(w http.ResponseWriter, d translate.Dialect, rec *store.Usage, model string, last *failure, why unavailable, raw bool) {
+func (g *Gateway) giveUp(w http.ResponseWriter, d translate.Dialect, rec *usage.Record, model string, last *failure, why unavailable, raw bool) {
 	switch {
 	case last != nil && last.status > 0 && last.dialect != nil:
 		status, data := last.status, last.body
@@ -385,31 +394,31 @@ func (g *Gateway) priced(budgets []budget.Budget, cands []candidate, at time.Tim
 }
 
 // unpriced refuses a request under a budget that no target can price.
-func (g *Gateway) unpriced(w http.ResponseWriter, d translate.Dialect, rec *store.Usage, model string) {
+func (g *Gateway) unpriced(w http.ResponseWriter, d translate.Dialect, rec *usage.Record, model string) {
 	rec.ErrorKind = "unpriced"
 	rec.Status = g.fail(w, d, translate.KindPermission, http.StatusForbidden,
 		"model "+strconvQuote(model)+" has no price, and this key is under a spending limit; an admin can price it with weir admin models set, or configure pricing.fallback", 0)
 }
 
 // reserve holds an estimate on the budgets, or writes the error.
-func (g *Gateway) reserve(ctx context.Context, w http.ResponseWriter, d translate.Dialect, rec *store.Usage,
-	budgets []budget.Budget, st *State, estimate toll.Amount) (*budget.Hold, bool) {
-	h, err := g.o.Budget.Reserve(ctx, rec.RequestID, budgets, estimate)
+func (g *Gateway) reserve(ctx context.Context, w http.ResponseWriter, d translate.Dialect, call *inference.Call, st *State, estimate toll.Amount) bool {
+	rec := call.Record
+	err := call.Reserve(ctx, g.o.Budget, estimate)
 	var exceeded *budget.Exceeded
 	switch {
 	case errors.As(err, &exceeded):
 		rec.ErrorKind = "budget"
 		rec.Status = g.fail(w, d, translate.KindRateLimit, http.StatusTooManyRequests,
 			budgetMessage(exceeded, st), exceeded.RetryAfter(g.o.now()))
-		return nil, false
+		return false
 	case err != nil:
 		g.o.Logger.ErrorContext(ctx, "budget reservation failed", slog.Any("error", err), slog.String("request_id", rec.RequestID))
 		rec.ErrorKind = "budget_unavailable"
 		rec.Status = g.fail(w, d, translate.KindOverloaded, http.StatusServiceUnavailable, "budgets cannot be checked right now", time.Second)
-		return nil, false
+		return false
 	}
 	trace.SpanFromContext(ctx).AddEvent("budget reserved", trace.WithAttributes(attrBudgetEstimate.Float64(float64(estimate)/1e9)))
-	return h, true
+	return true
 }
 
 func budgetMessage(e *budget.Exceeded, st *State) string {
@@ -601,7 +610,7 @@ func (g *Gateway) disable(ctx context.Context, c candidate, reason string) {
 // relay sends a successful upstream response to the client and returns its
 // usage.
 func (g *Gateway) relay(ctx context.Context, w http.ResponseWriter, resp *http.Response, from, to translate.Dialect,
-	model string, stream, includeUsage bool, rec *store.Usage, start time.Time) (translate.Usage, time.Time) {
+	model string, stream, includeUsage bool, rec *usage.Record, start time.Time) (translate.Usage, time.Time) {
 	defer resp.Body.Close()
 	if !stream {
 		data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
@@ -664,33 +673,21 @@ func (f *firstWrite) Write(b []byte) (int, error) {
 
 func (f *firstWrite) Flush() { _ = http.NewResponseController(f.w).Flush() }
 
-// finish settles the budget and records the request.
-func (g *Gateway) finish(ctx context.Context, rec *store.Usage, hold *budget.Hold, budgets []budget.Budget, p *Principal, start time.Time) {
-	rec.DurationMillis = int(g.o.now().Sub(start) / time.Millisecond)
-	if hold != nil {
-		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		var err error
-		event := "budget settled"
-		if rec.Status == http.StatusOK || rec.Cost > 0 {
-			err = hold.Settle(bg, rec.Cost)
-		} else {
-			err = hold.Release(bg)
-			event = "budget released"
-		}
-		cancel()
-		if err != nil {
-			g.o.Logger.ErrorContext(ctx, "cannot settle a budget hold", slog.String("request_id", rec.RequestID), slog.Any("error", err))
-		} else {
-			trace.SpanFromContext(ctx).AddEvent(event)
-			if rec.Cost > 0 && g.o.OnSpend != nil {
-				go g.o.OnSpend(context.WithoutCancel(ctx), budgets)
-			}
-		}
+// Only retry transport failures known to precede upstream execution.
+func definitelyUnsent(err error) bool {
+	var op *net.OpError
+	var ce *credentialError
+	return errors.As(err, &ce) || (errors.As(err, &op) && op.Op == "dial")
+}
+
+func (g *Gateway) finish(ctx context.Context, call *inference.Call) {
+	event, err := call.Finish(ctx, g.o.now(), g.o.Recorder, g.o.OnSpend)
+	if err != nil {
+		g.o.Logger.ErrorContext(ctx, "cannot settle a budget hold", slog.String("request_id", call.Record.RequestID), slog.Any("error", err))
+	} else if event != "" {
+		trace.SpanFromContext(ctx).AddEvent(event)
 	}
-	if g.o.Recorder != nil {
-		g.o.Recorder.Record(*rec)
-	}
-	g.o.Metrics.request(ctx, rec, p.Member.Name)
+	g.o.Metrics.request(ctx, call.Record, call.Caller.Member.Name)
 }
 
 func kindName(k translate.Kind) string { return strings.ReplaceAll(k.String(), " ", "_") }

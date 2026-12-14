@@ -10,12 +10,11 @@ import (
 	"time"
 	"uuid"
 
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
-
 	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/provider"
 	"github.com/luminyra/weir/internal/quota"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // quotaKey is the key of c's quota: its credential's ID, or its

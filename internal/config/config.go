@@ -26,6 +26,8 @@ import (
 // Config is the whole configuration file. Sections tagged reload:"restart"
 // keep their value until the next start.
 type Config struct {
+	WardIssuer string   `yaml:"ward_issuer" env:"WARD_ISSUER" reload:"restart"`
+	WardApps   []string `yaml:"ward_apps" env:"WARD_APPS" reload:"restart"`
 	// Listen is the address of the model APIs and the admin API.
 	Listen string `yaml:"listen" env:"LISTEN" default:":8080" reload:"restart" usage:"address of the model and admin APIs"`
 	// Internal is the address of the probes and the metrics.
@@ -373,3 +375,8 @@ func (p Pricing) Catalog() ([]toll.Entry, error) {
 
 // Decode decodes a YAML configuration file.
 func Decode(data []byte, v any) error { return yaml.Unmarshal(data, v) }
+
+// TrustedWard checks an association preverified by the deployment operator.
+func (c *Config) TrustedWard(issuer, id string) bool {
+	return issuer != "" && id != "" && issuer == c.WardIssuer && slices.Contains(c.WardApps, id)
+}

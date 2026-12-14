@@ -442,3 +442,48 @@ VALUES (@id, @name, 'openai', @cred, @disabled, 'upstream refused the credential
 		t.Errorf("provider without a credential %+v %v", p, err)
 	}
 }
+
+func TestApplicationMigration(t *testing.T) {
+	ctx := t.Context()
+	db, err := cask.Open("pgx", cask.PoolConfig{URL: dbtest.URL(t)}, cask.Config{Dialect: cask.Postgres})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	old := fstest.MapFS{}
+	entries, _ := fs.ReadDir(migrations.FS, ".")
+	for _, e := range entries {
+		if e.Name() < "0016" {
+			data, err := fs.ReadFile(migrations.FS, e.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			old[e.Name()] = &fstest.MapFile{Data: data}
+		}
+	}
+	if err = db.Migrate(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	st := store.New(db, dbtest.Keyring(t))
+	m := core.Member{Name: "before", Role: core.RoleMember}
+	if err = st.CreateMember(ctx, &m); err != nil {
+		t.Fatal(err)
+	}
+	_, key, _ := seal.GenerateAPIKey("weir")
+	_, err = db.Exec(ctx, `INSERT INTO keys (id,hash,member_id,created_at) VALUES (@id,@hash,@owner,now())`, cask.Args{"id": key.ID, "hash": key.Hash[:], "owner": m.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = st.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := st.Access(ctx, key.ID)
+	if err != nil || p.Key.Hash != key.Hash || p.Member.ID != m.ID || p.Application.Name != "default" || !p.Allows("provider/direct") {
+		t.Fatal("existing key scope changed", err)
+	}
+	if err = st.ClaimWorkspace(ctx, "personal"); err == nil {
+		t.Fatal("personal mode opened a team schema")
+	}
+}

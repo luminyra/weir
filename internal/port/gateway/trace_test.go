@@ -15,13 +15,12 @@ import (
 
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/sl"
+	"github.com/luminyra/weir/internal/domain/core"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
-
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 const (

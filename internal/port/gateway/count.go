@@ -69,8 +69,13 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	}
 	st := g.State()
 	rt, ok := st.RouteFor(model, g.o.AllowDirect || p.IsAdmin(), core.KindChat)
-	if !ok || !p.Key.Allows(model) {
+	if !ok || !p.Allows(model) {
 		g.fail(w, c.dialect, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
+		return
+	}
+	rt, ok = st.selectAccount(rt, r.Header.Get("X-Weir-Account"))
+	if !ok {
+		g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, accountRequired, 0)
 		return
 	}
 	order := append([]string{c.name}, counting...)

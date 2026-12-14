@@ -12,6 +12,7 @@ import (
 	"github.com/luminyra/cask"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/weir/internal/adapter/persistence/migrations"
+	"github.com/luminyra/weir/internal/domain/app"
 	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/secret"
 )
@@ -26,34 +27,36 @@ type Store struct {
 	keys *secret.Keyring
 	now  func() time.Time
 
-	members     *cask.Table[memberPO]
-	projects    *cask.Table[projectPO]
-	apiKeys     *cask.Table[keyPO]
-	providers   *cask.Table[providerPO]
-	credentials *cask.Table[credentialPO]
-	routes      *cask.Table[routePO]
-	models      *cask.Table[modelPO]
-	budgets     *cask.Table[budgetPO]
-	usage       *cask.Table[usagePO]
-	audit       *cask.Table[auditPO]
-	alerts      *cask.Table[alertEndpointPO]
+	members      *cask.Table[memberPO]
+	projects     *cask.Table[projectPO]
+	applications *cask.Table[applicationPO]
+	apiKeys      *cask.Table[keyPO]
+	providers    *cask.Table[providerPO]
+	credentials  *cask.Table[credentialPO]
+	routes       *cask.Table[routePO]
+	models       *cask.Table[modelPO]
+	budgets      *cask.Table[budgetPO]
+	usage        *cask.Table[usagePO]
+	audit        *cask.Table[auditPO]
+	alerts       *cask.Table[alertEndpointPO]
 }
 
 // New returns a store on db that seals credentials with keys.
 func New(db *cask.DB, keys *secret.Keyring) *Store {
 	return &Store{
 		db: db, keys: keys, now: time.Now,
-		members:     db.Table[memberPO]("members"),
-		projects:    db.Table[projectPO]("projects"),
-		apiKeys:     db.Table[keyPO]("keys"),
-		providers:   db.Table[providerPO]("providers"),
-		credentials: db.Table[credentialPO]("provider_credentials"),
-		routes:      db.Table[routePO]("routes"),
-		models:      db.Table[modelPO]("models"),
-		budgets:     db.Table[budgetPO]("budgets"),
-		usage:       db.Table[usagePO]("usage_logs"),
-		audit:       db.Table[auditPO]("audit_log"),
-		alerts:      db.Table[alertEndpointPO]("alert_endpoints"),
+		members:      db.Table[memberPO]("members"),
+		projects:     db.Table[projectPO]("projects"),
+		applications: db.Table[applicationPO]("applications"),
+		apiKeys:      db.Table[keyPO]("keys"),
+		providers:    db.Table[providerPO]("providers"),
+		credentials:  db.Table[credentialPO]("provider_credentials"),
+		routes:       db.Table[routePO]("routes"),
+		models:       db.Table[modelPO]("models"),
+		budgets:      db.Table[budgetPO]("budgets"),
+		usage:        db.Table[usagePO]("usage_logs"),
+		audit:        db.Table[auditPO]("audit_log"),
+		alerts:       db.Table[alertEndpointPO]("alert_endpoints"),
 	}
 }
 
@@ -216,23 +219,25 @@ func (s *Store) DeleteProject(ctx context.Context, id uuid.UUID) error {
 // --- keys ---
 
 type keyPO struct {
-	ID         string              `db:"id,pk"`
-	Hash       []byte              `db:"hash"`
-	Name       string              `db:"name"`
-	MemberID   uuid.UUID           `db:"member_id"`
-	ProjectID  *uuid.UUID          `db:"project_id"`
-	Admin      bool                `db:"admin"`
-	Allowed    cask.JSON[[]string] `db:"allowed"`
-	RPM        int                 `db:"rpm"`
-	ExpiresAt  *time.Time          `db:"expires_at"`
-	RevokedAt  *time.Time          `db:"revoked_at"`
-	LastUsedAt *time.Time          `db:"last_used_at"`
-	CreatedAt  time.Time           `db:"created_at"`
+	ApplicationID uuid.UUID           `db:"application_id"`
+	DenyAll       bool                `db:"deny_all"`
+	ID            string              `db:"id,pk"`
+	Hash          []byte              `db:"hash"`
+	Name          string              `db:"name"`
+	MemberID      uuid.UUID           `db:"member_id"`
+	ProjectID     *uuid.UUID          `db:"project_id"`
+	Admin         bool                `db:"admin"`
+	Allowed       cask.JSON[[]string] `db:"allowed"`
+	RPM           int                 `db:"rpm"`
+	ExpiresAt     *time.Time          `db:"expires_at"`
+	RevokedAt     *time.Time          `db:"revoked_at"`
+	LastUsedAt    *time.Time          `db:"last_used_at"`
+	CreatedAt     time.Time           `db:"created_at"`
 }
 
 func (po keyPO) domain() core.Key {
 	k := core.Key{
-		ID: po.ID, Name: po.Name, MemberID: po.MemberID, ProjectID: po.ProjectID, Admin: po.Admin,
+		ID: po.ID, Name: po.Name, MemberID: po.MemberID, ProjectID: po.ProjectID, Admin: po.Admin, ApplicationID: po.ApplicationID, DenyAll: po.DenyAll,
 		Allowed: po.Allowed.V, RPM: po.RPM, ExpiresAt: po.ExpiresAt, RevokedAt: po.RevokedAt,
 		LastUsedAt: po.LastUsedAt, CreatedAt: po.CreatedAt,
 	}
@@ -246,7 +251,7 @@ func keyRow(k *core.Key) keyPO {
 		allowed = []string{}
 	}
 	return keyPO{
-		ID: k.ID, Hash: k.Hash[:], Name: k.Name, MemberID: k.MemberID, ProjectID: k.ProjectID, Admin: k.Admin,
+		ID: k.ID, Hash: k.Hash[:], Name: k.Name, MemberID: k.MemberID, ProjectID: k.ProjectID, Admin: k.Admin, ApplicationID: k.ApplicationID, DenyAll: k.DenyAll,
 		Allowed: cask.JSON[[]string]{V: allowed}, RPM: k.RPM, ExpiresAt: k.ExpiresAt, RevokedAt: k.RevokedAt,
 		LastUsedAt: k.LastUsedAt, CreatedAt: k.CreatedAt,
 	}
@@ -263,11 +268,14 @@ func (s *Store) CreateKey(ctx context.Context, k *core.Key) error {
 	if err := k.Validate(); err != nil {
 		return err
 	}
+	if k.ApplicationID == (uuid.UUID{}) {
+		k.ApplicationID = app.DefaultID
+	}
 	k.CreatedAt = s.stamp()
 	po := keyRow(k)
 	err := s.apiKeys.Insert(ctx, &po)
 	if err != nil && isForeignKey(err) {
-		return core.Invalid("member_id", "names no member, or project_id no project")
+		return core.Invalid("member_id", "unknown member, application or project")
 	}
 	return mapErr(err)
 }
@@ -279,7 +287,7 @@ func (s *Store) UpdateKey(ctx context.Context, k *core.Key) error {
 		return err
 	}
 	po := keyRow(k)
-	err := s.apiKeys.Update(ctx, &po, &po.Name, &po.ProjectID, &po.Admin, &po.Allowed, &po.RPM, &po.ExpiresAt, &po.RevokedAt)
+	err := s.apiKeys.Update(ctx, &po, &po.Name, &po.ProjectID, &po.Admin, &po.DenyAll, &po.Allowed, &po.RPM, &po.ExpiresAt, &po.RevokedAt)
 	if err != nil && isForeignKey(err) {
 		return core.Invalid("project_id", "names no project")
 	}
