@@ -94,6 +94,7 @@ func TestServe(t *testing.T) {
 		"WEIR_USAGE_INTERVAL":             "50ms",
 		"WEIR_PRICING_CATALOG_FILE":       catalog,
 		"WEIR_RELOAD_INTERVAL":            "1h",
+		"WEIR_USAGE_RETENTION":            "8760h",
 		"WEIR_LIFECYCLE_SHUTDOWN_TIMEOUT": "10s",
 	}
 	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }

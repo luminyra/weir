@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"time"
 	"uuid"
 
@@ -93,6 +95,42 @@ func (s *Store) EnsurePartitions(ctx context.Context, ahead int) (int, error) {
 	}
 	r, err := s.db.Get[result](ctx, "SELECT weir_ensure_usage_partitions(@ahead) AS n", cask.Args{"ahead": ahead})
 	return r.N, err
+}
+
+// partitionName is the name of a monthly usage partition.
+var partitionName = regexp.MustCompile(`^usage_logs_([0-9]{4})([0-9]{2})$`)
+
+// DropUsageBefore drops the monthly usage partitions that end at or before
+// cutoff, deletes the older rows of the default partition, and returns the
+// partitions dropped.
+func (s *Store) DropUsageBefore(ctx context.Context, cutoff time.Time) ([]string, error) {
+	type part struct {
+		Name string `db:"name"`
+	}
+	parts, err := s.db.List[part](ctx, `SELECT c.relname AS name FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+WHERE i.inhparent = 'usage_logs'::regclass ORDER BY c.relname`)
+	if err != nil {
+		return nil, err
+	}
+	var dropped []string
+	for _, p := range parts {
+		m := partitionName.FindStringSubmatch(p.Name)
+		if m == nil {
+			continue
+		}
+		year, _ := strconv.Atoi(m[1])
+		month, _ := strconv.Atoi(m[2])
+		end := time.Date(year, time.Month(month)+1, 1, 0, 0, 0, 0, time.UTC)
+		if end.After(cutoff) {
+			continue
+		}
+		if _, err := s.db.Exec(ctx, `DROP TABLE IF EXISTS "`+p.Name+`"`); err != nil {
+			return dropped, err
+		}
+		dropped = append(dropped, p.Name)
+	}
+	_, err = s.db.Exec(ctx, "DELETE FROM usage_logs_default WHERE created_at < @cutoff", cask.Args{"cutoff": cutoff.UTC()})
+	return dropped, err
 }
 
 // GroupBy is a dimension of a usage summary.

@@ -373,13 +373,22 @@ func (a *app) report(st *gateway.State) {
 
 func (a *app) refresh(ctx context.Context) { _ = a.reload(ctx) }
 
-// maintain creates the coming usage partitions and sweeps expired shared
-// state.
+// maintain creates the coming usage partitions, drops those past the
+// retention, and sweeps expired shared state.
 func (a *app) maintain(ctx context.Context) {
 	if n, err := a.store.EnsurePartitions(ctx, a.cfg.Usage.PartitionsAhead); err != nil {
 		a.logger.ErrorContext(ctx, "cannot create usage partitions", slog.Any("error", err))
 	} else if n > 0 {
 		a.logger.InfoContext(ctx, "usage partitions created", slog.Int("partitions", n))
+	}
+	if keep := a.cfg.Usage.Retention; keep > 0 {
+		dropped, err := a.store.DropUsageBefore(ctx, time.Now().Add(-keep))
+		if err != nil {
+			a.logger.ErrorContext(ctx, "cannot drop old usage", slog.Any("error", err))
+		}
+		if len(dropped) > 0 {
+			a.logger.InfoContext(ctx, "old usage partitions dropped", slog.Any("partitions", dropped))
+		}
 	}
 	if _, err := a.store.SweepCooldowns(ctx); err != nil {
 		a.logger.WarnContext(ctx, "cannot sweep cooldowns", slog.Any("error", err))

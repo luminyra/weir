@@ -149,6 +149,17 @@ type Usage struct {
 	Batch           int           `yaml:"batch" env:"BATCH" default:"500" usage:"usage records per insert"`
 	Interval        time.Duration `yaml:"interval" env:"INTERVAL" default:"1s" usage:"longest a usage record waits"`
 	PartitionsAhead int           `yaml:"partitions_ahead" env:"PARTITIONS_AHEAD" default:"2" usage:"monthly usage partitions created in advance"`
+	// Retention is how long usage records are kept: a monthly partition is
+	// dropped once all of it is older. Zero keeps them forever.
+	Retention time.Duration `yaml:"retention" env:"RETENTION" usage:"how long usage records are kept, such as 2160h; zero keeps them"`
+}
+
+// Validate checks the retention.
+func (u Usage) Validate() error {
+	if u.Retention < 0 {
+		return fmt.Errorf("usage.retention: must not be negative, got %s", u.Retention)
+	}
+	return nil
 }
 
 // Pricing names the price lists. It reloads.
