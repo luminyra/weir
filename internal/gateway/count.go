@@ -68,7 +68,7 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		model = info.Model
 	}
 	st := g.State()
-	rt, ok := st.Route(model, g.o.AllowDirect || p.IsAdmin())
+	rt, ok := st.RouteFor(model, g.o.AllowDirect || p.IsAdmin(), core.KindChat)
 	if !ok || !p.Key.Allows(model) {
 		g.fail(w, c.dialect, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
 		return

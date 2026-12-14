@@ -1,7 +1,9 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"io"
 	"net/http"
 	"slices"
@@ -29,8 +31,10 @@ type ProbeResult struct {
 // probeBody is the test request, in the OpenAI Chat dialect.
 const probeBody = `{"model":"probe","max_tokens":16,"messages":[{"role":"user","content":"Reply with the word: pong"}]}`
 
-// Probe sends a minimal request for model to each of p's endpoints, or to
-// the one of dialect when it is set, with the credential of an ID or
+// Probe sends a minimal request for model to each of p's endpoints that
+// can serve it, or to the one of dialect when it is set: a chat
+// completion, or an embedding or a rerank when a route of that kind sends
+// p the model, with the credential of an ID or
 // label, or else the first enabled one. It neither counts usage nor
 // changes the provider's health. client nil uses the provider's client in
 // the current snapshot, or the default client.
@@ -54,16 +58,18 @@ func (g *Gateway) Probe(ctx context.Context, p core.Provider, credential, dialec
 			client = up.Client
 		}
 	}
+	kind := g.State().kindOf(p.Name, model)
 	names := make([]string, 0, len(eps))
 	for d, ep := range eps {
-		if d == dialect || dialect == "" && ep.Serves(model) {
+		serves := ep.Serves(model) && (d == core.EndpointRerank) == (kind == core.KindRerank) && ep.URL(probeOp(kind, ep), model, false) != ""
+		if d == dialect || dialect == "" && serves {
 			names = append(names, d)
 		}
 	}
 	slices.Sort(names)
 	out := make([]ProbeResult, 0, len(names))
 	for _, d := range names {
-		out = append(out, g.probeEndpoint(ctx, client, &p, cred, eps[d], model))
+		out = append(out, g.probeEndpoint(ctx, client, &p, cred, eps[d], model, kind))
 	}
 	return out, nil
 }
@@ -85,30 +91,58 @@ func chooseCredential(pool []core.Credential, ref string) (*core.Credential, err
 	return nil, nil
 }
 
+// probeOp is the operation that tests an endpoint for a kind of route: a
+// rerank endpoint only reranks.
+func probeOp(kind string, ep provider.Endpoint) provider.Op {
+	switch {
+	case ep.Dialect == core.EndpointRerank || kind == core.KindRerank:
+		return provider.OpRerank
+	case kind == core.KindEmbedding:
+		return provider.OpEmbed
+	}
+	return provider.OpGenerate
+}
+
 // probeEndpoint sends the test request for model to one endpoint.
-func (g *Gateway) probeEndpoint(ctx context.Context, client *http.Client, p *core.Provider, cred *core.Credential, ep provider.Endpoint, model string) ProbeResult {
-	res := ProbeResult{Dialect: ep.Dialect, URL: ep.URL(provider.OpGenerate, model, false)}
+func (g *Gateway) probeEndpoint(ctx context.Context, client *http.Client, p *core.Provider, cred *core.Credential, ep provider.Endpoint, model, kind string) ProbeResult {
+	op := probeOp(kind, ep)
+	res := ProbeResult{Dialect: ep.Dialect, URL: ep.URL(op, model, false)}
+	if res.URL == "" {
+		res.Error = "the endpoint cannot serve " + cmp.Or(kind, core.KindChat) + " requests"
+		return res
+	}
 	from := translate.For(core.DialectOpenAI, false)
 	to := translate.For(ep.Dialect, ep.Compat)
-	body, err := translate.Request([]byte(probeBody), from, to, model, 16, false)
+	var body []byte
+	var err error
+	switch op {
+	case provider.OpEmbed:
+		body, err = passBody(map[string]jsontext.Value{"input": jsontext.Value(`"ping"`)}, model, false)
+	case provider.OpRerank:
+		body, err = passBody(map[string]jsontext.Value{
+			"query": jsontext.Value(`"ping"`), "documents": jsontext.Value(`["pong"]`), "top_n": jsontext.Value(`1`),
+		}, model, p.Preset == "voyage")
+	default:
+		body, err = translate.Request([]byte(probeBody), from, to, model, 16, false)
+	}
 	if err != nil {
 		res.Error = "cannot build the request: " + err.Error()
 		return res
 	}
 	start := g.o.now()
-	res.Status, res.Output, res.Error = g.probeOne(ctx, client, p, cred, ep, body, from, to, model)
+	res.Status, res.Output, res.Error = g.probeOne(ctx, client, p, cred, ep, op, body, from, to, model)
 	res.Latency = g.o.now().Sub(start).Milliseconds()
 	res.OK = res.Error == ""
 	return res
 }
 
 func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *core.Provider, cred *core.Credential, ep provider.Endpoint,
-	body []byte, from, to translate.Dialect, model string) (int, string, string) {
+	op provider.Op, body []byte, from, to translate.Dialect, model string) (int, string, string) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	up := &Upstream{Provider: *p, Endpoints: map[string]provider.Endpoint{ep.Dialect: ep}, Client: client}
 	c := candidate{up: up, target: core.Target{Provider: p.Name, Model: model}, endpoint: ep, cred: cred}
-	resp, err := g.call(ctx, &http.Request{Header: http.Header{}}, c, provider.OpGenerate, body, false)
+	resp, err := g.call(ctx, &http.Request{Header: http.Header{}}, c, op, body, false)
 	if err != nil {
 		return 0, "", err.Error()
 	}
@@ -117,9 +151,18 @@ func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *core.Pro
 	if err != nil {
 		return resp.StatusCode, "", "cannot read the response: " + err.Error()
 	}
+	if op != provider.OpGenerate {
+		to = errorDialect
+	}
 	if resp.StatusCode/100 != 2 {
 		_, msg := translate.Classify(resp.StatusCode, data, to)
 		return resp.StatusCode, "", truncate(msg, 500)
+	}
+	switch op {
+	case provider.OpEmbed:
+		return resp.StatusCode, "", ""
+	case provider.OpRerank:
+		return resp.StatusCode, truncate(string(data), 300), ""
 	}
 	reply, _, err := translate.Response(data, to, from, model)
 	if err != nil {

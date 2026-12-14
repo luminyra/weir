@@ -4,10 +4,10 @@
 
 A model gateway for a team, assembled from the [Luminyra](https://github.com/luminyra) libraries. One binary and a PostgreSQL database give you:
 
-- one endpoint and one key per member for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place;
+- one endpoint and one key per member for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place, plus OpenAI embeddings and Cohere-style rerank;
 - routes: a model name that clients ask for, served by one or more provider models, with priority or weighted choice, sticky sessions for prompt caches, and failover before the first byte;
 - translation between the four APIs when a route's provider speaks another one ([loom](https://github.com/luminyra/loom));
-- providers from built-in presets (Anthropic, OpenAI, Gemini, DeepSeek, Moonshot, Zhipu, Bailian, MiniMax, Volcengine, SiliconFlow, OpenRouter, xAI, Mistral, Groq, Ollama), the cloud platforms (Claude and Gemini on Vertex AI, Claude on Amazon Bedrock, Azure OpenAI) or any OpenAI- or Anthropic-compatible endpoint, each with a pool of credentials sealed in the database;
+- providers from built-in presets (Anthropic, OpenAI, Gemini, DeepSeek, Moonshot, Zhipu, Bailian, MiniMax, Volcengine, SiliconFlow, OpenRouter, xAI, Mistral, Groq, Ollama, Voyage AI, Jina AI, Cohere), the cloud platforms (Claude and Gemini on Vertex AI, Claude on Amazon Bedrock, Azure OpenAI) or any OpenAI- or Anthropic-compatible endpoint, each with a pool of credentials sealed in the database;
 - cooldowns from the providers' rate limit headers per credential, outlier ejection, and credentials turned off when a provider refuses them;
 - spending limits per key, member and project, by day, week, month or a rolling window, reserved before a request and settled at its real cost ([toll](https://github.com/luminyra/toll));
 - a usage log of every request with tokens, cost and latency, and Prometheus metrics;
@@ -149,15 +149,34 @@ Sections other than `pricing` take effect at the next start.
 | `POST /v1/messages/count_tokens` | Anthropic token counting |
 | `POST /v1/responses/input_tokens` | OpenAI Responses token counting |
 | `POST /v1beta/models/{model}:generateContent`, `:streamGenerateContent`, `:countTokens` | Gemini |
-| `GET /v1/models`, `GET /v1beta/models` | the routes the key may use, in OpenAI, Anthropic (with `Anthropic-Version`) or Gemini form |
+| `POST /v1/embeddings` | OpenAI embeddings, for `embedding` routes |
+| `POST /v1/rerank` | rerank in the body Cohere, Jina, Voyage and SiliconFlow share, for `rerank` routes |
+| `GET /v1/models`, `GET /v1beta/models` | the chat routes the key may use, in OpenAI, Anthropic (with `Anthropic-Version`) or Gemini form |
 
 A key goes in `Authorization: Bearer`, `x-api-key`, `x-goog-api-key` or `?key=`, so each SDK works unchanged. Errors, weir's own included, come in the API the client called.
 
 The `model` a client sends names a route, or `provider/model` for direct access. A key's `allowed` list (patterns such as `claude-*`) limits the routes it may use.
 
-When the client's API and the provider's match, the body passes through with only the model replaced, and the response and stream name the route the client asked for; otherwise loom translates the request, the response and the stream.
+When the client's API and the provider's match, the body passes through with only the model replaced, and the response and stream name the route the client asked for; otherwise loom translates the request, the response and the stream. A Responses request that continues a stored response (`previous_response_id`) needs a provider that speaks the Responses API.
 
-Token counting asks the first available target whose provider counts natively (Anthropic `count_tokens`, Gemini `countTokens`, OpenAI `responses/input_tokens`), preferring the client's API and translating the request otherwise. Only when none can does weir estimate: four bytes a token, with each image or other base64 blob counted as 1,600 tokens instead of its size. `X-Weir-Token-Count: upstream` or `estimate` says which. A Responses request that continues a stored response (`previous_response_id`) needs a provider that speaks the Responses API.
+### Embeddings and rerank
+
+A route has a `kind`: `chat` (the default), `embedding` or `rerank`. Chat routes serve the generation and token counting APIs and are listed by `/v1/models`; an `embedding` route serves only `/v1/embeddings` and a `rerank` route only `/v1/rerank`. Asking an API for a route of another kind is a 404, in the OpenAI error shape like every error of these two APIs. A direct `provider/model` takes the kind of the API called.
+
+```sh
+weir admin routes create -data '{"name":"embed","kind":"embedding","targets":[{"provider":"openai","model":"text-embedding-3-small"},{"provider":"voyage","model":"voyage-3.5"}]}'
+weir admin routes create -data '{"name":"rerank","kind":"rerank","targets":[{"provider":"jina","model":"jina-reranker-v2-base-multilingual"}]}'
+```
+
+Both are passed through: weir replaces `model` with the target's model and returns the provider's answer, or its last error, as the provider sent it; there is no translation. Embeddings go to a provider's `openai` endpoint at `/embeddings` (`/v1/embeddings` or the deployment's URL on Azure OpenAI), so an `embedding` route's providers need one. Rerank goes to a provider's `rerank` endpoint at `/rerank`; the body is `model`, `query`, `documents`, `top_n` and `return_documents`. weir sends the number of results as `top_k` to a provider of the `voyage` preset and as `top_n` to the others, whichever the client used. The `siliconflow`, `voyage`, `jina` and `cohere` presets have a rerank endpoint; set `endpoints.rerank` for another provider.
+
+Keys' `allowed` lists, routing, failover, cooldowns, budgets and the usage log work as for chat. Only input tokens are priced: weir reads them from the answer's `usage.prompt_tokens`, `usage.total_tokens`, `meta.tokens.input_tokens` or `meta.billed_units.input_tokens`, and estimates them from the request as budgets do when the answer has none. A budget reserves the estimated input. Context windows are not checked. The usage log names the client API `embedding` or `rerank`.
+
+Gemini's own embeddings API (`embedContent`) and embeddings on Vertex AI and Bedrock are not supported; Gemini, Anthropic, Vertex AI and Bedrock providers cannot serve `embedding` routes. Cohere's embeddings are not reachable through its preset, which has only the rerank endpoint.
+
+### Token counting
+
+Token counting asks the first available target whose provider counts natively (Anthropic `count_tokens`, Gemini `countTokens`, OpenAI `responses/input_tokens`), preferring the client's API and translating the request otherwise. Only when none can does weir estimate: four bytes a token, with each image or other base64 blob counted as 1,600 tokens instead of its size. `X-Weir-Token-Count: upstream` or `estimate` says which.
 
 ## Cloud platforms
 
@@ -224,7 +243,7 @@ When every credential of every target is cooling down for a rate limit, weir ans
 A prober in each instance tests what is out of service and brings it back:
 
 - a credential weir turned off because the provider refused it is tested with its models list, which costs nothing, or, where an endpoint has none (Vertex AI, Bedrock) or it fails for another reason, with a 16-token request for a model a route sends it. When the test succeeds, weir turns the credential on in the database, sends `credential.recovered` and tells every instance through `NOTIFY`. A provider without credentials that weir turned off is tested the same way and sends `provider.recovered`;
-- a target cooling down for an overload, or a credential cooling down for a 403, is tested with a 16-token request; success ends the cooldown in every instance. Rate limit cooldowns end when the provider said they would and are not tested.
+- a target cooling down for an overload, or a credential cooling down for a 403, is tested with a 16-token request; success ends the cooldown in every instance. A target of an `embedding` or `rerank` route is tested with a one-word embedding or a one-document rerank instead. Rate limit cooldowns end when the provider said they would and are not tested.
 
 The first test comes `probe.min_backoff` after the provider or target went out, and the wait doubles after each failure up to `probe.max_backoff`. A provider or credential an admin turned off (`disabled_by: admin`) stays off, and `no_probe: true` keeps the prober away from a provider and its credentials altogether. Each instance probes on its own; turning a provider on and ending a cooldown are idempotent, so only the first success alerts.
 
@@ -273,7 +292,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/members`, `/admin/projects`, `/admin/keys`, `/admin/providers`, `/admin/routes` | GET, POST; `/{id}` GET, PATCH, DELETE; `{id}` is an ID or a name |
 | `/admin/keys` POST | returns the key once, as `key` |
 | `/admin/keys/{id}` PATCH | `{"revoked": true}` revokes |
-| `/admin/providers/{id}/test` POST | `{"model": "...", "dialect": "", "credential": ""}` sends a small request to each endpoint, with the named or the first enabled credential, and reports status, latency and the reply |
+| `/admin/providers/{id}/test` POST | `{"model": "...", "dialect": "", "credential": ""}` sends a small request to each endpoint, with the named or the first enabled credential, and reports status, latency and the reply; a model of an `embedding` or `rerank` route is tested with an embedding or a rerank |
 | `/admin/providers/{id}/credentials` | GET, POST `{"label", "secret", "weight", "disabled"}`; `/{cred}` GET, PATCH, DELETE; `{cred}` is an ID or a label; not paged |
 | `/admin/models`, `/admin/models/{name}` | GET; PUT replaces `{"price", "context_window", "max_output_tokens"}`, PATCH changes the members it names, DELETE |
 | `/admin/models/unpriced` | GET: route targets whose models have no price |
@@ -289,6 +308,8 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 
 Lists take `?limit=` (default 50, at most 500) and `?after=`, and answer with `next`, the cursor of the following page, until the last one.
 
+A route is `{"name", "kind", "description", "strategy", "sticky", "targets"}`; `kind` is `chat` (the default), `embedding` or `rerank`, and an `embedding` or `rerank` route's providers must have an `openai` or `rerank` endpoint.
+
 Provider credentials are write-only: the API shows `has_credential` and each credential without its `secret`.
 
 ## Operating
@@ -297,6 +318,7 @@ Provider credentials are write-only: the API shows `has_credential` and each cre
 - An hourly task creates the coming usage partitions, drops those past `usage.retention`, and sweeps expired cooldowns, rate counters and alert claims.
 - Keep `internal.address` private; it serves `/metrics` (see [Observability](#observability)).
 - Rotate the sealing key by moving it to `secrets.previous` under its ID and setting a new `secrets.key` and `secrets.key_id`; weir seals every credential again at startup.
+- Upgrading gives existing routes the `chat` kind.
 - Upgrading moves each provider's single credential into its pool as `default`, with the same sealed value; a provider weir had turned off for a refused credential becomes a provider with that credential off.
 - Upstream requests use the environment's proxy settings, or a provider's own `proxy`.
 

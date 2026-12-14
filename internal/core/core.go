@@ -143,6 +143,10 @@ const (
 // Dialects lists the dialects in a stable order.
 var Dialects = []string{DialectOpenAI, DialectResponses, DialectAnthropic, DialectGemini}
 
+// EndpointRerank names a provider's rerank endpoint, whose base URL takes
+// /rerank in the body Cohere, Jina, Voyage and others share.
+const EndpointRerank = "rerank"
+
 // Who turned a provider off.
 const (
 	DisabledAuto  = "auto"
@@ -211,8 +215,8 @@ func (p *Provider) Validate() error {
 		return Invalid("name", "must not contain /")
 	}
 	for d, u := range p.Endpoints {
-		if !slices.Contains(Dialects, d) {
-			return Invalid("endpoints", fmt.Sprintf("unknown dialect %q", d))
+		if !slices.Contains(Dialects, d) && d != EndpointRerank {
+			return Invalid("endpoints", fmt.Sprintf("unknown endpoint %q; endpoints are %s and %s", d, strings.Join(Dialects, ", "), EndpointRerank))
 		}
 		if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 			return Invalid("endpoints."+d, "must be an http or https URL")
@@ -318,13 +322,26 @@ const (
 	StrategyWeighted Strategy = "weighted"
 )
 
+// The kinds of route, by the API that serves them.
+const (
+	// KindChat routes serve the chat, messages, responses and Gemini APIs.
+	KindChat = "chat"
+	// KindEmbedding routes serve POST /v1/embeddings.
+	KindEmbedding = "embedding"
+	// KindRerank routes serve POST /v1/rerank.
+	KindRerank = "rerank"
+)
+
 // Route is a model name that clients ask for, served by one or more
 // targets.
 type Route struct {
 	ID          uuid.UUID `json:"id"`
 	Name        string    `json:"name"`
 	Description string    `json:"description,omitempty"`
-	Strategy    Strategy  `json:"strategy"`
+	// Kind is the API the route serves: KindChat, the default,
+	// KindEmbedding or KindRerank.
+	Kind     string   `json:"kind"`
+	Strategy Strategy `json:"strategy"`
 	// Sticky keeps a client's requests on the same target while it can
 	// take them, so that provider-side prompt caches keep hitting.
 	Sticky    bool      `json:"sticky"`
@@ -343,6 +360,15 @@ type Target struct {
 	Weight int `json:"weight,omitempty"`
 }
 
+// Is reports whether the route is of a kind; a route without one is a
+// chat route.
+func (r *Route) Is(kind string) bool {
+	if r.Kind == "" {
+		return kind == KindChat
+	}
+	return r.Kind == kind
+}
+
 // Validate checks the route's fields.
 func (r *Route) Validate() error {
 	if err := name("name", r.Name); err != nil {
@@ -350,6 +376,13 @@ func (r *Route) Validate() error {
 	}
 	if strings.Contains(r.Name, "/") {
 		return Invalid("name", "must not contain /, which addresses a provider directly")
+	}
+	switch r.Kind {
+	case "":
+		r.Kind = KindChat
+	case KindChat, KindEmbedding, KindRerank:
+	default:
+		return Invalid("kind", `must be "chat", "embedding" or "rerank"`)
 	}
 	switch r.Strategy {
 	case "":

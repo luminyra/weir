@@ -18,6 +18,8 @@ func TestValidation(t *testing.T) {
 		&Provider{Name: "p", Endpoints: map[string]string{"openai": "https://x"}, Headers: map[string]string{"X-Team": "a"}},
 		&Provider{Name: "p", Preset: "bedrock", Options: map[string]string{"region": "us-east-1", "platform": "bedrock"}},
 		&Route{Name: "r", Targets: []Target{{Provider: "p", Model: "m"}}},
+		&Route{Name: "r", Kind: KindRerank, Targets: []Target{{Provider: "p", Model: "m"}}},
+		&Provider{Name: "p", Endpoints: map[string]string{"rerank": "https://x/v1"}},
 		&Model{Name: "m", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: 1}}},
 		&Budget{Subject: "member:x", Limits: []Limit{{Window: "day", Max: 1}, {Window: "week", Max: 1}, {Window: "month", Max: 1}, {Window: "5h", Max: 1}}},
 	}
@@ -45,6 +47,8 @@ func TestValidation(t *testing.T) {
 		&Provider{Name: "p", Options: map[string]string{"platform": "heroku"}},
 		&Route{Name: "a/b", Targets: []Target{{Provider: "p", Model: "m"}}},
 		&Route{Name: "r"},
+		&Route{Name: "r", Kind: "image", Targets: []Target{{Provider: "p", Model: "m"}}},
+		&Provider{Name: "p", Endpoints: map[string]string{"audio": "https://x/v1"}},
 		&Route{Name: "r", Strategy: "random", Targets: []Target{{Provider: "p", Model: "m"}}},
 		&Route{Name: "r", Targets: []Target{{Provider: "p"}}},
 		&Route{Name: "r", Targets: []Target{{Provider: "p", Model: "m", Weight: -1}}},
@@ -70,6 +74,20 @@ func TestValidation(t *testing.T) {
 	var fe *FieldError
 	if err := Invalid("f", "m"); !errors.As(err, &fe) || err.Error() != "f: m" {
 		t.Errorf("%v", err)
+	}
+}
+
+func TestRouteKind(t *testing.T) {
+	r := Route{Name: "r", Targets: []Target{{Provider: "p", Model: "m"}}}
+	if !r.Is(KindChat) || r.Is(KindEmbedding) {
+		t.Error("an unset kind is chat")
+	}
+	if err := r.Validate(); err != nil || r.Kind != KindChat {
+		t.Errorf("default kind %q, %v", r.Kind, err)
+	}
+	r.Kind = KindEmbedding
+	if !r.Is(KindEmbedding) || r.Is(KindChat) {
+		t.Error("embedding kind")
 	}
 }
 

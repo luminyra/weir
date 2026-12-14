@@ -182,7 +182,7 @@ func (p *Prober) Round(ctx context.Context) {
 		if !p.due(key, now) {
 			continue
 		}
-		err = p.probeTarget(ctx, up, model, cred)
+		err = p.probeTarget(ctx, up, model, st.kindOf(up.Name, model), cred)
 		p.g.o.Metrics.probe(ctx, up.Name, "target", err == nil)
 		if err != nil {
 			p.failed(key, now)
@@ -272,21 +272,31 @@ func (p *Prober) probeProvider(ctx context.Context, st *State, up *Upstream, cre
 			if !strings.EqualFold(t.Provider, up.Name) {
 				continue
 			}
-			return p.probeTarget(ctx, up, t.Model, cred)
+			return p.probeTarget(ctx, up, t.Model, rt.Kind, cred)
 		}
 	}
 	return fmt.Errorf("no route sends the provider a model to probe with")
 }
 
-// probeTarget sends a minimal request for model with a credential.
-func (p *Prober) probeTarget(ctx context.Context, up *Upstream, model string, cred *core.Credential) error {
+// probeTarget sends a minimal request of a route kind for model with a
+// credential.
+func (p *Prober) probeTarget(ctx context.Context, up *Upstream, model, kind string, cred *core.Credential) error {
 	ctx, cancel := context.WithTimeout(ctx, p.o.Timeout)
 	defer cancel()
-	ep, ok := provider.Choose(up.Endpoints, core.DialectOpenAI, model, false)
+	var ep provider.Endpoint
+	ok := false
+	switch kind {
+	case core.KindEmbedding:
+		ep, ok = up.Endpoints[embeddingsAPI.endpoint]
+	case core.KindRerank:
+		ep, ok = up.Endpoints[rerankAPI.endpoint]
+	default:
+		ep, ok = provider.Choose(up.Endpoints, core.DialectOpenAI, model, false)
+	}
 	if !ok {
 		return fmt.Errorf("no endpoint serves model %s", model)
 	}
-	res := p.g.probeEndpoint(ctx, up.Client, &up.Provider, cred, ep, model)
+	res := p.g.probeEndpoint(ctx, up.Client, &up.Provider, cred, ep, model, kind)
 	if !res.OK {
 		return probeError(res.Status, fmt.Errorf("%s", res.Error))
 	}

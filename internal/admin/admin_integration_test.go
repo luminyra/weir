@@ -397,6 +397,23 @@ func TestProvidersRoutesAndTraffic(t *testing.T) {
 	}
 	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/routes/chat", `{"strategy":"random"}`))
 	h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/routes", ""))
+	if str(r.v, "kind") != "chat" {
+		t.Errorf("route kind: %s", r.body)
+	}
+	// Embedding routes need an openai endpoint, rerank routes a rerank one.
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"img","kind":"image","targets":[{"provider":"compat","model":"e"}]}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"rr","kind":"rerank","targets":[{"provider":"compat","model":"r"}]}`))
+	r = h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"emb","kind":"embedding","targets":[{"provider":"compat","model":"e"}]}`))
+	if str(r.v, "kind") != "embedding" {
+		t.Errorf("embedding route: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/routes/emb", ""))
+	if str(r.v, "kind") != "embedding" {
+		t.Errorf("stored kind: %s", r.body)
+	}
+	h.must(404, h.call(h.admin, "POST", "/v1/chat/completions", `{"model":"emb","messages":[{"role":"user","content":"ping"}]}`))
+	h.must(200, h.call(h.admin, "POST", "/v1/embeddings", `{"model":"emb","input":"ping"}`))
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/routes/emb", ""))
 
 	// A wrong credential fails the test, and an update fixes it.
 	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/compat", `{"credential":"sk-wrong"}`))
@@ -456,7 +473,7 @@ func TestProvidersRoutesAndTraffic(t *testing.T) {
 	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/routes/chat", ""))
 
 	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/audit?limit=100", ""))
-	if n := len(list(r.v, "entries")); n != 15 {
+	if n := len(list(r.v, "entries")); n != 17 {
 		t.Errorf("audit has %d entries", n)
 	}
 	if strings.Contains(r.body, "sk-test") || strings.Contains(r.body, "sk-wrong") {

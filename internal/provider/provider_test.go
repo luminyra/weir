@@ -20,7 +20,7 @@ func TestPresets(t *testing.T) {
 		}
 		seen[p.ID] = true
 		for d, u := range p.Endpoints {
-			if _, ok := map[string]bool{"openai": true, "responses": true, "anthropic": true, "gemini": true}[d]; !ok {
+			if _, ok := map[string]bool{"openai": true, "responses": true, "anthropic": true, "gemini": true, "rerank": true}[d]; !ok {
 				t.Errorf("%s: dialect %q", p.ID, d)
 			}
 			if u == "" {
@@ -89,6 +89,12 @@ func TestURL(t *testing.T) {
 		{Endpoint{Dialect: "gemini", Base: "https://g/v1beta"}, OpCountTokens, false, "https://g/v1beta/models/m%2F1:countTokens"},
 		{Endpoint{Dialect: "gemini", Base: "https://g/v1beta"}, OpModels, false, "https://g/v1beta/models"},
 		{Endpoint{Dialect: "other", Base: "https://o"}, OpGenerate, false, "https://o"},
+		{Endpoint{Dialect: "openai", Base: "https://x/v1"}, OpEmbed, false, "https://x/v1/embeddings"},
+		{Endpoint{Dialect: "openai", Base: "https://x/v1"}, OpRerank, false, ""},
+		{Endpoint{Dialect: "anthropic", Base: "https://x"}, OpEmbed, false, ""},
+		{Endpoint{Dialect: "rerank", Base: "https://r/v1"}, OpRerank, false, "https://r/v1/rerank"},
+		{Endpoint{Dialect: "rerank", Base: "https://r/v1"}, OpGenerate, false, ""},
+		{Endpoint{Dialect: "rerank", Base: "https://r/v1"}, OpModels, false, ""},
 	} {
 		if got := tc.e.URL(tc.op, "m/1", tc.stream); got != tc.want {
 			t.Errorf("%s %d: %s, want %s", tc.e.Dialect, tc.op, got, tc.want)
@@ -214,6 +220,10 @@ func TestPlatformURL(t *testing.T) {
 		{azv, OpModels, false, "https://a/openai/models?api-version=2024-10-21"},
 		{azv, OpCountTokens, false, ""},
 		{azvr, OpGenerate, false, "https://a/openai/responses?api-version=2025-04-01-preview"},
+		{az, OpEmbed, false, "https://a/openai/v1/embeddings"},
+		{azv, OpEmbed, false, "https://a/openai/deployments/claude-x@1/embeddings?api-version=2024-10-21"},
+		{vg, OpEmbed, false, ""},
+		{br, OpEmbed, false, ""},
 	} {
 		if got := tc.e.URL(tc.op, "claude-x@1", tc.stream); got != tc.want {
 			t.Errorf("%s/%s op %d: %q, want %q", tc.e.Platform, tc.e.Dialect, tc.op, got, tc.want)

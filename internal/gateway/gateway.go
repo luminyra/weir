@@ -229,6 +229,8 @@ func New(st *State, o Options) (*Gateway, error) {
 	g.mux.HandleFunc("POST /v1/messages/count_tokens", g.counter(clientAnthropic))
 	g.mux.HandleFunc("POST /v1/responses/input_tokens", g.counter(clientResponses))
 	g.mux.HandleFunc("POST /v1beta/models/{call}", g.gemini)
+	g.mux.HandleFunc("POST /v1/embeddings", g.pass(embeddingsAPI))
+	g.mux.HandleFunc("POST /v1/rerank", g.pass(rerankAPI))
 	g.mux.HandleFunc("GET /v1/models", g.models)
 	g.mux.HandleFunc("GET /v1beta/models", g.models)
 	return g, nil

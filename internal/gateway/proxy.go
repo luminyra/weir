@@ -15,6 +15,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/weir/internal/cloud"
 	"github.com/luminyra/weir/internal/core"
@@ -162,7 +163,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		rec.Status = g.fail(w, c.dialect, translate.KindPermission, http.StatusForbidden, "this key may not use model "+strconvQuote(model), 0)
 		return
 	}
-	rt, ok := st.Route(model, g.o.AllowDirect || p.IsAdmin())
+	rt, ok := st.RouteFor(model, g.o.AllowDirect || p.IsAdmin(), core.KindChat)
 	if !ok {
 		rec.Status = g.fail(w, c.dialect, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
 		return
@@ -202,24 +203,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		seed = p.Key.ID + "|" + session(r)
 	}
 	budgets = st.Budgets(p.Key)
-	budgeted := false
-	if g.o.Budget != nil {
-		for _, b := range budgets {
-			budgeted = budgeted || len(b.Limits) > 0
-		}
-	}
-	if budgeted {
-		// A budget cannot hold a request it cannot price.
-		cands = slices.DeleteFunc(cands, func(c candidate) bool {
-			_, found, _ := g.o.Prices.Resolve(c.target.Model, c.up.Preset, start)
-			return !found
-		})
-		if len(cands) == 0 {
-			rec.ErrorKind = "unpriced"
-			rec.Status = g.fail(w, c.dialect, translate.KindPermission, http.StatusForbidden,
-				"model "+strconvQuote(model)+" has no price, and this key is under a spending limit; an admin can price it with weir admin models set, or configure pricing.fallback", 0)
-			return
-		}
+	if cands = g.priced(budgets, cands, start); len(cands) == 0 {
+		g.unpriced(w, c.dialect, rec, model)
+		return
 	}
 	tried := map[string]bool{}
 	var last *failure
@@ -241,22 +227,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		price, found, fallback := g.o.Prices.Resolve(cand.target.Model, cand.up.Preset, start)
 
 		if hold == nil && g.o.Budget != nil {
-			estimate := pricing.Estimate(price, found, input, maxTokens)
-			h, err := g.o.Budget.Reserve(ctx, reqID, budgets, estimate)
-			var exceeded *budget.Exceeded
-			switch {
-			case errors.As(err, &exceeded):
-				rec.ErrorKind = "budget"
-				rec.Status = g.fail(w, c.dialect, translate.KindRateLimit, http.StatusTooManyRequests,
-					budgetMessage(exceeded, st), exceeded.RetryAfter(g.o.now()))
-				return
-			case err != nil:
-				g.o.Logger.ErrorContext(ctx, "budget reservation failed", slog.Any("error", err), slog.String("request_id", reqID))
-				rec.ErrorKind = "budget_unavailable"
-				rec.Status = g.fail(w, c.dialect, translate.KindOverloaded, http.StatusServiceUnavailable, "budgets cannot be checked right now", time.Second)
+			if hold, ok = g.reserve(ctx, w, c.dialect, rec, budgets, st, pricing.Estimate(price, found, input, maxTokens)); !ok {
 				return
 			}
-			hold = h
 		}
 
 		upBody, err := translate.Request(body, c.dialect, upD, cand.target.Model, g.maxTokens(cand, info.MaxTokens, input), stream)
@@ -321,26 +294,75 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		rec.Unpriced = rec.Unpriced || fallback
 		return
 	}
+	g.giveUp(w, c.dialect, rec, model, last, why, false)
+}
+
+// giveUp answers a request no target served: with the last upstream
+// error, in the client's dialect or with raw as the upstream sent it, or
+// else weir's own.
+func (g *Gateway) giveUp(w http.ResponseWriter, d translate.Dialect, rec *store.Usage, model string, last *failure, why unavailable, raw bool) {
 	switch {
 	case last != nil && last.status > 0 && last.dialect != nil:
-		status, data := translate.UpstreamError(last.status, last.body, last.dialect, c.dialect)
+		status, data := last.status, last.body
+		if !raw {
+			status, data = translate.UpstreamError(last.status, last.body, last.dialect, d)
+		}
 		if last.retryAfter != "" {
 			w.Header().Set("Retry-After", last.retryAfter)
 		}
 		writeJSON(w, status, data)
 		rec.Status, rec.ErrorKind = status, kindName(last.kind)
 	case last != nil && last.status > 0:
-		rec.Status = g.fail(w, c.dialect, last.kind, last.status, "no provider of model "+strconvQuote(model)+" can take this request", 0)
+		rec.Status = g.fail(w, d, last.kind, last.status, "no provider of model "+strconvQuote(model)+" can take this request", 0)
 		rec.ErrorKind = kindName(last.kind)
 	case why.rateLimit:
-		rec.Status = g.fail(w, c.dialect, translate.KindRateLimit, http.StatusTooManyRequests,
+		rec.Status = g.fail(w, d, translate.KindRateLimit, http.StatusTooManyRequests,
 			"every provider of model "+strconvQuote(model)+" is rate limited", why.retryAt.Sub(g.o.now()))
 		rec.ErrorKind = "rate_limit"
 	default:
-		rec.Status = g.fail(w, c.dialect, translate.KindOverloaded, http.StatusServiceUnavailable,
+		rec.Status = g.fail(w, d, translate.KindOverloaded, http.StatusServiceUnavailable,
 			"no provider of model "+strconvQuote(model)+" is available", time.Second)
 		rec.ErrorKind = "unavailable"
 	}
+}
+
+// priced keeps the candidates a budget can hold: those with a price, when
+// a budget limits the request.
+func (g *Gateway) priced(budgets []budget.Budget, cands []candidate, at time.Time) []candidate {
+	if g.o.Budget == nil || !slices.ContainsFunc(budgets, func(b budget.Budget) bool { return len(b.Limits) > 0 }) {
+		return cands
+	}
+	return slices.DeleteFunc(cands, func(c candidate) bool {
+		_, found, _ := g.o.Prices.Resolve(c.target.Model, c.up.Preset, at)
+		return !found
+	})
+}
+
+// unpriced refuses a request under a budget that no target can price.
+func (g *Gateway) unpriced(w http.ResponseWriter, d translate.Dialect, rec *store.Usage, model string) {
+	rec.ErrorKind = "unpriced"
+	rec.Status = g.fail(w, d, translate.KindPermission, http.StatusForbidden,
+		"model "+strconvQuote(model)+" has no price, and this key is under a spending limit; an admin can price it with weir admin models set, or configure pricing.fallback", 0)
+}
+
+// reserve holds an estimate on the budgets, or writes the error.
+func (g *Gateway) reserve(ctx context.Context, w http.ResponseWriter, d translate.Dialect, rec *store.Usage,
+	budgets []budget.Budget, st *State, estimate toll.Amount) (*budget.Hold, bool) {
+	h, err := g.o.Budget.Reserve(ctx, rec.RequestID, budgets, estimate)
+	var exceeded *budget.Exceeded
+	switch {
+	case errors.As(err, &exceeded):
+		rec.ErrorKind = "budget"
+		rec.Status = g.fail(w, d, translate.KindRateLimit, http.StatusTooManyRequests,
+			budgetMessage(exceeded, st), exceeded.RetryAfter(g.o.now()))
+		return nil, false
+	case err != nil:
+		g.o.Logger.ErrorContext(ctx, "budget reservation failed", slog.Any("error", err), slog.String("request_id", rec.RequestID))
+		rec.ErrorKind = "budget_unavailable"
+		rec.Status = g.fail(w, d, translate.KindOverloaded, http.StatusServiceUnavailable, "budgets cannot be checked right now", time.Second)
+		return nil, false
+	}
+	return h, true
 }
 
 func budgetMessage(e *budget.Exceeded, st *State) string {

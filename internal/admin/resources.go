@@ -759,15 +759,34 @@ func (a *API) routeRef(r *http.Request, ref string) (core.Route, error) {
 	return core.Route{}, core.ErrNotFound
 }
 
-// checkTargets rejects targets that name no provider.
+// checkTargets rejects targets that name no provider, and those of an
+// embedding or rerank route whose provider has no endpoint for it.
 func (a *API) checkTargets(r *http.Request, rt *core.Route) error {
 	list, err := a.store.Providers(r.Context())
 	if err != nil {
 		return err
 	}
 	for _, t := range rt.Targets {
-		if !slices.ContainsFunc(list, func(p core.Provider) bool { return strings.EqualFold(p.Name, t.Provider) }) {
+		i := slices.IndexFunc(list, func(p core.Provider) bool { return strings.EqualFold(p.Name, t.Provider) })
+		if i < 0 {
 			return core.Invalid("targets", "provider "+t.Provider+" does not exist")
+		}
+		need := ""
+		switch rt.Kind {
+		case core.KindEmbedding:
+			need = core.DialectOpenAI
+		case core.KindRerank:
+			need = core.EndpointRerank
+		}
+		if need == "" {
+			continue
+		}
+		eps, err := provider.Endpoints(&list[i])
+		if err != nil {
+			return err
+		}
+		if _, ok := eps[need]; !ok {
+			return core.Invalid("targets", "provider "+t.Provider+" has no "+need+" endpoint for "+rt.Kind+" requests")
 		}
 	}
 	return nil

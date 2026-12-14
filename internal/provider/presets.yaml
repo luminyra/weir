@@ -56,6 +56,7 @@
   name: SiliconFlow
   endpoints:
     openai: https://api.siliconflow.cn/v1
+    rerank: https://api.siliconflow.cn/v1
 - id: openrouter
   name: OpenRouter
   endpoints:
@@ -77,6 +78,22 @@
   name: Ollama
   endpoints:
     openai: http://127.0.0.1:11434/v1
+# Embedding and rerank providers. Their openai endpoint serves
+# /embeddings; the rerank endpoint takes /rerank.
+- id: voyage
+  name: Voyage AI
+  endpoints:
+    openai: https://api.voyageai.com/v1
+    rerank: https://api.voyageai.com/v1
+- id: jina
+  name: Jina AI
+  endpoints:
+    openai: https://api.jina.ai/v1
+    rerank: https://api.jina.ai/v1
+- id: cohere
+  name: Cohere (rerank)
+  endpoints:
+    rerank: https://api.cohere.com/v2
 - id: openai-compatible
   name: Any OpenAI-compatible server
 - id: anthropic-compatible

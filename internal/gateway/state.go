@@ -127,6 +127,32 @@ func (s *State) Route(name string, direct bool) (*core.Route, bool) {
 	return &core.Route{Name: name, Strategy: core.StrategyPriority, Targets: []core.Target{{Provider: prov, Model: model}}}, true
 }
 
+// RouteFor returns a route of a kind by name, as Route does; a direct
+// route to a provider model takes the kind asked for.
+func (s *State) RouteFor(name string, direct bool, kind string) (*core.Route, bool) {
+	if r, ok := s.routes[strings.ToLower(name)]; ok {
+		return r, r.Is(kind)
+	}
+	rt, ok := s.Route(name, direct)
+	if ok {
+		rt.Kind = kind
+	}
+	return rt, ok
+}
+
+// kindOf is the kind of the first route that sends a provider a model,
+// chat when none does.
+func (s *State) kindOf(provider, model string) string {
+	for _, rt := range s.Routes() {
+		for _, t := range rt.Targets {
+			if strings.EqualFold(t.Provider, provider) && t.Model == model && !rt.Is(core.KindChat) {
+				return rt.Kind
+			}
+		}
+	}
+	return core.KindChat
+}
+
 // Routes returns the routes by name.
 func (s *State) Routes() []*core.Route { return s.routeList }
 

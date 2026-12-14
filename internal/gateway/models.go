@@ -25,7 +25,7 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 	var names []string
 	var created []time.Time
 	for _, rt := range g.State().Routes() {
-		if p.Key.Allows(rt.Name) {
+		if rt.Is(core.KindChat) && p.Key.Allows(rt.Name) {
 			names = append(names, rt.Name)
 			created = append(created, rt.CreatedAt)
 		}

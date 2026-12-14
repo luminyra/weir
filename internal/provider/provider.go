@@ -78,6 +78,10 @@ const (
 	OpGenerate Op = iota
 	OpCountTokens
 	OpModels
+	// OpEmbed is OpenAI's /embeddings, at an openai endpoint.
+	OpEmbed
+	// OpRerank is /rerank, at a rerank endpoint.
+	OpRerank
 )
 
 // Endpoint is one dialect of a provider.
@@ -109,6 +113,15 @@ const (
 // it. model matters for Gemini and the cloud platforms, whose URLs name
 // it; stream selects their streaming method.
 func (e Endpoint) URL(op Op, model string, stream bool) string {
+	switch {
+	case e.Dialect == core.EndpointRerank:
+		if op == OpRerank {
+			return e.Base + "/rerank"
+		}
+		return ""
+	case op == OpRerank, op == OpEmbed && e.Dialect != core.DialectOpenAI:
+		return ""
+	}
 	switch e.Platform {
 	case core.PlatformVertex:
 		return e.vertexURL(op, model, stream)
@@ -119,8 +132,11 @@ func (e Endpoint) URL(op Op, model string, stream bool) string {
 	}
 	switch e.Dialect {
 	case core.DialectOpenAI:
-		if op == OpModels {
+		switch op {
+		case OpModels:
 			return e.Base + "/models"
+		case OpEmbed:
+			return e.Base + "/embeddings"
 		}
 		return e.Base + "/chat/completions"
 	case core.DialectResponses:
@@ -156,6 +172,9 @@ func (e Endpoint) URL(op Op, model string, stream bool) string {
 // vertexURL serves Vertex AI's publisher models, whose base ends in
 // /publishers/anthropic or /publishers/google.
 func (e Endpoint) vertexURL(op Op, model string, stream bool) string {
+	if op == OpEmbed {
+		return ""
+	}
 	m := e.Base + "/models/" + url.PathEscape(model)
 	switch e.Dialect {
 	case core.DialectAnthropic:
@@ -203,6 +222,8 @@ func (e Endpoint) azureURL(op Op, model string) string {
 		switch {
 		case op == OpModels:
 			return e.Base + "/v1/models"
+		case op == OpEmbed:
+			return e.Base + "/v1/embeddings"
 		case e.Dialect == core.DialectResponses && op == OpCountTokens:
 			return ""
 		case e.Dialect == core.DialectResponses:
@@ -218,6 +239,8 @@ func (e Endpoint) azureURL(op Op, model string) string {
 		return e.Base + "/models" + q
 	case op == OpCountTokens:
 		return ""
+	case op == OpEmbed:
+		return e.Base + "/deployments/" + url.PathEscape(model) + "/embeddings" + q
 	case e.Dialect == core.DialectResponses:
 		return e.Base + "/responses" + q
 	}
