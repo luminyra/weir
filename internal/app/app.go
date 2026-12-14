@@ -123,7 +123,13 @@ type app struct {
 
 	mu        sync.Mutex // serializes reloads
 	lastError string
+
+	// instance names this process to the leases it holds.
+	instance string
 }
+
+// probeLease is the lease of the instance that probes.
+const probeLease = "probe"
 
 // Run serves until ctx ends. args are the command-line arguments.
 func Run(ctx context.Context, args []string, o Options) error {
@@ -182,7 +188,8 @@ func Run(ctx context.Context, args []string, o Options) error {
 	}
 
 	a := &app{cfg: cfg, store: st, prices: pricing.New(), logger: logger,
-		clients: newClients(cfg.Gateway, ins), catalog: &catalog.Catalog{}, syncer: newSyncer(cfg.Catalog, st)}
+		clients: newClients(cfg.Gateway, ins), catalog: &catalog.Catalog{}, syncer: newSyncer(cfg.Catalog, st),
+		instance: uuid.NewV7().String()}
 	if err := a.loadPrices(cfg.Pricing); err != nil {
 		return srv.UsageError(err)
 	}
@@ -322,6 +329,10 @@ func Run(ctx context.Context, args []string, o Options) error {
 		prober := a.gw.NewProber(gateway.ProberOptions{
 			Interval: p.Interval, MinBackoff: p.MinBackoff, MaxBackoff: p.MaxBackoff, Timeout: p.Timeout,
 			Recover: a.recoverProvider, RecoverCredential: a.recoverCredential, Clear: st.ClearCooldown,
+			Lease: func(ctx context.Context, ttl time.Duration) (bool, error) {
+				return st.ClaimLease(ctx, probeLease, a.instance, ttl)
+			},
+			Release: func(ctx context.Context) error { return st.ReleaseLease(ctx, probeLease, a.instance) },
 		})
 		service.Add(srv.Worker("probe", prober.Run))
 	}

@@ -36,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Token estimates, for budgets, context windows and counting without an upstream, count each image or other base64 blob as 1,600 tokens instead of a quarter of its size.
+- Only one instance probes at a time, holding a lease in PostgreSQL (`leases`) for three probe intervals; another takes over when it stops or its lease expires.
 - The cost metric is exported as `weir_cost_usd_total`, no longer `weir_cost_USD_total`; the dashboard and the `WeirSpendHigh` rule follow. Update your own queries.
 
 - A provider's credential moved into its pool (`provider_credentials`); the migration keeps existing providers working with a `default` credential, and a provider turned off for a refused credential becomes one whose credential is off. `provider.disabled` now concerns providers an admin turns off and providers without credentials.

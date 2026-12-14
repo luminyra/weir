@@ -240,12 +240,12 @@ When every credential of every target is cooling down for a rate limit, weir ans
 
 ### Probing and recovery
 
-A prober in each instance tests what is out of service and brings it back:
+One instance at a time tests what is out of service and brings it back:
 
 - a credential weir turned off because the provider refused it is tested with its models list, which costs nothing, or, where an endpoint has none (Vertex AI, Bedrock) or it fails for another reason, with a 16-token request for a model a route sends it. When the test succeeds, weir turns the credential on in the database, sends `credential.recovered` and tells every instance through `NOTIFY`. A provider without credentials that weir turned off is tested the same way and sends `provider.recovered`;
 - a target cooling down for an overload, or a credential cooling down for a 403, is tested with a 16-token request; success ends the cooldown in every instance. A target of an `embedding` or `rerank` route is tested with a one-word embedding or a one-document rerank instead. Rate limit cooldowns end when the provider said they would and are not tested.
 
-The first test comes `probe.min_backoff` after the provider or target went out, and the wait doubles after each failure up to `probe.max_backoff`. A provider or credential an admin turned off (`disabled_by: admin`) stays off, and `no_probe: true` keeps the prober away from a provider and its credentials altogether. Each instance probes on its own; turning a provider on and ending a cooldown are idempotent, so only the first success alerts.
+The first test comes `probe.min_backoff` after the provider or target went out, and the wait doubles after each failure up to `probe.max_backoff`. A provider or credential an admin turned off (`disabled_by: admin`) stays off, and `no_probe: true` keeps the prober away from a provider and its credentials altogether. The instance that probes holds a lease in PostgreSQL, renewed every `probe.interval` for three intervals; when it stops it lets the lease go, and when it dies another instance takes over once the lease expires, starting its backoffs afresh. Turning a provider on and ending a cooldown are idempotent, so a success alerts once even across a change of holder.
 
 ## Budgets
 
@@ -314,7 +314,7 @@ Provider credentials are write-only: the API shows `has_credential` and each cre
 
 ## Operating
 
-- Run several instances against one database for availability; each reloads on notifications and every `reload_interval`. Cooldowns, key request rates and alert deliveries are shared through the database; sticky sessions need no sharing.
+- Run several instances against one database for availability; each reloads on notifications and every `reload_interval`. Cooldowns, key request rates and alert deliveries are shared through the database, and catalog syncs and probing are claimed there by one instance at a time; sticky sessions need no sharing.
 - An hourly task creates the coming usage partitions, drops those past `usage.retention`, and sweeps expired cooldowns, rate counters and alert claims.
 - Keep `internal.address` private; it serves `/metrics` (see [Observability](#observability)).
 - Rotate the sealing key by moving it to `secrets.previous` under its ID and setting a new `secrets.key` and `secrets.key_id`; weir seals every credential again at startup.

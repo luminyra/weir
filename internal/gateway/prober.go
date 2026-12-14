@@ -39,6 +39,12 @@ type ProberOptions struct {
 	// Clear ends a target's cooldown for every instance; nil ends it in
 	// this instance only.
 	Clear func(ctx context.Context, target string) error
+	// Lease takes or renews, for ttl, the lease that lets one instance
+	// at a time probe, and reports whether this instance has it; nil
+	// probes in every instance.
+	Lease func(ctx context.Context, ttl time.Duration) (bool, error)
+	// Release lets the lease go when the prober stops.
+	Release func(ctx context.Context) error
 }
 
 // Prober tests the credentials and providers weir turned off when the
@@ -69,18 +75,55 @@ func (g *Gateway) NewProber(o ProberOptions) *Prober {
 	return &Prober{g: g, o: o, waits: map[string]*wait{}}
 }
 
-// Run probes each interval until ctx ends.
+// Run probes each interval until ctx ends, while this instance holds
+// the lease.
 func (p *Prober) Run(ctx context.Context) error {
 	t := time.NewTicker(p.o.Interval)
 	defer t.Stop()
+	held := false
+	defer func() {
+		if held && p.o.Release != nil {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if err := p.o.Release(ctx); err != nil {
+				p.g.o.Logger.WarnContext(ctx, "cannot release the probe lease", slog.Any("error", err))
+			}
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-t.C:
-			p.Round(ctx)
+			held = p.lead(ctx, held)
+			if held {
+				p.Round(ctx)
+			}
 		}
 	}
+}
+
+// lead reports whether this instance holds the probe lease, taking or
+// renewing it for three intervals. An instance that loses it forgets its
+// backoffs, which the new holder keeps.
+func (p *Prober) lead(ctx context.Context, held bool) bool {
+	if p.o.Lease == nil {
+		return true
+	}
+	ok, err := p.o.Lease(ctx, 3*p.o.Interval)
+	if err != nil {
+		p.g.o.Logger.WarnContext(ctx, "cannot claim the probe lease", slog.Any("error", err))
+		ok = false
+	}
+	if ok != held {
+		p.g.o.Logger.InfoContext(ctx, "probe lease changed", slog.Bool("held", ok))
+	}
+	if !ok {
+		p.mu.Lock()
+		clear(p.waits)
+		p.mu.Unlock()
+	}
+	return ok
 }
 
 // Round probes what is due once.

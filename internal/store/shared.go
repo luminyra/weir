@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/luminyra/cask"
@@ -79,4 +80,28 @@ func (s *Store) SweepCooldowns(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+// ClaimLease takes or renews a lease for holder until ttl from now, by
+// the database's clock, and reports whether holder has it: a lease
+// another holder keeps is not taken until it expires.
+func (s *Store) ClaimLease(ctx context.Context, name, holder string, ttl time.Duration) (bool, error) {
+	type row struct {
+		Name string `db:"name"`
+	}
+	_, err := s.db.Get[row](ctx, `
+INSERT INTO leases (name, holder, until) VALUES (@name, @holder, now() + @ttl * interval '1 millisecond')
+ON CONFLICT (name) DO UPDATE SET holder = EXCLUDED.holder, until = EXCLUDED.until
+WHERE leases.holder = EXCLUDED.holder OR leases.until <= now()
+RETURNING name`, cask.Args{"name": name, "holder": holder, "ttl": ttl.Milliseconds()})
+	if errors.Is(err, cask.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// ReleaseLease lets a lease go, if holder has it.
+func (s *Store) ReleaseLease(ctx context.Context, name, holder string) error {
+	_, err := s.db.Exec(ctx, "DELETE FROM leases WHERE name = @name AND holder = @holder", cask.Args{"name": name, "holder": holder})
+	return err
 }

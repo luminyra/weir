@@ -161,3 +161,40 @@ func TestCatalogSources(t *testing.T) {
 		t.Errorf("sources %+v %v", list, err)
 	}
 }
+
+func TestLeases(t *testing.T) {
+	ctx := t.Context()
+	_, st := dbtest.Store(t)
+	if ok, err := st.ClaimLease(ctx, "probe", "a", time.Hour); err != nil || !ok {
+		t.Fatalf("first claim %v %v", ok, err)
+	}
+	if ok, err := st.ClaimLease(ctx, "probe", "b", time.Hour); err != nil || ok {
+		t.Errorf("taken from its holder %v %v", ok, err)
+	}
+	if ok, _ := st.ClaimLease(ctx, "probe", "a", time.Hour); !ok {
+		t.Error("renewal refused")
+	}
+	if ok, _ := st.ClaimLease(ctx, "other", "b", time.Hour); !ok {
+		t.Error("another lease refused")
+	}
+	// An expired lease goes to whoever claims it.
+	if ok, _ := st.ClaimLease(ctx, "probe", "a", -time.Second); !ok {
+		t.Error("renewal refused")
+	}
+	if ok, _ := st.ClaimLease(ctx, "probe", "b", time.Hour); !ok {
+		t.Error("expired lease not taken")
+	}
+	// Only the holder lets it go.
+	if err := st.ReleaseLease(ctx, "probe", "a"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := st.ClaimLease(ctx, "probe", "a", time.Hour); ok {
+		t.Error("released by another")
+	}
+	if err := st.ReleaseLease(ctx, "probe", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := st.ClaimLease(ctx, "probe", "a", time.Hour); !ok {
+		t.Error("released lease not taken")
+	}
+}
