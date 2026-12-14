@@ -320,6 +320,12 @@ const (
 	StrategyPriority Strategy = "priority"
 	// StrategyWeighted picks among all targets by weight.
 	StrategyWeighted Strategy = "weighted"
+	// StrategyFastest picks the target, and the credential, that
+	// answered fastest lately: the shortest time to the first token
+	// plus a reply's generation at the measured output speed. Targets
+	// not measured yet go first, and a small share of requests go to a
+	// random target to measure it again.
+	StrategyFastest Strategy = "fastest"
 )
 
 // The kinds of route, by the API that serves them.
@@ -387,9 +393,9 @@ func (r *Route) Validate() error {
 	switch r.Strategy {
 	case "":
 		r.Strategy = StrategyPriority
-	case StrategyPriority, StrategyWeighted:
+	case StrategyPriority, StrategyWeighted, StrategyFastest:
 	default:
-		return Invalid("strategy", `must be "priority" or "weighted"`)
+		return Invalid("strategy", `must be "priority", "weighted" or "fastest"`)
 	}
 	if len(r.Targets) == 0 {
 		return Invalid("targets", "must not be empty")

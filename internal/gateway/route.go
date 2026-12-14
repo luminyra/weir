@@ -111,6 +111,7 @@ type health struct {
 	off      map[string]bool    // providers disabled since the last snapshot, by lower-case name
 	offCreds map[uuid.UUID]bool // credentials disabled since the last snapshot
 	outlier  *resil.OutlierDetector[string]
+	speeds   *speeds
 	now      func() time.Time
 }
 
@@ -124,7 +125,7 @@ func newHealth(cfg resil.OutlierConfig[string], now func() time.Time) (*health, 
 	if err != nil {
 		return nil, err
 	}
-	return &health{cools: map[string]cooling{}, off: map[string]bool{}, offCreds: map[uuid.UUID]bool{}, outlier: d, now: now}, nil
+	return &health{cools: map[string]cooling{}, off: map[string]bool{}, offCreds: map[uuid.UUID]bool{}, outlier: d, speeds: newSpeeds(), now: now}, nil
 }
 
 // available reports whether c may take a request, and when not because it
@@ -324,7 +325,7 @@ func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[strin
 		}
 		return candidate{}, false, why
 	}
-	if strategy != core.StrategyWeighted {
+	if strategy == core.StrategyPriority || strategy == "" {
 		top := usable[0].target.Priority
 		for _, c := range usable[1:] {
 			top = max(top, c.target.Priority)
@@ -349,18 +350,25 @@ func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[strin
 		byTarget[id] = append(byTarget[id], c)
 	}
 	targetWeight := func(i int) int { return max(byTarget[targets[i]][0].target.Weight, 1) }
+	now := h.now()
 	var creds []candidate
-	if seed != "" {
+	switch {
+	case seed != "":
 		creds = byTarget[targets[rendezvous(len(targets), seed, func(i int) string { return targets[i] }, targetWeight)]]
-	} else {
+	case strategy == core.StrategyFastest:
+		creds = byTarget[targets[h.speeds.fastest(len(targets), func(i int) string { return targets[i] }, now, rnd)]]
+	default:
 		creds = byTarget[targets[weighted(len(targets), targetWeight, rnd)]]
 	}
 	if len(creds) == 1 {
 		return creds[0], true, unavailable{}
 	}
 	credWeight := func(i int) int { return max(creds[i].cred.Weight, 1) }
-	if seed != "" {
+	switch {
+	case seed != "":
 		return creds[rendezvous(len(creds), seed, func(i int) string { return creds[i].cred.ID.String() }, credWeight)], true, unavailable{}
+	case strategy == core.StrategyFastest:
+		return creds[h.speeds.fastest(len(creds), func(i int) string { return creds[i].id() }, now, rnd)], true, unavailable{}
 	}
 	return creds[weighted(len(creds), credWeight, rnd)], true, unavailable{}
 }

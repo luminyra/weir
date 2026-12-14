@@ -321,7 +321,7 @@ func TestServe(t *testing.T) {
 	_, metrics := call(t, "", "GET", internal+"/metrics", "")
 	for _, name := range []string{"weir_requests_total{", "weir_upstream_errors_total{", "weir_tokens_total{", "weir_cost_usd_total{",
 		"weir_request_duration_seconds_bucket{", "weir_time_to_first_byte_seconds_bucket{", "weir_probes_total{",
-		"weir_credential_disables_total{", "weir_providers_disabled{", "weir_credentials_disabled{"} {
+		"weir_credential_disables_total{", "weir_providers_disabled{", "weir_credentials_disabled{", "weir_target_ttft_seconds{"} {
 		if !strings.Contains(metrics, name) {
 			t.Errorf("metrics lack %s", name)
 		}

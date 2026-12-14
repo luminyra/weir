@@ -830,6 +830,20 @@ func (a *API) getRoute(w http.ResponseWriter, r *http.Request, _ *gateway.Princi
 	return reply(w, http.StatusOK, rt)
 }
 
+// routeStatus shows what this instance knows of each target and
+// credential of a route: whether it takes requests and how fast it was.
+func (a *API) routeStatus(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
+	rt, err := a.routeRef(r, r.PathValue("id"))
+	if err != nil {
+		return fail(err)
+	}
+	list, ok := a.gw.RouteStatus(rt.Name)
+	if !ok {
+		return fail(core.ErrNotFound)
+	}
+	return reply(w, http.StatusOK, map[string]any{"route": rt.Name, "strategy": rt.Strategy, "status": list})
+}
+
 func (a *API) updateRoute(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
 	rt, err := a.routeRef(r, r.PathValue("id"))
 	if err != nil {

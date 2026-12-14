@@ -156,6 +156,7 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 				rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest, "the request body cannot be sent: "+err.Error(), 0)
 				return
 			}
+			sent := g.o.now()
 			resp, err := g.call(ctx, r, cand, api.op, upBody, false)
 			if ce, ok := errors.AsType[*credentialError](err); ok {
 				g.disable(ctx, cand, "the credential cannot be used: "+truncate(ce.Error(), 200))
@@ -209,6 +210,7 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 			rec.InputTokens = n
 			rec.Cost, rec.Unpriced = pricing.Cost(price, found, translate.Usage{Input: n})
 			rec.Unpriced = rec.Unpriced || fallback
+			g.measure(cand, rec, start, sent, 0, false)
 			return
 		}
 		g.giveUp(w, d, rec, model, last, why, true)

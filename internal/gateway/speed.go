@@ -1,0 +1,142 @@
+package gateway
+
+import (
+	"maps"
+	"math"
+	"sync"
+	"time"
+)
+
+// The fastest strategy's measurements: an exponentially weighted moving
+// average of each target's and each credential's time to first token and
+// output speed, kept in this process.
+const (
+	// speedAlpha is the weight of a new sample in the averages.
+	speedAlpha = 0.3
+	// speedStale is how old a target's last sample may be before the
+	// fastest strategy measures it again, as if it were untested.
+	speedStale = 10 * time.Minute
+	// speedExplore is one in how many requests of a fastest route go to
+	// a random target rather than the fastest, to measure it again.
+	speedExplore = 20
+	// speedReference is the reply length, in output tokens, whose
+	// expected time ranks targets: time to first token plus this many
+	// tokens at the measured speed.
+	speedReference = 256
+	// minSpeedSpan is the shortest generation whose speed is measured;
+	// shorter ones say little about the rate.
+	minSpeedSpan = 100 * time.Millisecond
+)
+
+// speed is what weir measured of one target or credential.
+type speed struct {
+	// TTFT is the average time to the first token, in seconds.
+	TTFT float64
+	// TPS is the average output speed in tokens per second; zero until a
+	// streamed reply measured it.
+	TPS float64
+	// Samples counts the requests measured.
+	Samples int
+	// At is when the last sample was taken.
+	At time.Time
+}
+
+// score is the expected time of a reply of speedReference tokens, or the
+// time to first token alone without withRate.
+func (s speed) score(withRate bool) float64 {
+	if withRate && s.TPS > 0 {
+		return s.TTFT + speedReference/s.TPS
+	}
+	return s.TTFT
+}
+
+// speeds holds the measurements by target ID and by candidate ID.
+type speeds struct {
+	mu sync.Mutex
+	m  map[string]speed
+}
+
+func newSpeeds() *speeds { return &speeds{m: map[string]speed{}} }
+
+// observe records a successful request of c: the time from sending it to
+// its first token, and the output tokens written over gen after that,
+// which measure the speed when gen is long enough.
+func (s *speeds) observe(c candidate, at time.Time, ttft time.Duration, output int64, gen time.Duration) {
+	if ttft < 0 {
+		return
+	}
+	tps := 0.0
+	if output > 0 && gen >= minSpeedSpan {
+		tps = float64(output) / gen.Seconds()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ids := []string{c.targetID()}
+	if c.cred != nil {
+		ids = append(ids, c.id())
+	}
+	for _, id := range ids {
+		cur := s.m[id]
+		cur.TTFT = ewma(cur.TTFT, ttft.Seconds(), cur.Samples == 0)
+		if tps > 0 {
+			cur.TPS = ewma(cur.TPS, tps, cur.TPS == 0)
+		}
+		cur.Samples++
+		cur.At = at
+		s.m[id] = cur
+	}
+}
+
+func ewma(cur, sample float64, first bool) float64 {
+	if first {
+		return sample
+	}
+	return cur + speedAlpha*(sample-cur)
+}
+
+// get returns the measurement of a target or candidate ID.
+func (s *speeds) get(id string) (speed, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sp, ok := s.m[id]
+	return sp, ok
+}
+
+// fastest returns the index of the fastest of n choices, whose IDs key
+// returns: a choice not measured, or not since speedStale, goes first so
+// that it is measured; otherwise the lowest expected time wins, counting
+// the output speed only when every choice has one. One request in
+// speedExplore goes to a random choice instead, so that a slow target
+// that recovered is noticed.
+func (s *speeds) fastest(n int, key func(int) string, now time.Time, rnd func(int) int) int {
+	if n <= 1 {
+		return 0
+	}
+	if rnd(speedExplore) == speedExplore-1 {
+		return rnd(n)
+	}
+	all := make([]speed, n)
+	withRate := true
+	for i := range n {
+		sp, ok := s.get(key(i))
+		if !ok || now.Sub(sp.At) > speedStale {
+			return i
+		}
+		all[i] = sp
+		withRate = withRate && sp.TPS > 0
+	}
+	best, top := 0, math.Inf(1)
+	for i, sp := range all {
+		if sc := sp.score(withRate); sc < top {
+			best, top = i, sc
+		}
+	}
+	return best
+}
+
+// snapshot copies the measurements, for metrics and status.
+func (s *speeds) snapshot() map[string]speed {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.m)
+}

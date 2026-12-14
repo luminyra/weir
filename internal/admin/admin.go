@@ -132,6 +132,7 @@ func New(o Options) *API {
 	admin("GET /weir/v1/admin/routes", a.listRoutes)
 	admin("POST /weir/v1/admin/routes", a.createRoute)
 	admin("GET /weir/v1/admin/routes/{id}", a.getRoute)
+	admin("GET /weir/v1/admin/routes/{id}/status", a.routeStatus)
 	admin("PATCH /weir/v1/admin/routes/{id}", a.updateRoute)
 	admin("DELETE /weir/v1/admin/routes/{id}", a.deleteRoute)
 

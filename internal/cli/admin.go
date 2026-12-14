@@ -19,6 +19,7 @@ const adminUsage = `usage: weir admin <resource> <command> [flags]
   members|projects|keys|providers|routes  list | get <id> | create [data] | update <id> [data] | delete <id>
   keys revoke <id>                        revoke a key
   providers test <id> -model <model>      send a test request; -credential picks the key
+  routes status <id>                      each target and credential: available, cooling, speed
   providers credentials <id>              list | get <cred> | add [data] | update <cred> [data] | remove <cred>:
                                           the provider's key pool; data: label, secret, weight, disabled
   models                                  list | unpriced | set <name> [data] | update <name> [data] | delete <name>:
@@ -110,6 +111,11 @@ func Admin(ctx context.Context, args []string, env Env) error {
 				return usageErr("weir admin keys revoke <id>")
 			}
 			method, path, payload = http.MethodPatch, base+"/"+url.PathEscape(pos[0]), []byte(`{"revoked":true}`)
+		case resource == "routes" && verb == "status":
+			if len(pos) != 1 {
+				return usageErr("weir admin routes status <id>")
+			}
+			method, path = http.MethodGet, base+"/"+url.PathEscape(pos[0])+"/status"
 		case resource == "providers" && verb == "test":
 			if len(pos) != 1 || *model == "" {
 				return usageErr("weir admin providers test <id> -model <model>")

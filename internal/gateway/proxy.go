@@ -243,6 +243,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			g.o.Logger.InfoContext(ctx, "request cannot be translated for a target", slog.String("target", cand.targetID()), slog.Any("error", err))
 			continue
 		}
+		sent := g.o.now()
 		resp, err := g.send(ctx, r, cand, upBody, stream)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -292,9 +293,29 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		rec.OutputTokens, rec.ReasoningTokens = usage.Output, usage.Reasoning
 		rec.Cost, rec.Unpriced = pricing.Cost(price, found, usage)
 		rec.Unpriced = rec.Unpriced || fallback
+		g.measure(cand, rec, start, sent, usage.Output, stream)
 		return
 	}
 	g.giveUp(w, c.dialect, rec, model, last, why, false)
+}
+
+// measure records how fast c answered a request that succeeded, which
+// it sent at sent: the time to the first byte the client got, and for a
+// stream the output speed after it.
+func (g *Gateway) measure(c candidate, rec *store.Usage, start, sent time.Time, output int64, stream bool) {
+	if rec.Status != http.StatusOK || rec.ErrorKind != "" {
+		return
+	}
+	end := g.o.now()
+	first := start.Add(time.Duration(rec.TTFTMillis) * time.Millisecond)
+	if first.Before(sent) {
+		first = sent
+	}
+	gen := time.Duration(0)
+	if stream {
+		gen = end.Sub(first)
+	}
+	g.health.speeds.observe(c, end, first.Sub(sent), output, gen)
 }
 
 // giveUp answers a request no target served: with the last upstream

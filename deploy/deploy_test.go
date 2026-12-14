@@ -26,6 +26,8 @@ var metrics = []string{
 	"weir_targets_cooling",
 	"weir_providers_disabled",
 	"weir_probes_total",
+	"weir_target_ttft_seconds",
+	"weir_target_output_tokens_per_second",
 }
 
 var metricName = regexp.MustCompile(`\bweir_[A-Za-z_]+`)

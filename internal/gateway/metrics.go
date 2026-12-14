@@ -30,6 +30,8 @@ type Metrics struct {
 	unavailable metric.Int64ObservableGauge
 	disabled    metric.Int64ObservableGauge
 	credsOff    metric.Int64ObservableGauge
+	speedTTFT   metric.Float64ObservableGauge
+	speedTPS    metric.Float64ObservableGauge
 }
 
 var latencyBuckets = []float64{0.1, 0.25, 0.5, 1, 2, 4, 8, 15, 30, 60, 120, 300, 600}
@@ -76,6 +78,14 @@ func NewMetrics(mp metric.MeterProvider) (*Metrics, error) {
 		return nil, err
 	}
 	if out.disabled, err = m.Int64ObservableGauge("weir.providers.disabled", metric.WithDescription("Providers turned off now, by provider and by whom.")); err != nil {
+		return nil, err
+	}
+	if out.speedTTFT, err = m.Float64ObservableGauge("weir.target.ttft", metric.WithUnit("s"),
+		metric.WithDescription("This instance's moving average of a target's time to the first token, which the fastest strategy ranks by.")); err != nil {
+		return nil, err
+	}
+	if out.speedTPS, err = m.Float64ObservableGauge("weir.target.output_tokens_per_second",
+		metric.WithDescription("This instance's moving average of a target's output speed in streamed replies.")); err != nil {
 		return nil, err
 	}
 	if out.probes, err = m.Int64Counter("weir.probes", metric.WithDescription("Probes of providers and credentials turned off and targets cooling down, by provider, kind and result.")); err != nil {
@@ -223,7 +233,18 @@ func (m *Metrics) observe(g *Gateway) error {
 					attribute.String("credential", c.Label), attribute.String("by", by)))
 			}
 		}
+		for id, sp := range g.health.speeds.snapshot() {
+			name, model, _, one := splitID(id)
+			if one {
+				continue // a credential's; the gauges are by target
+			}
+			attrs := metric.WithAttributes(attribute.String("provider", name), attribute.String("model", model))
+			o.ObserveFloat64(m.speedTTFT, sp.TTFT, attrs)
+			if sp.TPS > 0 {
+				o.ObserveFloat64(m.speedTPS, sp.TPS, attrs)
+			}
+		}
 		return nil
-	}, m.unavailable, m.disabled, m.credsOff)
+	}, m.unavailable, m.disabled, m.credsOff, m.speedTTFT, m.speedTPS)
 	return err
 }

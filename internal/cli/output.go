@@ -58,6 +58,7 @@ var columns = map[string][]string{
 	"presets":   {"name", "platform", "auth", "endpoints"},
 	"sources":   {"source", "models", "synced_at", "skipped", "added", "removed", "repriced", "error"},
 	"results":   {"dialect", "ok", "status", "latency_ms", "error"},
+	"status":    {"provider", "model", "credential", "available", "cooling_until", "ttft_ms", "tokens_per_second", "samples"},
 }
 
 // printOutput writes an API response as JSON or as a table. A response

@@ -395,6 +395,12 @@ func TestProvidersRoutesAndTraffic(t *testing.T) {
 	if len(r.v["targets"].([]any)) != 1 || str(r.v["targets"].([]any)[0], "model") != "m2" {
 		t.Errorf("patched route: %s", r.body)
 	}
+	if st := h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/routes/chat/status", "")); len(list(st.v, "status")) != 1 ||
+		list(st.v, "status")[0].(map[string]any)["available"] != true || list(st.v, "status")[0].(map[string]any)["samples"] != nil {
+		t.Errorf("route status: %s", st.body)
+	}
+	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/routes/ghost/status", ""))
+	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/routes/chat", `{"strategy":"fastest"}`))
 	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/routes/chat", `{"strategy":"random"}`))
 	h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/routes", ""))
 	if str(r.v, "kind") != "chat" {
@@ -473,7 +479,7 @@ func TestProvidersRoutesAndTraffic(t *testing.T) {
 	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/routes/chat", ""))
 
 	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/audit?limit=100", ""))
-	if n := len(list(r.v, "entries")); n != 17 {
+	if n := len(list(r.v, "entries")); n != 18 {
 		t.Errorf("audit has %d entries", n)
 	}
 	if strings.Contains(r.body, "sk-test") || strings.Contains(r.body, "sk-wrong") {

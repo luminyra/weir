@@ -5,7 +5,7 @@
 A model gateway for a team, assembled from the [Luminyra](https://github.com/luminyra) libraries. One binary and a PostgreSQL database give you:
 
 - one endpoint and one key per member for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place, plus OpenAI embeddings and Cohere-style rerank;
-- routes: a model name that clients ask for, served by one or more provider models, with priority or weighted choice, sticky sessions for prompt caches, and failover before the first byte;
+- routes: a model name that clients ask for, served by one or more provider models, with priority, weighted or fastest-first choice, sticky sessions for prompt caches, and failover before the first byte;
 - translation between the four APIs when a route's provider speaks another one ([loom](https://github.com/luminyra/loom));
 - providers from built-in presets (Anthropic, OpenAI, Gemini, DeepSeek, Moonshot, Zhipu, Bailian, MiniMax, Volcengine, SiliconFlow, OpenRouter, xAI, Mistral, Groq, Ollama, Voyage AI, Jina AI, Cohere), the cloud platforms (Claude and Gemini on Vertex AI, Claude on Amazon Bedrock, Azure OpenAI) or any OpenAI- or Anthropic-compatible endpoint, each with a pool of credentials sealed in the database;
 - cooldowns from the providers' rate limit headers per credential, outlier ejection, and credentials turned off when a provider refuses them;
@@ -215,7 +215,17 @@ Each request picks a target, then one of its provider's enabled credentials by w
 
 ## Routing and failover
 
-A route's targets are tried in order of `priority` (higher first), choosing by `weight` within a priority; the `weighted` strategy chooses by weight among all. Within a target, a credential of its provider is chosen by the credentials' weights. A sticky route keeps a session on one target and credential while they are healthy; the session is the key plus `X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`. The target, and then the credential, are chosen by weighted rendezvous hashing of the session over the eligible ones, so every instance picks the same with no shared state, and only the sessions of a target or credential that leaves move.
+A route's `strategy` says how it chooses among its targets:
+
+| Strategy | Chooses |
+| --- | --- |
+| `priority` (the default) | the targets of the highest `priority` that can take the request, by `weight` among them |
+| `weighted` | by `weight` among all targets |
+| `fastest` | the target that answered fastest lately, then its fastest credential |
+
+Within a target, a credential of its provider is chosen by the credentials' weights, or by speed under `fastest`.
+
+`fastest` ranks by what this instance measured of each target and credential: a moving average (each new request weighs 30%) of the time from sending a request upstream to the first byte the client got, and, from streamed replies, of the output tokens per second after it. The expected time of a reply of 256 tokens, the time to first token plus 256 tokens at the measured speed, ranks them; when a target has no measured speed yet, the time to first token alone ranks all of them. A target or credential never measured, or not since 10 minutes, goes first, so a new target is tried and a slow one that recovered is noticed; one request in 20 goes to a random target to measure it again. Priorities and weights play no part. The measurements are kept per instance and start afresh at a restart; `weir admin routes status NAME` shows them. A sticky route keeps a session on one target and credential while they are healthy; the session is the key plus `X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`. The target, and then the credential, are chosen by weighted rendezvous hashing of the session over the eligible ones, so every instance picks the same with no shared state, and only the sessions of a target or credential that leaves move.
 
 weir moves to the next target only before anything has been sent to the client. What an upstream answer does:
 
@@ -293,6 +303,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/keys` POST | returns the key once, as `key` |
 | `/admin/keys/{id}` PATCH | `{"revoked": true}` revokes |
 | `/admin/providers/{id}/test` POST | `{"model": "...", "dialect": "", "credential": ""}` sends a small request to each endpoint, with the named or the first enabled credential, and reports status, latency and the reply; a model of an `embedding` or `rerank` route is tested with an embedding or a rerank |
+| `/admin/routes/{id}/status` | GET: each target and credential of the route as this instance sees it: `available`, `cooling_until`, `rate_limited`, and the measured `ttft_ms`, `tokens_per_second`, `samples` and `measured_at` |
 | `/admin/providers/{id}/credentials` | GET, POST `{"label", "secret", "weight", "disabled"}`; `/{cred}` GET, PATCH, DELETE; `{cred}` is an ID or a label; not paged |
 | `/admin/models`, `/admin/models/{name}` | GET; PUT replaces `{"price", "context_window", "max_output_tokens"}`, PATCH changes the members it names, DELETE |
 | `/admin/models/unpriced` | GET: route targets whose models have no price |
@@ -308,7 +319,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 
 Lists take `?limit=` (default 50, at most 500) and `?after=`, and answer with `next`, the cursor of the following page, until the last one.
 
-A route is `{"name", "kind", "description", "strategy", "sticky", "targets"}`; `kind` is `chat` (the default), `embedding` or `rerank`, and an `embedding` or `rerank` route's providers must have an `openai` or `rerank` endpoint.
+A route is `{"name", "kind", "description", "strategy", "sticky", "targets"}`; `strategy` is `priority`, `weighted` or `fastest`; `kind` is `chat` (the default), `embedding` or `rerank`, and an `embedding` or `rerank` route's providers must have an `openai` or `rerank` endpoint.
 
 Provider credentials are write-only: the API shows `has_credential` and each credential without its `secret`.
 
@@ -342,8 +353,10 @@ Provider credentials are write-only: the API shows `has_credential` and each cre
 | `weir_provider_disables_total` | `provider` | providers without credentials turned off because the provider refused a request |
 | `weir_providers_disabled` | `provider`, `by` | 1 for a provider off now, by `auto` or `admin`, else 0 |
 | `weir_probes_total` | `provider`, `kind`, `result` | probes of providers, credentials and targets out of service; `kind` is `provider`, `credential` or `target` |
+| `weir_target_ttft_seconds` | `provider`, `model` | this instance's moving average of a target's time to first token, which `fastest` ranks by |
+| `weir_target_output_tokens_per_second` | `provider`, `model` | this instance's moving average of a target's output speed in streamed replies |
 
-[deploy/grafana/weir-dashboard.json](deploy/grafana/weir-dashboard.json) is a Grafana dashboard over them: traffic by route, provider, member and API, errors, latency and time to first byte percentiles, tokens, cost by provider, member, model and project, and provider health, with data source, provider, model and member variables. Import it in Grafana under Dashboards, New, Import. [deploy/prometheus/weir-alerts.yaml](deploy/prometheus/weir-alerts.yaml) holds alerting rules: an instance down, a high error ratio, a route with no provider, a provider or credential left off, a provider failing, long rate limits, a slow first byte, failing probes and an hourly spending threshold; add it to `rule_files` and tune the thresholds. `go test ./deploy` checks that both parse and query only metrics weir exports.
+[deploy/grafana/weir-dashboard.json](deploy/grafana/weir-dashboard.json) is a Grafana dashboard over them: traffic by route, provider, member and API, errors, latency and time to first byte percentiles, the speeds `fastest` measured, tokens, cost by provider, member, model and project, and provider health, with data source, provider, model and member variables. Import it in Grafana under Dashboards, New, Import. [deploy/prometheus/weir-alerts.yaml](deploy/prometheus/weir-alerts.yaml) holds alerting rules: an instance down, a high error ratio, a route with no provider, a provider or credential left off, a provider failing, long rate limits, a slow first byte, failing probes and an hourly spending threshold; add it to `rule_files` and tune the thresholds. `go test ./deploy` checks that both parse and query only metrics weir exports.
 
 ## Development
 
