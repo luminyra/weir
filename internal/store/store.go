@@ -26,32 +26,34 @@ type Store struct {
 	keys *secret.Keyring
 	now  func() time.Time
 
-	members   *cask.Table[memberPO]
-	projects  *cask.Table[projectPO]
-	apiKeys   *cask.Table[keyPO]
-	providers *cask.Table[providerPO]
-	routes    *cask.Table[routePO]
-	models    *cask.Table[modelPO]
-	budgets   *cask.Table[budgetPO]
-	usage     *cask.Table[usagePO]
-	audit     *cask.Table[auditPO]
-	alerts    *cask.Table[alertEndpointPO]
+	members     *cask.Table[memberPO]
+	projects    *cask.Table[projectPO]
+	apiKeys     *cask.Table[keyPO]
+	providers   *cask.Table[providerPO]
+	credentials *cask.Table[credentialPO]
+	routes      *cask.Table[routePO]
+	models      *cask.Table[modelPO]
+	budgets     *cask.Table[budgetPO]
+	usage       *cask.Table[usagePO]
+	audit       *cask.Table[auditPO]
+	alerts      *cask.Table[alertEndpointPO]
 }
 
 // New returns a store on db that seals credentials with keys.
 func New(db *cask.DB, keys *secret.Keyring) *Store {
 	return &Store{
 		db: db, keys: keys, now: time.Now,
-		members:   db.Table[memberPO]("members"),
-		projects:  db.Table[projectPO]("projects"),
-		apiKeys:   db.Table[keyPO]("keys"),
-		providers: db.Table[providerPO]("providers"),
-		routes:    db.Table[routePO]("routes"),
-		models:    db.Table[modelPO]("models"),
-		budgets:   db.Table[budgetPO]("budgets"),
-		usage:     db.Table[usagePO]("usage_logs"),
-		audit:     db.Table[auditPO]("audit_log"),
-		alerts:    db.Table[alertEndpointPO]("alert_endpoints"),
+		members:     db.Table[memberPO]("members"),
+		projects:    db.Table[projectPO]("projects"),
+		apiKeys:     db.Table[keyPO]("keys"),
+		providers:   db.Table[providerPO]("providers"),
+		credentials: db.Table[credentialPO]("provider_credentials"),
+		routes:      db.Table[routePO]("routes"),
+		models:      db.Table[modelPO]("models"),
+		budgets:     db.Table[budgetPO]("budgets"),
+		usage:       db.Table[usagePO]("usage_logs"),
+		audit:       db.Table[auditPO]("audit_log"),
+		alerts:      db.Table[alertEndpointPO]("alert_endpoints"),
 	}
 }
 
@@ -306,7 +308,6 @@ type providerPO struct {
 	Name           string                       `db:"name"`
 	Preset         string                       `db:"preset"`
 	Endpoints      cask.JSON[map[string]string] `db:"endpoints"`
-	Credential     string                       `db:"credential"`
 	Headers        cask.JSON[map[string]string] `db:"headers"`
 	Options        cask.JSON[map[string]string] `db:"options"`
 	Proxy          string                       `db:"proxy"`
@@ -318,19 +319,15 @@ type providerPO struct {
 	UpdatedAt      time.Time                    `db:"updated_at"`
 }
 
-func (s *Store) providerDomain(po providerPO) (core.Provider, error) {
-	cred, err := s.keys.Open(po.Credential, po.ID.String())
-	if err != nil {
-		return core.Provider{}, errors.Join(errors.New("provider "+po.Name+": credential does not decrypt; check secrets.key"), err)
-	}
+func (po providerPO) domain() core.Provider {
 	return core.Provider{
-		ID: po.ID, Name: po.Name, Preset: po.Preset, Endpoints: po.Endpoints.V, Credential: cred,
+		ID: po.ID, Name: po.Name, Preset: po.Preset, Endpoints: po.Endpoints.V,
 		Headers: po.Headers.V, Options: po.Options.V, Proxy: po.Proxy, Disabled: po.Disabled, DisabledReason: po.DisabledReason,
 		DisabledBy: po.DisabledBy, NoProbe: po.NoProbe, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
-	}, nil
+	}
 }
 
-func (s *Store) providerRow(p *core.Provider) providerPO {
+func providerRow(p *core.Provider) providerPO {
 	endpoints, headers, options := p.Endpoints, p.Headers, p.Options
 	if endpoints == nil {
 		endpoints = map[string]string{}
@@ -343,10 +340,38 @@ func (s *Store) providerRow(p *core.Provider) providerPO {
 	}
 	return providerPO{
 		ID: p.ID, Name: p.Name, Preset: p.Preset, Endpoints: cask.JSON[map[string]string]{V: endpoints},
-		Credential: s.keys.Seal(p.Credential, p.ID.String()), Headers: cask.JSON[map[string]string]{V: headers},
+		Headers: cask.JSON[map[string]string]{V: headers},
 		Options: cask.JSON[map[string]string]{V: options}, Proxy: p.Proxy, Disabled: p.Disabled, DisabledReason: p.DisabledReason,
 		DisabledBy: p.DisabledBy, NoProbe: p.NoProbe, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 	}
+}
+
+// withCredentials adds their credentials, decrypted, to providers.
+func (s *Store) withCredentials(ctx context.Context, list []core.Provider) ([]core.Provider, error) {
+	if len(list) == 0 {
+		return list, nil
+	}
+	ids := make([]uuid.UUID, len(list))
+	for i, p := range list {
+		ids[i] = p.ID
+	}
+	rows, err := s.db.List[credentialPO](ctx, "SELECT * FROM provider_credentials WHERE provider_id IN (@ids) ORDER BY created_at, id",
+		cask.Args{"ids": ids})
+	if err != nil {
+		return nil, err
+	}
+	byProvider := map[uuid.UUID][]core.Credential{}
+	for _, po := range rows {
+		c, err := s.credentialDomain(po)
+		if err != nil {
+			return nil, err
+		}
+		byProvider[c.ProviderID] = append(byProvider[c.ProviderID], c)
+	}
+	for i := range list {
+		list[i].Credentials = byProvider[list[i].ID]
+	}
+	return list, nil
 }
 
 // Providers lists the providers by name, with decrypted credentials.
@@ -355,47 +380,69 @@ func (s *Store) Providers(ctx context.Context) ([]core.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]core.Provider, 0, len(rows))
-	for _, po := range rows {
-		p, err := s.providerDomain(po)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, p)
-	}
-	return out, nil
+	return s.withCredentials(ctx, mapRows(rows, providerPO.domain))
 }
 
-// Provider returns a provider by ID, with its decrypted credential.
+// Provider returns a provider by ID, with its decrypted credentials.
 func (s *Store) Provider(ctx context.Context, id uuid.UUID) (core.Provider, error) {
 	po, err := s.providers.Get(ctx, id)
 	if err != nil {
 		return core.Provider{}, mapErr(err)
 	}
-	return s.providerDomain(po)
+	list, err := s.withCredentials(ctx, []core.Provider{po.domain()})
+	if err != nil {
+		return core.Provider{}, err
+	}
+	return list[0], nil
 }
 
-// CreateProvider inserts p, setting its ID and times. The caller validated
-// it against the presets.
+// CreateProvider inserts p and its credentials, setting their IDs and
+// times. p.Credential, when set, becomes a credential labelled "default".
+// The caller validated p against the presets.
 func (s *Store) CreateProvider(ctx context.Context, p *core.Provider) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
+	if p.Credential != "" && len(p.Credentials) > 0 {
+		return core.Invalid("credential", "give credential or credentials, not both")
+	}
 	p.ID = uuid.NewV7()
 	p.CreatedAt = s.stamp()
 	p.UpdatedAt = p.CreatedAt
-	po := s.providerRow(p)
-	return mapErr(s.providers.Insert(ctx, &po))
+	creds := p.Credentials
+	if p.Credential != "" {
+		creds = []core.Credential{{Label: core.DefaultCredential, Secret: p.Credential}}
+	}
+	for i := range creds {
+		if err := creds[i].Validate(); err != nil {
+			return err
+		}
+	}
+	return s.db.Tx(ctx, func(ctx context.Context) error {
+		po := providerRow(p)
+		if err := s.providers.Insert(ctx, &po); err != nil {
+			return mapErr(err)
+		}
+		for i := range creds {
+			creds[i].ProviderID = p.ID
+			if err := s.CreateCredential(ctx, &creds[i]); err != nil {
+				return err
+			}
+		}
+		p.Credential, p.Credentials = "", creds
+		return nil
+	})
 }
 
-// UpdateProvider writes p, sealing its credential again.
+// UpdateProvider writes p's own fields; its credentials change with
+// [Store.UpdateCredential] and the like.
 func (s *Store) UpdateProvider(ctx context.Context, p *core.Provider) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
 	p.UpdatedAt = s.stamp()
-	po := s.providerRow(p)
-	return mapErr(s.providers.Update(ctx, &po, &po.Name, &po.Preset, &po.Endpoints, &po.Credential, &po.Headers,
+	po := providerRow(p)
+	return mapErr(s.providers.Update(ctx, &po, &po.Name, &po.Preset, &po.Endpoints, &po.Headers,
 		&po.Options, &po.Proxy, &po.Disabled, &po.DisabledReason, &po.DisabledBy, &po.NoProbe, &po.UpdatedAt))
 }
 
@@ -416,29 +463,142 @@ func (s *Store) EnableProvider(ctx context.Context, id uuid.UUID) (bool, error) 
 	return n > 0, err
 }
 
-// DeleteProvider deletes a provider.
+// DeleteProvider deletes a provider and its credentials.
 func (s *Store) DeleteProvider(ctx context.Context, id uuid.UUID) error {
 	return mapErr(s.providers.Delete(ctx, id))
 }
 
-// ResealCredentials seals again the credentials sealed with an old key and
+// --- credentials ---
+
+type credentialPO struct {
+	ID             uuid.UUID `db:"id,pk"`
+	ProviderID     uuid.UUID `db:"provider_id"`
+	Label          string    `db:"label"`
+	Secret         string    `db:"secret"`
+	Weight         int       `db:"weight"`
+	Disabled       bool      `db:"disabled"`
+	DisabledReason string    `db:"disabled_reason"`
+	DisabledBy     string    `db:"disabled_by"`
+	CreatedAt      time.Time `db:"created_at"`
+	UpdatedAt      time.Time `db:"updated_at"`
+}
+
+func (s *Store) credentialDomain(po credentialPO) (core.Credential, error) {
+	secret, err := s.keys.Open(po.Secret, po.ID.String())
+	if err != nil {
+		return core.Credential{}, errors.Join(errors.New("credential "+po.Label+" of provider "+po.ProviderID.String()+" does not decrypt; check secrets.key"), err)
+	}
+	return core.Credential{
+		ID: po.ID, ProviderID: po.ProviderID, Label: po.Label, Secret: secret, Weight: po.Weight,
+		Disabled: po.Disabled, DisabledReason: po.DisabledReason, DisabledBy: po.DisabledBy,
+		CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
+	}, nil
+}
+
+func (s *Store) credentialRow(c *core.Credential) credentialPO {
+	return credentialPO{
+		ID: c.ID, ProviderID: c.ProviderID, Label: c.Label, Secret: s.keys.Seal(c.Secret, c.ID.String()), Weight: c.Weight,
+		Disabled: c.Disabled, DisabledReason: c.DisabledReason, DisabledBy: c.DisabledBy,
+		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
+	}
+}
+
+// Credentials lists a provider's credentials, oldest first.
+func (s *Store) Credentials(ctx context.Context, provider uuid.UUID) ([]core.Credential, error) {
+	rows, err := s.db.List[credentialPO](ctx, "SELECT * FROM provider_credentials WHERE provider_id = @id ORDER BY created_at, id",
+		cask.Args{"id": provider})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]core.Credential, 0, len(rows))
+	for _, po := range rows {
+		c, err := s.credentialDomain(po)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// Credential returns a credential by ID.
+func (s *Store) Credential(ctx context.Context, id uuid.UUID) (core.Credential, error) {
+	po, err := s.credentials.Get(ctx, id)
+	if err != nil {
+		return core.Credential{}, mapErr(err)
+	}
+	return s.credentialDomain(po)
+}
+
+// CreateCredential inserts c into its provider's pool, setting its ID and
+// times.
+func (s *Store) CreateCredential(ctx context.Context, c *core.Credential) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	c.ID = uuid.NewV7()
+	c.CreatedAt = s.stamp()
+	c.UpdatedAt = c.CreatedAt
+	po := s.credentialRow(c)
+	err := s.credentials.Insert(ctx, &po)
+	if err != nil && isForeignKey(err) {
+		return core.ErrNotFound
+	}
+	return mapErr(err)
+}
+
+// UpdateCredential writes c, sealing its secret again.
+func (s *Store) UpdateCredential(ctx context.Context, c *core.Credential) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	c.UpdatedAt = s.stamp()
+	po := s.credentialRow(c)
+	return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Secret, &po.Weight, &po.Disabled,
+		&po.DisabledReason, &po.DisabledBy, &po.UpdatedAt))
+}
+
+// DeleteCredential deletes a credential.
+func (s *Store) DeleteCredential(ctx context.Context, id uuid.UUID) error {
+	return mapErr(s.credentials.Delete(ctx, id))
+}
+
+// DisableCredential turns a credential off with a reason, after the
+// upstream refused it, unless it is off. It reports whether it changed
+// the credential.
+func (s *Store) DisableCredential(ctx context.Context, id uuid.UUID, reason string) (bool, error) {
+	n, err := s.credentials.UpdateWhere(ctx, cask.Args{"id": id, "disabled": false},
+		cask.Args{"disabled": true, "disabled_reason": reason, "disabled_by": core.DisabledAuto, "updated_at": s.stamp()})
+	return n > 0, err
+}
+
+// EnableCredential turns on a credential that weir turned off, after a
+// probe succeeded; one an admin turned off stays off. It reports whether
+// it changed the credential.
+func (s *Store) EnableCredential(ctx context.Context, id uuid.UUID) (bool, error) {
+	n, err := s.credentials.UpdateWhere(ctx, cask.Args{"id": id, "disabled": true, "disabled_by": core.DisabledAuto},
+		cask.Args{"disabled": false, "disabled_reason": "", "disabled_by": "", "updated_at": s.stamp()})
+	return n > 0, err
+}
+
+// ResealCredentials seals again the secrets sealed with an old key and
 // reports how many it changed.
 func (s *Store) ResealCredentials(ctx context.Context) (int, error) {
-	rows, err := s.db.List[providerPO](ctx, "SELECT * FROM providers")
+	rows, err := s.db.List[credentialPO](ctx, "SELECT * FROM provider_credentials")
 	if err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, po := range rows {
-		if !s.keys.Stale(po.Credential) {
+		if !s.keys.Stale(po.Secret) {
 			continue
 		}
-		p, err := s.providerDomain(po)
+		c, err := s.credentialDomain(po)
 		if err != nil {
 			return n, err
 		}
-		po.Credential = s.keys.Seal(p.Credential, po.ID.String())
-		if err := s.providers.Update(ctx, &po, &po.Credential); err != nil {
+		po.Secret = s.keys.Seal(c.Secret, po.ID.String())
+		if err := s.credentials.Update(ctx, &po, &po.Secret); err != nil {
 			return n, err
 		}
 		n++

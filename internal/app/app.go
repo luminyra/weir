@@ -178,7 +178,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 	if n, err := st.ResealCredentials(ctx); err != nil {
 		return fmt.Errorf("reseal credentials: %w", err)
 	} else if n > 0 {
-		logger.Info("provider credentials sealed with the current key", slog.Int("providers", n))
+		logger.Info("credentials sealed with the current key", slog.Int("credentials", n))
 	}
 
 	a := &app{cfg: cfg, store: st, prices: pricing.New(), logger: logger,
@@ -321,7 +321,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 	if p := cfg.Probe; !p.Disabled {
 		prober := a.gw.NewProber(gateway.ProberOptions{
 			Interval: p.Interval, MinBackoff: p.MinBackoff, MaxBackoff: p.MaxBackoff, Timeout: p.Timeout,
-			Recover: a.recoverProvider, Clear: st.ClearCooldown,
+			Recover: a.recoverProvider, RecoverCredential: a.recoverCredential, Clear: st.ClearCooldown,
 		})
 		service.Add(srv.Worker("probe", prober.Run))
 	}
@@ -561,7 +561,8 @@ func (a *app) recoverProvider(ctx context.Context, p core.Provider) (bool, error
 	return true, a.reload(ctx)
 }
 
-// disabler records a refused credential and makes every instance reload.
+// disabler records a refused credential, or a provider without one, and
+// makes every instance reload.
 type disabler struct{ a *app }
 
 func (d disabler) DisableProvider(ctx context.Context, id uuid.UUID, reason string) (bool, error) {
@@ -576,4 +577,36 @@ func (d disabler) DisableProvider(ctx context.Context, id uuid.UUID, reason stri
 		d.a.logger.WarnContext(ctx, "cannot notify other instances", slog.Any("error", err))
 	}
 	return true, d.a.reload(ctx)
+}
+
+func (d disabler) DisableCredential(ctx context.Context, provider, id uuid.UUID, reason string) (bool, error) {
+	changed, err := d.a.store.DisableCredential(ctx, id, reason)
+	if err != nil || !changed {
+		return changed, err
+	}
+	if p, err := d.a.store.Provider(ctx, provider); err == nil {
+		for _, c := range p.Credentials {
+			if c.ID == id {
+				d.a.emit(ctx, alerts.CredentialDisabledEvent(p.Name, c.Label, reason))
+			}
+		}
+	}
+	if err := d.a.store.Notify(ctx); err != nil {
+		d.a.logger.WarnContext(ctx, "cannot notify other instances", slog.Any("error", err))
+	}
+	return true, d.a.reload(ctx)
+}
+
+// recoverCredential turns on a credential that weir turned off once a
+// probe succeeded, and makes every instance reload.
+func (a *app) recoverCredential(ctx context.Context, p core.Provider, c core.Credential) (bool, error) {
+	changed, err := a.store.EnableCredential(ctx, c.ID)
+	if err != nil || !changed {
+		return changed, err
+	}
+	a.emit(ctx, alerts.CredentialRecoveredEvent(p.Name, c.Label))
+	if err := a.store.Notify(ctx); err != nil {
+		a.logger.WarnContext(ctx, "cannot notify other instances", slog.Any("error", err))
+	}
+	return true, a.reload(ctx)
 }

@@ -333,7 +333,7 @@ func TestRateLimitCooldownFromHeaders(t *testing.T) {
 	}
 }
 
-func TestUnauthorizedDisablesProvider(t *testing.T) {
+func TestUnauthorizedDisablesCredential(t *testing.T) {
 	bad := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 		writeBody(w, 401, `{"error":{"message":"invalid api key","type":"invalid_request_error"}}`)
 	})
@@ -347,15 +347,35 @@ func TestUnauthorizedDisablesProvider(t *testing.T) {
 	select {
 	case <-e.dis.ch:
 	case <-time.After(5 * time.Second):
-		t.Fatal("provider not disabled")
+		t.Fatal("credential not disabled")
 	}
-	if e.dis.ids[0] != pa.ID {
-		t.Errorf("disabled %v", e.dis.ids)
+	if len(e.dis.creds) != 1 || e.dis.creds[0] != pa.ID || len(e.dis.ids) != 0 {
+		t.Errorf("disabled credentials %v, providers %v", e.dis.creds, e.dis.ids)
 	}
 	e.clock.advance(time.Hour)
 	e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
 	if bad.calls.Load() != 1 {
-		t.Errorf("disabled provider called %d times", bad.calls.Load())
+		t.Errorf("disabled credential called %d times", bad.calls.Load())
+	}
+	if rec := e.rec.last(t); rec.Credential != core.DefaultCredential || rec.Provider != "b" {
+		t.Errorf("record %+v", rec)
+	}
+
+	// A provider without credentials is turned off itself.
+	bare := newProvider("bare", "openai-compatible", map[string]string{"openai": bad.srv.URL + "/v1"})
+	bare.Credential = ""
+	e.data.Providers = append(e.data.Providers, bare)
+	e.data.Routes = append(e.data.Routes, newRoute("bare", core.StrategyPriority, target("bare", "up-model", 0, 0)))
+	e.apply()
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "bare")); r.status != 401 {
+		t.Fatalf("bare: status %d", r.status)
+	}
+	<-e.dis.ch
+	if len(e.dis.ids) != 1 || e.dis.ids[0] != bare.ID {
+		t.Errorf("disabled providers %v", e.dis.ids)
+	}
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "bare")); r.status != 503 {
+		t.Errorf("disabled provider: status %d", r.status)
 	}
 }
 

@@ -2,8 +2,10 @@ package admin
 
 import (
 	"cmp"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -345,7 +347,7 @@ func (a *API) deleteKey(w http.ResponseWriter, r *http.Request, p *gateway.Princ
 
 // --- providers ---
 
-// providerView is a provider as the API shows it: without its credential.
+// providerView is a provider as the API shows it: without its secrets.
 type providerView struct {
 	core.Provider
 	HasCredential     bool              `json:"has_credential"`
@@ -353,8 +355,9 @@ type providerView struct {
 }
 
 func viewProvider(p core.Provider) providerView {
-	v := providerView{Provider: p, HasCredential: p.Credential != ""}
+	v := providerView{Provider: p, HasCredential: len(p.Pool()) > 0}
 	v.Credential = ""
+	v.Credentials = viewCredentials(p.Credentials)
 	if eps, err := provider.Endpoints(&p); err == nil {
 		v.ResolvedEndpoints = map[string]string{}
 		for d, e := range eps {
@@ -362,6 +365,18 @@ func viewProvider(p core.Provider) providerView {
 		}
 	}
 	return v
+}
+
+// viewCredentials copies credentials without their secrets.
+func viewCredentials(list []core.Credential) []core.Credential {
+	if list == nil {
+		return nil
+	}
+	out := slices.Clone(list)
+	for i := range out {
+		out[i].Secret = ""
+	}
+	return out
 }
 
 func (a *API) providerRef(r *http.Request, ref string) (core.Provider, error) {
@@ -405,6 +420,13 @@ func (a *API) createProvider(w http.ResponseWriter, r *http.Request, p *gateway.
 	if prov.Disabled {
 		prov.DisabledBy = core.DisabledAdmin
 	}
+	for i := range prov.Credentials {
+		c := &prov.Credentials[i]
+		c.DisabledBy = ""
+		if c.Disabled {
+			c.DisabledBy = core.DisabledAdmin
+		}
+	}
 	if err := prov.Validate(); err != nil {
 		return fail(err)
 	}
@@ -414,7 +436,7 @@ func (a *API) createProvider(w http.ResponseWriter, r *http.Request, p *gateway.
 	if err := a.store.CreateProvider(r.Context(), &prov); err != nil {
 		return fail(err)
 	}
-	a.changed(r.Context(), p, "create", "provider", prov.ID.String(), map[string]any{"name": prov.Name, "preset": prov.Preset})
+	a.changed(r.Context(), p, "create", "provider", prov.ID.String(), map[string]any{"name": prov.Name, "preset": prov.Preset, "credentials": len(prov.Credentials)})
 	return reply(w, http.StatusCreated, viewProvider(prov))
 }
 
@@ -447,6 +469,9 @@ func (a *API) updateProvider(w http.ResponseWriter, r *http.Request, p *gateway.
 		return err
 	}
 	present := members(data)
+	if present["credentials"] {
+		return badRequest("change credentials with /weir/v1/admin/providers/{id}/credentials")
+	}
 	// Maps are replaced, not merged.
 	if present["endpoints"] {
 		prov.Endpoints = nil
@@ -477,7 +502,16 @@ func (a *API) updateProvider(w http.ResponseWriter, r *http.Request, p *gateway.
 	if _, err := provider.Endpoints(&prov); err != nil {
 		return fail(err)
 	}
-	if err := a.store.UpdateProvider(r.Context(), &prov); err != nil {
+	err = a.store.Tx(r.Context(), func(ctx context.Context) error {
+		if err := a.store.UpdateProvider(ctx, &prov); err != nil {
+			return err
+		}
+		if present["credential"] {
+			return a.replaceCredential(ctx, &prov)
+		}
+		return nil
+	})
+	if err != nil {
 		return fail(err)
 	}
 	changes := map[string]any{"name": prov.Name}
@@ -496,6 +530,38 @@ func (a *API) updateProvider(w http.ResponseWriter, r *http.Request, p *gateway.
 		a.emit(r.Context(), alerts.ProviderDisabledEvent(prov.Name, cmp.Or(prov.DisabledReason, "disabled by "+p.Member.Name)))
 	}
 	return reply(w, http.StatusOK, viewProvider(prov))
+}
+
+// replaceCredential applies a provider update's credential: the secret
+// of its only credential, or its first one when it has none; an empty
+// secret removes the only credential.
+func (a *API) replaceCredential(ctx context.Context, prov *core.Provider) error {
+	secret := prov.Credential
+	prov.Credential = ""
+	switch {
+	case len(prov.Credentials) > 1:
+		return core.Invalid("credential", fmt.Sprintf("the provider has %d credentials; change one with weir admin providers credentials", len(prov.Credentials)))
+	case len(prov.Credentials) == 0 && secret != "":
+		c := core.Credential{ProviderID: prov.ID, Label: core.DefaultCredential, Secret: secret}
+		if err := a.store.CreateCredential(ctx, &c); err != nil {
+			return err
+		}
+		prov.Credentials = []core.Credential{c}
+	case len(prov.Credentials) == 1 && secret == "":
+		if err := a.store.DeleteCredential(ctx, prov.Credentials[0].ID); err != nil {
+			return err
+		}
+		prov.Credentials = nil
+	case len(prov.Credentials) == 1:
+		c := &prov.Credentials[0]
+		c.Secret = secret
+		if c.Disabled && c.DisabledBy == core.DisabledAuto {
+			// A new secret is worth trying.
+			c.Disabled, c.DisabledReason, c.DisabledBy = false, "", ""
+		}
+		return a.store.UpdateCredential(ctx, c)
+	}
+	return nil
 }
 
 func (a *API) deleteProvider(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
@@ -517,8 +583,9 @@ func (a *API) testProvider(w http.ResponseWriter, r *http.Request, _ *gateway.Pr
 		return fail(err)
 	}
 	var req struct {
-		Model   string `json:"model"`
-		Dialect string `json:"dialect"`
+		Model      string `json:"model"`
+		Dialect    string `json:"dialect"`
+		Credential string `json:"credential"`
 	}
 	if err := decode(r, &req); err != nil {
 		return err
@@ -526,11 +593,147 @@ func (a *API) testProvider(w http.ResponseWriter, r *http.Request, _ *gateway.Pr
 	if req.Model == "" {
 		return badRequest("model is required")
 	}
-	results, err := a.gw.Probe(r.Context(), prov, req.Dialect, req.Model, a.client)
+	results, err := a.gw.Probe(r.Context(), prov, req.Credential, req.Dialect, req.Model, a.client)
 	if err != nil {
 		return fail(err)
 	}
 	return reply(w, http.StatusOK, map[string]any{"results": results})
+}
+
+// --- credentials ---
+
+func (a *API) credentialRef(r *http.Request) (core.Provider, core.Credential, error) {
+	prov, err := a.providerRef(r, r.PathValue("id"))
+	if err != nil {
+		return prov, core.Credential{}, err
+	}
+	ref := r.PathValue("cred")
+	for _, c := range prov.Credentials {
+		if c.ID.String() == ref || strings.EqualFold(c.Label, ref) {
+			return prov, c, nil
+		}
+	}
+	return prov, core.Credential{}, core.ErrNotFound
+}
+
+func viewCredential(c core.Credential) core.Credential {
+	c.Secret = ""
+	return c
+}
+
+func (a *API) listCredentials(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
+	prov, err := a.providerRef(r, r.PathValue("id"))
+	if err != nil {
+		return fail(err)
+	}
+	list := viewCredentials(prov.Credentials)
+	if list == nil {
+		list = []core.Credential{}
+	}
+	return reply(w, http.StatusOK, map[string]any{"credentials": list})
+}
+
+type credentialRequest struct {
+	Label          *string `json:"label"`
+	Secret         *string `json:"secret"`
+	Weight         *int    `json:"weight"`
+	Disabled       *bool   `json:"disabled"`
+	DisabledReason *string `json:"disabled_reason"`
+}
+
+func (a *API) createCredential(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
+	prov, err := a.providerRef(r, r.PathValue("id"))
+	if err != nil {
+		return fail(err)
+	}
+	var req credentialRequest
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	c := core.Credential{ProviderID: prov.ID}
+	if req.Label == nil {
+		c.Label = fmt.Sprintf("key-%d", len(prov.Credentials)+1)
+	}
+	req.apply(&c, p)
+	if err := a.store.CreateCredential(r.Context(), &c); err != nil {
+		return fail(err)
+	}
+	a.changed(r.Context(), p, "create", "credential", c.ID.String(), map[string]any{"provider": prov.Name, "label": c.Label})
+	return reply(w, http.StatusCreated, viewCredential(c))
+}
+
+// apply sets the fields of a request on c, noting who turned it off.
+func (req *credentialRequest) apply(c *core.Credential, p *gateway.Principal) {
+	if req.Label != nil {
+		c.Label = *req.Label
+	}
+	if req.Secret != nil {
+		c.Secret = *req.Secret
+		if c.Disabled && c.DisabledBy == core.DisabledAuto && req.Disabled == nil {
+			// A new secret is worth trying.
+			c.Disabled, c.DisabledReason, c.DisabledBy = false, "", ""
+		}
+	}
+	if req.Weight != nil {
+		c.Weight = *req.Weight
+	}
+	if req.Disabled != nil {
+		switch {
+		case *req.Disabled && !c.Disabled:
+			c.Disabled, c.DisabledBy, c.DisabledReason = true, core.DisabledAdmin, "disabled by "+p.Member.Name
+		case !*req.Disabled:
+			c.Disabled, c.DisabledBy, c.DisabledReason = false, "", ""
+		}
+	}
+	if req.DisabledReason != nil && c.Disabled {
+		c.DisabledReason = *req.DisabledReason
+	}
+}
+
+func (a *API) getCredential(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
+	_, c, err := a.credentialRef(r)
+	if err != nil {
+		return fail(err)
+	}
+	return reply(w, http.StatusOK, viewCredential(c))
+}
+
+func (a *API) updateCredential(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
+	prov, c, err := a.credentialRef(r)
+	if err != nil {
+		return fail(err)
+	}
+	var req credentialRequest
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	wasDisabled := c.Disabled
+	req.apply(&c, p)
+	if err := a.store.UpdateCredential(r.Context(), &c); err != nil {
+		return fail(err)
+	}
+	a.changed(r.Context(), p, "update", "credential", c.ID.String(), map[string]any{"provider": prov.Name, "label": c.Label,
+		"secret_changed": req.Secret != nil, "disabled": c.Disabled})
+	switch {
+	case wasDisabled && !c.Disabled:
+		a.emit(r.Context(), alerts.CredentialRecoveredEvent(prov.Name, c.Label))
+	case !wasDisabled && c.Disabled:
+		a.emit(r.Context(), alerts.CredentialDisabledEvent(prov.Name, c.Label, c.DisabledReason))
+	}
+	return reply(w, http.StatusOK, viewCredential(c))
+}
+
+func (a *API) deleteCredential(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
+	prov, c, err := a.credentialRef(r)
+	if err != nil {
+		return fail(err)
+	}
+	if err := a.store.DeleteCredential(r.Context(), c.ID); err != nil {
+		return fail(err)
+	}
+	a.changed(r.Context(), p, "delete", "credential", c.ID.String(), map[string]any{"provider": prov.Name, "label": c.Label})
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func (a *API) presets(w http.ResponseWriter, _ *http.Request, _ *gateway.Principal) error {
@@ -727,7 +930,7 @@ func (a *API) summary(r *http.Request, member *uuid.UUID, def store.GroupBy) ([]
 	rows, err := a.store.SummarizeUsage(r.Context(), q)
 	if err != nil {
 		if strings.Contains(err.Error(), store.ErrBadGroup.Error()) {
-			return nil, from, to, badRequest("by must be member, project, key, route, provider, model or day")
+			return nil, from, to, badRequest("by must be member, project, key, route, provider, credential, model or day")
 		}
 		return nil, from, to, err
 	}

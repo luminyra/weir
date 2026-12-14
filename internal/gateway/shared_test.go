@@ -123,6 +123,9 @@ func TestRendezvous(t *testing.T) {
 		cands[i] = candidate{up: &Upstream{Name: "p" + strconv.Itoa(i)}, target: core.Target{Model: "m", Weight: 1}, endpoint: provider.Endpoint{}}
 	}
 	cands[3].target.Weight = 3
+	rendezvous := func(cs []candidate, seed string) candidate {
+		return cs[rendezvous(len(cs), seed, func(i int) string { return cs[i].targetID() }, func(i int) int { return max(cs[i].target.Weight, 1) })]
+	}
 	counts := map[string]int{}
 	moved := 0
 	for i := range 6000 {

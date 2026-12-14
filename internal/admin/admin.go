@@ -123,6 +123,11 @@ func New(o Options) *API {
 	admin("PATCH /weir/v1/admin/providers/{id}", a.updateProvider)
 	admin("DELETE /weir/v1/admin/providers/{id}", a.deleteProvider)
 	admin("POST /weir/v1/admin/providers/{id}/test", a.testProvider)
+	admin("GET /weir/v1/admin/providers/{id}/credentials", a.listCredentials)
+	admin("POST /weir/v1/admin/providers/{id}/credentials", a.createCredential)
+	admin("GET /weir/v1/admin/providers/{id}/credentials/{cred}", a.getCredential)
+	admin("PATCH /weir/v1/admin/providers/{id}/credentials/{cred}", a.updateCredential)
+	admin("DELETE /weir/v1/admin/providers/{id}/credentials/{cred}", a.deleteCredential)
 
 	admin("GET /weir/v1/admin/routes", a.listRoutes)
 	admin("POST /weir/v1/admin/routes", a.createRoute)

@@ -28,6 +28,9 @@ type Upstream struct {
 	core.Provider
 	Endpoints map[string]provider.Endpoint
 	Client    *http.Client
+	// Pool holds the provider's credentials; it is empty for a provider
+	// that sends none.
+	Pool []core.Credential
 }
 
 // State is an immutable snapshot of the configuration the gateway serves.
@@ -78,7 +81,7 @@ func Build(d Data, clients Clients) *State {
 			s.Problems = append(s.Problems, fmt.Sprintf("provider %s: proxy: %v", p.Name, err))
 			continue
 		}
-		s.upstreams[strings.ToLower(p.Name)] = &Upstream{Provider: p, Endpoints: endpoints, Client: client}
+		s.upstreams[strings.ToLower(p.Name)] = &Upstream{Provider: p, Endpoints: endpoints, Client: client, Pool: p.Pool()}
 	}
 	for i := range d.Routes {
 		r := d.Routes[i]

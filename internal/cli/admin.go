@@ -18,7 +18,9 @@ const adminUsage = `usage: weir admin <resource> <command> [flags]
 
   members|projects|keys|providers|routes  list | get <id> | create [data] | update <id> [data] | delete <id>
   keys revoke <id>                        revoke a key
-  providers test <id> -model <model>      send a test request
+  providers test <id> -model <model>      send a test request; -credential picks the key
+  providers credentials <id>              list | get <cred> | add [data] | update <cred> [data] | remove <cred>:
+                                          the provider's key pool; data: label, secret, weight, disabled
   models                                  list | unpriced | set <name> [data] | delete <name>
   alerts                                  list | get | create | update | delete, as above; test <id>
   budgets                                 list | get <subject> | set <subject> <window>=<usd>... | delete <subject>
@@ -49,6 +51,7 @@ func Admin(ctx context.Context, args []string, env Env) error {
 	file := fs.String("f", "", "file holding the request body; - for standard input")
 	model := fs.String("model", "", "model to test with (providers test)")
 	dialect := fs.String("dialect", "", "endpoint to test (providers test); all when empty")
+	credential := fs.String("credential", "", "credential to test with, by label or ID (providers test); the first enabled when empty")
 	query := fs.String("query", "", "query string for list commands, such as member=alice")
 	limit := fs.Int("limit", 0, "rows per page of a list; the server's default when zero")
 	after := fs.String("after", "", "cursor of the next page, from a previous list")
@@ -110,8 +113,29 @@ func Admin(ctx context.Context, args []string, env Env) error {
 			if len(pos) != 1 || *model == "" {
 				return usageErr("weir admin providers test <id> -model <model>")
 			}
-			payload, _ = json.Marshal(map[string]string{"model": *model, "dialect": *dialect})
+			payload, _ = json.Marshal(map[string]string{"model": *model, "dialect": *dialect, "credential": *credential})
 			method, path = http.MethodPost, base+"/"+url.PathEscape(pos[0])+"/test"
+		case resource == "providers" && verb == "credentials":
+			if len(pos) < 1 {
+				return usageErr("weir admin providers credentials <provider> list|get|add|update|remove")
+			}
+			sub, rest := "list", pos[1:]
+			if len(rest) > 0 {
+				sub, rest = rest[0], rest[1:]
+			}
+			switch sub {
+			case "add":
+				sub = "create"
+			case "remove":
+				sub = "delete"
+			}
+			method, path, payload, err = crud(sub, base+"/"+url.PathEscape(pos[0])+"/credentials", rest, body)
+			if err != nil {
+				return err
+			}
+			if method == "" {
+				return usageErr("unknown command %q for provider credentials", sub)
+			}
 		}
 	case "models":
 		switch verb {

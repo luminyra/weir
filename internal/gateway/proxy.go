@@ -225,7 +225,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		}
 		tried[cand.id()] = true
 		rec.Attempts = attempt + 1
-		rec.Provider, rec.UpstreamModel, rec.UpstreamDialect = cand.up.Name, cand.target.Model, cand.endpoint.Dialect
+		rec.Provider, rec.Credential, rec.UpstreamModel, rec.UpstreamDialect = cand.up.Name, cand.label(), cand.target.Model, cand.endpoint.Dialect
 		upD := translate.For(cand.endpoint.Dialect, cand.endpoint.Compat)
 		price, found, fallback := g.o.Prices.Resolve(cand.target.Model, cand.up.Preset, start)
 
@@ -256,7 +256,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			}
 			// This target's dialect cannot take the request; another may.
 			last = &failure{status: http.StatusBadRequest, kind: translate.KindInvalidRequest}
-			g.o.Logger.InfoContext(ctx, "request cannot be translated for a target", slog.String("target", cand.id()), slog.Any("error", err))
+			g.o.Logger.InfoContext(ctx, "request cannot be translated for a target", slog.String("target", cand.targetID()), slog.Any("error", err))
 			continue
 		}
 		resp, err := g.send(ctx, r, cand, upBody, stream)
@@ -268,7 +268,8 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			g.health.failure(cand)
 			g.o.Metrics.upstreamError(ctx, cand, 0, "connection")
 			last = &failure{kind: translate.KindServer}
-			g.o.Logger.WarnContext(ctx, "upstream request failed", slog.String("target", cand.id()), slog.Any("error", err))
+			g.o.Logger.WarnContext(ctx, "upstream request failed", slog.String("target", cand.targetID()),
+				slog.String("credential", cand.label()), slog.Any("error", err))
 			continue
 		}
 		if resp.StatusCode/100 != 2 {
@@ -373,7 +374,7 @@ func (g *Gateway) call(ctx context.Context, client *http.Request, c candidate, o
 		return nil, err
 	}
 	g.headers(req, client, c, stream)
-	if err := g.authorize(ctx, req, c.up, c.endpoint, body); err != nil {
+	if err := g.authorize(ctx, req, c.up, c.endpoint, c.secret(), body); err != nil {
 		return nil, err
 	}
 	return c.up.Client.Do(req)
@@ -408,8 +409,10 @@ func (g *Gateway) headers(req, client *http.Request, c candidate, stream bool) {
 	}
 }
 
-// judge decides what an upstream error means for the target and whether
-// another target may take the request.
+// judge decides what an upstream error means for the target and its
+// credential, and whether another target or credential may take the
+// request. Rate limits, refusals and 403s belong to one credential; an
+// overload to the target, whichever credential calls it.
 func (g *Gateway) judge(ctx context.Context, c candidate, d translate.Dialect, resp *http.Response, body []byte) (translate.Kind, bool) {
 	kind, msg := translate.Classify(resp.StatusCode, body, d)
 	status := resp.StatusCode
@@ -420,12 +423,13 @@ func (g *Gateway) judge(ctx context.Context, c candidate, d translate.Dialect, r
 			wait = g.o.RateLimitCooldown
 		}
 		wait = min(max(wait, time.Second), g.o.MaxCooldown)
-		g.cooldown(ctx, c, wait, true)
+		g.cooldown(ctx, c, wait, true, false)
 		g.o.Metrics.cooldown(ctx, c, "rate_limit")
-		g.o.Logger.InfoContext(ctx, "upstream rate limit", slog.String("target", c.id()), slog.Duration("cooldown", wait))
+		g.o.Logger.InfoContext(ctx, "upstream rate limit", slog.String("target", c.targetID()),
+			slog.String("credential", c.label()), slog.Duration("cooldown", wait))
 		return translate.KindRateLimit, true
 	case status == 529 || status == http.StatusServiceUnavailable || kind == translate.KindOverloaded:
-		g.cooldown(ctx, c, g.o.OverloadCooldown, false)
+		g.cooldown(ctx, c, g.o.OverloadCooldown, false, true)
 		g.o.Metrics.cooldown(ctx, c, "overload")
 		return translate.KindOverloaded, true
 	case status == http.StatusUnauthorized || (status == http.StatusForbidden && kind == translate.KindAuthentication):
@@ -433,7 +437,7 @@ func (g *Gateway) judge(ctx context.Context, c candidate, d translate.Dialect, r
 		return kind, true
 	case status == http.StatusForbidden:
 		// Often a model or region the account cannot use; try another.
-		g.cooldown(ctx, c, g.o.MaxCooldown, false)
+		g.cooldown(ctx, c, g.o.MaxCooldown, false, false)
 		g.o.Metrics.cooldown(ctx, c, "forbidden")
 		return kind, true
 	case status == http.StatusNotFound:
@@ -445,14 +449,15 @@ func (g *Gateway) judge(ctx context.Context, c candidate, d translate.Dialect, r
 	return kind, false
 }
 
-// cooldown keeps c out for d, in this process at once and through the
-// cooldown store in the others.
-func (g *Gateway) cooldown(ctx context.Context, c candidate, d time.Duration, rateLimit bool) {
-	until := g.health.cooldown(c, d, rateLimit)
+// cooldown keeps c's credential, or with wide its whole target, out for
+// d, in this process at once and through the cooldown store in the
+// others.
+func (g *Gateway) cooldown(ctx context.Context, c candidate, d time.Duration, rateLimit, wide bool) {
+	id, until := g.health.cooldown(c, d, rateLimit, wide)
 	if g.o.Cooldowns == nil {
 		return
 	}
-	cd := core.Cooldown{Target: c.id(), Until: until, RateLimit: rateLimit}
+	cd := core.Cooldown{Target: id, Until: until, RateLimit: rateLimit}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -462,20 +467,34 @@ func (g *Gateway) cooldown(ctx context.Context, c candidate, d time.Duration, ra
 	}()
 }
 
-// disable turns a provider off, in this process at once and in the
-// database for the others.
+// disable turns off c's credential, or the provider when it has none, in
+// this process at once and in the database for the others.
 func (g *Gateway) disable(ctx context.Context, c candidate, reason string) {
-	g.health.disable(c.up.Name)
-	g.o.Metrics.disable(ctx, c.up.Name)
-	g.o.Logger.WarnContext(ctx, "provider disabled", slog.String("provider", c.up.Name), slog.String("reason", reason))
+	if c.cred != nil {
+		g.health.disableCred(c.cred.ID)
+		g.o.Metrics.disableCredential(ctx, c.up.Name, c.cred.Label)
+		g.o.Logger.WarnContext(ctx, "credential disabled", slog.String("provider", c.up.Name),
+			slog.String("credential", c.cred.Label), slog.String("reason", reason))
+	} else {
+		g.health.disable(c.up.Name)
+		g.o.Metrics.disable(ctx, c.up.Name)
+		g.o.Logger.WarnContext(ctx, "provider disabled", slog.String("provider", c.up.Name), slog.String("reason", reason))
+	}
 	if g.o.Disabler == nil {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		if _, err := g.o.Disabler.DisableProvider(ctx, c.up.ID, reason); err != nil {
-			g.o.Logger.Error("cannot record that a provider is disabled", slog.String("provider", c.up.Name), slog.Any("error", err))
+		var err error
+		if c.cred != nil {
+			_, err = g.o.Disabler.DisableCredential(ctx, c.up.ID, c.cred.ID, reason)
+		} else {
+			_, err = g.o.Disabler.DisableProvider(ctx, c.up.ID, reason)
+		}
+		if err != nil {
+			g.o.Logger.Error("cannot record that a credential is disabled", slog.String("provider", c.up.Name),
+				slog.String("credential", c.label()), slog.Any("error", err))
 		}
 	}()
 }

@@ -9,24 +9,80 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	"github.com/luminyra/resil"
 	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/provider"
 )
 
-// candidate is one target that can take a request.
+// candidate is one target, with one of its provider's credentials, that
+// can take a request.
 type candidate struct {
 	up       *Upstream
 	target   core.Target
 	endpoint provider.Endpoint
+	// cred is nil for a provider without credentials.
+	cred *core.Credential
 }
 
-// id names the target for health and stickiness.
-func (c candidate) id() string { return strings.ToLower(c.up.Name) + "|" + c.target.Model }
+// targetID names the target, provider and model, for stickiness and the
+// cooldowns that keep out every credential, such as after an overload.
+func (c candidate) targetID() string { return strings.ToLower(c.up.Name) + "|" + c.target.Model }
+
+// id names the target and the credential, for the cooldowns of one
+// credential, such as after a rate limit, and a request's attempts.
+func (c candidate) id() string {
+	if c.cred == nil {
+		return c.targetID()
+	}
+	return c.targetID() + "|" + c.cred.ID.String()
+}
+
+// secret is the credential's secret, empty without one.
+func (c candidate) secret() string {
+	if c.cred == nil {
+		return ""
+	}
+	return c.cred.Secret
+}
+
+// label names the credential, empty without one.
+func (c candidate) label() string {
+	if c.cred == nil {
+		return ""
+	}
+	return c.cred.Label
+}
+
+// splitID reads a candidate or target id: the provider, the model and the
+// credential, if it names one.
+func splitID(id string) (prov, model string, cred uuid.UUID, ok bool) {
+	prov, model, _ = strings.Cut(id, "|")
+	if i := strings.LastIndexByte(model, '|'); i >= 0 {
+		if u, err := uuid.Parse(model[i+1:]); err == nil {
+			return prov, model[:i], u, true
+		}
+	}
+	return prov, model, uuid.UUID{}, false
+}
+
+// credentials returns the candidates of a target, one per credential of
+// its provider, or one without a credential when the provider has none.
+func credentials(up *Upstream, t core.Target, e provider.Endpoint) []candidate {
+	if len(up.Pool) == 0 {
+		return []candidate{{up: up, target: t, endpoint: e}}
+	}
+	out := make([]candidate, len(up.Pool))
+	for i := range up.Pool {
+		out[i] = candidate{up: up, target: t, endpoint: e, cred: &up.Pool[i]}
+	}
+	return out
+}
 
 // candidates lists the targets of a route that speak a dialect the
-// request can be sent in, in the route's order.
+// request can be sent in, in the route's order, each with every
+// credential of its provider.
 func candidates(st *State, rt *core.Route, client string, stateful bool) []candidate {
 	out := make([]candidate, 0, len(rt.Targets))
 	for _, t := range rt.Targets {
@@ -38,19 +94,21 @@ func candidates(st *State, rt *core.Route, client string, stateful bool) []candi
 		if !ok {
 			continue
 		}
-		out = append(out, candidate{up: up, target: t, endpoint: e})
+		out = append(out, credentials(up, t, e)...)
 	}
 	return out
 }
 
-// health tracks which targets may take requests: those cooling down after
-// a rate limit or an overload, and providers ejected for failing.
+// health tracks which targets and credentials may take requests: those
+// cooling down after a rate limit or an overload, credentials and
+// providers turned off, and providers ejected for failing.
 type health struct {
-	mu      sync.Mutex
-	cools   map[string]cooling // by candidate id
-	off     map[string]bool    // providers disabled since the last snapshot, by lower-case name
-	outlier *resil.OutlierDetector[string]
-	now     func() time.Time
+	mu       sync.Mutex
+	cools    map[string]cooling // by target or candidate id
+	off      map[string]bool    // providers disabled since the last snapshot, by lower-case name
+	offCreds map[uuid.UUID]bool // credentials disabled since the last snapshot
+	outlier  *resil.OutlierDetector[string]
+	now      func() time.Time
 }
 
 type cooling struct {
@@ -63,28 +121,44 @@ func newHealth(cfg resil.OutlierConfig[string], now func() time.Time) (*health, 
 	if err != nil {
 		return nil, err
 	}
-	return &health{cools: map[string]cooling{}, off: map[string]bool{}, outlier: d, now: now}, nil
+	return &health{cools: map[string]cooling{}, off: map[string]bool{}, offCreds: map[uuid.UUID]bool{}, outlier: d, now: now}, nil
 }
 
 // available reports whether c may take a request, and when not because it
-// cools down, until when.
+// cools down, until when and whether only for rate limits.
 func (h *health) available(c candidate) (ok bool, until time.Time, rateLimit bool) {
-	if c.up.Disabled {
+	if c.up.Disabled || c.cred != nil && c.cred.Disabled {
 		return false, time.Time{}, false
 	}
 	h.mu.Lock()
-	if h.off[strings.ToLower(c.up.Name)] {
+	if h.off[strings.ToLower(c.up.Name)] || c.cred != nil && h.offCreds[c.cred.ID] {
 		h.mu.Unlock()
 		return false, time.Time{}, false
 	}
-	cl, cooled := h.cools[c.id()]
-	if cooled && !h.now().Before(cl.until) {
-		delete(h.cools, c.id())
-		cooled = false
+	cooled, rateLimit := false, true
+	ids := []string{c.targetID()}
+	if c.cred != nil {
+		ids = append(ids, c.id())
+	}
+	now := h.now()
+	for _, id := range ids {
+		cl, ok := h.cools[id]
+		if !ok {
+			continue
+		}
+		if !now.Before(cl.until) {
+			delete(h.cools, id)
+			continue
+		}
+		cooled = true
+		if cl.until.After(until) {
+			until = cl.until
+		}
+		rateLimit = rateLimit && cl.rateLimit
 	}
 	h.mu.Unlock()
 	if cooled {
-		return false, cl.until, cl.rateLimit
+		return false, until, rateLimit
 	}
 	if h.outlier.Ejected(strings.ToLower(c.up.Name)) {
 		return false, time.Time{}, false
@@ -92,15 +166,20 @@ func (h *health) available(c candidate) (ok bool, until time.Time, rateLimit boo
 	return true, time.Time{}, false
 }
 
-// cooldown keeps c out for d, and returns until when.
-func (h *health) cooldown(c candidate, d time.Duration, rateLimit bool) time.Time {
+// cooldown keeps c's credential out for d, or with wide every credential
+// of c's target, and returns the id it cooled and until when.
+func (h *health) cooldown(c candidate, d time.Duration, rateLimit, wide bool) (string, time.Time) {
+	id := c.id()
+	if wide {
+		id = c.targetID()
+	}
 	until := h.now().Add(d)
-	h.cool(c.id(), until, rateLimit)
-	return until
+	h.cool(id, until, rateLimit)
+	return id, until
 }
 
-// cool keeps the target with the id out until a time, unless it already
-// is for longer.
+// cool keeps the target or candidate with the id out until a time, unless
+// it already is for longer.
 func (h *health) cool(id string, until time.Time, rateLimit bool) {
 	if !until.After(h.now()) {
 		return
@@ -112,15 +191,15 @@ func (h *health) cool(id string, until time.Time, rateLimit bool) {
 	h.mu.Unlock()
 }
 
-// clear ends a target's cooldown.
+// clear ends a cooldown.
 func (h *health) clear(id string) {
 	h.mu.Lock()
 	delete(h.cools, id)
 	h.mu.Unlock()
 }
 
-// cooling returns the targets cooling down for a reason other than a rate
-// limit, whose end the upstream did not announce, by id.
+// cooling returns the cooldowns for a reason other than a rate limit,
+// whose end the upstream did not announce, by id.
 func (h *health) cooling() map[string]time.Time {
 	now := h.now()
 	out := map[string]time.Time{}
@@ -134,7 +213,7 @@ func (h *health) cooling() map[string]time.Time {
 	return out
 }
 
-// coolingAll returns every target cooling down now, by id.
+// coolingAll returns every cooldown in force now, by id.
 func (h *health) coolingAll() map[string]cooling {
 	now := h.now()
 	out := map[string]cooling{}
@@ -170,11 +249,35 @@ func (h *health) enable(name string) {
 	h.mu.Unlock()
 }
 
-// reset forgets the providers disabled in this process, when a new
-// snapshot carries their state.
+// isCredOff reports whether this process turned a credential off since
+// the last snapshot.
+func (h *health) isCredOff(id uuid.UUID) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.offCreds[id]
+}
+
+// disableCred keeps a credential out until the next snapshot says
+// otherwise.
+func (h *health) disableCred(id uuid.UUID) {
+	h.mu.Lock()
+	h.offCreds[id] = true
+	h.mu.Unlock()
+}
+
+// enableCred forgets that this process turned a credential off.
+func (h *health) enableCred(id uuid.UUID) {
+	h.mu.Lock()
+	delete(h.offCreds, id)
+	h.mu.Unlock()
+}
+
+// reset forgets the providers and credentials disabled in this process,
+// when a new snapshot carries their state.
 func (h *health) reset() {
 	h.mu.Lock()
 	clear(h.off)
+	clear(h.offCreds)
 	h.mu.Unlock()
 }
 
@@ -188,10 +291,11 @@ type unavailable struct {
 	rateLimit bool
 }
 
-// pick chooses a candidate not yet tried. A non-empty seed, the session of
-// a sticky route, chooses by rendezvous hashing instead of at random, so
-// every instance sends a session to the same target, and only the sessions
-// of a target that leaves move.
+// pick chooses a candidate not yet tried: a target, then one of its
+// credentials. A non-empty seed, the session of a sticky route, chooses
+// both by rendezvous hashing instead of at random, so every instance
+// sends a session to the same target and credential, and only the
+// sessions of a target or credential that leaves move.
 func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[string]bool, seed string, rnd func(int) int) (candidate, bool, unavailable) {
 	var why unavailable
 	why.rateLimit = true
@@ -231,40 +335,65 @@ func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[strin
 		}
 		usable = usable[:n]
 	}
-	if seed != "" {
-		return rendezvous(usable, seed), true, unavailable{}
-	}
-	total := 0
+	// The targets, in order, each with its usable credentials.
+	var targets []string
+	byTarget := map[string][]candidate{}
 	for _, c := range usable {
-		total += weight(c)
-	}
-	r := rnd(total)
-	for _, c := range usable {
-		if r -= weight(c); r < 0 {
-			return c, true, unavailable{}
+		id := c.targetID()
+		if _, ok := byTarget[id]; !ok {
+			targets = append(targets, id)
 		}
+		byTarget[id] = append(byTarget[id], c)
 	}
-	return usable[len(usable)-1], true, unavailable{}
+	targetWeight := func(i int) int { return max(byTarget[targets[i]][0].target.Weight, 1) }
+	var creds []candidate
+	if seed != "" {
+		creds = byTarget[targets[rendezvous(len(targets), seed, func(i int) string { return targets[i] }, targetWeight)]]
+	} else {
+		creds = byTarget[targets[weighted(len(targets), targetWeight, rnd)]]
+	}
+	if len(creds) == 1 {
+		return creds[0], true, unavailable{}
+	}
+	credWeight := func(i int) int { return max(creds[i].cred.Weight, 1) }
+	if seed != "" {
+		return creds[rendezvous(len(creds), seed, func(i int) string { return creds[i].cred.ID.String() }, credWeight)], true, unavailable{}
+	}
+	return creds[weighted(len(creds), credWeight, rnd)], true, unavailable{}
 }
 
-func weight(c candidate) int { return max(c.target.Weight, 1) }
+// weighted returns one of n choices at random in proportion to weight.
+func weighted(n int, weight func(int) int, rnd func(int) int) int {
+	total := 0
+	for i := range n {
+		total += weight(i)
+	}
+	r := rnd(total)
+	for i := range n {
+		if r -= weight(i); r < 0 {
+			return i
+		}
+	}
+	return n - 1
+}
 
-// rendezvous returns the candidate with the highest weighted random score
-// for seed, -weight/ln(u) with u a hash of the seed and the candidate in
-// (0, 1): each candidate wins a share of seeds in proportion to its weight.
-func rendezvous(cands []candidate, seed string) candidate {
+// rendezvous returns the one of n choices with the highest weighted random
+// score for seed, -weight/ln(u) with u a hash of the seed and the choice's
+// key in (0, 1): each choice wins a share of seeds in proportion to its
+// weight.
+func rendezvous(n int, seed string, key func(int) string, weight func(int) int) int {
 	best, top := 0, math.Inf(-1)
-	for i, c := range cands {
+	for i := range n {
 		h := fnv.New64a()
 		h.Write([]byte(seed))
 		h.Write([]byte{0})
-		h.Write([]byte(c.id()))
+		h.Write([]byte(key(i)))
 		u := (float64(mix64(h.Sum64())>>11) + 0.5) / (1 << 53)
-		if s := -float64(weight(c)) / math.Log(u); s > top {
+		if s := -float64(weight(i)) / math.Log(u); s > top {
 			best, top = i, s
 		}
 	}
-	return cands[best]
+	return best
 }
 
 // mix64 is the splitmix64 finalizer, which spreads FNV's weak low bits.

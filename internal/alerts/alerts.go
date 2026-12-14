@@ -34,10 +34,14 @@ const Table = "alert_deliveries"
 const (
 	ProviderDisabled  = "provider.disabled"
 	ProviderRecovered = "provider.recovered"
-	BudgetThreshold   = "budget.threshold"
-	KeyExpiring       = "key.expiring"
-	CatalogChanged    = "catalog.changed"
-	Test              = "alert.test"
+	// CredentialDisabled and CredentialRecovered concern one credential
+	// of a provider's key pool.
+	CredentialDisabled  = "credential.disabled"
+	CredentialRecovered = "credential.recovered"
+	BudgetThreshold     = "budget.threshold"
+	KeyExpiring         = "key.expiring"
+	CatalogChanged      = "catalog.changed"
+	Test                = "alert.test"
 )
 
 // Event is one alert.

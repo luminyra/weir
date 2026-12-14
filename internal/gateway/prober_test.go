@@ -143,7 +143,7 @@ func TestProberEndsCooldown(t *testing.T) {
 	p.Round(t.Context())
 	e.clock.advance(time.Second)
 	p.Round(t.Context())
-	if len(rec.targets) != 1 || rec.targets[0] != "a|up-model" {
+	if len(rec.targets) != 1 || rec.targets[0] != "a|up-model|"+e.data.Providers[0].ID.String() {
 		t.Fatalf("cleared %v", rec.targets)
 	}
 	if limited.calls.Load() != 1 {
@@ -153,7 +153,7 @@ func TestProberEndsCooldown(t *testing.T) {
 		t.Errorf("after the probe: %d", r.status)
 	}
 	// A cleared cooldown from another instance ends it here too.
-	e.gw.ApplyCooldowns(core.Cooldown{Target: "b|up-model", Clear: true})
+	e.gw.ApplyCooldowns(core.Cooldown{Target: "b|up-model|" + e.data.Providers[1].ID.String(), Clear: true})
 	if e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "n")); limited.calls.Load() != 2 {
 		t.Errorf("shared clear ignored: %d calls", limited.calls.Load())
 	}

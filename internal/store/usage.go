@@ -23,6 +23,7 @@ type Usage struct {
 	ProjectID       *uuid.UUID  `json:"project_id,omitempty"`
 	Route           string      `json:"route,omitempty"`
 	Provider        string      `json:"provider,omitempty"`
+	Credential      string      `json:"credential,omitempty"`
 	UpstreamModel   string      `json:"upstream_model,omitempty"`
 	ClientDialect   string      `json:"client_dialect,omitempty"`
 	UpstreamDialect string      `json:"upstream_dialect,omitempty"`
@@ -53,6 +54,7 @@ type usagePO struct {
 	ProjectID       *uuid.UUID  `db:"project_id"`
 	Route           string      `db:"route"`
 	Provider        string      `db:"provider"`
+	Credential      string      `db:"credential"`
 	UpstreamModel   string      `db:"upstream_model"`
 	ClientDialect   string      `db:"client_dialect"`
 	UpstreamDialect string      `db:"upstream_dialect"`
@@ -143,18 +145,22 @@ const (
 	ByKey      GroupBy = "key"
 	ByRoute    GroupBy = "route"
 	ByProvider GroupBy = "provider"
-	ByModel    GroupBy = "model"
-	ByDay      GroupBy = "day"
+	// ByCredential groups by provider and credential label, as
+	// "provider/label".
+	ByCredential GroupBy = "credential"
+	ByModel      GroupBy = "model"
+	ByDay        GroupBy = "day"
 )
 
 var groupColumns = map[GroupBy]string{
-	ByMember:   "COALESCE(member_id::text, '')",
-	ByProject:  "COALESCE(project_id::text, '')",
-	ByKey:      "key_id",
-	ByRoute:    "route",
-	ByProvider: "provider",
-	ByModel:    "upstream_model",
-	ByDay:      "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')",
+	ByMember:     "COALESCE(member_id::text, '')",
+	ByProject:    "COALESCE(project_id::text, '')",
+	ByKey:        "key_id",
+	ByRoute:      "route",
+	ByProvider:   "provider",
+	ByCredential: "provider || '/' || credential",
+	ByModel:      "upstream_model",
+	ByDay:        "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')",
 }
 
 // UsageQuery selects requests for a summary.

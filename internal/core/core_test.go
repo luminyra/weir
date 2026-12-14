@@ -97,3 +97,31 @@ func TestBudget(t *testing.T) {
 		t.Errorf("%+v", limits)
 	}
 }
+
+func TestCredentialPool(t *testing.T) {
+	for _, c := range []Credential{
+		{Label: "", Secret: "s"}, {Label: "a/b", Secret: "s"}, {Label: "a|b", Secret: "s"}, {Label: "a"}, {Label: "a", Secret: "s", Weight: -1},
+	} {
+		if err := c.Validate(); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+	if err := (&Credential{Label: "a", Secret: "s", Weight: 2}).Validate(); err != nil {
+		t.Error(err)
+	}
+	p := Provider{ID: uuid.NewV7(), Credential: "sk"}
+	if pool := p.Pool(); len(pool) != 1 || pool[0].ID != p.ID || pool[0].Label != DefaultCredential || p.FirstSecret() != "sk" {
+		t.Errorf("pool of a credential: %+v", pool)
+	}
+	p.Credentials = []Credential{{Secret: "off", Disabled: true}, {Secret: "on"}}
+	if len(p.Pool()) != 2 || p.FirstSecret() != "on" {
+		t.Errorf("pool %+v, first %q", p.Pool(), p.FirstSecret())
+	}
+	p.Credentials = p.Credentials[:1]
+	if p.FirstSecret() != "off" {
+		t.Errorf("first of a disabled pool: %q", p.FirstSecret())
+	}
+	if (&Provider{}).FirstSecret() != "" {
+		t.Error("secret of an empty pool")
+	}
+}

@@ -83,8 +83,8 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			if !ok || (d == c.name && !isCounting(d)) || !e.Serves(t.Model) || e.URL(provider.OpCountTokens, t.Model, false) == "" {
 				continue
 			}
-			cand := candidate{up: up, target: t, endpoint: e}
-			if ok, _, _ := g.health.available(cand); !ok {
+			cand, ok := g.firstAvailable(credentials(up, t, e))
+			if !ok {
 				break
 			}
 			if n, ok := g.countUpstream(r, cand, c, body); ok {
@@ -173,4 +173,14 @@ func (g *Gateway) writeCount(w http.ResponseWriter, c clientAPI, n int, how stri
 	}
 	w.Header().Set(CountHeader, how)
 	writeJSON(w, http.StatusOK, body)
+}
+
+// firstAvailable returns the first of cands that may take a request.
+func (g *Gateway) firstAvailable(cands []candidate) (candidate, bool) {
+	for _, c := range cands {
+		if ok, _, _ := g.health.available(c); ok {
+			return c, true
+		}
+	}
+	return candidate{}, false
 }

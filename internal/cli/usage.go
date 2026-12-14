@@ -33,7 +33,7 @@ func Usage(ctx context.Context, args []string, env Env) error {
 	var conn connection
 	fs := newFlags("weir usage", env)
 	conn.flags(fs, env)
-	by := fs.String("by", "", "group by member, project, key, route, provider, model or day")
+	by := fs.String("by", "", "group by member, project, key, route, provider, credential, model or day")
 	from := fs.String("from", "", "start, RFC 3339 or YYYY-MM-DD; default 30 days ago")
 	to := fs.String("to", "", "end, RFC 3339 or YYYY-MM-DD; default now")
 	all := fs.Bool("all", false, "everyone's usage (admin keys)")

@@ -24,7 +24,7 @@ func TestProbe(t *testing.T) {
 	})
 	p := newProvider("both", "", map[string]string{"openai": oa.srv.URL + "/v1", "anthropic": an.srv.URL})
 	e := newEnv(t, []core.Provider{p}, nil)
-	res, err := e.gw.Probe(t.Context(), p, "", "up-model", nil)
+	res, err := e.gw.Probe(t.Context(), p, "", "", "up-model", nil)
 	if err != nil || len(res) != 2 {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -38,18 +38,18 @@ func TestProbe(t *testing.T) {
 	if ok, _, _ := e.gw.health.available(candidate{up: &Upstream{Provider: p}, target: core.Target{Model: "up-model"}}); !ok {
 		t.Error("probe changed health")
 	}
-	res, err = e.gw.Probe(t.Context(), p, "openai", "up-model", http.DefaultClient)
+	res, err = e.gw.Probe(t.Context(), p, "", "openai", "up-model", http.DefaultClient)
 	if err != nil || len(res) != 1 {
 		t.Errorf("one dialect %+v %v", res, err)
 	}
-	if _, err := e.gw.Probe(t.Context(), p, "gemini", "m", nil); !errors.Is(err, core.ErrInvalid) {
+	if _, err := e.gw.Probe(t.Context(), p, "", "gemini", "m", nil); !errors.Is(err, core.ErrInvalid) {
 		t.Errorf("missing dialect: %v", err)
 	}
-	if _, err := e.gw.Probe(t.Context(), core.Provider{Name: "x", Preset: "nope"}, "", "m", nil); err == nil {
+	if _, err := e.gw.Probe(t.Context(), core.Provider{Name: "x", Preset: "nope"}, "", "", "m", nil); err == nil {
 		t.Error("bad preset accepted")
 	}
 	oa.srv.Close()
-	res, _ = e.gw.Probe(t.Context(), p, "openai", "m", nil)
+	res, _ = e.gw.Probe(t.Context(), p, "", "openai", "m", nil)
 	if res[0].OK || res[0].Error == "" {
 		t.Errorf("down upstream %+v", res[0])
 	}
@@ -131,15 +131,16 @@ func TestMetricsRecorded(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]string{
-		"weir.requests":           "member=alice",
-		"weir.cooldowns":          "reason=rate_limit",
-		"weir.upstream.errors":    "kind=authentication,model=up-model,provider=ref,status=401",
-		"weir.provider.disables":  "provider=ref",
-		"weir.targets.cooling":    "provider=lim,reason=rate_limit=1",
-		"weir.providers.disabled": "by=auto,provider=ref=1",
-		"weir.tokens":             "type=input",
-		"weir.cost":               "project=",
-		"weir.request.duration":   "provider=ok",
+		"weir.requests":             "member=alice",
+		"weir.cooldowns":            "reason=rate_limit",
+		"weir.upstream.errors":      "credential=default,kind=authentication,model=up-model,provider=ref,status=401",
+		"weir.credential.disables":  "credential=default,provider=ref",
+		"weir.targets.cooling":      "provider=lim,reason=rate_limit=1",
+		"weir.providers.disabled":   "by=,provider=ref=0",
+		"weir.credentials.disabled": "by=auto,credential=default,provider=ref=1",
+		"weir.tokens":               "type=input",
+		"weir.cost":                 "project=",
+		"weir.request.duration":     "provider=ok",
 	} {
 		if !strings.Contains(seen[name], want) {
 			t.Errorf("%s: %q lacks %q", name, seen[name], want)

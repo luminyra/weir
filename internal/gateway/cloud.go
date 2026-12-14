@@ -50,7 +50,7 @@ func (t *tokens) source(credential string, client *http.Client) (*cloud.TokenSou
 }
 
 // credentialError is an upstream credential that cannot be used, such as
-// a service account key that Google refuses. It disables the provider.
+// a service account key that Google refuses. It disables the credential.
 type credentialError struct{ err error }
 
 func (e *credentialError) Error() string { return e.err.Error() }
@@ -58,8 +58,8 @@ func (e *credentialError) Unwrap() error { return e.err }
 
 // authorize sets the credential of an upstream request whose body is set
 // and final: a static key, a Vertex AI access token, or an AWS signature.
-func (g *Gateway) authorize(ctx context.Context, req *http.Request, up *Upstream, ep provider.Endpoint, body []byte) error {
-	cred := up.Credential
+// cred is the secret of one of the provider's credentials.
+func (g *Gateway) authorize(ctx context.Context, req *http.Request, up *Upstream, ep provider.Endpoint, cred string, body []byte) error {
 	switch ep.Platform {
 	case core.PlatformVertex:
 		if !strings.HasPrefix(strings.TrimSpace(cred), "{") {

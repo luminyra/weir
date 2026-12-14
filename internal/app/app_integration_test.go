@@ -201,6 +201,7 @@ func TestServe(t *testing.T) {
 	for _, p := range []string{
 		fmt.Sprintf(`{"name":"good","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-1"}`, good.URL+"/v1"),
 		fmt.Sprintf(`{"name":"refused","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-2"}`, refused.URL+"/v1"),
+		fmt.Sprintf(`{"name":"bare","preset":"openai-compatible","endpoints":{"openai":%q}}`, refused.URL+"/v1"),
 	} {
 		if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/providers", p); status != 201 {
 			t.Fatalf("create provider: %d %s\n%s", status, body, log.String())
@@ -226,31 +227,50 @@ func TestServe(t *testing.T) {
 		t.Fatalf("chat: %d %s", status, body)
 	}
 
-	// The refused credential turns the provider off in the database.
-	eventually(t, "the provider to be disabled", func() bool {
+	// A provider without credentials is turned off itself.
+	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/routes", `{"name":"bare","targets":[{"provider":"bare","model":"up-model"}]}`); status != 201 {
+		t.Fatalf("create route: %d %s", status, body)
+	}
+	if status, _ := call(t, adminKey, "POST", public+"/v1/chat/completions", `{"model":"bare","max_tokens":1,"messages":[{"role":"user","content":"ping"}]}`); status != 401 {
+		t.Fatalf("bare provider: %d", status)
+	}
+	bareDisabled := func() bool {
 		ps, _ := st.Providers(t.Context())
 		for _, p := range ps {
-			if p.Name == "refused" {
-				return p.Disabled && strings.Contains(p.DisabledReason, "401")
+			if p.Name == "bare" {
+				return p.Disabled
 			}
 		}
 		return false
+	}
+	eventually(t, "the bare provider to be disabled", bareDisabled)
+
+	// The refused credential is turned off in the database.
+	refusedCred := func() core.Credential {
+		ps, _ := st.Providers(t.Context())
+		for _, p := range ps {
+			if p.Name == "refused" && len(p.Credentials) == 1 {
+				return p.Credentials[0]
+			}
+		}
+		return core.Credential{}
+	}
+	eventually(t, "the credential to be disabled", func() bool {
+		c := refusedCred()
+		return c.Disabled && strings.Contains(c.DisabledReason, "401")
 	})
 
 	eventually(t, "the alerts", func() bool {
-		return alerted("weir test alert") && alerted("provider refused disabled") && alerted("spent 80% of its day budget")
+		return alerted("weir test alert") && alerted("credential default of provider refused disabled") && alerted("spent 80% of its day budget")
 	})
 
-	// The prober finds the provider working again and turns it on.
+	// The prober finds the credential working again and turns it on.
 	refusedOK.Store(true)
-	eventually(t, "the provider to be recovered", func() bool {
-		ps, _ := st.Providers(t.Context())
-		for _, p := range ps {
-			if p.Name == "refused" {
-				return !p.Disabled && alerted("provider refused enabled again")
-			}
-		}
-		return false
+	eventually(t, "the credential to be recovered", func() bool {
+		return !refusedCred().Disabled && alerted("credential default of provider refused enabled again")
+	})
+	eventually(t, "the bare provider to be recovered", func() bool {
+		return !bareDisabled() && alerted("provider bare enabled again")
 	})
 
 	// The catalogs synced at startup; a sync on demand reports a new price.
@@ -301,7 +321,7 @@ func TestServe(t *testing.T) {
 	_, metrics := call(t, "", "GET", internal+"/metrics", "")
 	for _, name := range []string{"weir_requests_total{", "weir_upstream_errors_total{", "weir_tokens_total{", "weir_cost_USD_total{",
 		"weir_request_duration_seconds_bucket{", "weir_time_to_first_byte_seconds_bucket{", "weir_probes_total{",
-		"weir_provider_disables_total{", "weir_providers_disabled{"} {
+		"weir_credential_disables_total{", "weir_providers_disabled{", "weir_credentials_disabled{"} {
 		if !strings.Contains(metrics, name) {
 			t.Errorf("metrics lack %s", name)
 		}

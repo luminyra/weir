@@ -4,7 +4,10 @@ package store_test
 
 import (
 	"errors"
+	"io/fs"
+	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 	"uuid"
 
@@ -15,6 +18,7 @@ import (
 	"github.com/luminyra/weir/internal/secret"
 	"github.com/luminyra/weir/internal/store"
 	"github.com/luminyra/weir/internal/store/dbtest"
+	"github.com/luminyra/weir/internal/store/migrations"
 )
 
 func TestMembersProjectsKeys(t *testing.T) {
@@ -103,6 +107,59 @@ func TestMembersProjectsKeys(t *testing.T) {
 	}
 }
 
+func TestCredentialPool(t *testing.T) {
+	ctx := t.Context()
+	_, st := dbtest.Store(t)
+	p := core.Provider{Name: "pool", Preset: "openai", Credentials: []core.Credential{{Label: "a", Secret: "sk-a"}, {Label: "b", Secret: "sk-b", Weight: 3}}}
+	if err := st.CreateProvider(ctx, &p); err != nil {
+		t.Fatal(err)
+	}
+	bad := core.Provider{Name: "both", Preset: "openai", Credential: "x", Credentials: []core.Credential{{Label: "a", Secret: "y"}}}
+	if err := st.CreateProvider(ctx, &bad); !errors.Is(err, core.ErrInvalid) {
+		t.Errorf("credential and credentials: %v", err)
+	}
+	dup := core.Credential{ProviderID: p.ID, Label: "A", Secret: "sk-c"}
+	if err := st.CreateCredential(ctx, &dup); !errors.Is(err, core.ErrConflict) {
+		t.Errorf("duplicate label: %v", err)
+	}
+	orphan := core.Credential{ProviderID: uuid.NewV7(), Label: "x", Secret: "sk-x"}
+	if err := st.CreateCredential(ctx, &orphan); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("credential of no provider: %v", err)
+	}
+	list, err := st.Credentials(ctx, p.ID)
+	if err != nil || len(list) != 2 || list[0].Label != "a" || list[1].Secret != "sk-b" || list[1].Weight != 3 {
+		t.Fatalf("credentials %+v %v", list, err)
+	}
+	b := list[1]
+	if changed, err := st.DisableCredential(ctx, b.ID, "401"); err != nil || !changed {
+		t.Errorf("disable %v %v", changed, err)
+	}
+	if changed, _ := st.DisableCredential(ctx, b.ID, "again"); changed {
+		t.Error("disabled twice")
+	}
+	got, _ := st.Credential(ctx, b.ID)
+	if !got.Disabled || got.DisabledBy != core.DisabledAuto || got.DisabledReason != "401" {
+		t.Errorf("disabled credential %+v", got)
+	}
+	if changed, err := st.EnableCredential(ctx, b.ID); err != nil || !changed {
+		t.Errorf("enable %v %v", changed, err)
+	}
+	got.Disabled, got.DisabledBy = true, core.DisabledAdmin
+	if err := st.UpdateCredential(ctx, &got); err != nil {
+		t.Fatal(err)
+	}
+	if changed, _ := st.EnableCredential(ctx, b.ID); changed {
+		t.Error("enabled a credential an admin turned off")
+	}
+	if err := st.DeleteCredential(ctx, list[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	page, err := st.ProvidersPage(ctx, store.PageQuery{})
+	if err != nil || len(page.Items) != 1 || len(page.Items[0].Credentials) != 1 || page.Items[0].Credentials[0].Label != "b" {
+		t.Errorf("page %+v %v", page, err)
+	}
+}
+
 func TestProvidersSealed(t *testing.T) {
 	ctx := t.Context()
 	db, st := dbtest.Store(t)
@@ -111,14 +168,14 @@ func TestProvidersSealed(t *testing.T) {
 		t.Fatal(err)
 	}
 	type raw struct {
-		Credential string `db:"credential"`
+		Secret string `db:"secret"`
 	}
-	r, err := db.Get[raw](ctx, "SELECT credential FROM providers WHERE id = @id", cask.Args{"id": p.ID})
-	if err != nil || r.Credential == "sk-ant-secret" || len(r.Credential) < 10 || r.Credential[:6] != "wenc1:" {
-		t.Errorf("stored credential %q %v", r.Credential, err)
+	r, err := db.Get[raw](ctx, "SELECT secret FROM provider_credentials WHERE provider_id = @id", cask.Args{"id": p.ID})
+	if err != nil || r.Secret == "sk-ant-secret" || len(r.Secret) < 10 || r.Secret[:6] != "wenc1:" {
+		t.Errorf("stored credential %q %v", r.Secret, err)
 	}
 	got, err := st.Provider(ctx, p.ID)
-	if err != nil || got.Credential != "sk-ant-secret" || got.Headers["X-Team"] != "a" {
+	if err != nil || got.FirstSecret() != "sk-ant-secret" || got.Credentials[0].Label != core.DefaultCredential || got.Headers["X-Team"] != "a" {
 		t.Errorf("provider %+v %v", got, err)
 	}
 	changed, err := st.DisableProvider(ctx, p.ID, "401")
@@ -151,9 +208,14 @@ func TestProvidersSealed(t *testing.T) {
 	if !got.NoProbe || got.DisabledBy != core.DisabledAdmin {
 		t.Errorf("admin-disabled provider %+v", got)
 	}
-	got.Disabled, got.DisabledReason, got.Credential = false, "", "sk-new"
+	got.Disabled, got.DisabledReason = false, ""
 	got.Options = map[string]string{"region": "us-east-1"}
 	if err := st.UpdateProvider(ctx, &got); err != nil {
+		t.Fatal(err)
+	}
+	cred := got.Credentials[0]
+	cred.Secret = "sk-new"
+	if err := st.UpdateCredential(ctx, &cred); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := st.Provider(ctx, p.ID); got.Options["region"] != "us-east-1" {
@@ -175,7 +237,7 @@ func TestProvidersSealed(t *testing.T) {
 		t.Errorf("resealed again: %d", n)
 	}
 	list, err := st2.Providers(ctx)
-	if err != nil || len(list) != 1 || list[0].Credential != "sk-new" {
+	if err != nil || len(list) != 1 || list[0].FirstSecret() != "sk-new" {
 		t.Errorf("after rotation %+v %v", list, err)
 	}
 	// The old keyring alone cannot open it.
@@ -184,6 +246,9 @@ func TestProvidersSealed(t *testing.T) {
 	}
 	if err := st2.DeleteProvider(ctx, p.ID); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := st2.Credential(ctx, cred.ID); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("credential of a deleted provider: %v", err)
 	}
 	if _, err := st2.Provider(ctx, p.ID); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("deleted provider: %v", err)
@@ -321,5 +386,59 @@ func TestUsage(t *testing.T) {
 	}
 	if n, _ := st.EnsurePartitions(ctx, 4); n != 0 {
 		t.Errorf("partitions again %d", n)
+	}
+}
+
+func TestCredentialMigration(t *testing.T) {
+	ctx := t.Context()
+	db, err := cask.Open("pgx", cask.PoolConfig{URL: dbtest.URL(t), MaxOpenConns: 4, MaxIdleConns: 4}, cask.Config{Dialect: cask.Postgres})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	before := fstest.MapFS{}
+	entries, _ := fs.ReadDir(migrations.FS, ".")
+	for _, e := range entries {
+		if e.Name() < "0007" {
+			data, _ := fs.ReadFile(migrations.FS, e.Name())
+			before[e.Name()] = &fstest.MapFile{Data: data}
+		}
+	}
+	if err := db.Migrate(ctx, before); err != nil {
+		t.Fatal(err)
+	}
+	keys := dbtest.Keyring(t)
+	refused, bare := uuid.NewV7(), uuid.NewV7()
+	now := time.Now().UTC()
+	for _, p := range []struct {
+		id         uuid.UUID
+		name, cred string
+		disabled   bool
+	}{{refused, "refused", keys.Seal("sk-old", refused.String()), true}, {bare, "ollama", "", false}} {
+		by := ""
+		if p.disabled {
+			by = core.DisabledAuto
+		}
+		if _, err := db.Exec(ctx, `INSERT INTO providers (id, name, preset, credential, disabled, disabled_reason, disabled_by, created_at, updated_at)
+VALUES (@id, @name, 'openai', @cred, @disabled, 'upstream refused the credential with 401', @by, @now, @now)`,
+			cask.Args{"id": p.id, "name": p.name, "cred": p.cred, "disabled": p.disabled, "by": by, "now": now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := store.New(db, keys)
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p, err := st.Provider(ctx, refused)
+	if err != nil || p.Disabled || len(p.Credentials) != 1 {
+		t.Fatalf("migrated provider %+v %v", p, err)
+	}
+	c := p.Credentials[0]
+	if c.ID != refused || c.Label != core.DefaultCredential || c.Secret != "sk-old" || !c.Disabled || c.DisabledBy != core.DisabledAuto ||
+		!strings.Contains(c.DisabledReason, "401") {
+		t.Errorf("migrated credential %+v", c)
+	}
+	if p, err := st.Provider(ctx, bare); err != nil || len(p.Credentials) != 0 || p.Disabled {
+		t.Errorf("provider without a credential %+v %v", p, err)
 	}
 }

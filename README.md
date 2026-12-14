@@ -1,4 +1,4 @@
-<img align="right" src="https://images.luminyra.dev/luminyra/github/weir/logo-v4.webp" alt="A leaf above a cascade." width="96" height="96">
+<img align="right" src="https://images.luminyra.dev/luminyra/github/weir/logo.webp" alt="A coral handwheel lifts a wooden sluice gate." width="96" height="96">
 
 # weir
 
@@ -7,15 +7,15 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 - one endpoint and one key per member for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place;
 - routes: a model name that clients ask for, served by one or more provider models, with priority or weighted choice, sticky sessions for prompt caches, and failover before the first byte;
 - translation between the four APIs when a route's provider speaks another one ([loom](https://github.com/luminyra/loom));
-- providers from built-in presets (Anthropic, OpenAI, Gemini, DeepSeek, Moonshot, Zhipu, Bailian, MiniMax, Volcengine, SiliconFlow, OpenRouter, xAI, Mistral, Groq, Ollama), the cloud platforms (Claude and Gemini on Vertex AI, Claude on Amazon Bedrock, Azure OpenAI) or any OpenAI- or Anthropic-compatible endpoint, with credentials sealed in the database;
-- cooldowns from the providers' rate limit headers, outlier ejection, and providers turned off when they refuse their credential;
+- providers from built-in presets (Anthropic, OpenAI, Gemini, DeepSeek, Moonshot, Zhipu, Bailian, MiniMax, Volcengine, SiliconFlow, OpenRouter, xAI, Mistral, Groq, Ollama), the cloud platforms (Claude and Gemini on Vertex AI, Claude on Amazon Bedrock, Azure OpenAI) or any OpenAI- or Anthropic-compatible endpoint, each with a pool of credentials sealed in the database;
+- cooldowns from the providers' rate limit headers per credential, outlier ejection, and credentials turned off when a provider refuses them;
 - spending limits per key, member and project, by day, week, month or a rolling window, reserved before a request and settled at its real cost ([toll](https://github.com/luminyra/toll));
 - a usage log of every request with tokens, cost and latency, and Prometheus metrics;
 - an admin HTTP/JSON API and a command line. There is no web console.
 
 weir is for a team's own legitimate provider accounts: API keys and enterprise endpoints the team is entitled to use. It does not pool consumer subscriptions and does not disguise its traffic as any client.
 
-<p align="center"><img src="https://images.luminyra.dev/luminyra/github/weir/cover-v4.webp" alt="Water spills over a stone weir as a red leaf floats downstream." width="640"></p>
+<p align="center"><img src="https://images.luminyra.dev/luminyra/github/weir/cover.webp" alt="Water flows beneath a miniature sluice gate between two teal posts." width="640"></p>
 
 ## Status
 
@@ -27,7 +27,7 @@ make build        # bin/weir
 
 ## Quickstart
 
-<p align="center"><a href="https://images.luminyra.dev/luminyra/github/weir/demo-v4.webp"><img src="https://images.luminyra.dev/luminyra/github/weir/demo-v4.webp" alt="The gateway reserves $0.05 before the call, charges $0.03 for usage and releases the remaining $0.02." width="760"></a></p>
+<p align="center"><a href="https://images.luminyra.dev/luminyra/github/weir/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/weir/demo.webp" alt="weir reserves budget, routes the call to a provider and settles the actual cost." width="760"></a></p>
 
 ```sh
 # a database
@@ -96,7 +96,7 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `internal.address` | `127.0.0.1:9902` | `/livez`, `/readyz` and `/metrics`; `internal.disabled` turns it off |
 | `database.url` | required | PostgreSQL connection URL; `database.password` adds the password to it; pool sizes as in cask |
 | `migrate` | `true` | apply the schema at startup |
-| `secrets.key` / `secrets.key_file` | required | base64 32-byte key that seals provider credentials (AES-256-GCM) |
+| `secrets.key` / `secrets.key_file` | required | base64 32-byte key that seals provider credentials and alert webhooks (AES-256-GCM) |
 | `secrets.key_id` | `1` | the current key's ID, written into each sealed value |
 | `secrets.previous` | | older keys by ID; values they sealed open and are sealed again with the current key at startup |
 | `gateway.max_attempts` | `3` | most targets one request tries |
@@ -176,34 +176,49 @@ weir admin providers create -data '{"name":"azure","preset":"azure-openai","opti
 
 A route target's `model` is the platform's model ID: `claude-sonnet-4-5@20250929` or `gemini-2.5-pro` on Vertex AI (Claude models go to the Anthropic endpoint, the rest to Google's), `us.anthropic.claude-sonnet-4-5-20250929-v1:0` or an inference profile ARN on Bedrock, the deployment name on Azure OpenAI. weir moves Claude's `anthropic-version` and `anthropic-beta` into the body as Vertex AI and Bedrock want them, and turns Bedrock's binary event stream into server-sent events. A custom provider can use a platform by setting `options.platform` to `vertex`, `bedrock` or `azure`; its endpoints may use the placeholders `{region}`, `{project}` and `{resource}`.
 
-Bedrock does not count tokens through weir, so counting against it is estimated. Microsoft Entra ID sign-in for Azure OpenAI is not supported; use an API key. A refused service account key turns the Vertex AI provider off like a refused API key.
+Bedrock does not count tokens through weir, so counting against it is estimated. Microsoft Entra ID sign-in for Azure OpenAI is not supported; use an API key. A refused service account key turns its credential off like a refused API key. A Vertex AI provider without `options.project` uses the project of its first enabled service account key for every credential; set `options.project` when its keys come from different projects.
+
+## Credentials
+
+A provider holds a pool of credentials: API keys of one account or of several, each sealed with its own ID, with a `label`, an optional `weight` and its own `disabled` state. `credential` when creating a provider adds one labelled `default`; `credentials` adds several:
+
+```sh
+weir admin providers create -data '{"name":"anthropic","preset":"anthropic","credentials":[{"label":"team-a","secret":"sk-ant-..."},{"label":"team-b","secret":"sk-ant-...","weight":2}]}'
+weir admin providers credentials anthropic                      # list, without secrets
+weir admin providers credentials anthropic add label=team-c secret=sk-ant-...
+weir admin providers credentials anthropic update team-b weight=1 disabled=true
+weir admin providers credentials anthropic remove team-c
+weir admin providers test anthropic -model claude-sonnet-4-5 -credential team-b
+```
+
+Each request picks a target, then one of its provider's enabled credentials by weight; a sticky session keeps both. A rate limit, a refusal or a 403 concerns the credential that got it, so the next attempt may take another credential of the same provider. Updating a provider's `credential` replaces the secret of its only credential (an empty string removes it); a provider with several changes them one at a time. A new secret turns on a credential weir turned off. Secrets are write-only: the API and the audit log show labels, never secrets. A provider with no credential, such as a local Ollama, sends none.
 
 ## Routing and failover
 
-A route's targets are tried in order of `priority` (higher first), choosing by `weight` within a priority; the `weighted` strategy chooses by weight among all. A sticky route keeps a session on one target while it is healthy; the session is the key plus `X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`. The target is chosen by weighted rendezvous hashing of the session over the eligible targets, so every instance picks the same one with no shared state, and only the sessions of a target that leaves move.
+A route's targets are tried in order of `priority` (higher first), choosing by `weight` within a priority; the `weighted` strategy chooses by weight among all. Within a target, a credential of its provider is chosen by the credentials' weights. A sticky route keeps a session on one target and credential while they are healthy; the session is the key plus `X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`. The target, and then the credential, are chosen by weighted rendezvous hashing of the session over the eligible ones, so every instance picks the same with no shared state, and only the sessions of a target or credential that leaves move.
 
 weir moves to the next target only before anything has been sent to the client. What an upstream answer does:
 
 | Answer | Effect |
 | --- | --- |
-| 429 | the target cools down for as long as `Retry-After`, `anthropic-ratelimit-*-reset` or `x-ratelimit-reset-*` say; next target |
-| 503, 529 | short cooldown; next target |
-| 401, or 403 for the credential | the provider is turned off, in the database too, with the reason; next target |
-| other 403 | the target cools down for `max_cooldown`; next target |
+| 429 | the credential cools down for that model for as long as `Retry-After`, `anthropic-ratelimit-*-reset` or `x-ratelimit-reset-*` say; next credential or target |
+| 503, 529 | the target, every credential, cools down shortly; next target |
+| 401, or 403 for the credential | the credential is turned off, in the database too, with the reason, or the provider when it has no credential; next credential or target |
+| other 403 | the credential cools down for that model for `max_cooldown`; next credential or target |
 | 404 | next target |
 | 408, 5xx, connection errors | counted for outlier ejection; next target |
 | 400 and other 4xx | returned to the client; no failover |
 
-When every target is cooling down for a rate limit, weir answers 429 with `Retry-After`. Retries draw on a retry budget, so a failing upstream does not multiply the load. Cooldowns are written to PostgreSQL and broadcast with `NOTIFY`, so every instance skips a target another saw rate limited, and per-key request rates are counted in PostgreSQL with resil's shared limiter behind a local one. Turn a disabled provider back on with `weir admin providers update NAME disabled=false`.
+When every credential of every target is cooling down for a rate limit, weir answers 429 with `Retry-After`. Retries draw on a retry budget, so a failing upstream does not multiply the load. Cooldowns are written to PostgreSQL and broadcast with `NOTIFY`, so every instance skips a credential another saw rate limited, and per-key request rates are counted in PostgreSQL with resil's shared limiter behind a local one. Turn a disabled credential back on with `weir admin providers credentials NAME update LABEL disabled=false`, and a provider with `weir admin providers update NAME disabled=false`.
 
 ### Probing and recovery
 
 A prober in each instance tests what is out of service and brings it back:
 
-- a provider weir turned off for a refused credential is tested with its models list, which costs nothing, or, where an endpoint has none (Vertex AI, Bedrock) or it fails for another reason, with a 16-token request for a model a route sends it. When the test succeeds, weir turns the provider on in the database, sends `provider.recovered` and tells every instance through `NOTIFY`;
-- a target cooling down for an overload or a 403 is tested with a 16-token request; success ends the cooldown in every instance. Rate limit cooldowns end when the provider said they would and are not tested.
+- a credential weir turned off because the provider refused it is tested with its models list, which costs nothing, or, where an endpoint has none (Vertex AI, Bedrock) or it fails for another reason, with a 16-token request for a model a route sends it. When the test succeeds, weir turns the credential on in the database, sends `credential.recovered` and tells every instance through `NOTIFY`. A provider without credentials that weir turned off is tested the same way and sends `provider.recovered`;
+- a target cooling down for an overload, or a credential cooling down for a 403, is tested with a 16-token request; success ends the cooldown in every instance. Rate limit cooldowns end when the provider said they would and are not tested.
 
-The first test comes `probe.min_backoff` after the provider or target went out, and the wait doubles after each failure up to `probe.max_backoff`. A provider an admin turned off (`disabled_by: admin`) stays off, and `no_probe: true` keeps the prober away from a provider altogether. Each instance probes on its own; turning a provider on and ending a cooldown are idempotent, so only the first success alerts.
+The first test comes `probe.min_backoff` after the provider or target went out, and the wait doubles after each failure up to `probe.max_backoff`. A provider or credential an admin turned off (`disabled_by: admin`) stays off, and `no_probe: true` keeps the prober away from a provider and its credentials altogether. Each instance probes on its own; turning a provider on and ending a cooldown are idempotent, so only the first success alerts.
 
 ## Budgets
 
@@ -213,7 +228,7 @@ Before a request goes upstream, weir reserves its most expensive outcome: the bo
 
 ## Usage and prices
 
-Every request is logged in `usage_logs`, partitioned by month: member, key, project, route, provider, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, cost, time to first byte and duration. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, and shutdown writes what is left.
+Every request is logged in `usage_logs`, partitioned by month: member, key, project, route, provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, cost, time to first byte and duration. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, and shutdown writes what is left.
 
 A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then the synced LiteLLM catalog, then `pricing.litellm_file`, trying `preset/model` after `model`. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. `pricing.fallback` prices the models no source prices. A model with neither is refused, with a 403 in the client's API, to keys whose key, member or project has budget limits; keys without limits are served and the request is logged with `unpriced` set. `weir admin models unpriced` lists the routed models without a price, and weir logs a warning for each at startup and on every reload.
 
@@ -229,7 +244,9 @@ weir posts alerts to webhooks through a hail queue in PostgreSQL, retried with b
 
 | Type | When |
 | --- | --- |
-| `provider.disabled` | a provider refused its credential, or an admin turned it off |
+| `credential.disabled` | a provider refused one of its credentials, or an admin turned one off; names the provider and the credential's label |
+| `credential.recovered` | an admin turned a credential on again, or a probe found it working |
+| `provider.disabled` | an admin turned a provider off, or a provider without credentials refused a request |
 | `provider.recovered` | an admin turned it on again, or a probe found it working |
 | `budget.threshold` | spending crossed a threshold of `alerts.thresholds`, once per window period |
 | `key.expiring` | a key expires within `alerts.key_expiry_warning`, once per expiry |
@@ -248,13 +265,14 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/members`, `/admin/projects`, `/admin/keys`, `/admin/providers`, `/admin/routes` | GET, POST; `/{id}` GET, PATCH, DELETE; `{id}` is an ID or a name |
 | `/admin/keys` POST | returns the key once, as `key` |
 | `/admin/keys/{id}` PATCH | `{"revoked": true}` revokes |
-| `/admin/providers/{id}/test` POST | `{"model": "...", "dialect": ""}` sends a small request to each endpoint and reports status, latency and the reply |
+| `/admin/providers/{id}/test` POST | `{"model": "...", "dialect": "", "credential": ""}` sends a small request to each endpoint, with the named or the first enabled credential, and reports status, latency and the reply |
+| `/admin/providers/{id}/credentials` | GET, POST `{"label", "secret", "weight", "disabled"}`; `/{cred}` GET, PATCH, DELETE; `{cred}` is an ID or a label; not paged |
 | `/admin/models`, `/admin/models/{name}` | GET; PUT, DELETE |
 | `/admin/models/unpriced` | GET: route targets whose models have no price |
 | `/admin/alerts`, `/admin/alerts/{id}` | GET, POST; GET, PATCH, DELETE |
 | `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error` |
 | `/admin/budgets`, `/admin/budgets/{subject}` | GET with spending; PUT `{"limits": [...]}`, DELETE |
-| `/admin/usage` | GET `?by=member\|project\|key\|route\|provider\|model\|day&from=&to=&member=&project=` |
+| `/admin/usage` | GET `?by=member\|project\|key\|route\|provider\|credential\|model\|day&from=&to=&member=&project=` |
 | `/admin/usage/recent`, `/admin/audit` | GET `?member=` on recent usage |
 | `/admin/catalog` | GET: each catalog source's last sync, model count and error |
 | `/admin/catalog/sync` | POST: syncs the catalogs at once and reports what changed |
@@ -263,7 +281,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 
 Lists take `?limit=` (default 50, at most 500) and `?after=`, and answer with `next`, the cursor of the following page, until the last one.
 
-Provider credentials are write-only: the API shows `has_credential` instead.
+Provider credentials are write-only: the API shows `has_credential` and each credential without its `secret`.
 
 ## Operating
 
@@ -271,6 +289,7 @@ Provider credentials are write-only: the API shows `has_credential` instead.
 - An hourly task creates the coming usage partitions, drops those past `usage.retention`, and sweeps expired cooldowns, rate counters and alert claims.
 - Keep `internal.address` private; it serves `/metrics` (see [Observability](#observability)).
 - Rotate the sealing key by moving it to `secrets.previous` under its ID and setting a new `secrets.key` and `secrets.key_id`; weir seals every credential again at startup.
+- Upgrading moves each provider's single credential into its pool as `default`, with the same sealed value; a provider weir had turned off for a refused credential becomes a provider with that credential off.
 - Upstream requests use the environment's proxy settings, or a provider's own `proxy`.
 
 ## Observability
@@ -280,18 +299,20 @@ Provider credentials are write-only: the API shows `has_credential` instead.
 | Metric | Labels | Meaning |
 | --- | --- | --- |
 | `weir_requests_total` | `route`, `provider`, `model`, `member`, `client_dialect`, `upstream_dialect`, `status`, `error` | model requests, by the target that answered last; `error` is weir's error kind, such as `budget`, `rate_limit` or `unavailable` |
-| `weir_upstream_errors_total` | `provider`, `model`, `status`, `kind` | every failed upstream attempt, failed over or not |
+| `weir_upstream_errors_total` | `provider`, `model`, `credential`, `status`, `kind` | every failed upstream attempt, failed over or not |
 | `weir_request_duration_seconds` | `provider`, `model` | time to the end of a request, a histogram |
 | `weir_time_to_first_byte_seconds` | `provider`, `model` | time until the first byte reached the client, a histogram |
 | `weir_tokens_total` | `provider`, `model`, `member`, `type` | tokens: `input`, `cache_read`, `cache_write`, `output` |
 | `weir_cost_USD_total` | `provider`, `model`, `member`, `project` | cost at provider prices, in dollars |
-| `weir_cooldowns_total` | `provider`, `model`, `reason` | targets sent to cool down: `rate_limit`, `overload`, `forbidden` |
-| `weir_targets_cooling` | `provider`, `reason` | targets cooling down now: `rate_limit` or `other` |
-| `weir_provider_disables_total` | `provider` | providers turned off for a refused credential |
+| `weir_cooldowns_total` | `provider`, `model`, `credential`, `reason` | credentials and targets sent to cool down: `rate_limit`, `overload` (the whole target, no credential), `forbidden` |
+| `weir_targets_cooling` | `provider`, `reason` | targets and credentials cooling down now: `rate_limit` or `other` |
+| `weir_credential_disables_total` | `provider`, `credential` | credentials turned off because the provider refused them |
+| `weir_credentials_disabled` | `provider`, `credential`, `by` | 1 for a credential off now, by `auto` or `admin`, else 0 |
+| `weir_provider_disables_total` | `provider` | providers without credentials turned off because the provider refused a request |
 | `weir_providers_disabled` | `provider`, `by` | 1 for a provider off now, by `auto` or `admin`, else 0 |
-| `weir_probes_total` | `provider`, `kind`, `result` | probes of providers and targets out of service |
+| `weir_probes_total` | `provider`, `kind`, `result` | probes of providers, credentials and targets out of service; `kind` is `provider`, `credential` or `target` |
 
-[deploy/grafana/weir-dashboard.json](deploy/grafana/weir-dashboard.json) is a Grafana dashboard over them: traffic by route, provider, member and API, errors, latency and time to first byte percentiles, tokens, cost by provider, member, model and project, and provider health, with data source, provider, model and member variables. Import it in Grafana under Dashboards, New, Import. [deploy/prometheus/weir-alerts.yaml](deploy/prometheus/weir-alerts.yaml) holds alerting rules: an instance down, a high error ratio, a route with no provider, a provider left off, a provider failing, long rate limits, a slow first byte, failing probes and an hourly spending threshold; add it to `rule_files` and tune the thresholds. `go test ./deploy` checks that both parse and query only metrics weir exports.
+[deploy/grafana/weir-dashboard.json](deploy/grafana/weir-dashboard.json) is a Grafana dashboard over them: traffic by route, provider, member and API, errors, latency and time to first byte percentiles, tokens, cost by provider, member, model and project, and provider health, with data source, provider, model and member variables. Import it in Grafana under Dashboards, New, Import. [deploy/prometheus/weir-alerts.yaml](deploy/prometheus/weir-alerts.yaml) holds alerting rules: an instance down, a high error ratio, a route with no provider, a provider or credential left off, a provider failing, long rate limits, a slow first byte, failing probes and an hourly spending threshold; add it to `rule_files` and tune the thresholds. `go test ./deploy` checks that both parse and query only metrics weir exports.
 
 ## Development
 

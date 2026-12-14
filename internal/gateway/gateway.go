@@ -41,9 +41,11 @@ type Recorder interface {
 	Record(store.Usage)
 }
 
-// Disabler turns off a provider whose credential the upstream refused.
+// Disabler turns off a credential the upstream refused, or a provider
+// without credentials whose requests it refused.
 type Disabler interface {
 	DisableProvider(ctx context.Context, id uuid.UUID, reason string) (bool, error)
+	DisableCredential(ctx context.Context, provider, id uuid.UUID, reason string) (bool, error)
 }
 
 // Budget reserves spending before a request and settles it after.

@@ -345,7 +345,7 @@ func Endpoints(p *core.Provider) (map[string]Endpoint, error) {
 }
 
 // options returns p's options with the platform's defaults: Vertex AI's
-// global region and the project of its service account.
+// global region and the project of its first service account key.
 func options(p *core.Provider, platform string) map[string]string {
 	opts := map[string]string{}
 	maps.Copy(opts, p.Options)
@@ -354,7 +354,7 @@ func options(p *core.Provider, platform string) map[string]string {
 			opts["region"] = "global"
 		}
 		if opts["project"] == "" {
-			if sa, err := cloud.ParseServiceAccount([]byte(p.Credential)); err == nil {
+			if sa, err := cloud.ParseServiceAccount([]byte(p.FirstSecret())); err == nil {
 				opts["project"] = sa.ProjectID
 			}
 		}

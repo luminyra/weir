@@ -481,7 +481,7 @@ func TestBudgetsAndUsage(t *testing.T) {
 	dave, _ := h.st.MemberByName(ctx, "dave")
 	now := time.Now().UTC()
 	if err := h.st.InsertUsage(ctx, []store.Usage{
-		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &dave.ID, KeyID: kid, Route: "chat", UpstreamModel: "m", Status: 200, InputTokens: 5, Cost: 1000},
+		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &dave.ID, KeyID: kid, Route: "chat", Provider: "p", Credential: "k1", UpstreamModel: "m", Status: 200, InputTokens: 5, Cost: 1000},
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &h.root.ID, KeyID: "x", Route: "chat", UpstreamModel: "m", Status: 200, Cost: 500},
 	}); err != nil {
 		t.Fatal(err)
@@ -494,6 +494,10 @@ func TestBudgetsAndUsage(t *testing.T) {
 	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage?by=model&member=dave&from="+now.Format("2006-01-02"), ""))
 	if rows := list(r.v, "rows"); len(rows) != 1 || str(rows[0], "group") != "m" {
 		t.Errorf("dave by model: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage?by=credential&member=dave", ""))
+	if rows := list(r.v, "rows"); len(rows) != 1 || str(rows[0], "group") != "p/k1" {
+		t.Errorf("dave by credential: %s", r.body)
 	}
 	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/usage?member=nobody", ""))
 	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/projects", `{"name":"p"}`))
@@ -613,5 +617,90 @@ func TestCatalog(t *testing.T) {
 		if m := s.(map[string]any); m["first"] != nil || m["added"] != nil {
 			t.Errorf("second sync: %s", r.body)
 		}
+	}
+}
+
+func TestCredentials(t *testing.T) {
+	h := newHarness(t)
+	up := upstream(t)
+	body := fmt.Sprintf(`{"name":"pool","preset":"openai-compatible","endpoints":{"openai":%q},"credentials":[{"label":"wrong","secret":"sk-wrong"},{"label":"right","secret":"sk-test","weight":2}]}`, up.URL+"/v1")
+	r := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers", body))
+	if strings.Contains(r.body, "sk-") || r.v["has_credential"] != true || len(list(r.v, "credentials")) != 2 {
+		t.Errorf("provider view: %s", r.body)
+	}
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/providers", `{"name":"x","preset":"openai","credential":"a","credentials":[{"label":"b","secret":"c"}]}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/providers", `{"name":"x","preset":"openai","credentials":[{"label":"b"}]}`))
+
+	// The first enabled credential is tested unless one is named.
+	r = h.must(200, h.call(h.admin, "POST", "/weir/v1/admin/providers/pool/test", `{"model":"m"}`))
+	if list(r.v, "results")[0].(map[string]any)["ok"] != false {
+		t.Errorf("test with the first credential: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "POST", "/weir/v1/admin/providers/pool/test", `{"model":"m","credential":"right"}`))
+	if list(r.v, "results")[0].(map[string]any)["ok"] != true {
+		t.Errorf("test with a named credential: %s", r.body)
+	}
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/providers/pool/test", `{"model":"m","credential":"ghost"}`))
+
+	// A provider of several credentials changes them one by one.
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/pool", `{"credential":"sk-x"}`))
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/pool", `{"credentials":[]}`))
+
+	r = h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers/pool/credentials", `{"secret":"sk-third"}`))
+	if str(r.v, "label") != "key-3" || strings.Contains(r.body, "sk-third") {
+		t.Errorf("new credential: %s", r.body)
+	}
+	h.must(409, h.call(h.admin, "POST", "/weir/v1/admin/providers/pool/credentials", `{"label":"RIGHT","secret":"sk-y"}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/providers/pool/credentials", `{"label":"a|b","secret":"sk-y"}`))
+	h.must(404, h.call(h.admin, "POST", "/weir/v1/admin/providers/ghost/credentials", `{"secret":"sk-y"}`))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/providers/pool/credentials", ""))
+	if len(list(r.v, "credentials")) != 3 || strings.Contains(r.body, "sk-") {
+		t.Errorf("credentials: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/pool/credentials/wrong", `{"disabled":true}`))
+	if r.v["disabled"] != true || str(r.v, "disabled_by") != core.DisabledAdmin {
+		t.Errorf("disabled credential: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/pool/credentials/wrong", `{"disabled":false,"label":"fixed","secret":"sk-test","weight":5}`))
+	if r.v["disabled"] == true || str(r.v, "label") != "fixed" || r.v["weight"] != float64(5) {
+		t.Errorf("enabled credential: %s", r.body)
+	}
+	h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/providers/pool/credentials/fixed", ""))
+	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/providers/pool/credentials/wrong", ""))
+	r = h.must(200, h.call(h.admin, "POST", "/weir/v1/admin/providers/pool/test", `{"model":"m"}`))
+	if list(r.v, "results")[0].(map[string]any)["ok"] != true {
+		t.Errorf("test with the new secret: %s", r.body)
+	}
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/providers/pool/credentials/key-3", ""))
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/providers/pool/credentials/right", ""))
+	h.must(404, h.call(h.admin, "DELETE", "/weir/v1/admin/providers/pool/credentials/right", ""))
+
+	// One credential left: credential replaces its secret, and "" removes it.
+	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/pool", `{"credential":"sk-other"}`))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/providers/pool/credentials", ""))
+	if cs := list(r.v, "credentials"); len(cs) != 1 || str(cs[0], "label") != "fixed" {
+		t.Errorf("after replacing the secret: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/pool", `{"credential":""}`))
+	if r.v["has_credential"] != false {
+		t.Errorf("after removing the secret: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/pool", `{"credential":"sk-test"}`))
+	if cs := list(r.v, "credentials"); len(cs) != 1 || str(cs[0], "label") != core.DefaultCredential {
+		t.Errorf("after adding a secret: %s", r.body)
+	}
+
+	h.alerts.mu.Lock()
+	var types []string
+	for _, e := range h.alerts.events {
+		types = append(types, e.Type)
+	}
+	h.alerts.mu.Unlock()
+	if !slices.Contains(types, alerts.CredentialDisabled) || !slices.Contains(types, alerts.CredentialRecovered) {
+		t.Errorf("alerts %v", types)
+	}
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/audit?limit=100", ""))
+	if strings.Contains(r.body, "sk-") {
+		t.Error("the audit log holds a secret")
 	}
 }

@@ -19,6 +19,20 @@ func ProviderRecoveredEvent(provider string) Event {
 		Data: map[string]any{"provider": provider}}
 }
 
+// CredentialDisabledEvent tells that a credential of a provider was
+// turned off.
+func CredentialDisabledEvent(provider, credential, reason string) Event {
+	return Event{Type: CredentialDisabled, Text: fmt.Sprintf("credential %s of provider %s disabled: %s", credential, provider, reason),
+		Data: map[string]any{"provider": provider, "credential": credential, "reason": reason}}
+}
+
+// CredentialRecoveredEvent tells that a credential of a provider was
+// turned on again.
+func CredentialRecoveredEvent(provider, credential string) Event {
+	return Event{Type: CredentialRecovered, Text: fmt.Sprintf("credential %s of provider %s enabled again", credential, provider),
+		Data: map[string]any{"provider": provider, "credential": credential}}
+}
+
 // CatalogChangedEvent tells that a catalog sync added, removed or repriced
 // models.
 func CatalogChangedEvent(summary string, changes map[string]any) Event {

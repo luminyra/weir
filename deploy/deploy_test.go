@@ -24,6 +24,8 @@ var metrics = []string{
 	"weir_cost_USD_total",
 	"weir_cooldowns_total",
 	"weir_provider_disables_total",
+	"weir_credential_disables_total",
+	"weir_credentials_disabled",
 	"weir_targets_cooling",
 	"weir_providers_disabled",
 	"weir_probes_total",

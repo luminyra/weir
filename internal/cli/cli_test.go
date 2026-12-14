@@ -78,7 +78,12 @@ func TestAdminCommands(t *testing.T) {
 		{[]string{"providers", "create", "-data", `{"name":"a"}`}, "POST", "/weir/v1/admin/providers", `{"name":"a"}`},
 		{[]string{"providers", "create", "-f", file}, "POST", "/weir/v1/admin/providers", `{"from":"file"}`},
 		{[]string{"providers", "update", "a", "-f", "-"}, "PATCH", "/weir/v1/admin/providers/a", `{"from":"stdin"}`},
-		{[]string{"providers", "test", "a", "-model", "m"}, "POST", "/weir/v1/admin/providers/a/test", `{"dialect":"","model":"m"}`},
+		{[]string{"providers", "test", "a", "-model", "m", "-credential", "k2"}, "POST", "/weir/v1/admin/providers/a/test", `{"dialect":"","model":"m","credential":"k2"}`},
+		{[]string{"providers", "credentials", "a"}, "GET", "/weir/v1/admin/providers/a/credentials", ""},
+		{[]string{"providers", "credentials", "a", "get", "k1"}, "GET", "/weir/v1/admin/providers/a/credentials/k1", ""},
+		{[]string{"providers", "credentials", "a", "add", "label=k2", "secret=sk-2", "weight=2"}, "POST", "/weir/v1/admin/providers/a/credentials", `{"label":"k2","secret":"sk-2","weight":2}`},
+		{[]string{"providers", "credentials", "a", "update", "k2", "disabled=true"}, "PATCH", "/weir/v1/admin/providers/a/credentials/k2", `{"disabled":true}`},
+		{[]string{"providers", "credentials", "a", "remove", "k2"}, "DELETE", "/weir/v1/admin/providers/a/credentials/k2", ""},
 		{[]string{"routes", "show", "chat"}, "GET", "/weir/v1/admin/routes/chat", ""},
 		{[]string{"alerts", "create", "name=ops", "url=https://hooks.example.com/x", "format=slack"}, "POST", "/weir/v1/admin/alerts", `{"name":"ops","url":"https://hooks.example.com/x","format":"slack"}`},
 		{[]string{"alerts", "test", "ops"}, "POST", "/weir/v1/admin/alerts/ops/test", ""},
@@ -149,7 +154,8 @@ func TestAdminUsageErrors(t *testing.T) {
 	env, _, _ := testEnv(t, map[string]string{"WEIR_SERVER": a.srv.URL, "WEIR_KEY": "k"})
 	for _, args := range [][]string{
 		nil, {"help"}, {"planets"}, {"status", "now"}, {"members", "get"}, {"members", "update"}, {"members", "fly"},
-		{"keys", "revoke"}, {"providers", "test", "a"}, {"models", "set"}, {"models", "delete"}, {"alerts", "test"}, {"models", "fly"},
+		{"keys", "revoke"}, {"providers", "test", "a"}, {"providers", "credentials"}, {"providers", "credentials", "a", "fly"},
+		{"providers", "credentials", "a", "update"}, {"models", "set"}, {"models", "delete"}, {"alerts", "test"}, {"models", "fly"},
 		{"budgets", "get"}, {"budgets", "set"}, {"budgets", "set", "member:a", "month"}, {"budgets", "fly"},
 		{"members", "create", "-data", "{"}, {"members", "create", "-data", "{}", "a=b"}, {"members", "create", "novalue"},
 		{"members", "create", "-f", "/no/such/file"},

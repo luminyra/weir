@@ -172,9 +172,14 @@ type Provider struct {
 	Preset string `json:"preset,omitempty"`
 	// Endpoints are the base URLs by dialect. They override the preset's.
 	Endpoints map[string]string `json:"endpoints,omitempty"`
-	// Credential is the provider's secret, such as an API key. It is
-	// stored encrypted and never returned by the admin API.
+	// Credential is a secret, such as an API key, that the admin API takes
+	// as the provider's only credential: on create it becomes the first
+	// credential of the pool, labelled "default". It is never returned.
 	Credential string `json:"credential,omitempty"`
+	// Credentials are the provider's key pool, each sealed in the
+	// database; the gateway picks one per request. Their secrets are
+	// never returned by the admin API.
+	Credentials []Credential `json:"credentials,omitempty"`
 	// Headers are extra request headers, which must not hold secrets.
 	Headers map[string]string `json:"headers,omitempty"`
 	// Options configure a cloud platform: region, project and platform
@@ -229,6 +234,74 @@ func (p *Provider) Validate() error {
 		case "authorization", "x-api-key", "x-goog-api-key", "api-key":
 			return Invalid("headers", "put secrets in credential, not in "+h)
 		}
+	}
+	return nil
+}
+
+// Pool returns the provider's credentials. A provider that holds only
+// Credential, as one does before it is stored, has one credential labelled
+// "default" with the provider's ID.
+func (p *Provider) Pool() []Credential {
+	if len(p.Credentials) > 0 || p.Credential == "" {
+		return p.Credentials
+	}
+	return []Credential{{ID: p.ID, ProviderID: p.ID, Label: DefaultCredential, Secret: p.Credential}}
+}
+
+// FirstSecret returns the secret of the provider's first enabled
+// credential, or of its first one, such as for the project of a Vertex AI
+// service account key.
+func (p *Provider) FirstSecret() string {
+	pool := p.Pool()
+	for _, c := range pool {
+		if !c.Disabled {
+			return c.Secret
+		}
+	}
+	if len(pool) > 0 {
+		return pool[0].Secret
+	}
+	return ""
+}
+
+// DefaultCredential labels the credential a provider is created with.
+const DefaultCredential = "default"
+
+// Credential is one secret of a provider's key pool, such as one of
+// several API keys of an account.
+type Credential struct {
+	ID         uuid.UUID `json:"id"`
+	ProviderID uuid.UUID `json:"provider_id"`
+	// Label names the credential within its provider, such as "team-a".
+	Label string `json:"label"`
+	// Secret is the API key or other secret. It is stored encrypted and
+	// never returned by the admin API.
+	Secret string `json:"secret,omitempty"`
+	// Weight shares requests among the provider's credentials; zero
+	// means 1.
+	Weight         int    `json:"weight,omitempty"`
+	Disabled       bool   `json:"disabled,omitempty"`
+	DisabledReason string `json:"disabled_reason,omitempty"`
+	// DisabledBy is DisabledAuto when the upstream refused the secret,
+	// which the prober may undo, or DisabledAdmin.
+	DisabledBy string    `json:"disabled_by,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// Validate checks the credential's fields.
+func (c *Credential) Validate() error {
+	if err := name("label", c.Label); err != nil {
+		return err
+	}
+	if strings.ContainsAny(c.Label, "/|") {
+		return Invalid("label", "must not contain / or |")
+	}
+	if c.Secret == "" {
+		return Invalid("secret", "must not be empty")
+	}
+	if c.Weight < 0 {
+		return Invalid("weight", "must not be negative")
 	}
 	return nil
 }
@@ -409,7 +482,8 @@ func name(field, s string) error {
 
 // Cooldown keeps a route target out of rotation until a time, after the
 // upstream rate limited or overloaded it. Target is the lower-case provider
-// name and the upstream model, joined by "|".
+// name and the upstream model, joined by "|"; a cooldown of one credential
+// adds "|" and the credential's ID.
 type Cooldown struct {
 	Target    string    `json:"target"`
 	Until     time.Time `json:"until"`

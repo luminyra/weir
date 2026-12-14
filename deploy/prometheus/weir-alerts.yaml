@@ -42,6 +42,15 @@ groups:
           summary: Provider {{ $labels.provider }} is off after refusing its credential
           description: weir turned {{ $labels.provider }} off and the prober has not brought it back; check the credential.
 
+      - alert: WeirCredentialDisabled
+        expr: max by (provider, credential) (weir_credentials_disabled{by="auto"}) == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Credential {{ $labels.credential }} of provider {{ $labels.provider }} is off after the upstream refused it
+          description: weir turned the credential off and the prober has not brought it back; replace or remove it.
+
       - alert: WeirUpstreamErrors
         expr: sum by (provider, kind) (rate(weir_upstream_errors_total{kind!~"invalid_request|rate_limit"}[5m])) > 0.1
         for: 10m

@@ -185,9 +185,18 @@ func (r *recorder) last(t *testing.T) store.Usage {
 }
 
 type disabled struct {
-	mu  sync.Mutex
-	ids []uuid.UUID
-	ch  chan struct{}
+	mu    sync.Mutex
+	ids   []uuid.UUID
+	creds []uuid.UUID
+	ch    chan struct{}
+}
+
+func (d *disabled) DisableCredential(_ context.Context, _, id uuid.UUID, _ string) (bool, error) {
+	d.mu.Lock()
+	d.creds = append(d.creds, id)
+	d.mu.Unlock()
+	d.ch <- struct{}{}
+	return true, nil
 }
 
 func (d *disabled) DisableProvider(_ context.Context, id uuid.UUID, _ string) (bool, error) {

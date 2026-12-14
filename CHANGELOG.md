@@ -28,6 +28,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A prober that tests providers weir turned off for a refused credential, with their free models list or a minimal request, and targets cooling down for an overload or a 403, on a doubling backoff; a provider that works again is turned on for every instance with a `provider.recovered` alert, and a target's cooldown ends everywhere. Providers record `disabled_by` (`auto` or `admin`), and `no_probe` opts one out. Configured under `probe`.
 - Model catalog sync: models.dev's metadata and LiteLLM's prices are fetched on a schedule by one instance, stored in PostgreSQL and loaded by every instance, with admin models winning; a failed fetch keeps the last good copy. Changes are logged and optionally sent as `catalog.changed` alerts. `weir admin catalog status|sync|get` and `/weir/v1/admin/catalog`. Configured under `catalog`.
 - Metrics for members and error kinds on requests, failed upstream attempts, cooldowns, providers turned off, targets cooling down and probes; a Grafana dashboard and Prometheus alerting rules under `deploy/`.
+- Credential pools: a provider holds several credentials, each sealed, labelled, weighted and turned off on its own, managed under `/weir/v1/admin/providers/{id}/credentials` and with `weir admin providers credentials`. Requests pick a credential by weight, sticky sessions keep theirs by rendezvous hashing, and rate limits, refusals and 403s cool down or turn off one credential; overloads still cool the whole target. The prober brings refused credentials back. Usage logs record the credential (`-by credential`), alerts `credential.disabled` and `credential.recovered` name it, and metrics gain `weir_credential_disables_total`, `weir_credentials_disabled` and a `credential` label on upstream errors and cooldowns. `providers test` takes `-credential`.
+
+### Changed
+
+- A provider's credential moved into its pool (`provider_credentials`); the migration keeps existing providers working with a `default` credential, and a provider turned off for a refused credential becomes one whose credential is off. `provider.disabled` now concerns providers an admin turns off and providers without credentials.
 
 ### Removed
 

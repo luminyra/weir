@@ -79,7 +79,12 @@ func (s *Store) KeysPage(ctx context.Context, member *uuid.UUID, q PageQuery) (P
 
 // ProvidersPage lists providers by name, with decrypted credentials.
 func (s *Store) ProvidersPage(ctx context.Context, q PageQuery) (Page[core.Provider], error) {
-	return page(ctx, s.providers, nil, "name", q, s.providerDomain)
+	p, err := page(ctx, s.providers, nil, "name", q, plain(providerPO.domain))
+	if err != nil {
+		return p, err
+	}
+	p.Items, err = s.withCredentials(ctx, p.Items)
+	return p, err
 }
 
 // RoutesPage lists routes by name.

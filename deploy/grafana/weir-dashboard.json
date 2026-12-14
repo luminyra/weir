@@ -266,7 +266,7 @@
     },
     {
       "type": "stat",
-      "title": "Providers turned off",
+      "title": "Providers and credentials turned off",
       "id": 5,
       "datasource": {
         "type": "prometheus",
@@ -1179,7 +1179,7 @@
     },
     {
       "type": "table",
-      "title": "Providers turned off",
+      "title": "Providers and credentials turned off",
       "id": 25,
       "datasource": {
         "type": "prometheus",
@@ -1202,6 +1202,17 @@
           "legendFormat": "",
           "instant": true,
           "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "weir_credentials_disabled{provider=~\"$provider\"} == 1",
+          "legendFormat": "",
+          "instant": true,
+          "format": "table"
         }
       ],
       "fieldConfig": {
@@ -1209,7 +1220,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "by: auto when a provider refused its credential (the prober may bring it back), admin when turned off by hand."
+      "description": "by: auto when the upstream refused a credential, or a provider without credentials (the prober may bring it back), admin when turned off by hand."
     },
     {
       "type": "timeseries",
@@ -1379,7 +1390,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Providers turned off for a refused credential",
+      "title": "Credentials turned off when refused",
       "id": 29,
       "datasource": {
         "type": "prometheus",
@@ -1394,6 +1405,15 @@
       "targets": [
         {
           "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (provider, credential) (increase(weir_credential_disables_total{provider=~\"$provider\"}[$__rate_interval]))",
+          "legendFormat": "{{provider}} {{credential}}"
+        },
+        {
+          "refId": "B",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
