@@ -82,3 +82,35 @@
 - id: anthropic-compatible
   name: Any Anthropic-compatible server
   auth: both
+# Cloud platforms. Their URLs, bodies and credentials differ from the
+# vendors' own APIs; weir adapts requests to them.
+#
+# Vertex AI: the credential is a service account's JSON key, which weir
+# trades for access tokens, or an access token. options.region defaults to
+# global and options.project to the key's project.
+- id: vertex
+  name: Google Vertex AI (Claude and Gemini)
+  platform: vertex
+  options: [region, project]
+  endpoints:
+    anthropic: https://{vertex_host}/v1/projects/{project}/locations/{region}/publishers/anthropic
+    gemini: https://{vertex_host}/v1/projects/{project}/locations/{region}/publishers/google
+# Amazon Bedrock: the credential is ACCESS_KEY_ID:SECRET_ACCESS_KEY, with
+# :SESSION_TOKEN for temporary credentials, or a Bedrock API key.
+# options.region is required.
+- id: bedrock
+  name: Amazon Bedrock (Claude)
+  platform: bedrock
+  options: [region]
+  endpoints:
+    anthropic: https://bedrock-runtime.{region}.amazonaws.com
+# Azure OpenAI: the credential is the resource's API key. Without
+# options.api_version weir uses the v1 API, where the model is the
+# deployment name; with it, the deployment URLs of that version.
+- id: azure-openai
+  name: Azure OpenAI
+  platform: azure
+  options: [resource, api_version]
+  endpoints:
+    openai: https://{resource}.openai.azure.com/openai
+    responses: https://{resource}.openai.azure.com/openai

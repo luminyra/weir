@@ -123,17 +123,136 @@ func TestAuthorize(t *testing.T) {
 func TestChoose(t *testing.T) {
 	eps := map[string]Endpoint{"openai": {Dialect: "openai"}, "anthropic": {Dialect: "anthropic"}}
 	for client, want := range map[string]string{"openai": "openai", "anthropic": "anthropic", "responses": "openai", "gemini": "openai"} {
-		if e, ok := Choose(eps, client, false); !ok || e.Dialect != want {
+		if e, ok := Choose(eps, client, "m", false); !ok || e.Dialect != want {
 			t.Errorf("%s: %s %v", client, e.Dialect, ok)
 		}
 	}
-	if _, ok := Choose(eps, "responses", true); ok {
+	if _, ok := Choose(eps, "responses", "m", true); ok {
 		t.Error("stateful request sent to another dialect")
 	}
-	if e, ok := Choose(map[string]Endpoint{"responses": {Dialect: "responses"}}, "responses", true); !ok || e.Dialect != "responses" {
+	if e, ok := Choose(map[string]Endpoint{"responses": {Dialect: "responses"}}, "responses", "m", true); !ok || e.Dialect != "responses" {
 		t.Error("stateful request not sent to its dialect")
 	}
-	if _, ok := Choose(nil, "openai", false); ok {
+	if _, ok := Choose(nil, "openai", "m", false); ok {
 		t.Error("chose from nothing")
+	}
+}
+
+func TestPlatformEndpoints(t *testing.T) {
+	sa := `{"type":"service_account","project_id":"keyproj","client_email":"a@b","private_key":"x"}`
+	eps, err := Endpoints(&core.Provider{Name: "v", Preset: "vertex", Credential: sa})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := eps["anthropic"]; e.Platform != "vertex" || e.Base != "https://aiplatform.googleapis.com/v1/projects/keyproj/locations/global/publishers/anthropic" {
+		t.Errorf("vertex global %+v", e)
+	}
+	eps, _ = Endpoints(&core.Provider{Name: "v", Preset: "vertex", Options: map[string]string{"region": "europe-west1", "project": "p"}})
+	if e := eps["gemini"]; e.Base != "https://europe-west1-aiplatform.googleapis.com/v1/projects/p/locations/europe-west1/publishers/google" {
+		t.Errorf("vertex regional %+v", e)
+	}
+	if _, err := Endpoints(&core.Provider{Name: "v", Preset: "vertex", Credential: "token"}); !errors.Is(err, core.ErrInvalid) {
+		t.Errorf("vertex without a project: %v", err)
+	}
+	eps, _ = Endpoints(&core.Provider{Name: "b", Preset: "bedrock", Options: map[string]string{"region": "us-east-1"}})
+	if e := eps["anthropic"]; e.Base != "https://bedrock-runtime.us-east-1.amazonaws.com" || e.Region != "us-east-1" {
+		t.Errorf("bedrock %+v", e)
+	}
+	if _, err := Endpoints(&core.Provider{Name: "b", Preset: "bedrock", Endpoints: map[string]string{"anthropic": "http://x"}}); !errors.Is(err, core.ErrInvalid) {
+		t.Errorf("bedrock without a region: %v", err)
+	}
+	eps, _ = Endpoints(&core.Provider{Name: "a", Preset: "azure-openai", Options: map[string]string{"resource": "res", "api_version": "2024-10-21"}})
+	if e := eps["openai"]; e.Base != "https://res.openai.azure.com/openai" || e.APIVersion != "2024-10-21" || e.Compat {
+		t.Errorf("azure %+v", e)
+	}
+	// A custom provider names its platform.
+	eps, err = Endpoints(&core.Provider{Name: "c", Endpoints: map[string]string{"anthropic": "https://gw.example.com/{region}"},
+		Options: map[string]string{"platform": "bedrock", "region": "us-east-2"}})
+	if err != nil || eps["anthropic"].Platform != "bedrock" || eps["anthropic"].Base != "https://gw.example.com/us-east-2" {
+		t.Errorf("custom bedrock %+v %v", eps, err)
+	}
+	if _, err := Endpoints(&core.Provider{Name: "c", Endpoints: map[string]string{"openai": "https://x"}, Options: map[string]string{"platform": "bedrock", "region": "r"}}); !errors.Is(err, core.ErrInvalid) {
+		t.Errorf("bedrock openai: %v", err)
+	}
+	if _, err := Endpoints(&core.Provider{Name: "c", Endpoints: map[string]string{"openai": "https://x/{oops"}}); !errors.Is(err, core.ErrInvalid) {
+		t.Errorf("unclosed placeholder: %v", err)
+	}
+}
+
+func TestPlatformURL(t *testing.T) {
+	vx := Endpoint{Dialect: "anthropic", Platform: "vertex", Base: "https://v/publishers/anthropic"}
+	vg := Endpoint{Dialect: "gemini", Platform: "vertex", Base: "https://v/publishers/google"}
+	br := Endpoint{Dialect: "anthropic", Platform: "bedrock", Base: "https://b"}
+	az := Endpoint{Dialect: "openai", Platform: "azure", Base: "https://a/openai"}
+	azr := Endpoint{Dialect: "responses", Platform: "azure", Base: "https://a/openai"}
+	azv := Endpoint{Dialect: "openai", Platform: "azure", Base: "https://a/openai", APIVersion: "2024-10-21"}
+	azvr := Endpoint{Dialect: "responses", Platform: "azure", Base: "https://a/openai", APIVersion: "2025-04-01-preview"}
+	for _, tc := range []struct {
+		e      Endpoint
+		op     Op
+		stream bool
+		want   string
+	}{
+		{vx, OpGenerate, false, "https://v/publishers/anthropic/models/claude-x@1:rawPredict"},
+		{vx, OpGenerate, true, "https://v/publishers/anthropic/models/claude-x@1:streamRawPredict"},
+		{vx, OpCountTokens, false, "https://v/publishers/anthropic/models/count-tokens:rawPredict"},
+		{vx, OpModels, false, ""},
+		{vg, OpGenerate, false, "https://v/publishers/google/models/claude-x@1:generateContent"},
+		{vg, OpGenerate, true, "https://v/publishers/google/models/claude-x@1:streamGenerateContent?alt=sse"},
+		{vg, OpCountTokens, false, "https://v/publishers/google/models/claude-x@1:countTokens"},
+		{vg, OpModels, false, ""},
+		{Endpoint{Dialect: "openai", Platform: "vertex"}, OpGenerate, false, ""},
+		{br, OpGenerate, false, "https://b/model/claude-x@1/invoke"},
+		{br, OpGenerate, true, "https://b/model/claude-x@1/invoke-with-response-stream"},
+		{br, OpCountTokens, false, ""},
+		{az, OpGenerate, false, "https://a/openai/v1/chat/completions"},
+		{az, OpModels, false, "https://a/openai/v1/models"},
+		{az, OpCountTokens, false, ""},
+		{azr, OpGenerate, false, "https://a/openai/v1/responses"},
+		{azr, OpCountTokens, false, ""},
+		{azv, OpGenerate, true, "https://a/openai/deployments/claude-x@1/chat/completions?api-version=2024-10-21"},
+		{azv, OpModels, false, "https://a/openai/models?api-version=2024-10-21"},
+		{azv, OpCountTokens, false, ""},
+		{azvr, OpGenerate, false, "https://a/openai/responses?api-version=2025-04-01-preview"},
+	} {
+		if got := tc.e.URL(tc.op, "claude-x@1", tc.stream); got != tc.want {
+			t.Errorf("%s/%s op %d: %q, want %q", tc.e.Platform, tc.e.Dialect, tc.op, got, tc.want)
+		}
+	}
+	if got := br.URL(OpGenerate, "us.anthropic.claude-v1:0", false); got != "https://b/model/us.anthropic.claude-v1%3A0/invoke" {
+		t.Errorf("bedrock colon %q", got)
+	}
+	if !vx.Serves("Claude-x") || vx.Serves("gemini-2") || !vg.Serves("gemini-2") || vg.Serves("claude-x") || !br.Serves("gemini") {
+		t.Error("Serves")
+	}
+	h := http.Header{}
+	az.Authorize(h, "k")
+	if h.Get("Api-Key") != "k" || h.Get("Authorization") != "" {
+		t.Errorf("azure auth %v", h)
+	}
+}
+
+func TestShape(t *testing.T) {
+	body := []byte(`{"model":"m","stream":true,"max_tokens":5}`)
+	vx := Endpoint{Dialect: "anthropic", Platform: "vertex"}
+	got, err := vx.Shape(OpGenerate, body, []string{"a-1,b-2", " a-1"})
+	if err != nil || string(got) != `{"anthropic_beta":["a-1","b-2"],"anthropic_version":"vertex-2023-10-16","max_tokens":5,"stream":true}` {
+		t.Errorf("vertex %s %v", got, err)
+	}
+	got, _ = Endpoint{Dialect: "anthropic", Platform: "bedrock"}.Shape(OpGenerate, body, nil)
+	if string(got) != `{"anthropic_version":"bedrock-2023-05-31","max_tokens":5}` {
+		t.Errorf("bedrock %s", got)
+	}
+	got, _ = vx.Shape(OpCountTokens, body, nil)
+	if string(got) != `{"max_tokens":5,"model":"m","stream":true}` {
+		t.Errorf("vertex count %s", got)
+	}
+	for _, e := range []Endpoint{{Dialect: "anthropic"}, {Dialect: "gemini", Platform: "vertex"}, {Dialect: "openai", Platform: "azure"}} {
+		if got, _ := e.Shape(OpGenerate, body, nil); string(got) != string(body) {
+			t.Errorf("%+v changed the body: %s", e, got)
+		}
+	}
+	if _, err := vx.Shape(OpGenerate, []byte("nope"), nil); err == nil {
+		t.Error("bad JSON shaped")
 	}
 }

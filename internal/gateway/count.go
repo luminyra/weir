@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
@@ -81,7 +80,7 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		}
 		for _, d := range order {
 			e, ok := up.Endpoints[d]
-			if !ok || (d == c.name && !isCounting(d)) {
+			if !ok || (d == c.name && !isCounting(d)) || !e.Serves(t.Model) || e.URL(provider.OpCountTokens, t.Model, false) == "" {
 				continue
 			}
 			cand := candidate{up: up, target: t, endpoint: e}
@@ -109,15 +108,10 @@ func (g *Gateway) countUpstream(r *http.Request, cand candidate, c clientAPI, bo
 	if err != nil {
 		return 0, false
 	}
-	if upBody, err = countRequest(upBody, cand.endpoint.Dialect, cand.target.Model); err != nil {
+	if upBody, err = countRequest(upBody, cand.endpoint, cand.target.Model); err != nil {
 		return 0, false
 	}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, cand.endpoint.URL(provider.OpCountTokens, cand.target.Model, false), bytes.NewReader(upBody))
-	if err != nil {
-		return 0, false
-	}
-	g.headers(req, r, cand, false)
-	resp, err := cand.up.Client.Do(req)
+	resp, err := g.call(r.Context(), r, cand, provider.OpCountTokens, upBody, false)
 	if err != nil {
 		return 0, false
 	}
@@ -144,16 +138,17 @@ func (g *Gateway) countUpstream(r *http.Request, cand candidate, c clientAPI, bo
 
 // countRequest shapes a translated generation request for a counting
 // endpoint: without the settings it refuses, and for Gemini wrapped as
-// the generateContentRequest that names the model.
-func countRequest(body []byte, dialect, model string) ([]byte, error) {
+// the generateContentRequest that names the model, except on Vertex AI,
+// which counts a bare request.
+func countRequest(body []byte, ep provider.Endpoint, model string) ([]byte, error) {
 	var m map[string]jsontext.Value
 	if err := json.Unmarshal(body, &m); err != nil {
 		return nil, err
 	}
-	for _, f := range fieldsNotCounted[dialect] {
+	for _, f := range fieldsNotCounted[ep.Dialect] {
 		delete(m, f)
 	}
-	if dialect == core.DialectGemini {
+	if ep.Dialect == core.DialectGemini && ep.Platform != core.PlatformVertex {
 		name, _ := json.Marshal("models/" + model)
 		m["model"] = name
 		inner, err := json.Marshal(m, json.Deterministic(true))

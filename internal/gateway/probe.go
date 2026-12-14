@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -50,8 +49,8 @@ func (g *Gateway) Probe(ctx context.Context, p core.Provider, dialect, model str
 		}
 	}
 	names := make([]string, 0, len(eps))
-	for d := range eps {
-		if dialect == "" || d == dialect {
+	for d, ep := range eps {
+		if d == dialect || dialect == "" && ep.Serves(model) {
 			names = append(names, d)
 		}
 	}
@@ -69,7 +68,7 @@ func (g *Gateway) Probe(ctx context.Context, p core.Provider, dialect, model str
 			continue
 		}
 		start := g.o.now()
-		res.Status, res.Output, res.Error = g.probeOne(ctx, client, &p, ep, res.URL, body, from, to, model)
+		res.Status, res.Output, res.Error = g.probeOne(ctx, client, &p, ep, body, from, to, model)
 		res.Latency = g.o.now().Sub(start).Milliseconds()
 		res.OK = res.Error == ""
 		out = append(out, res)
@@ -77,17 +76,12 @@ func (g *Gateway) Probe(ctx context.Context, p core.Provider, dialect, model str
 	return out, nil
 }
 
-func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *core.Provider, ep provider.Endpoint, url string,
+func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *core.Provider, ep provider.Endpoint,
 	body []byte, from, to translate.Dialect, model string) (int, string, string) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return 0, "", err.Error()
-	}
 	up := &Upstream{Provider: *p, Endpoints: map[string]provider.Endpoint{ep.Dialect: ep}, Client: client}
-	g.headers(req, req, candidate{up: up, target: core.Target{Provider: p.Name, Model: model}, endpoint: ep}, false)
-	resp, err := client.Do(req)
+	resp, err := g.call(ctx, &http.Request{Header: http.Header{}}, candidate{up: up, target: core.Target{Provider: p.Name, Model: model}, endpoint: ep}, provider.OpGenerate, body, false)
 	if err != nil {
 		return 0, "", err.Error()
 	}

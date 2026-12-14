@@ -450,6 +450,9 @@ func (a *API) updateProvider(w http.ResponseWriter, r *http.Request, p *gateway.
 	if present["headers"] {
 		prov.Headers = nil
 	}
+	if present["options"] {
+		prov.Options = nil
+	}
 	id, created, wasDisabled := prov.ID, prov.CreatedAt, prov.Disabled
 	if err := json.Unmarshal(data, &prov, json.RejectUnknownMembers(true)); err != nil {
 		return badRequest("request body does not fit: " + err.Error())

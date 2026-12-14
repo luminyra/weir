@@ -143,6 +143,19 @@ const (
 // Dialects lists the dialects in a stable order.
 var Dialects = []string{DialectOpenAI, DialectResponses, DialectAnthropic, DialectGemini}
 
+// ProviderOptions are the options a provider may set.
+var ProviderOptions = []string{"platform", "region", "project", "resource", "api_version"}
+
+// The cloud platforms a provider can be on, beyond a plain API.
+const (
+	PlatformVertex  = "vertex"
+	PlatformBedrock = "bedrock"
+	PlatformAzure   = "azure"
+)
+
+// Platforms lists the cloud platforms.
+var Platforms = []string{PlatformVertex, PlatformBedrock, PlatformAzure}
+
 // Provider is an upstream account, such as an Anthropic API key or a
 // company's Bedrock-compatible endpoint.
 type Provider struct {
@@ -158,6 +171,10 @@ type Provider struct {
 	Credential string `json:"credential,omitempty"`
 	// Headers are extra request headers, which must not hold secrets.
 	Headers map[string]string `json:"headers,omitempty"`
+	// Options configure a cloud platform: region, project and platform
+	// for Vertex AI and Bedrock, resource and api_version for Azure
+	// OpenAI. See ProviderOptions.
+	Options map[string]string `json:"options,omitempty"`
 	// Proxy is an HTTP proxy URL for this provider; empty uses the
 	// environment's.
 	Proxy          string    `json:"proxy,omitempty"`
@@ -184,9 +201,20 @@ func (p *Provider) Validate() error {
 			return Invalid("endpoints."+d, "must be an http or https URL")
 		}
 	}
+	for k, v := range p.Options {
+		if !slices.Contains(ProviderOptions, k) {
+			return Invalid("options", fmt.Sprintf("unknown option %q; options are %s", k, strings.Join(ProviderOptions, ", ")))
+		}
+		if strings.ContainsAny(v, "/?#{} \t") {
+			return Invalid("options."+k, "must be a plain name")
+		}
+		if k == "platform" && !slices.Contains(Platforms, v) {
+			return Invalid("options.platform", "must be one of "+strings.Join(Platforms, ", "))
+		}
+	}
 	for h := range p.Headers {
 		switch strings.ToLower(h) {
-		case "authorization", "x-api-key", "x-goog-api-key":
+		case "authorization", "x-api-key", "x-goog-api-key", "api-key":
 			return Invalid("headers", "put secrets in credential, not in "+h)
 		}
 	}

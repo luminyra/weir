@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Cursor pagination on every admin list, and `-limit`, `-after` and `-all` in `weir admin`.
 - `-o table|json` in `weir admin` and `weir usage`, tables by default on a terminal.
 - Alerts through hail: provider disabled and recovered, budget thresholds, keys expiring soon, as Standard Webhooks JSON or Feishu, WeCom, DingTalk and Slack messages, managed with `/weir/v1/admin/alerts` and `weir admin alerts`. A Feishu, WeCom or DingTalk bot that answers 200 with an error code counts as a failed delivery and is retried.
+- Cloud platform presets: Claude and Gemini on Vertex AI with service account keys exchanged for cached OAuth tokens, Claude on Amazon Bedrock with Signature Version 4 or an API key and its event stream decoded into server-sent events, and Azure OpenAI with deployment URLs or the v1 API. Providers gain `options` for the platform's region, project, resource and API version.
 
 ### Removed
 

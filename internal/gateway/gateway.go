@@ -115,6 +115,7 @@ type Gateway struct {
 	keys     *memo.Cache[string, *core.Key]
 	verifier *seal.APIKeyVerifier
 	health   *health
+	tokens   tokens
 	retries  *resil.RetryBudget
 	mux      *http.ServeMux
 

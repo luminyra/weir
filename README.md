@@ -7,7 +7,7 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 - one endpoint and one key per member for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place;
 - routes: a model name that clients ask for, served by one or more provider models, with priority or weighted choice, sticky sessions for prompt caches, and failover before the first byte;
 - translation between the four APIs when a route's provider speaks another one ([loom](https://github.com/luminyra/loom));
-- providers from built-in presets (Anthropic, OpenAI, Gemini, DeepSeek, Moonshot, Zhipu, Bailian, MiniMax, Volcengine, SiliconFlow, OpenRouter, xAI, Mistral, Groq, Ollama) or any OpenAI- or Anthropic-compatible endpoint, with credentials sealed in the database;
+- providers from built-in presets (Anthropic, OpenAI, Gemini, DeepSeek, Moonshot, Zhipu, Bailian, MiniMax, Volcengine, SiliconFlow, OpenRouter, xAI, Mistral, Groq, Ollama), the cloud platforms (Claude and Gemini on Vertex AI, Claude on Amazon Bedrock, Azure OpenAI) or any OpenAI- or Anthropic-compatible endpoint, with credentials sealed in the database;
 - cooldowns from the providers' rate limit headers, outlier ejection, and providers turned off when they refuse their credential;
 - spending limits per key, member and project, by day, week, month or a rolling window, reserved before a request and settled at its real cost ([toll](https://github.com/luminyra/toll));
 - a usage log of every request with tokens, cost and latency, and Prometheus metrics;
@@ -148,6 +148,26 @@ The `model` a client sends names a route, or `provider/model` for direct access.
 When the client's API and the provider's match, the body passes through with only the model replaced, and the response and stream name the route the client asked for; otherwise loom translates the request, the response and the stream.
 
 Token counting asks the first available target whose provider counts natively (Anthropic `count_tokens`, Gemini `countTokens`, OpenAI `responses/input_tokens`), preferring the client's API and translating the request otherwise. Only when none can does weir estimate four bytes a token. `X-Weir-Token-Count: upstream` or `estimate` says which. A Responses request that continues a stored response (`previous_response_id`) needs a provider that speaks the Responses API.
+
+## Cloud platforms
+
+The `vertex`, `bedrock` and `azure-openai` presets reach models through a cloud platform, whose URLs, bodies and credentials differ from the vendors' own APIs. weir adapts each request; clients see the usual APIs. A provider's `options` hold the platform settings.
+
+| Preset | Endpoints | Credential | Options |
+| --- | --- | --- | --- |
+| `vertex` | `anthropic` (Claude through `rawPredict` and `streamRawPredict`), `gemini` (`generateContent`) | a service account's JSON key, which weir trades for an OAuth access token (the JWT bearer grant, signed RS256 with [seal](https://github.com/luminyra/seal)) and keeps until five minutes before it expires; or an access token | `region` (default `global`), `project` (default the key's `project_id`) |
+| `bedrock` | `anthropic` (Claude through `InvokeModel` and `InvokeModelWithResponseStream`) | `ACCESS_KEY_ID:SECRET_ACCESS_KEY`, with `:SESSION_TOKEN` for temporary credentials, signed with Signature Version 4; or a Bedrock API key | `region`, required |
+| `azure-openai` | `openai`, `responses` | the resource's API key, sent as `api-key` | `resource`; `api_version` for the deployment URLs of that version, else the v1 API |
+
+```sh
+weir admin providers create -data '{"name":"vertex","preset":"vertex","options":{"region":"us-east5"},"credential":'"$(jq -Rs . key.json)"'}'
+weir admin providers create -data '{"name":"bedrock","preset":"bedrock","options":{"region":"us-west-2"},"credential":"AKIA...:..."}'
+weir admin providers create -data '{"name":"azure","preset":"azure-openai","options":{"resource":"my-resource"},"credential":"..."}'
+```
+
+A route target's `model` is the platform's model ID: `claude-sonnet-4-5@20250929` or `gemini-2.5-pro` on Vertex AI (Claude models go to the Anthropic endpoint, the rest to Google's), `us.anthropic.claude-sonnet-4-5-20250929-v1:0` or an inference profile ARN on Bedrock, the deployment name on Azure OpenAI. weir moves Claude's `anthropic-version` and `anthropic-beta` into the body as Vertex AI and Bedrock want them, and turns Bedrock's binary event stream into server-sent events. A custom provider can use a platform by setting `options.platform` to `vertex`, `bedrock` or `azure`; its endpoints may use the placeholders `{region}`, `{project}` and `{resource}`.
+
+Bedrock does not count tokens through weir, so counting against it is estimated. Microsoft Entra ID sign-in for Azure OpenAI is not supported; use an API key. A refused service account key turns the Vertex AI provider off like a refused API key.
 
 ## Routing and failover
 

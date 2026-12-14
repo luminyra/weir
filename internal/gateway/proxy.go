@@ -16,6 +16,7 @@ import (
 	"uuid"
 
 	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/weir/internal/cloud"
 	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/pricing"
 	"github.com/luminyra/weir/internal/provider"
@@ -340,25 +341,57 @@ func budgetMessage(e *budget.Exceeded, st *State) string {
 
 // send makes the upstream request.
 func (g *Gateway) send(ctx context.Context, client *http.Request, c candidate, body []byte, stream bool) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint.URL(provider.OpGenerate, c.target.Model, stream), bytes.NewReader(body))
+	resp, err := g.call(ctx, client, c, provider.OpGenerate, body, stream)
+	if ce, ok := errors.AsType[*credentialError](err); ok {
+		g.disable(ctx, c, "the credential cannot be used: "+truncate(ce.Error(), 200))
+	}
+	if err == nil && stream && c.endpoint.Platform == core.PlatformBedrock && resp.StatusCode/100 == 2 {
+		resp.Body = cloud.BedrockSSE(resp.Body)
+	}
+	return resp, err
+}
+
+// call sends one upstream request of an operation, shaped and authorized
+// for the endpoint's platform.
+func (g *Gateway) call(ctx context.Context, client *http.Request, c candidate, op provider.Op, body []byte, stream bool) (*http.Response, error) {
+	u := c.endpoint.URL(op, c.target.Model, stream)
+	if u == "" {
+		return nil, errors.New("the endpoint cannot do this operation")
+	}
+	var beta []string
+	if client.Header.Get("Anthropic-Version") != "" {
+		beta = client.Header.Values("Anthropic-Beta")
+	}
+	body, err := c.endpoint.Shape(op, body, beta)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	g.headers(req, client, c, stream)
+	if err := g.authorize(ctx, req, c.up, c.endpoint, body); err != nil {
+		return nil, err
+	}
 	return c.up.Client.Do(req)
 }
 
-// headers sets an upstream request's headers.
+// headers sets an upstream request's headers, except the credential.
 func (g *Gateway) headers(req, client *http.Request, c candidate, stream bool) {
 	h := req.Header
 	h.Set("Content-Type", "application/json")
-	if stream {
+	switch {
+	case stream && c.endpoint.Platform == core.PlatformBedrock:
+		h.Set("Accept", "application/vnd.amazon.eventstream")
+	case stream:
 		h.Set("Accept", "text/event-stream")
-	} else {
+	default:
 		h.Set("Accept", "application/json")
 	}
 	h.Set("User-Agent", "weir/"+g.o.Version)
-	if c.endpoint.Dialect == core.DialectAnthropic {
+	// Vertex AI and Bedrock take the version and beta flags in the body.
+	if c.endpoint.Dialect == core.DialectAnthropic && c.endpoint.Platform == "" {
 		version := "2023-06-01"
 		if v := client.Header.Get("Anthropic-Version"); v != "" {
 			version = v
@@ -371,7 +404,6 @@ func (g *Gateway) headers(req, client *http.Request, c candidate, stream bool) {
 	for k, v := range c.up.Headers {
 		h.Set(k, v)
 	}
-	c.endpoint.Authorize(h, c.up.Credential)
 }
 
 // judge decides what an upstream error means for the target and whether

@@ -133,8 +133,12 @@ func TestProvidersSealed(t *testing.T) {
 		t.Errorf("disabled provider %+v", got)
 	}
 	got.Disabled, got.DisabledReason, got.Credential = false, "", "sk-new"
+	got.Options = map[string]string{"region": "us-east-1"}
 	if err := st.UpdateProvider(ctx, &got); err != nil {
 		t.Fatal(err)
+	}
+	if got, _ := st.Provider(ctx, p.ID); got.Options["region"] != "us-east-1" {
+		t.Errorf("options %v", got.Options)
 	}
 
 	// Rotation: a store with a new primary key opens the old value and

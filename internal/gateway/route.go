@@ -34,7 +34,7 @@ func candidates(st *State, rt *core.Route, client string, stateful bool) []candi
 		if !ok {
 			continue
 		}
-		e, ok := provider.Choose(up.Endpoints, client, stateful)
+		e, ok := provider.Choose(up.Endpoints, client, t.Model, stateful)
 		if !ok {
 			continue
 		}

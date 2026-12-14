@@ -5,13 +5,17 @@ package provider
 
 import (
 	_ "embed"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 
 	"github.com/luminyra/codec/yaml"
+	"github.com/luminyra/weir/internal/cloud"
 	"github.com/luminyra/weir/internal/core"
 )
 
@@ -29,10 +33,18 @@ const (
 
 // Preset is a built-in provider template.
 type Preset struct {
-	ID        string            `yaml:"id" json:"id"`
-	Name      string            `yaml:"name" json:"name"`
-	Auth      Auth              `yaml:"auth" json:"auth,omitempty"`
+	ID   string `yaml:"id" json:"id"`
+	Name string `yaml:"name" json:"name"`
+	Auth Auth   `yaml:"auth" json:"auth,omitempty"`
+	// Platform is the cloud platform, such as "vertex", whose URLs, body
+	// and authentication differ from the vendor's own API.
+	Platform string `yaml:"platform" json:"platform,omitempty"`
+	// Endpoints are the base URLs by dialect. They may hold placeholders
+	// that the provider's options fill: {region}, {project},
+	// {resource} and {vertex_host}.
 	Endpoints map[string]string `yaml:"endpoints" json:"endpoints,omitempty"`
+	// Options lists the options the preset needs.
+	Options []string `yaml:"options" json:"options,omitempty"`
 }
 
 var presets = mustPresets()
@@ -79,11 +91,32 @@ type Endpoint struct {
 	Compat bool
 	// Auth is how an anthropic endpoint takes the credential.
 	Auth Auth
+	// Platform is the cloud platform, empty for a vendor's own API.
+	Platform string
+	// Region is the platform region, which Bedrock signs requests for.
+	Region string
+	// APIVersion is the Azure OpenAI api-version; empty uses the v1 API.
+	APIVersion string
 }
 
-// URL returns the URL of an operation. model matters for Gemini, whose
-// URLs name it; stream selects Gemini's streaming method.
+// The Anthropic API versions that Vertex AI and Bedrock take in the body.
+const (
+	VertexAnthropicVersion  = "vertex-2023-10-16"
+	BedrockAnthropicVersion = "bedrock-2023-05-31"
+)
+
+// URL returns the URL of an operation, or "" when the endpoint cannot do
+// it. model matters for Gemini and the cloud platforms, whose URLs name
+// it; stream selects their streaming method.
 func (e Endpoint) URL(op Op, model string, stream bool) string {
+	switch e.Platform {
+	case core.PlatformVertex:
+		return e.vertexURL(op, model, stream)
+	case core.PlatformBedrock:
+		return e.bedrockURL(op, model, stream)
+	case core.PlatformAzure:
+		return e.azureURL(op, model)
+	}
 	switch e.Dialect {
 	case core.DialectOpenAI:
 		if op == OpModels {
@@ -120,9 +153,123 @@ func (e Endpoint) URL(op Op, model string, stream bool) string {
 	return e.Base
 }
 
-// Authorize sets the credential on an upstream request.
+// vertexURL serves Vertex AI's publisher models, whose base ends in
+// /publishers/anthropic or /publishers/google.
+func (e Endpoint) vertexURL(op Op, model string, stream bool) string {
+	m := e.Base + "/models/" + url.PathEscape(model)
+	switch e.Dialect {
+	case core.DialectAnthropic:
+		switch {
+		case op == OpModels:
+			return ""
+		case op == OpCountTokens:
+			return e.Base + "/models/count-tokens:rawPredict"
+		case stream:
+			return m + ":streamRawPredict"
+		}
+		return m + ":rawPredict"
+	case core.DialectGemini:
+		switch {
+		case op == OpModels:
+			return ""
+		case op == OpCountTokens:
+			return m + ":countTokens"
+		case stream:
+			return m + ":streamGenerateContent?alt=sse"
+		}
+		return m + ":generateContent"
+	}
+	return ""
+}
+
+// bedrockURL serves Bedrock's InvokeModel API, which speaks the Anthropic
+// Messages body.
+func (e Endpoint) bedrockURL(op Op, model string, stream bool) string {
+	if e.Dialect != core.DialectAnthropic || op != OpGenerate {
+		return ""
+	}
+	// The AWS SDKs escape the colon of a model version too.
+	m := e.Base + "/model/" + strings.ReplaceAll(url.PathEscape(model), ":", "%3A")
+	if stream {
+		return m + "/invoke-with-response-stream"
+	}
+	return m + "/invoke"
+}
+
+// azureURL serves Azure OpenAI: with an api-version, the deployment URLs,
+// where the model is the deployment name; without one, the v1 API.
+func (e Endpoint) azureURL(op Op, model string) string {
+	if e.APIVersion == "" {
+		switch {
+		case op == OpModels:
+			return e.Base + "/v1/models"
+		case e.Dialect == core.DialectResponses && op == OpCountTokens:
+			return ""
+		case e.Dialect == core.DialectResponses:
+			return e.Base + "/v1/responses"
+		case op == OpCountTokens:
+			return ""
+		}
+		return e.Base + "/v1/chat/completions"
+	}
+	q := "?api-version=" + url.QueryEscape(e.APIVersion)
+	switch {
+	case op == OpModels:
+		return e.Base + "/models" + q
+	case op == OpCountTokens:
+		return ""
+	case e.Dialect == core.DialectResponses:
+		return e.Base + "/responses" + q
+	}
+	return e.Base + "/deployments/" + url.PathEscape(model) + "/chat/completions" + q
+}
+
+// Shape adapts a translated request body to the endpoint's platform. Vertex
+// AI and Bedrock take the Anthropic version and beta flags in the body and
+// the model in the URL; Vertex AI counts Gemini tokens from a bare
+// request. beta is the client's Anthropic-Beta header.
+func (e Endpoint) Shape(op Op, body []byte, beta []string) ([]byte, error) {
+	if e.Platform != core.PlatformVertex && e.Platform != core.PlatformBedrock {
+		return body, nil
+	}
+	if e.Dialect != core.DialectAnthropic {
+		return body, nil
+	}
+	var m map[string]jsontext.Value
+	if err := json.Unmarshal(body, &m); err != nil {
+		return nil, err
+	}
+	if op == OpGenerate {
+		delete(m, "model")
+		version := VertexAnthropicVersion
+		if e.Platform == core.PlatformBedrock {
+			version = BedrockAnthropicVersion
+			delete(m, "stream") // the URL says it
+		}
+		m["anthropic_version"], _ = json.Marshal(version)
+	}
+	var flags []string
+	for _, v := range beta {
+		for f := range strings.SplitSeq(v, ",") {
+			if f = strings.TrimSpace(f); f != "" && !slices.Contains(flags, f) {
+				flags = append(flags, f)
+			}
+		}
+	}
+	if len(flags) > 0 {
+		m["anthropic_beta"], _ = json.Marshal(flags)
+	}
+	return json.Marshal(m, json.Deterministic(true))
+}
+
+// Authorize sets a static credential on an upstream request. The cloud
+// platforms' signed and token credentials are the gateway's to set.
 func (e Endpoint) Authorize(h http.Header, credential string) {
 	if credential == "" {
+		return
+	}
+	if e.Platform == core.PlatformAzure {
+		h.Set("Api-Key", credential)
 		return
 	}
 	switch e.Dialect {
@@ -155,24 +302,107 @@ func Endpoints(p *core.Provider) (map[string]Endpoint, error) {
 			auth = AuthBoth
 		}
 	}
+	platform := preset.Platform
+	if v := p.Options["platform"]; v != "" {
+		platform = v
+	}
+	opts := options(p, platform)
 	out := map[string]Endpoint{}
+	var problem error
 	add := func(dialect, base string) {
-		base = strings.TrimRight(base, "/")
+		base, err := fill(strings.TrimRight(base, "/"), opts)
+		if err != nil {
+			problem = err
+			return
+		}
 		out[dialect] = Endpoint{
-			Dialect: dialect, Base: base, Auth: auth,
-			Compat: dialect == core.DialectOpenAI && p.Preset != "openai",
+			Dialect: dialect, Base: base, Auth: auth, Platform: platform,
+			Region: opts["region"], APIVersion: opts["api_version"],
+			Compat: dialect == core.DialectOpenAI && p.Preset != "openai" && platform != core.PlatformAzure,
 		}
 	}
 	for d, base := range preset.Endpoints {
-		add(d, base)
+		if _, own := p.Endpoints[d]; !own {
+			add(d, base)
+		}
 	}
 	for d, base := range p.Endpoints {
 		add(d, base)
 	}
+	if problem != nil {
+		return nil, problem
+	}
 	if len(out) == 0 {
 		return nil, core.Invalid("endpoints", "the provider has no endpoint; set one, such as endpoints.openai")
 	}
+	if err := supported(platform, out); err != nil {
+		return nil, err
+	}
+	if platform == core.PlatformBedrock && opts["region"] == "" {
+		return nil, core.Invalid("options.region", "Bedrock needs options.region, such as us-east-1")
+	}
 	return out, nil
+}
+
+// options returns p's options with the platform's defaults: Vertex AI's
+// global region and the project of its service account.
+func options(p *core.Provider, platform string) map[string]string {
+	opts := map[string]string{}
+	maps.Copy(opts, p.Options)
+	if platform == core.PlatformVertex {
+		if opts["region"] == "" {
+			opts["region"] = "global"
+		}
+		if opts["project"] == "" {
+			if sa, err := cloud.ParseServiceAccount([]byte(p.Credential)); err == nil {
+				opts["project"] = sa.ProjectID
+			}
+		}
+		opts["vertex_host"] = "aiplatform.googleapis.com"
+		if opts["region"] != "global" {
+			opts["vertex_host"] = opts["region"] + "-aiplatform.googleapis.com"
+		}
+	}
+	return opts
+}
+
+// fill replaces the placeholders of a base URL.
+func fill(base string, opts map[string]string) (string, error) {
+	for {
+		i := strings.IndexByte(base, '{')
+		if i < 0 {
+			return base, nil
+		}
+		j := strings.IndexByte(base[i:], '}')
+		if j < 0 {
+			return "", core.Invalid("endpoints", "unclosed { in "+base)
+		}
+		key := base[i+1 : i+j]
+		v := opts[key]
+		if v == "" {
+			return "", core.Invalid("options."+key, "the provider needs options."+key)
+		}
+		base = base[:i] + v + base[i+j+1:]
+	}
+}
+
+// platformDialects are the dialects each platform serves.
+var platformDialects = map[string][]string{
+	core.PlatformVertex:  {core.DialectAnthropic, core.DialectGemini},
+	core.PlatformBedrock: {core.DialectAnthropic},
+	core.PlatformAzure:   {core.DialectOpenAI, core.DialectResponses},
+}
+
+func supported(platform string, eps map[string]Endpoint) error {
+	if platform == "" {
+		return nil
+	}
+	for d := range eps {
+		if !slices.Contains(platformDialects[platform], d) {
+			return core.Invalid("endpoints."+d, platform+" serves only the "+strings.Join(platformDialects[platform], " and ")+" dialects")
+		}
+	}
+	return nil
 }
 
 // preference orders the upstream dialects to try for a client dialect:
@@ -187,15 +417,26 @@ var preference = map[string][]string{
 // Choose picks the endpoint to send a client dialect's request to. A
 // stateful request, such as a Responses request with
 // previous_response_id, needs the client's own dialect.
-func Choose(endpoints map[string]Endpoint, client string, stateful bool) (Endpoint, bool) {
+func Choose(endpoints map[string]Endpoint, client, model string, stateful bool) (Endpoint, bool) {
 	if stateful {
 		e, ok := endpoints[client]
-		return e, ok
+		return e, ok && e.Serves(model)
 	}
 	for _, d := range preference[client] {
-		if e, ok := endpoints[d]; ok {
+		if e, ok := endpoints[d]; ok && e.Serves(model) {
 			return e, true
 		}
 	}
 	return Endpoint{}, false
+}
+
+// Serves reports whether the endpoint can serve a model. Vertex AI serves
+// each publisher's models from its own endpoint: Claude from Anthropic's,
+// the rest from Google's.
+func (e Endpoint) Serves(model string) bool {
+	if e.Platform != core.PlatformVertex {
+		return true
+	}
+	claude := strings.HasPrefix(strings.ToLower(model), "claude")
+	return claude == (e.Dialect == core.DialectAnthropic)
 }
