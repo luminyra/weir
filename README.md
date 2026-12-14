@@ -1,4 +1,4 @@
-<img align="right" src="https://images.luminyra.dev/luminyra/github/weir/logo.webp" alt="A coral handwheel lifts a wooden sluice gate." width="96" height="96">
+<img align="right" src="https://images.luminyra.dev/luminyra/github/weir/logo-v4.webp" alt="A leaf above a cascade." width="96" height="96">
 
 # weir
 
@@ -15,7 +15,7 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 
 weir is for a team's own legitimate provider accounts: API keys and enterprise endpoints the team is entitled to use. It does not pool consumer subscriptions and does not disguise its traffic as any client.
 
-<p align="center"><img src="https://images.luminyra.dev/luminyra/github/weir/cover.webp" alt="Water flows beneath a miniature sluice gate between two teal posts." width="640"></p>
+<p align="center"><img src="https://images.luminyra.dev/luminyra/github/weir/cover-v4.webp" alt="Water spills over a stone weir as a red leaf floats downstream." width="640"></p>
 
 ## Status
 
@@ -27,7 +27,7 @@ make build        # bin/weir
 
 ## Quickstart
 
-<p align="center"><a href="https://images.luminyra.dev/luminyra/github/weir/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/weir/demo.webp" alt="weir reserves budget, routes the call to a provider and settles the actual cost." width="760"></a></p>
+<p align="center"><a href="https://images.luminyra.dev/luminyra/github/weir/demo-v4.webp"><img src="https://images.luminyra.dev/luminyra/github/weir/demo-v4.webp" alt="The gateway reserves $0.05 before the call, charges $0.03 for usage and releases the remaining $0.02." width="760"></a></p>
 
 ```sh
 # a database
