@@ -16,7 +16,7 @@ import (
 
 	"github.com/luminyra/codec/yaml"
 	"github.com/luminyra/weir/internal/cloud"
-	"github.com/luminyra/weir/internal/core"
+	"github.com/luminyra/weir/internal/domain/core"
 )
 
 //go:embed presets.yaml

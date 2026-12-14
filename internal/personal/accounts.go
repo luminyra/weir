@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/luminyra/weir/internal/cli"
+	"github.com/luminyra/weir/internal/port/cli"
 )
 
 const defaultProfile = "default"

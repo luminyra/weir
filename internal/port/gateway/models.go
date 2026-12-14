@@ -1,0 +1,77 @@
+package gateway
+
+import (
+	"encoding/json/v2"
+	"net/http"
+	"time"
+
+	"github.com/luminyra/weir/internal/domain/core"
+)
+
+// models serves GET /v1/models and GET /v1beta/models: the routes the
+// caller's key may use, in the format of the API the client speaks.
+func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
+	client := clientOpenAI
+	switch {
+	case r.URL.Path == "/v1beta/models":
+		client = clientGemini
+	case r.Header.Get("Anthropic-Version") != "":
+		client = clientAnthropic
+	}
+	p, ok := g.authenticate(w, r, client.dialect)
+	if !ok {
+		return
+	}
+	var names []string
+	var created []time.Time
+	for _, rt := range g.State().Routes() {
+		if rt.Is(core.KindChat) && p.Key.Allows(rt.Name) {
+			names = append(names, rt.Name)
+			created = append(created, rt.CreatedAt)
+		}
+	}
+	var body any
+	switch client.name {
+	case core.DialectGemini:
+		type model struct {
+			Name                       string   `json:"name"`
+			DisplayName                string   `json:"displayName"`
+			SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+		}
+		list := make([]model, len(names))
+		for i, n := range names {
+			list[i] = model{"models/" + n, n, []string{"generateContent", "streamGenerateContent", "countTokens"}}
+		}
+		body = map[string]any{"models": list}
+	case core.DialectAnthropic:
+		type model struct {
+			Type        string `json:"type"`
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+			CreatedAt   string `json:"created_at"`
+		}
+		list := make([]model, len(names))
+		for i, n := range names {
+			list[i] = model{"model", n, n, created[i].UTC().Format(time.RFC3339)}
+		}
+		page := map[string]any{"data": list, "has_more": false, "first_id": nil, "last_id": nil}
+		if len(names) > 0 {
+			page["first_id"], page["last_id"] = names[0], names[len(names)-1]
+		}
+		body = page
+	default:
+		type model struct {
+			ID      string `json:"id"`
+			Object  string `json:"object"`
+			Created int64  `json:"created"`
+			OwnedBy string `json:"owned_by"`
+		}
+		list := make([]model, len(names))
+		for i, n := range names {
+			list[i] = model{n, "model", created[i].Unix(), "weir"}
+		}
+		body = map[string]any{"object": "list", "data": list}
+	}
+	data, _ := json.Marshal(body)
+	writeJSON(w, http.StatusOK, data)
+}

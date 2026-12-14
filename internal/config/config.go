@@ -19,7 +19,7 @@ import (
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll"
-	"github.com/luminyra/weir/internal/core"
+	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/secret"
 )
 

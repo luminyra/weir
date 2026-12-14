@@ -13,7 +13,7 @@ import (
 	"github.com/luminyra/loom/gemini"
 	"github.com/luminyra/loom/openai"
 	"github.com/luminyra/loom/responses"
-	"github.com/luminyra/weir/internal/core"
+	"github.com/luminyra/weir/internal/domain/core"
 )
 
 // Dialect is a provider API format.

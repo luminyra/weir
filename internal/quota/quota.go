@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luminyra/weir/internal/core"
+	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/provider"
 )
 

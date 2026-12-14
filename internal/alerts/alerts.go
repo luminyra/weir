@@ -31,7 +31,7 @@ import (
 	"github.com/luminyra/hail"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/trans"
-	"github.com/luminyra/weir/internal/core"
+	"github.com/luminyra/weir/internal/domain/core"
 )
 
 // Table is the hail queue table of the deliveries.

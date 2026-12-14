@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luminyra/weir/internal/store/dbtest"
+	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 )
 
 func TestMigrateAndBootstrap(t *testing.T) {

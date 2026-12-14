@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/luminyra/weir/internal/core"
+	"github.com/luminyra/weir/internal/domain/core"
 )
 
 func TestPresets(t *testing.T) {

@@ -18,9 +18,9 @@ import (
 	"uuid"
 
 	"github.com/luminyra/seal"
-	"github.com/luminyra/weir/internal/cli"
-	"github.com/luminyra/weir/internal/core"
-	"github.com/luminyra/weir/internal/gateway"
+	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/port/cli"
+	"github.com/luminyra/weir/internal/port/gateway"
 )
 
 type localKey struct{ key core.Key }

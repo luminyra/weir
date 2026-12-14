@@ -1,0 +1,392 @@
+//go:build integration
+
+package weir
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/luminyra/cask"
+	"github.com/luminyra/seal"
+	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
+	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/port/gateway"
+	"github.com/luminyra/weir/internal/secret"
+)
+
+// syncBuffer is a log that tests read while weir writes it.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func call(t *testing.T, key, method, url, body string) (int, string) {
+	t.Helper()
+	var r io.Reader
+	if body != "" {
+		r = strings.NewReader(body)
+	}
+	req, _ := http.NewRequest(method, url, r)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(data)
+}
+
+func TestServe(t *testing.T) {
+	dsn := dbtest.URL(t)
+	key := secret.NewKey()
+	dir := t.TempDir()
+	catalog := filepath.Join(dir, "prices.json")
+	if err := os.WriteFile(catalog, []byte(`[{"model":"up-model","price":{"rates":{"input_tokens":"3","output_tokens":"15"}}}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"WEIR_DATABASE_URL":                  dsn,
+		"WEIR_SECRETS_KEY":                   key,
+		"WEIR_LISTEN":                        "127.0.0.1:0",
+		"WEIR_INTERNAL_ADDRESS":              "127.0.0.1:0",
+		"WEIR_USAGE_INTERVAL":                "50ms",
+		"WEIR_PRICING_CATALOG_FILE":          catalog,
+		"WEIR_RELOAD_INTERVAL":               "1h",
+		"WEIR_USAGE_RETENTION":               "8760h",
+		"WEIR_ALERTS_ALLOW_PRIVATE_NETWORKS": "true",
+		"WEIR_LIFECYCLE_SHUTDOWN_TIMEOUT":    "10s",
+		"WEIR_PROBE_INTERVAL":                "50ms",
+		"WEIR_PROBE_MIN_BACKOFF":             "100ms",
+		"WEIR_CATALOG_ALERT":                 "true",
+		"WEIR_QUOTA_INTERVAL":                "100ms",
+	}
+	var priceMu sync.Mutex
+	inputCost := "0.000002"
+	docs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api.json" {
+			_, _ = io.WriteString(w, `{"openai":{"models":{"gpt-cat":{"name":"GPT Cat","limit":{"context":400000}}}}}`)
+			return
+		}
+		priceMu.Lock()
+		defer priceMu.Unlock()
+		_, _ = io.WriteString(w, `{"gpt-cat":{"input_cost_per_token":`+inputCost+`,"output_cost_per_token":0.000008,"litellm_provider":"openai","mode":"chat"}}`)
+	}))
+	defer docs.Close()
+	env["WEIR_CATALOG_MODELS_DEV_URL"] = docs.URL + "/api.json"
+	env["WEIR_CATALOG_LITELLM_URL"] = docs.URL + "/prices.json"
+	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
+
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/usage" {
+			_, _ = io.WriteString(w, `{"left":4,"five":{"used":95,"limit":100}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":"c","object":"chat.completion","created":1,"model":"up-model","choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":100,"total_tokens":1100}}`)
+	}))
+	defer good.Close()
+	var refusedOK atomic.Bool
+	refused := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if refusedOK.Load() {
+			_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
+			return
+		}
+		w.WriteHeader(401)
+		_, _ = io.WriteString(w, `{"error":{"message":"invalid key","type":"invalid_request_error"}}`)
+	}))
+	defer refused.Close()
+	var alertMu sync.Mutex
+	var alertBodies []string
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		alertMu.Lock()
+		alertBodies = append(alertBodies, string(b))
+		alertMu.Unlock()
+	}))
+	defer hook.Close()
+	alerted := func(text string) bool {
+		alertMu.Lock()
+		defer alertMu.Unlock()
+		for _, b := range alertBodies {
+			if strings.Contains(b, text) {
+				return true
+			}
+		}
+		return false
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	addrs := make(chan map[string]net.Addr, 1)
+	log := &syncBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, nil, Options{Version: "test", Log: log, Lookup: lookup, Started: func(a map[string]net.Addr) { addrs <- a }})
+	}()
+	var public, internal string
+	select {
+	case a := <-addrs:
+		public, internal = "http://"+a["public"].String(), "http://"+a["internal"].String()
+	case err := <-done:
+		t.Fatalf("weir stopped: %v\n%s", err, log.String())
+	case <-time.After(30 * time.Second):
+		t.Fatalf("weir did not start\n%s", log.String())
+	}
+
+	// Bootstrap an admin straight in the database, as weir admin bootstrap
+	// does.
+	db, err := cask.Open("pgx", cask.PoolConfig{URL: dsn}, cask.Config{Dialect: cask.Postgres})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	raw, _ := secret.ParseKey(key)
+	ring, _ := secret.NewKeyring("1", map[string][]byte{"1": raw})
+	st := store.New(db, ring)
+	root := core.Member{Name: "root", Role: core.RoleAdmin}
+	if err := st.CreateMember(t.Context(), &root); err != nil {
+		t.Fatal(err)
+	}
+	adminKey, rec, _ := seal.GenerateAPIKey(gateway.KeyPrefix)
+	if err := st.CreateKey(t.Context(), &core.Key{ID: rec.ID, Hash: rec.Hash, MemberID: root.ID, Admin: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Notify(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the admin to be known", func() bool {
+		status, _ := call(t, adminKey, "GET", public+"/weir/v1/me", "")
+		return status == 200
+	})
+
+	// The endpoint comes first: the quota poller alerts once per window.
+	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/alerts",
+		fmt.Sprintf(`{"name":"ops","url":%q,"format":"slack"}`, hook.URL+"/hook")); status != 201 {
+		t.Fatalf("create alert endpoint: %d %s", status, body)
+	}
+	for _, p := range []string{
+		fmt.Sprintf(`{"name":"good","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-1"}`, good.URL+"/v1"),
+		fmt.Sprintf(`{"name":"refused","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-2"}`, refused.URL+"/v1"),
+		fmt.Sprintf(`{"name":"bare","preset":"openai-compatible","endpoints":{"openai":%q}}`, refused.URL+"/v1"),
+		fmt.Sprintf(`{"name":"relay","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-3",
+			"quota":{"kind":"json","url":%q,"balance":"left","low_balance":10,"windows":[{"name":"5h","used":"five.used","limit":"five.limit"}]}}`,
+			good.URL+"/v1", good.URL+"/usage"),
+	} {
+		if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/providers", p); status != 201 {
+			t.Fatalf("create provider: %d %s\n%s", status, body, log.String())
+		}
+	}
+	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/routes",
+		`{"name":"chat","targets":[{"provider":"refused","model":"up-model","priority":10},{"provider":"good","model":"up-model"}]}`); status != 201 {
+		t.Fatalf("create route: %d %s", status, body)
+	}
+	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/alerts/ops/test", ""); status != 200 || !strings.Contains(body, `"ok":true`) {
+		t.Fatalf("test alert: %d %s", status, body)
+	}
+	// $0.005 a day: the request's $0.0045 crosses 80%.
+	if status, body := call(t, adminKey, "PUT", public+"/weir/v1/admin/budgets/member:root", `{"limits":[{"window":"day","max":"0.005"}]}`); status != 200 {
+		t.Fatalf("budget: %d %s", status, body)
+	}
+	status, body := call(t, adminKey, "POST", public+"/v1/chat/completions", `{"model":"chat","max_tokens":1,"messages":[{"role":"user","content":"ping"}]}`)
+	if status != 200 || !strings.Contains(body, "pong") {
+		t.Fatalf("chat: %d %s", status, body)
+	}
+
+	// A provider without credentials is turned off itself.
+	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/routes", `{"name":"bare","targets":[{"provider":"bare","model":"up-model"}]}`); status != 201 {
+		t.Fatalf("create route: %d %s", status, body)
+	}
+	if status, _ := call(t, adminKey, "POST", public+"/v1/chat/completions", `{"model":"bare","max_tokens":1,"messages":[{"role":"user","content":"ping"}]}`); status != 401 {
+		t.Fatalf("bare provider: %d", status)
+	}
+	bareDisabled := func() bool {
+		ps, _ := st.Providers(t.Context())
+		for _, p := range ps {
+			if p.Name == "bare" {
+				return p.Disabled
+			}
+		}
+		return false
+	}
+	eventually(t, "the bare provider to be disabled", bareDisabled)
+
+	// The refused credential is turned off in the database.
+	refusedCred := func() core.Credential {
+		ps, _ := st.Providers(t.Context())
+		for _, p := range ps {
+			if p.Name == "refused" && len(p.Credentials) == 1 {
+				return p.Credentials[0]
+			}
+		}
+		return core.Credential{}
+	}
+	eventually(t, "the credential to be disabled", func() bool {
+		c := refusedCred()
+		return c.Disabled && strings.Contains(c.DisabledReason, "401")
+	})
+
+	eventually(t, "the quota read", func() bool {
+		_, body := call(t, adminKey, "GET", public+"/weir/v1/admin/quota", "")
+		return strings.Contains(body, `"balance":4`) && strings.Contains(body, `"read_at"`)
+	})
+	eventually(t, "the alerts", func() bool {
+		return alerted("has a balance of 4") && alerted("has used 95% of its 5h allowance") && alerted("weir test alert") && alerted("credential default of provider refused disabled") && alerted("spent 80% of its day budget")
+	})
+
+	// The prober finds the credential working again and turns it on.
+	refusedOK.Store(true)
+	eventually(t, "the credential to be recovered", func() bool {
+		return !refusedCred().Disabled && alerted("credential default of provider refused enabled again")
+	})
+	eventually(t, "the bare provider to be recovered", func() bool {
+		return !bareDisabled() && alerted("provider bare enabled again")
+	})
+
+	// The catalogs synced at startup; a sync on demand reports a new price.
+	eventually(t, "the startup catalog sync", func() bool {
+		status, body := call(t, adminKey, "GET", public+"/weir/v1/admin/catalog/models/gpt-cat", "")
+		return status == 200 && strings.Contains(body, `"context_window":400000`) && strings.Contains(body, `"input_tokens":"2"`)
+	})
+	priceMu.Lock()
+	inputCost = "0.000003"
+	priceMu.Unlock()
+	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/catalog/sync", ""); status != 200 || !strings.Contains(body, `"repriced":["gpt-cat"]`) {
+		t.Fatalf("catalog sync: %d %s", status, body)
+	}
+	if _, body := call(t, adminKey, "GET", public+"/weir/v1/admin/catalog/models/gpt-cat", ""); !strings.Contains(body, `"input_tokens":"3"`) {
+		t.Errorf("synced price: %s", body)
+	}
+	eventually(t, "the catalog alert", func() bool { return alerted("model catalog changed: litellm: 1 repriced (gpt-cat)") })
+
+	// The usage record is written, priced by the catalog file:
+	// 1000 × $3/M + 100 × $15/M = $0.0045.
+	eventually(t, "the usage record", func() bool {
+		_, body := call(t, adminKey, "GET", public+"/weir/v1/admin/usage?by=route", "")
+		var rep struct {
+			TotalCost string `json:"total_cost"`
+		}
+		_ = json.Unmarshal([]byte(body), &rep)
+		return rep.TotalCost == "0.0045"
+	})
+
+	// A change made by another instance arrives by notification.
+	if err := st.CreateRoute(t.Context(), &core.Route{Name: "late", Strategy: core.StrategyPriority, Targets: []core.Target{{Provider: "good", Model: "up-model"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Notify(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the notified route", func() bool {
+		_, body := call(t, adminKey, "GET", public+"/v1/models", "")
+		return strings.Contains(body, `"late"`)
+	})
+
+	// A request that continues a client's trace, past the spent budget:
+	// its usage record and its log records carry the trace ID.
+	if status, body := call(t, adminKey, "DELETE", public+"/weir/v1/admin/budgets/member:root", ""); status != 204 && status != 200 {
+		t.Fatalf("delete budget: %d %s", status, body)
+	}
+	const traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+	req, _ := http.NewRequest("POST", public+"/v1/chat/completions", strings.NewReader(`{"model":"chat","max_tokens":1,"messages":[{"role":"user","content":"traced"}]}`))
+	req.Header.Set("Authorization", "Bearer "+adminKey)
+	req.Header.Set("Traceparent", "00-"+traceID+"-00f067aa0ba902b7-01")
+	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != 200 {
+		t.Fatalf("traced chat: %v %v", resp, err)
+	} else {
+		resp.Body.Close()
+	}
+	eventually(t, "the traced usage record", func() bool {
+		_, body := call(t, adminKey, "GET", public+"/weir/v1/admin/usage/recent?trace_id="+traceID, "")
+		return strings.Count(body, `"trace_id":"`+traceID+`"`) == 1
+	})
+	if !strings.Contains(log.String(), `"trace_id":"`+traceID+`"`) {
+		t.Errorf("no log record of the trace:\n%s", log.String())
+	}
+
+	for _, path := range []string{"/livez", "/readyz"} {
+		if status, body := call(t, "", "GET", internal+path, ""); status != 200 {
+			t.Errorf("%s: %d %s", path, status, body)
+		}
+	}
+	// The names deploy/ queries, as the Prometheus exporter writes them.
+	_, metrics := call(t, "", "GET", internal+"/metrics", "")
+	for _, name := range []string{"weir_requests_total{", "weir_upstream_errors_total{", "weir_tokens_total{", "weir_cost_usd_total{",
+		"weir_request_duration_seconds_bucket{", "weir_time_to_first_byte_seconds_bucket{", "weir_probes_total{",
+		"weir_credential_disables_total{", "weir_providers_disabled{", "weir_credentials_disabled{", "weir_target_ttft_seconds{",
+		`http_server_request_duration_seconds_bucket{http_request_method="POST",http_response_status_code="200",http_route="/v1/chat/completions"`,
+		`http_route="/weir/v1/admin/providers"`, "http_client_request_duration_seconds_bucket{"} {
+		if !strings.Contains(metrics, name) {
+			t.Errorf("metrics lack %s", name)
+		}
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Run: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("weir did not stop")
+	}
+	if !strings.Contains(log.String(), "listening") {
+		t.Errorf("log:\n%s", log.String())
+	}
+}
+
+func TestDSN(t *testing.T) {
+	got, err := DSN(cask.PoolConfig{URL: "postgres://weir@db/weir", Password: "p@ss"})
+	if err != nil || got != "postgres://weir:p%40ss@db/weir" {
+		t.Errorf("DSN = %q, %v", got, err)
+	}
+	if got, _ := DSN(cask.PoolConfig{URL: "postgres://x"}); got != "postgres://x" {
+		t.Errorf("DSN = %q", got)
+	}
+	if _, err := DSN(cask.PoolConfig{URL: "postgres://db/weir", Password: "p"}); err == nil {
+		t.Error("no user accepted")
+	}
+}

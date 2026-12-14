@@ -24,12 +24,12 @@ import (
 
 	"github.com/luminyra/seal"
 	"github.com/luminyra/srv"
-	"github.com/luminyra/weir/internal/app"
-	"github.com/luminyra/weir/internal/cli"
-	"github.com/luminyra/weir/internal/core"
-	"github.com/luminyra/weir/internal/gateway"
+	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/personal"
+	"github.com/luminyra/weir/internal/port/cli"
+	"github.com/luminyra/weir/internal/port/gateway"
 	"github.com/luminyra/weir/internal/secret"
+	"github.com/luminyra/weir/internal/weir"
 )
 
 func main() {
@@ -48,7 +48,7 @@ func run(ctx context.Context, args []string, env cli.Env) error {
 	case "auth":
 		err = personal.Auth(ctx, args, env)
 	case "serve":
-		return app.Run(ctx, args, app.Options{Version: version(), Lookup: env.Lookup, Log: env.Stderr})
+		return weir.Run(ctx, args, weir.Options{Version: version(), Lookup: env.Lookup, Log: env.Stderr})
 	case "migrate":
 		err = migrate(ctx, args, env)
 	case "keygen":
@@ -94,16 +94,16 @@ Run a command with -h for its flags.
 `
 
 func migrate(ctx context.Context, args []string, env cli.Env) error {
-	cfg, err := app.Load(args, env.Lookup, env.Stderr)
+	cfg, err := weir.Load(args, env.Lookup, env.Stderr)
 	if err != nil {
 		return err
 	}
-	db, st, err := app.Open(&cfg, nil, nil)
+	db, st, err := weir.Open(&cfg, nil, nil)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	if err := app.Migrate(ctx, db, st); err != nil {
+	if err := weir.Migrate(ctx, db, st); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintln(env.Stdout, "schema up to date")
@@ -130,17 +130,17 @@ func bootstrap(ctx context.Context, args []string, env cli.Env) error {
 	if *config != "" {
 		confArgs = []string{"-config", *config}
 	}
-	cfg, err := app.Load(confArgs, env.Lookup, env.Stderr)
+	cfg, err := weir.Load(confArgs, env.Lookup, env.Stderr)
 	if err != nil {
 		return err
 	}
-	db, st, err := app.Open(&cfg, nil, nil)
+	db, st, err := weir.Open(&cfg, nil, nil)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 	if cfg.Migrate {
-		if err := app.Migrate(ctx, db, st); err != nil {
+		if err := weir.Migrate(ctx, db, st); err != nil {
 			return err
 		}
 	}

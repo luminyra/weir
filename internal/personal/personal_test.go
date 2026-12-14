@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/cli"
+	"github.com/luminyra/weir/internal/port/cli"
 )
 
 func setup(t *testing.T) string {

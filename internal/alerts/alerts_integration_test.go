@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/luminyra/hail"
+	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/alerts"
-	"github.com/luminyra/weir/internal/core"
-	"github.com/luminyra/weir/internal/store/dbtest"
+	"github.com/luminyra/weir/internal/domain/core"
 )
 
 func TestEmitAndDeliver(t *testing.T) {

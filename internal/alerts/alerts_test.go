@@ -19,7 +19,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/luminyra/hail"
 	"github.com/luminyra/toll"
-	"github.com/luminyra/weir/internal/core"
+	"github.com/luminyra/weir/internal/domain/core"
 )
 
 func TestRender(t *testing.T) {

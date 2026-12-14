@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/luminyra/seal"
-	"github.com/luminyra/weir/internal/cli"
+	"github.com/luminyra/weir/internal/port/cli"
 )
 
 func TestAccountPool(t *testing.T) {

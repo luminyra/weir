@@ -14,7 +14,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 
-	"github.com/luminyra/weir/internal/store"
+	store "github.com/luminyra/weir/internal/adapter/persistence"
 )
 
 // Sink stores records.

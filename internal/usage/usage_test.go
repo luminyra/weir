@@ -9,7 +9,7 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/luminyra/weir/internal/store"
+	store "github.com/luminyra/weir/internal/adapter/persistence"
 )
 
 type sink struct {
