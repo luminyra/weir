@@ -14,7 +14,7 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 - a usage log of every request with tokens, cost and latency, and Prometheus metrics;
 - an admin HTTP/JSON API and a command line. There is no web console.
 
-weir is for a team's own legitimate provider accounts: API keys and enterprise endpoints the team is entitled to use. It does not pool consumer subscriptions and does not disguise its traffic as any client.
+Use `weir serve` for your team's API keys and enterprise endpoints. [Personal mode](#personal-mode) runs separately on loopback for your own Codex or Claude Code subscription and trusted OpenCode providers.
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/weir/cover.webp" alt="Water flows beneath a miniature sluice gate between two teal posts." width="640"></p>
 
@@ -25,6 +25,78 @@ Milestone 0, unreleased. The schema, the configuration and the admin API may cha
 ```sh
 make build        # bin/weir
 ```
+
+## Personal mode
+
+Use the CLI accounts on this machine with one local API key. Requires Node.js 22+ and the official CLI for each subscription you use. Tested with Codex 0.177.4 and Claude Code 2.1.346. No database, admin API, team credentials or shared usage logs are involved.
+
+```sh
+bin/weir auth status codex
+bin/weir auth status claude
+# Only if needed, sign in with the corresponding subscription.
+# bin/weir auth login codex
+# bin/weir auth login claude
+bin/weir personal
+```
+
+In another terminal, use the key in `~/.weir/personal.key` (created on first start, mode 0600). Keep it private. Anyone with the key and local access can spend your allowance. Stop the server and remove that file to rotate it. Keep the service on loopback and use only accounts you are authorized to use personally.
+
+```sh
+export WEIR_PERSONAL_KEY="$(cat ~/.weir/personal.key)"
+curl http://127.0.0.1:8787/v1/chat/completions \
+  -H "Authorization: Bearer $WEIR_PERSONAL_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"codex","messages":[{"role":"user","content":"Hello"}]}'
+curl http://127.0.0.1:8787/v1/messages \
+  -H "x-api-key: $WEIR_PERSONAL_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"claude","max_tokens":128,"stream":true,"messages":[{"role":"user","content":"Hello"}]}'
+```
+
+The same aliases work with Responses and Gemini generateContent. `GET /v1/models` lists configured aliases, including ones whose CLI still needs login. The defaults are `codex=codex/default` (the CLI default) and `claude=claude/sonnet`. Supply one or more `-model alias=provider/model` flags to replace the list. For example, `bin/weir personal -port 8788 -model fast=claude/haiku` serves just that model.
+
+Each request starts a fresh CLI in a temporary directory. The CLI owns login and refresh. Weir sends the text history as a prompt, so CLI instructions, latency and token use differ from native model APIs. Claude streams text deltas. Codex emits completed messages. For client function tools, Weir buffers a structured decision and returns the calls to your client. Validate arguments and permissions there before executing them. Send the tool results with the next turn. This mode supports one text completion per request. It does not implement media input, server-side conversation state or custom response schemas. CLI generation can ignore sampling settings, stop sequences and requested token limits. One generation runs per account at a time, with a ten-minute timeout including queue time.
+
+### Subscription quotas and account pools
+
+`bin/weir auth usage` reads the default Codex and Claude accounts directly. Supply specific references to check other accounts. The CLI shows used and remaining percentages and the local reset time. Codex reports windows through its app server's `account/rateLimits/read`. Claude Code reports them through the local `/usage` command. Claude's reader expects English output and requests UTC. A CLI version that cannot report a window may show an unknown reset or a read error.
+
+```sh
+# Sign in to a second account in an isolated CLI configuration directory.
+bin/weir auth login codex:work
+bin/weir auth status codex:work
+bin/weir auth list
+bin/weir auth usage codex:default codex:work claude:default
+
+# Keep both Codex accounts behind "codex". Claude retains its default.
+bin/weir personal -account codex:default -account codex:work
+```
+
+`default` uses your existing CLI session. Other profile names use lowercase letters, digits, underscores and hyphens and start with a letter or digit. Each has a private directory under `~/.weir/accounts/<provider>/<profile>`, selected with `CODEX_HOME` or `CLAUDE_CONFIG_DIR`. `auth list` lists local profiles including the two default slots. It does not verify login. Logging in does not add a profile to a running gateway.
+
+Repeat `-account provider:profile` to select a pool. Specifying accounts for a provider replaces its default list, so include `:default` explicitly to keep it. Requests can be sent to any selected account for that provider. Each alias retains its upstream model. Do not mix accounts with different data access requirements in a pool.
+
+The gateway reads quotas at startup and every five minutes. Use `-quota-refresh 10m` to change this, or `-quota-refresh 0` for manual refresh only. The personal key authenticates both endpoints.
+
+```sh
+curl -H "Authorization: Bearer $WEIR_PERSONAL_KEY" http://127.0.0.1:8787/v1/quotas
+curl -X POST -H "Authorization: Bearer $WEIR_PERSONAL_KEY" http://127.0.0.1:8787/v1/quotas
+```
+
+GET shows the last readings. POST refreshes the mounted accounts and returns their readings. A window has `used`, `remaining` and `limit` in percent, and `resets_at` when known. `error` marks a failed read and any retained windows are stale. The quota strategy skips spent accounts, prefers earlier renewals below 90% usage, and deprioritizes accounts at or above 90%. A model-specific window applies only to matching models. Unknown quotas remain eligible. A failed read preserves a known exhausted window until its reset. A 429 cools that account for the affected model and allows failover before streaming starts. If every account is resting with a known reset, the gateway returns 429 with `Retry-After`.
+
+### OpenCode provider plugins
+
+Load a **trusted local JavaScript module** with its dependencies installed. It runs with your OS permissions. Only the operator chooses the module path at startup. Use the OpenCode 1.x entry point (often `opencode.mjs`), and substitute the plugin's actual `auth.provider` and model IDs below.
+
+```sh
+bin/weir auth login ./my-plugin/opencode.mjs 0
+bin/weir auth status ./my-plugin/opencode.mjs
+bin/weir personal -plugin ./my-plugin/opencode.mjs \
+  -model demo=example/model-id -model codex=codex/default -model claude=claude/sonnet
+```
+
+The worker loads a default or named async plugin factory. It supports `config`, `auth.methods` (OAuth auto or code callback, API key from a pipe), `auth.loader(getAuth, provider)`, loader `fetch` and `client.auth.set`. An optional `auth.refresh` runs before expiry. Login method numbers start at zero. Plugin credentials are local JSON files under `~/.weir/plugins` with mode 0600. Use a single gateway process per pool to avoid concurrent refreshes. For multiple plugin accounts, sign in with `bin/weir auth login ./my-plugin/opencode.mjs:work`, then select `-account example:default -account example:work` alongside the plugin and model flags. The optional `auth.usage(getAuth, provider)` extension returns `windows` with a name, percentage used in `used`, optional `resetsAt` (ISO or Unix time) and `span` in seconds. Plugins without this hook report `unsupported` and can still fail over on rate limits.
+
+Set the provider's `npm` to `@ai-sdk/openai` for Responses, `@ai-sdk/anthropic` for Messages or `@ai-sdk/google` for Gemini. Other providers use Chat Completions. The loader's `baseURL` takes precedence over `options.baseURL` and `api`. Supply a base including the version for OpenAI or Gemini and the root for Anthropic. This host implements a subset of the provider API. It does not run OpenCode 2.x setup plugins, Bun-only code, UI extensions or arbitrary OpenCode server hooks.
 
 ## Quickstart
 
@@ -74,6 +146,9 @@ bin/weir connect claude-code -undo               # puts back what it changed
 
 | Command | Does |
 | --- | --- |
+| `weir personal [-port 8787] [-plugin FILE] [-model alias=provider/model]` | serves your local subscriptions and plugins |
+| `weir auth list` and `weir auth usage [REF ...]` | list local profiles and query subscription allowances |
+| `weir auth login` or `weir auth status` followed by `codex`, `claude` or a plugin file | delegates to the CLI or plugin |
 | `weir serve -config weir.yaml` | serves; `serve` is the default command |
 | `weir migrate` | applies the database schema, weir's and the budget tables; `serve` does it too unless `migrate: false` |
 | `weir keygen` | prints a new key for `secrets.key` |

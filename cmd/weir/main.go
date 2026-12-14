@@ -28,6 +28,7 @@ import (
 	"github.com/luminyra/weir/internal/cli"
 	"github.com/luminyra/weir/internal/core"
 	"github.com/luminyra/weir/internal/gateway"
+	"github.com/luminyra/weir/internal/personal"
 	"github.com/luminyra/weir/internal/secret"
 )
 
@@ -42,6 +43,10 @@ func run(ctx context.Context, args []string, env cli.Env) error {
 	}
 	var err error
 	switch command {
+	case "personal":
+		err = personal.Serve(ctx, args, env)
+	case "auth":
+		err = personal.Auth(ctx, args, env)
 	case "serve":
 		return app.Run(ctx, args, app.Options{Version: version(), Lookup: env.Lookup, Log: env.Stderr})
 	case "migrate":
@@ -75,6 +80,9 @@ func run(ctx context.Context, args []string, env cli.Env) error {
 const help = `usage: weir <command> [flags]
 
   serve      serve the model and admin APIs (the default)
+  personal   serve local subscriptions and OpenCode providers on loopback
+  auth       list | usage [REF ...] | login|status REF [method-index]
+             REF is codex, claude or FILE.mjs, optionally followed by :profile
   migrate    apply the database schema
   keygen     print a new key for secrets.key
   admin      bootstrap, or manage members, keys, providers, routes and budgets

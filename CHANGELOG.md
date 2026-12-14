@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `weir personal` and `weir auth` for local Codex and Claude Code subscriptions and OpenCode 1.x provider plugins.
+- Personal subscription pools with isolated profiles, quota routing, `weir auth usage` and authenticated `GET` and `POST /v1/quotas`.
 - A model gateway serving the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, with token counting and model lists, keys in any of the four APIs' headers, and errors in the client's API.
 - Providers from embedded presets or custom OpenAI- and Anthropic-compatible endpoints, with credentials sealed by AES-256-GCM under a key ID and resealed after a key rotation.
 - Routes with priority and weighted strategies, sticky sessions, failover before the first byte, cooldowns from rate limit headers, outlier ejection, a retry budget, per-key request rates, and providers turned off when they refuse their credential.

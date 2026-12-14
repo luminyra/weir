@@ -203,6 +203,11 @@ func TestServe(t *testing.T) {
 		return status == 200
 	})
 
+	// The endpoint comes first: the quota poller alerts once per window.
+	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/alerts",
+		fmt.Sprintf(`{"name":"ops","url":%q,"format":"slack"}`, hook.URL+"/hook")); status != 201 {
+		t.Fatalf("create alert endpoint: %d %s", status, body)
+	}
 	for _, p := range []string{
 		fmt.Sprintf(`{"name":"good","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-1"}`, good.URL+"/v1"),
 		fmt.Sprintf(`{"name":"refused","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-2"}`, refused.URL+"/v1"),
@@ -218,10 +223,6 @@ func TestServe(t *testing.T) {
 	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/routes",
 		`{"name":"chat","targets":[{"provider":"refused","model":"up-model","priority":10},{"provider":"good","model":"up-model"}]}`); status != 201 {
 		t.Fatalf("create route: %d %s", status, body)
-	}
-	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/alerts",
-		fmt.Sprintf(`{"name":"ops","url":%q,"format":"slack"}`, hook.URL+"/hook")); status != 201 {
-		t.Fatalf("create alert endpoint: %d %s", status, body)
 	}
 	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/alerts/ops/test", ""); status != 200 || !strings.Contains(body, `"ok":true`) {
 		t.Fatalf("test alert: %d %s", status, body)
