@@ -290,6 +290,7 @@ func (a *app) loadPrices(p config.Pricing) error {
 	if err := a.prices.SetCatalog(entries); err != nil {
 		return fmt.Errorf("pricing.catalog_file: %w", err)
 	}
+	a.prices.SetFallback(p.Fallback.Price())
 	if p.LiteLLMFile != "" {
 		n, err := a.prices.LoadLiteLLM(p.LiteLLMFile)
 		if err != nil {
@@ -347,6 +348,13 @@ func (a *app) reload(ctx context.Context) error {
 func (a *app) report(st *gateway.State) {
 	for _, p := range st.Problems {
 		a.logger.Warn("configuration problem", slog.String("problem", p))
+	}
+	for _, u := range a.gw.Unpriced(time.Now()) {
+		if u.Fallback {
+			continue
+		}
+		a.logger.Warn("routed model has no price; keys under a budget cannot use it",
+			slog.String("route", u.Route), slog.String("provider", u.Provider), slog.String("model", u.Model))
 	}
 	a.logger.Debug("configuration applied", slog.Int("routes", len(st.Routes())))
 }

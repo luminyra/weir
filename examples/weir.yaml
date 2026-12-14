@@ -28,6 +28,12 @@ pricing:
   # catalog entries, and a copy of LiteLLM's price list as a fallback.
   # catalog_file: /etc/weir/prices.json
   # litellm_file: /etc/weir/model_prices_and_context_window.json
+  # A price, in USD per million, for models no source prices. Without it,
+  # keys under a budget cannot use an unpriced model.
+  # fallback:
+  #   rates:
+  #     input_tokens: 3
+  #     output_tokens: 15
 
 log:
   level: info

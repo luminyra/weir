@@ -540,3 +540,47 @@ func TestResetAfter(t *testing.T) {
 		}
 	}
 }
+
+func TestUnpricedModel(t *testing.T) {
+	up := newFake(t, openAIUpstream)
+	var tracker *budget.Tracker
+	e := newEnv(t, []core.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})},
+		[]core.Route{
+			newRoute("free", core.StrategyPriority, target("a", "no-price", 0, 0)),
+			newRoute("mixed", core.StrategyPriority, target("a", "no-price", 0, 0), target("a", "up-model", 0, 1)),
+		},
+		func(o *Options) {
+			var err error
+			tracker, err = budget.New(&budget.MemoryStore{}, budget.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.Budget = tracker
+		})
+	t.Cleanup(func() { _ = tracker.Close() })
+	if got := e.gw.Unpriced(time.Now()); len(got) != 2 || got[0].Model != "no-price" || got[0].Fallback {
+		t.Errorf("unpriced = %+v", got)
+	}
+	// Without a budget an unpriced model is served and recorded unpriced.
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "free")); r.status != 200 || !e.rec.last(t).Unpriced {
+		t.Fatalf("unbudgeted: %d %s", r.status, r.body)
+	}
+	e.data.Budgets = []core.Budget{{Subject: core.Subject(core.SubjectKey, e.keyRec.ID), Limits: []core.Limit{{Window: "day", Max: toll.Dollar}}}}
+	e.apply()
+	r := e.do(http.MethodPost, "/v1/messages", fmt.Sprintf(messagesBody, "free"), map[string]string{"X-Api-Key": e.key})
+	if r.status != 403 || dig(r.json, "error", "type") != "permission_error" || !strings.Contains(r.body, "no price") || e.rec.last(t).ErrorKind != "unpriced" {
+		t.Fatalf("budgeted: %d %s", r.status, r.body)
+	}
+	// A priced target of the same route still serves.
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "mixed")); r.status != 200 || e.rec.last(t).UpstreamModel != "up-model" {
+		t.Fatalf("mixed: %d %s", r.status, r.body)
+	}
+	// A fallback price lets the budgeted key through.
+	e.prices.SetFallback(&toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: toll.DollarPerMillion, toll.OutputTokens: toll.DollarPerMillion}})
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "free")); r.status != 200 || !e.rec.last(t).Unpriced || e.rec.last(t).Cost == 0 {
+		t.Fatalf("fallback: %d %s %+v", r.status, r.body, e.rec.last(t))
+	}
+	if got := e.gw.Unpriced(time.Now()); len(got) != 2 || !got[0].Fallback {
+		t.Errorf("unpriced with fallback = %+v", got)
+	}
+}

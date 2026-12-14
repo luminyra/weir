@@ -107,6 +107,7 @@ func New(o Options) *API {
 	admin("DELETE /weir/v1/admin/routes/{id}", a.deleteRoute)
 
 	admin("GET /weir/v1/admin/models", a.listModels)
+	admin("GET /weir/v1/admin/models/unpriced", a.unpricedModels)
 	admin("PUT /weir/v1/admin/models/{name}", a.putModel)
 	admin("DELETE /weir/v1/admin/models/{name}", a.deleteModel)
 

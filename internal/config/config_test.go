@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/luminyra/toll"
 	"github.com/luminyra/weir/internal/secret"
 )
 
@@ -19,9 +20,23 @@ gateway:
   max_attempts: 2
 budgets:
   time_zone: Asia/Shanghai
+pricing:
+  fallback:
+    rates:
+      input_tokens: 3
+      output_tokens: 15
 `), &c)
 	if err != nil || c.Listen != ":9000" || c.Database.URL != "postgres://weir@db/weir" || c.Gateway.MaxAttempts != 2 {
 		t.Errorf("%+v %v", c, err)
+	}
+	if c.Pricing.Fallback == nil || c.Pricing.Fallback.Rates["output_tokens"] != 15*toll.DollarPerMillion {
+		t.Errorf("fallback = %+v", c.Pricing.Fallback)
+	}
+	if err := c.Pricing.Validate(); err != nil {
+		t.Error(err)
+	}
+	if err := (Pricing{Fallback: &Price{Rates: map[toll.Meter]toll.Rate{"input_tokens": -1}}}).Validate(); err == nil {
+		t.Error("negative fallback accepted")
 	}
 	loc, err := c.Budgets.Location()
 	if err != nil || loc.String() != "Asia/Shanghai" {

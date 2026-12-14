@@ -21,6 +21,7 @@ type Prices struct {
 	overrides atomic.Pointer[map[string]toll.Price]
 	config    atomic.Pointer[toll.Catalog]
 	litellm   atomic.Pointer[toll.Catalog]
+	fallback  atomic.Pointer[toll.Price]
 }
 
 // New returns prices with no source.
@@ -75,6 +76,25 @@ func (p *Prices) LoadLiteLLM(path string) (int, error) {
 	}
 	p.litellm.Store(c)
 	return len(entries), nil
+}
+
+// SetFallback sets the price of models no source prices; nil leaves them
+// unpriced.
+func (p *Prices) SetFallback(price *toll.Price) { p.fallback.Store(price) }
+
+// Fallback returns the fallback price, or nil.
+func (p *Prices) Fallback() *toll.Price { return p.fallback.Load() }
+
+// Resolve is Lookup that falls back to the fallback price, which it
+// reports. found is false when neither prices the model.
+func (p *Prices) Resolve(model, preset string, at time.Time) (price toll.Price, found, fallback bool) {
+	if price, ok := p.Lookup(model, preset, at); ok {
+		return price, true, false
+	}
+	if fb := p.fallback.Load(); fb != nil {
+		return *fb, true, true
+	}
+	return toll.Price{}, false, false
 }
 
 // Lookup returns the price of an upstream model of a provider preset. It

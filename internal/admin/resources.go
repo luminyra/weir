@@ -619,6 +619,14 @@ func (a *API) listModels(w http.ResponseWriter, r *http.Request, _ *gateway.Prin
 	return reply(w, http.StatusOK, map[string]any{"models": list})
 }
 
+func (a *API) unpricedModels(w http.ResponseWriter, _ *http.Request, _ *gateway.Principal) error {
+	list := a.gw.Unpriced(a.now())
+	if list == nil {
+		list = []gateway.UnpricedTarget{}
+	}
+	return reply(w, http.StatusOK, map[string]any{"targets": list})
+}
+
 func (a *API) putModel(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
 	var body struct {
 		Price         *toll.Price `json:"price"`

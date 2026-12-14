@@ -92,6 +92,8 @@ func Admin(ctx context.Context, args []string, env Env) error {
 		switch verb {
 		case "list":
 			method, path = http.MethodGet, base
+		case "unpriced":
+			method, path = http.MethodGet, base+"/unpriced"
 		case "set", "create", "update":
 			if len(pos) < 1 {
 				return usageErr("weir admin models set <name> [data]")

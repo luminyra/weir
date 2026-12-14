@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -188,6 +189,26 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		stickyKey = p.Key.ID + "|" + strings.ToLower(rt.Name) + "|" + session(r)
 		preferred, _ = g.sticky.Peek(stickyKey)
 	}
+	budgets := st.Budgets(p.Key)
+	budgeted := false
+	if g.o.Budget != nil {
+		for _, b := range budgets {
+			budgeted = budgeted || len(b.Limits) > 0
+		}
+	}
+	if budgeted {
+		// A budget cannot hold a request it cannot price.
+		cands = slices.DeleteFunc(cands, func(c candidate) bool {
+			_, found, _ := g.o.Prices.Resolve(c.target.Model, c.up.Preset, start)
+			return !found
+		})
+		if len(cands) == 0 {
+			rec.ErrorKind = "unpriced"
+			rec.Status = g.fail(w, c.dialect, translate.KindPermission, http.StatusForbidden,
+				"model "+strconvQuote(model)+" has no price, and this key is under a spending limit; an admin can price it with weir admin models set, or configure pricing.fallback", 0)
+			return
+		}
+	}
 	tried := map[string]bool{}
 	var last *failure
 	var why unavailable
@@ -205,11 +226,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		rec.Attempts = attempt + 1
 		rec.Provider, rec.UpstreamModel, rec.UpstreamDialect = cand.up.Name, cand.target.Model, cand.endpoint.Dialect
 		upD := translate.For(cand.endpoint.Dialect, cand.endpoint.Compat)
-		price, found := g.o.Prices.Lookup(cand.target.Model, cand.up.Preset, start)
+		price, found, fallback := g.o.Prices.Resolve(cand.target.Model, cand.up.Preset, start)
 
 		if hold == nil && g.o.Budget != nil {
 			estimate := pricing.Estimate(price, found, len(body), maxTokens)
-			h, err := g.o.Budget.Reserve(ctx, reqID, st.Budgets(p.Key), estimate)
+			h, err := g.o.Budget.Reserve(ctx, reqID, budgets, estimate)
 			var exceeded *budget.Exceeded
 			switch {
 			case errors.As(err, &exceeded):
@@ -272,6 +293,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		rec.InputTokens, rec.CacheReadTokens, rec.CacheWrite5m, rec.CacheWrite1h = usage.Input, usage.CacheRead, usage.CacheWrite5m, usage.CacheWrite1h
 		rec.OutputTokens, rec.ReasoningTokens = usage.Output, usage.Reasoning
 		rec.Cost, rec.Unpriced = pricing.Cost(price, found, usage)
+		rec.Unpriced = rec.Unpriced || fallback
 		return
 	}
 	switch {

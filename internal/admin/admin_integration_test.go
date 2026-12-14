@@ -331,6 +331,16 @@ func TestProvidersRoutesAndTraffic(t *testing.T) {
 	}
 	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/compat", `{"endpoints":{"klingon":"http://x"}}`))
 
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/models/unpriced", ""))
+	if ts := list(r.v, "targets"); len(ts) != 1 || str(ts[0], "model") != "m2" || str(ts[0], "route") != "chat" {
+		t.Errorf("unpriced: %s", r.body)
+	}
+	h.must(200, h.call(h.admin, "PUT", "/weir/v1/admin/models/m2", `{"price":{"rates":{"input_tokens":"1"}}}`))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/models/unpriced", ""))
+	if len(list(r.v, "targets")) != 0 {
+		t.Errorf("unpriced after pricing: %s", r.body)
+	}
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/models/m2", ""))
 	h.must(200, h.call(h.admin, "PUT", "/weir/v1/admin/models/m", `{"price":{"rates":{"input_tokens":"3","output_tokens":"15"}},"context_window":1000}`))
 	h.must(400, h.call(h.admin, "PUT", "/weir/v1/admin/models/m", `{"price":{"rates":{"input_tokens":"-3"}}}`))
 	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/models", ""))
@@ -346,7 +356,7 @@ func TestProvidersRoutesAndTraffic(t *testing.T) {
 	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/routes/chat", ""))
 
 	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/audit?limit=100", ""))
-	if n := len(list(r.v, "entries")); n != 9 {
+	if n := len(list(r.v, "entries")); n != 11 {
 		t.Errorf("audit has %d entries", n)
 	}
 	if strings.Contains(r.body, "sk-test") || strings.Contains(r.body, "sk-wrong") {

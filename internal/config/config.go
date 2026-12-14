@@ -158,6 +158,33 @@ type Pricing struct {
 	CatalogFile string `yaml:"catalog_file" env:"CATALOG_FILE" usage:"JSON price catalog"`
 	// LiteLLMFile is a copy of LiteLLM's model_prices_and_context_window.json.
 	LiteLLMFile string `yaml:"litellm_file" env:"LITELLM_FILE" usage:"LiteLLM price list"`
+	// Fallback prices the models no source prices. Without it a model with
+	// no price is refused to keys under a budget.
+	Fallback *Price `yaml:"fallback"`
+}
+
+// Price is a flat price: USD per million of each meter, such as
+// input_tokens: 3.
+type Price struct {
+	Rates map[toll.Meter]toll.Rate `yaml:"rates"`
+}
+
+// Price returns p as a toll price, or nil when p is nil.
+func (p *Price) Price() *toll.Price {
+	if p == nil {
+		return nil
+	}
+	return &toll.Price{Rates: p.Rates}
+}
+
+// Validate checks the fallback price.
+func (p Pricing) Validate() error {
+	if p.Fallback != nil {
+		if err := p.Fallback.Price().Validate(); err != nil {
+			return fmt.Errorf("pricing.fallback: %w", err)
+		}
+	}
+	return nil
 }
 
 // Catalog reads the catalog file.

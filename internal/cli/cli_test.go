@@ -80,6 +80,7 @@ func TestAdminCommands(t *testing.T) {
 		{[]string{"providers", "update", "a", "-f", "-"}, "PATCH", "/weir/v1/admin/providers/a", `{"from":"stdin"}`},
 		{[]string{"providers", "test", "a", "-model", "m"}, "POST", "/weir/v1/admin/providers/a/test", `{"dialect":"","model":"m"}`},
 		{[]string{"routes", "show", "chat"}, "GET", "/weir/v1/admin/routes/chat", ""},
+		{[]string{"models", "unpriced"}, "GET", "/weir/v1/admin/models/unpriced", ""},
 		{[]string{"models", "set", "gpt-x", `price={"rates":{"input_tokens":"1"}}`}, "PUT", "/weir/v1/admin/models/gpt-x", `{"price":{"rates":{"input_tokens":"1"}}}`},
 		{[]string{"models"}, "GET", "/weir/v1/admin/models", ""},
 		{[]string{"models", "delete", "gpt-x"}, "DELETE", "/weir/v1/admin/models/gpt-x", ""},

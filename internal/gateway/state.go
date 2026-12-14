@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 	"uuid"
 
 	"github.com/luminyra/toll/budget"
@@ -143,6 +144,34 @@ func (s *State) Budgets(k *core.Key) []budget.Budget {
 	out := make([]budget.Budget, len(subjects))
 	for i, sub := range subjects {
 		out[i] = budget.Budget{Subject: sub, Limits: s.budgets[sub]}
+	}
+	return out
+}
+
+// UnpricedTarget is a route target whose model has no price of its own.
+type UnpricedTarget struct {
+	Route    string `json:"route"`
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	// Fallback is true when pricing.fallback prices it.
+	Fallback bool `json:"fallback"`
+}
+
+// Unpriced lists the targets of the served routes whose models no price
+// source prices, at t.
+func (g *Gateway) Unpriced(t time.Time) []UnpricedTarget {
+	var out []UnpricedTarget
+	st := g.State()
+	for _, rt := range st.Routes() {
+		for _, tg := range rt.Targets {
+			up, ok := st.Upstream(tg.Provider)
+			if !ok {
+				continue
+			}
+			if _, found, fallback := g.o.Prices.Resolve(tg.Model, up.Preset, t); !found || fallback {
+				out = append(out, UnpricedTarget{Route: rt.Name, Provider: up.Name, Model: tg.Model, Fallback: fallback})
+			}
+		}
 	}
 	return out
 }
