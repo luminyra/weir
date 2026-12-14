@@ -1,0 +1,81 @@
+//go:build integration
+
+package store_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/luminyra/resil"
+	"github.com/luminyra/weir/internal/core"
+	"github.com/luminyra/weir/internal/store"
+	"github.com/luminyra/weir/internal/store/dbtest"
+)
+
+func TestCooldowns(t *testing.T) {
+	ctx := context.Background()
+	db, st := dbtest.Store(t)
+	conn, err := pgx.Connect(ctx, dbtest.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	if _, err := conn.Exec(ctx, "LISTEN "+store.HealthChannel); err != nil {
+		t.Fatal(err)
+	}
+
+	until := time.Now().Add(time.Minute).UTC().Truncate(time.Microsecond)
+	c := core.Cooldown{Target: "a|m", Until: until, RateLimit: true}
+	if err := st.SetCooldown(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	n, err := conn.WaitForNotification(wait)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.ParseCooldown(n.Payload)
+	if err != nil || got.Target != c.Target || !got.Until.Equal(until) || !got.RateLimit {
+		t.Errorf("notified %+v, %v", got, err)
+	}
+	// A shorter cooldown neither replaces it nor notifies.
+	if err := st.SetCooldown(ctx, core.Cooldown{Target: "a|m", Until: until.Add(-30 * time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetCooldown(ctx, core.Cooldown{Target: "b|m", Until: time.Now().Add(-time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := st.Cooldowns(ctx)
+	if err != nil || len(list) != 1 || !list[0].Until.Equal(until) || !list[0].RateLimit {
+		t.Errorf("cooldowns %+v, %v", list, err)
+	}
+	quick, cancel2 := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel2()
+	if n, err := conn.WaitForNotification(quick); err == nil && n.Payload != "" {
+		if c, _ := store.ParseCooldown(n.Payload); c.Target == "a|m" {
+			t.Errorf("shorter cooldown notified: %s", n.Payload)
+		}
+	}
+	if n, err := st.SweepCooldowns(ctx); err != nil || n != 1 {
+		t.Errorf("swept %d, %v", n, err)
+	}
+
+	// The keys' rate counters live in the migrated table.
+	counters, err := resil.NewSQLCounterStore(db.Pool(), store.CounterTable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := resil.NewSharedLimiter(counters, "weir_rpm_2", resil.SharedLimiterConfig{Limit: 2, Window: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !l.Allow(ctx, "k") || !l.Allow(ctx, "k") || l.Allow(ctx, "k") {
+		t.Error("limit of 2 not held")
+	}
+	if _, err := counters.DeleteExpired(ctx); err != nil {
+		t.Error(err)
+	}
+}

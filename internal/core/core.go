@@ -365,3 +365,12 @@ func name(field, s string) error {
 	}
 	return nil
 }
+
+// Cooldown keeps a route target out of rotation until a time, after the
+// upstream rate limited or overloaded it. Target is the lower-case provider
+// name and the upstream model, joined by "|".
+type Cooldown struct {
+	Target    string    `json:"target"`
+	Until     time.Time `json:"until"`
+	RateLimit bool      `json:"rate_limit"`
+}

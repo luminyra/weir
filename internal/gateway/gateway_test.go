@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -406,6 +407,24 @@ func TestWeightedAndSticky(t *testing.T) {
 	}
 	if a.calls.Load() != 0 && b.calls.Load() != 0 {
 		t.Errorf("a sticky session moved: a=%d b=%d", a.calls.Load(), b.calls.Load())
+	}
+	// Another instance sends the session to the same target, with no
+	// shared state.
+	first := e.rec.last(t).Provider
+	other := newEnv(t, e.data.Providers, []core.Route{rt})
+	other.adopt(e)
+	other.do(http.MethodPost, "/v1/chat/completions", fmt.Sprintf(chatBody, "m"), map[string]string{"Authorization": "Bearer " + e.key, "X-Session-Id": "s1"})
+	if got := other.rec.last(t).Provider; got != first {
+		t.Errorf("other instance chose %s, first chose %s", got, first)
+	}
+	// Sessions spread over the targets.
+	seen := map[string]bool{}
+	for i := range 40 {
+		e.do(http.MethodPost, "/v1/chat/completions", fmt.Sprintf(chatBody, "m"), map[string]string{"Authorization": "Bearer " + e.key, "X-Session-Id": strconv.Itoa(i)})
+		seen[e.rec.last(t).Provider] = true
+	}
+	if len(seen) != 2 {
+		t.Errorf("sessions all went to %v", seen)
 	}
 }
 

@@ -184,10 +184,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	if maxTokens == 0 {
 		maxTokens = g.o.DefaultMaxTokens
 	}
-	stickyKey, preferred := "", ""
+	seed := ""
 	if rt.Sticky {
-		stickyKey = p.Key.ID + "|" + strings.ToLower(rt.Name) + "|" + session(r)
-		preferred, _ = g.sticky.Peek(stickyKey)
+		seed = p.Key.ID + "|" + session(r)
 	}
 	budgets := st.Budgets(p.Key)
 	budgeted := false
@@ -214,7 +213,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	var why unavailable
 	g.retries.Deposit()
 	for attempt := 0; attempt < g.o.MaxAttempts; attempt++ {
-		cand, ok, reason := g.health.pick(cands, rt.Strategy, tried, preferred, g.o.rnd)
+		cand, ok, reason := g.health.pick(cands, rt.Strategy, tried, seed, g.o.rnd)
 		if !ok {
 			why = reason
 			break
@@ -280,9 +279,6 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			break
 		}
 		g.health.success(cand)
-		if stickyKey != "" {
-			g.sticky.Set(stickyKey, cand.id())
-		}
 		// The response names the model the client asked for; an alias equal to
 		// the upstream model needs no rewrite.
 		named := model
@@ -389,18 +385,18 @@ func (g *Gateway) judge(ctx context.Context, c candidate, d translate.Dialect, r
 			wait = g.o.RateLimitCooldown
 		}
 		wait = min(max(wait, time.Second), g.o.MaxCooldown)
-		g.health.cooldown(c, wait, true)
+		g.cooldown(ctx, c, wait, true)
 		g.o.Logger.InfoContext(ctx, "upstream rate limit", slog.String("target", c.id()), slog.Duration("cooldown", wait))
 		return translate.KindRateLimit, true
 	case status == 529 || status == http.StatusServiceUnavailable || kind == translate.KindOverloaded:
-		g.health.cooldown(c, g.o.OverloadCooldown, false)
+		g.cooldown(ctx, c, g.o.OverloadCooldown, false)
 		return translate.KindOverloaded, true
 	case status == http.StatusUnauthorized || (status == http.StatusForbidden && kind == translate.KindAuthentication):
 		g.disable(ctx, c, fmt.Sprintf("upstream refused the credential with %d: %s", status, truncate(msg, 200)))
 		return kind, true
 	case status == http.StatusForbidden:
 		// Often a model or region the account cannot use; try another.
-		g.health.cooldown(c, g.o.MaxCooldown, false)
+		g.cooldown(ctx, c, g.o.MaxCooldown, false)
 		return kind, true
 	case status == http.StatusNotFound:
 		return kind, true
@@ -409,6 +405,23 @@ func (g *Gateway) judge(ctx context.Context, c candidate, d translate.Dialect, r
 		return kind, true
 	}
 	return kind, false
+}
+
+// cooldown keeps c out for d, in this process at once and through the
+// cooldown store in the others.
+func (g *Gateway) cooldown(ctx context.Context, c candidate, d time.Duration, rateLimit bool) {
+	until := g.health.cooldown(c, d, rateLimit)
+	if g.o.Cooldowns == nil {
+		return
+	}
+	cd := core.Cooldown{Target: c.id(), Until: until, RateLimit: rateLimit}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := g.o.Cooldowns.SetCooldown(ctx, cd); err != nil {
+			g.o.Logger.WarnContext(ctx, "cannot share a cooldown", slog.String("target", cd.Target), slog.Any("error", err))
+		}
+	}()
 }
 
 // disable turns a provider off, in this process at once and in the

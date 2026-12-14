@@ -11,6 +11,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -83,9 +84,12 @@ type Options struct {
 	// MaxCooldown caps a cooldown that an upstream asks for. Zero means
 	// 10 minutes.
 	MaxCooldown time.Duration
-	// StickyTTL is how long a client stays on a target of a sticky route.
-	// Zero means one hour.
-	StickyTTL time.Duration
+	// Cooldowns shares the targets cooling down with other instances; nil
+	// keeps them in this process.
+	Cooldowns CooldownStore
+	// Counters shares the keys' request rate counts with other instances;
+	// nil counts in this process alone.
+	Counters resil.CounterStore
 	// AllowDirect lets every key address a provider model directly as
 	// "<provider>/<model>"; admin keys always may.
 	AllowDirect bool
@@ -108,12 +112,24 @@ type Gateway struct {
 	keys     *memo.Cache[string, *core.Key]
 	verifier *seal.APIKeyVerifier
 	health   *health
-	sticky   *memo.Cache[string, string]
 	retries  *resil.RetryBudget
 	mux      *http.ServeMux
 
 	limitMu  sync.Mutex
-	limiters map[int]*resil.KeyedLimiter
+	limiters map[int]*keyLimiter
+}
+
+// CooldownStore records a target's cooldown for every instance.
+type CooldownStore interface {
+	SetCooldown(ctx context.Context, c core.Cooldown) error
+}
+
+// keyLimiter caps the keys of one requests-per-minute value: a local
+// limiter turns away what this instance alone sees too much of, and the
+// shared one counts across instances.
+type keyLimiter struct {
+	local  *resil.KeyedLimiter
+	shared *resil.SharedLimiter
 }
 
 // New returns a gateway serving st.
@@ -145,16 +161,13 @@ func New(st *State, o Options) (*Gateway, error) {
 	if o.MaxCooldown == 0 {
 		o.MaxCooldown = 10 * time.Minute
 	}
-	if o.StickyTTL == 0 {
-		o.StickyTTL = time.Hour
-	}
 	if o.KeyCacheTTL == 0 {
 		o.KeyCacheTTL = 30 * time.Second
 	}
 	if o.Prices == nil {
 		o.Prices = pricing.New()
 	}
-	g := &Gateway{o: o, limiters: map[int]*resil.KeyedLimiter{}}
+	g := &Gateway{o: o, limiters: map[int]*keyLimiter{}}
 	g.state.Store(st)
 	var err error
 	g.keys, err = memo.New(memo.Config[string, *core.Key]{
@@ -184,9 +197,6 @@ func New(st *State, o Options) (*Gateway, error) {
 		return nil, err
 	}
 	if g.health, err = newHealth(o.Outlier, o.now); err != nil {
-		return nil, err
-	}
-	if g.sticky, err = memo.New(memo.Config[string, string]{Capacity: 100000, TTL: o.StickyTTL}); err != nil {
 		return nil, err
 	}
 	if g.retries, err = resil.NewRetryBudget(o.RetryBudget); err != nil {
@@ -310,17 +320,47 @@ func (g *Gateway) limit(ctx context.Context, k *core.Key) bool {
 	if rpm <= 0 {
 		return true
 	}
-	g.limitMu.Lock()
-	l, ok := g.limiters[rpm]
-	if !ok {
-		var err error
-		l, err = resil.NewKeyedLimiter(resil.LimiterConfig{Rate: float64(rpm), Per: time.Minute, Burst: max(rpm/6, 1)}, 100000)
-		if err != nil {
-			g.limitMu.Unlock()
-			return true
-		}
-		g.limiters[rpm] = l
+	l, err := g.limiter(rpm)
+	if err != nil {
+		g.o.Logger.ErrorContext(ctx, "cannot build a rate limiter", slog.Int("rpm", rpm), slog.Any("error", err))
+		return true
 	}
-	g.limitMu.Unlock()
-	return l.Do(ctx, k.ID, func(context.Context) error { return nil }) == nil
+	if l.local.Do(ctx, k.ID, func(context.Context) error { return nil }) != nil {
+		return false
+	}
+	return l.shared == nil || l.shared.Allow(ctx, k.ID)
+}
+
+func (g *Gateway) limiter(rpm int) (*keyLimiter, error) {
+	g.limitMu.Lock()
+	defer g.limitMu.Unlock()
+	if l, ok := g.limiters[rpm]; ok {
+		return l, nil
+	}
+	local, err := resil.NewKeyedLimiter(resil.LimiterConfig{Rate: float64(rpm), Per: time.Minute, Burst: max(rpm/6, 1)}, 100000)
+	if err != nil {
+		return nil, err
+	}
+	l := &keyLimiter{local: local}
+	if g.o.Counters != nil {
+		// A batch of a thirtieth of the limit saves round trips while
+		// keeping what instances hold back small.
+		l.shared, err = resil.NewSharedLimiter(g.o.Counters, "weir_rpm_"+strconv.Itoa(rpm), resil.SharedLimiterConfig{
+			Limit: rpm, Window: time.Minute, Batch: min(max(rpm/30, 1), 20),
+			OnStoreError: func(err error) { g.o.Logger.Warn("shared rate limit store failed", slog.Any("error", err)) },
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	g.limiters[rpm] = l
+	return l, nil
+}
+
+// ApplyCooldowns takes cooldowns other instances recorded. A cooldown that
+// ends sooner than the one in place changes nothing.
+func (g *Gateway) ApplyCooldowns(cs ...core.Cooldown) {
+	for _, c := range cs {
+		g.health.cool(c.Target, c.Until, c.RateLimit)
+	}
 }

@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"hash/fnv"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -45,7 +47,7 @@ func candidates(st *State, rt *core.Route, client string, stateful bool) []candi
 // a rate limit or an overload, and providers ejected for failing.
 type health struct {
 	mu      sync.Mutex
-	cool    map[string]cooling // by candidate id
+	cools   map[string]cooling // by candidate id
 	off     map[string]bool    // providers disabled since the last snapshot, by lower-case name
 	outlier *resil.OutlierDetector[string]
 	now     func() time.Time
@@ -61,7 +63,7 @@ func newHealth(cfg resil.OutlierConfig[string], now func() time.Time) (*health, 
 	if err != nil {
 		return nil, err
 	}
-	return &health{cool: map[string]cooling{}, off: map[string]bool{}, outlier: d, now: now}, nil
+	return &health{cools: map[string]cooling{}, off: map[string]bool{}, outlier: d, now: now}, nil
 }
 
 // available reports whether c may take a request, and when not because it
@@ -75,9 +77,9 @@ func (h *health) available(c candidate) (ok bool, until time.Time, rateLimit boo
 		h.mu.Unlock()
 		return false, time.Time{}, false
 	}
-	cl, cooled := h.cool[c.id()]
+	cl, cooled := h.cools[c.id()]
 	if cooled && !h.now().Before(cl.until) {
-		delete(h.cool, c.id())
+		delete(h.cools, c.id())
 		cooled = false
 	}
 	h.mu.Unlock()
@@ -90,12 +92,22 @@ func (h *health) available(c candidate) (ok bool, until time.Time, rateLimit boo
 	return true, time.Time{}, false
 }
 
-// cooldown keeps c out for d.
-func (h *health) cooldown(c candidate, d time.Duration, rateLimit bool) {
+// cooldown keeps c out for d, and returns until when.
+func (h *health) cooldown(c candidate, d time.Duration, rateLimit bool) time.Time {
 	until := h.now().Add(d)
+	h.cool(c.id(), until, rateLimit)
+	return until
+}
+
+// cool keeps the target with the id out until a time, unless it already
+// is for longer.
+func (h *health) cool(id string, until time.Time, rateLimit bool) {
+	if !until.After(h.now()) {
+		return
+	}
 	h.mu.Lock()
-	if cur, ok := h.cool[c.id()]; !ok || cur.until.Before(until) {
-		h.cool[c.id()] = cooling{until: until, rateLimit: rateLimit}
+	if cur, ok := h.cools[id]; !ok || cur.until.Before(until) {
+		h.cools[id] = cooling{until: until, rateLimit: rateLimit}
 	}
 	h.mu.Unlock()
 }
@@ -125,9 +137,11 @@ type unavailable struct {
 	rateLimit bool
 }
 
-// pick chooses a candidate not yet tried. preferred, when it is one of the
-// usable candidates, wins.
-func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[string]bool, preferred string, rnd func(int) int) (candidate, bool, unavailable) {
+// pick chooses a candidate not yet tried. A non-empty seed, the session of
+// a sticky route, chooses by rendezvous hashing instead of at random, so
+// every instance sends a session to the same target, and only the sessions
+// of a target that leaves move.
+func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[string]bool, seed string, rnd func(int) int) (candidate, bool, unavailable) {
 	var why unavailable
 	why.rateLimit = true
 	usable := make([]candidate, 0, len(cands))
@@ -143,9 +157,6 @@ func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[strin
 				why.retryAt = until
 			}
 			continue
-		}
-		if c.id() == preferred {
-			return c, true, unavailable{}
 		}
 		usable = append(usable, c)
 	}
@@ -169,6 +180,9 @@ func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[strin
 		}
 		usable = usable[:n]
 	}
+	if seed != "" {
+		return rendezvous(usable, seed), true, unavailable{}
+	}
 	total := 0
 	for _, c := range usable {
 		total += weight(c)
@@ -183,6 +197,33 @@ func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[strin
 }
 
 func weight(c candidate) int { return max(c.target.Weight, 1) }
+
+// rendezvous returns the candidate with the highest weighted random score
+// for seed, -weight/ln(u) with u a hash of the seed and the candidate in
+// (0, 1): each candidate wins a share of seeds in proportion to its weight.
+func rendezvous(cands []candidate, seed string) candidate {
+	best, top := 0, math.Inf(-1)
+	for i, c := range cands {
+		h := fnv.New64a()
+		h.Write([]byte(seed))
+		h.Write([]byte{0})
+		h.Write([]byte(c.id()))
+		u := (float64(mix64(h.Sum64())>>11) + 0.5) / (1 << 53)
+		if s := -float64(weight(c)) / math.Log(u); s > top {
+			best, top = i, s
+		}
+	}
+	return cands[best]
+}
+
+// mix64 is the splitmix64 finalizer, which spreads FNV's weak low bits.
+func mix64(x uint64) uint64 {
+	x ^= x >> 30
+	x *= 0xbf58476d1ce4e5b9
+	x ^= x >> 27
+	x *= 0x94d049bb133111eb
+	return x ^ x>>31
+}
 
 func randN(n int) int { return rand.IntN(n) }
 

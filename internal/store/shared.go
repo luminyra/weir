@@ -1,0 +1,70 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/luminyra/cask"
+	"github.com/luminyra/weir/internal/core"
+)
+
+// HealthChannel is the PostgreSQL notification channel that carries a
+// cooldown, as JSON, to every instance.
+const HealthChannel = "weir_health"
+
+// CounterTable is the table of the keys' shared request rate counters.
+const CounterTable = "rate_counters"
+
+// SetCooldown records a target's cooldown, unless one that ends later is in
+// place, and tells every instance.
+func (s *Store) SetCooldown(ctx context.Context, c core.Cooldown) error {
+	payload, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(ctx, `
+WITH up AS (
+    INSERT INTO target_cooldowns (target, until, rate_limit) VALUES (@target, @until, @rate_limit)
+    ON CONFLICT (target) DO UPDATE SET until = EXCLUDED.until, rate_limit = EXCLUDED.rate_limit
+    WHERE target_cooldowns.until < EXCLUDED.until
+    RETURNING 1
+)
+SELECT pg_notify('`+HealthChannel+`', @payload) FROM up`,
+		cask.Args{"target": c.Target, "until": c.Until.UTC(), "rate_limit": c.RateLimit, "payload": string(payload)})
+	return err
+}
+
+// Cooldowns lists the cooldowns that have not ended.
+func (s *Store) Cooldowns(ctx context.Context) ([]core.Cooldown, error) {
+	type row struct {
+		Target    string    `db:"target"`
+		Until     time.Time `db:"until"`
+		RateLimit bool      `db:"rate_limit"`
+	}
+	rows, err := s.db.List[row](ctx, "SELECT target, until, rate_limit FROM target_cooldowns WHERE until > @now", cask.Args{"now": s.stamp()})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]core.Cooldown, len(rows))
+	for i, r := range rows {
+		out[i] = core.Cooldown{Target: r.Target, Until: r.Until, RateLimit: r.RateLimit}
+	}
+	return out, nil
+}
+
+// ParseCooldown reads the payload of a HealthChannel notification.
+func ParseCooldown(payload string) (core.Cooldown, error) {
+	var c core.Cooldown
+	err := json.Unmarshal([]byte(payload), &c)
+	return c, err
+}
+
+// SweepCooldowns deletes the cooldowns that have ended.
+func (s *Store) SweepCooldowns(ctx context.Context) (int64, error) {
+	res, err := s.db.Exec(ctx, "DELETE FROM target_cooldowns WHERE until <= @now", cask.Args{"now": s.stamp()})
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}

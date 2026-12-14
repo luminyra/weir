@@ -24,6 +24,7 @@ import (
 	"github.com/luminyra/conf"
 	"github.com/luminyra/obs/otelcask"
 	"github.com/luminyra/obs/telemetry"
+	"github.com/luminyra/resil"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll/budget"
@@ -97,12 +98,13 @@ func Migrate(ctx context.Context, db *cask.DB, st *store.Store) error {
 }
 
 type app struct {
-	cfg     *config.Config
-	store   *store.Store
-	gw      *gateway.Gateway
-	prices  *pricing.Prices
-	clients *clients
-	logger  *slog.Logger
+	cfg      *config.Config
+	store    *store.Store
+	gw       *gateway.Gateway
+	prices   *pricing.Prices
+	clients  *clients
+	logger   *slog.Logger
+	counters *resil.SQLCounterStore
 
 	mu        sync.Mutex // serializes reloads
 	lastError string
@@ -205,8 +207,13 @@ func Run(ctx context.Context, args []string, o Options) error {
 		Logger: logger, Version: o.Version,
 		MaxBodyBytes: g.MaxBodyBytes, MaxAttempts: g.MaxAttempts, DefaultMaxTokens: g.DefaultMaxTokens,
 		DefaultRPM: g.DefaultRPM, OverloadCooldown: g.OverloadCooldown, RateLimitCooldown: g.RateLimitCooldown,
-		MaxCooldown: g.MaxCooldown, StickyTTL: g.StickyTTL, AllowDirect: g.AllowDirect, KeyCacheTTL: g.KeyCacheTTL,
+		MaxCooldown: g.MaxCooldown, AllowDirect: g.AllowDirect, KeyCacheTTL: g.KeyCacheTTL,
+		Cooldowns: st,
 	}
+	if a.counters, err = resil.NewSQLCounterStore(db.Pool(), store.CounterTable); err != nil {
+		return err
+	}
+	opts.Counters = a.counters
 	if tracker != nil {
 		opts.Budget = tracker
 	}
@@ -260,7 +267,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 		srv.Worker("config", live.Run),
 		srv.Worker("listen", func(ctx context.Context) error { a.listen(ctx); return nil }),
 		srv.Worker("refresh", func(ctx context.Context) error { a.every(ctx, cfg.ReloadInterval, a.refresh); return nil }),
-		srv.Worker("partitions", func(ctx context.Context) error { a.every(ctx, 24*time.Hour, a.partitions); return nil }),
+		srv.Worker("maintenance", func(ctx context.Context) error { a.maintain(ctx); a.every(ctx, time.Hour, a.maintain); return nil }),
 	)
 	if o.Started != nil {
 		service.Add(srv.Hook("started", func(context.Context) error {
@@ -337,8 +344,13 @@ func (a *app) reload(ctx context.Context) error {
 		a.logger.ErrorContext(ctx, "configuration not reloaded; the previous one stays", slog.Any("error", err))
 		return err
 	}
+	cools, err := a.store.Cooldowns(ctx)
+	if err != nil {
+		a.logger.WarnContext(ctx, "cannot read shared cooldowns", slog.Any("error", err))
+	}
 	st := gateway.Build(d, a.clients.get)
 	a.gw.Apply(st)
+	a.gw.ApplyCooldowns(cools...)
 	a.gw.ForgetKeys()
 	a.lastError = ""
 	a.report(st)
@@ -361,11 +373,21 @@ func (a *app) report(st *gateway.State) {
 
 func (a *app) refresh(ctx context.Context) { _ = a.reload(ctx) }
 
-func (a *app) partitions(ctx context.Context) {
+// maintain creates the coming usage partitions and sweeps expired shared
+// state.
+func (a *app) maintain(ctx context.Context) {
 	if n, err := a.store.EnsurePartitions(ctx, a.cfg.Usage.PartitionsAhead); err != nil {
 		a.logger.ErrorContext(ctx, "cannot create usage partitions", slog.Any("error", err))
 	} else if n > 0 {
 		a.logger.InfoContext(ctx, "usage partitions created", slog.Int("partitions", n))
+	}
+	if _, err := a.store.SweepCooldowns(ctx); err != nil {
+		a.logger.WarnContext(ctx, "cannot sweep cooldowns", slog.Any("error", err))
+	}
+	if a.counters != nil {
+		if _, err := a.counters.DeleteExpired(ctx); err != nil {
+			a.logger.WarnContext(ctx, "cannot sweep rate counters", slog.Any("error", err))
+		}
 	}
 }
 
@@ -420,14 +442,23 @@ func (a *app) listenOnce(ctx context.Context, dsn string, connected func()) erro
 		defer cancel()
 		_ = conn.Close(ctx)
 	}()
-	if _, err := conn.Exec(ctx, "LISTEN "+store.Channel); err != nil {
-		return err
+	for _, ch := range []string{store.Channel, store.HealthChannel} {
+		if _, err := conn.Exec(ctx, "LISTEN "+ch); err != nil {
+			return err
+		}
 	}
 	connected()
 	_ = a.reload(ctx) // catch up on what was missed
 	for {
-		if _, err := conn.WaitForNotification(ctx); err != nil {
+		n, err := conn.WaitForNotification(ctx)
+		if err != nil {
 			return err
+		}
+		if n.Channel == store.HealthChannel {
+			if c, err := store.ParseCooldown(n.Payload); err == nil {
+				a.gw.ApplyCooldowns(c)
+			}
+			continue
 		}
 		_ = a.reload(ctx)
 	}

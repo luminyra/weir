@@ -101,7 +101,6 @@ type Gateway struct {
 	OverloadCooldown  time.Duration `yaml:"overload_cooldown" env:"OVERLOAD_COOLDOWN" default:"10s" usage:"how long an overloaded target is skipped"`
 	RateLimitCooldown time.Duration `yaml:"rate_limit_cooldown" env:"RATE_LIMIT_COOLDOWN" default:"30s" usage:"how long a rate-limited target is skipped when the provider does not say"`
 	MaxCooldown       time.Duration `yaml:"max_cooldown" env:"MAX_COOLDOWN" default:"10m" usage:"longest cooldown"`
-	StickyTTL         time.Duration `yaml:"sticky_ttl" env:"STICKY_TTL" default:"1h" usage:"how long a client stays on a target of a sticky route"`
 	AllowDirect       bool          `yaml:"allow_direct" env:"ALLOW_DIRECT" usage:"let every key call provider/model directly"`
 	KeyCacheTTL       time.Duration `yaml:"key_cache_ttl" env:"KEY_CACHE_TTL" default:"30s" usage:"how long a key record is cached"`
 	// Upstream connections.
