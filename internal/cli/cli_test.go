@@ -86,6 +86,9 @@ func TestAdminCommands(t *testing.T) {
 		{[]string{"providers", "credentials", "a", "remove", "k2"}, "DELETE", "/weir/v1/admin/providers/a/credentials/k2", ""},
 		{[]string{"routes", "show", "chat"}, "GET", "/weir/v1/admin/routes/chat", ""},
 		{[]string{"routes", "status", "chat"}, "GET", "/weir/v1/admin/routes/chat/status", ""},
+		{[]string{"providers", "quota"}, "GET", "/weir/v1/admin/quota", ""},
+		{[]string{"providers", "quota", "a"}, "GET", "/weir/v1/admin/providers/a/quota", ""},
+		{[]string{"providers", "quota", "a", "refresh"}, "POST", "/weir/v1/admin/providers/a/quota/refresh", ""},
 		{[]string{"alerts", "create", "name=ops", "url=https://hooks.example.com/x", "format=slack"}, "POST", "/weir/v1/admin/alerts", `{"name":"ops","url":"https://hooks.example.com/x","format":"slack"}`},
 		{[]string{"alerts", "test", "ops"}, "POST", "/weir/v1/admin/alerts/ops/test", ""},
 		{[]string{"alerts"}, "GET", "/weir/v1/admin/alerts", ""},
@@ -161,7 +164,7 @@ func TestAdminUsageErrors(t *testing.T) {
 		{"budgets", "get"}, {"budgets", "set"}, {"budgets", "set", "member:a", "month"}, {"budgets", "fly"},
 		{"members", "create", "-data", "{"}, {"members", "create", "-data", "{}", "a=b"}, {"members", "create", "novalue"},
 		{"members", "create", "-f", "/no/such/file"},
-		{"catalog", "get"}, {"catalog", "sync", "now"}, {"catalog", "fly"}, {"routes", "status"},
+		{"catalog", "get"}, {"catalog", "sync", "now"}, {"catalog", "fly"}, {"routes", "status"}, {"providers", "quota", "a", "b"},
 	} {
 		if err := Admin(t.Context(), args, env); err == nil {
 			t.Errorf("%v: no error", args)

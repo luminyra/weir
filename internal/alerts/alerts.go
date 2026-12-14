@@ -41,6 +41,8 @@ const (
 	BudgetThreshold     = "budget.threshold"
 	KeyExpiring         = "key.expiring"
 	CatalogChanged      = "catalog.changed"
+	QuotaLow            = "provider.quota_low"
+	BalanceLow          = "provider.balance_low"
 	Test                = "alert.test"
 )
 

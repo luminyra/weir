@@ -127,7 +127,7 @@ func newHarness(t *testing.T) *harness {
 		return reports, err
 	}
 	api := admin.New(admin.Options{Store: st, Gateway: h.gw, Tracker: tracker, Reload: reload, Logger: logger, Alerts: h.alerts,
-		Prices: h.prices, Catalog: h.cat, SyncCatalog: syncCatalog})
+		Prices: h.prices, Catalog: h.cat, SyncCatalog: syncCatalog, ReadQuota: h.gw.NewQuotaPoller(gateway.QuotaOptions{}).ReadProvider})
 	mux := http.NewServeMux()
 	mux.Handle(admin.Prefix, api)
 	mux.Handle("/", h.gw)
@@ -753,5 +753,47 @@ func TestCredentials(t *testing.T) {
 	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/audit?limit=100", ""))
 	if strings.Contains(r.body, "sk-") {
 		t.Error("the audit log holds a secret")
+	}
+}
+
+func TestQuotaEndpoints(t *testing.T) {
+	h := newHarness(t)
+	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"left":4,"five":{"used":9,"limit":10}}`)
+	}))
+	t.Cleanup(relay.Close)
+	body := fmt.Sprintf(`{"name":"relay","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-test",
+		"quota":{"kind":"json","url":%q,"balance":"left","windows":[{"name":"5h","used":"five.used","limit":"five.limit"}]}}`, relay.URL+"/v1", relay.URL+"/usage")
+	r := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers", body))
+	if str(r.v, "quota", "kind") != "json" {
+		t.Errorf("provider quota: %s", r.body)
+	}
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/providers", `{"name":"x","preset":"openai","quota":{"kind":"magic"}}`))
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers", `{"name":"plain","preset":"openai","credential":"sk"}`))
+
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/providers/relay/quota", ""))
+	if q := list(r.v, "quotas"); len(q) != 1 || str(q[0], "source") != "json" || q[0].(map[string]any)["read_at"] != nil {
+		t.Errorf("unread quota: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "POST", "/weir/v1/admin/providers/relay/quota/refresh", ""))
+	if q := list(r.v, "quotas"); len(q) != 1 || q[0].(map[string]any)["balance"] != 4.0 || str(q[0], "credential") != "default" {
+		t.Errorf("read quota: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/quota", ""))
+	if len(list(r.v, "quotas")) != 1 {
+		t.Errorf("all quotas: %s", r.body)
+	}
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/providers/plain/quota/refresh", ""))
+	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/providers/ghost/quota", ""))
+	h.must(404, h.call(h.admin, "POST", "/weir/v1/admin/providers/ghost/quota/refresh", ""))
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/relay", `{"quota":{"kind":"json"}}`))
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/relay", `{"quota":{"kind":"off"}}`))
+	if str(r.v, "quota", "kind") != "off" || str(r.v, "quota", "url") != "" {
+		t.Errorf("quota replaced: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/providers/relay/quota", ""))
+	if len(list(r.v, "quotas")) != 0 {
+		t.Errorf("quota off: %s", r.body)
 	}
 }

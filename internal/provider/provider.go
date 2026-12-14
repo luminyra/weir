@@ -45,6 +45,9 @@ type Preset struct {
 	Endpoints map[string]string `yaml:"endpoints" json:"endpoints,omitempty"`
 	// Options lists the options the preset needs.
 	Options []string `yaml:"options" json:"options,omitempty"`
+	// Quota names the reader of the vendor's balance endpoint, which
+	// providers of the preset use unless they set their own quota.
+	Quota string `yaml:"quota" json:"quota,omitempty"`
 }
 
 var presets = mustPresets()

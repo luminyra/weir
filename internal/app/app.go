@@ -264,7 +264,15 @@ func Run(ctx context.Context, args []string, o Options) error {
 		return err
 	}
 	a.report(a.gw.State())
-	adminOpts := admin.Options{Store: st, Gateway: a.gw, Tracker: tracker, Reload: a.reload, Logger: logger,
+	poller := a.gw.NewQuotaPoller(gateway.QuotaOptions{
+		Interval: cfg.Quota.Interval, Refresh: cfg.Quota.Refresh, Timeout: cfg.Quota.Timeout,
+		Save: st.SaveQuota, Read: a.quotaRead,
+		Lease: func(ctx context.Context, ttl time.Duration) (bool, error) {
+			return st.ClaimLease(ctx, quotaLease, a.instance, ttl)
+		},
+		Release: func(ctx context.Context) error { return st.ReleaseLease(ctx, quotaLease, a.instance) },
+	})
+	adminOpts := admin.Options{Store: st, Gateway: a.gw, Tracker: tracker, Reload: a.reload, Logger: logger, ReadQuota: poller.ReadProvider,
 		Prices: a.prices, Catalog: a.catalog, SyncCatalog: func(ctx context.Context) ([]catalog.Report, error) { return a.syncCatalog(ctx, true) }}
 	if a.alerts != nil {
 		adminOpts.Alerts = a.alerts
@@ -324,6 +332,9 @@ func Run(ctx context.Context, args []string, o Options) error {
 	)
 	if !cfg.Catalog.Disabled {
 		service.Add(srv.Worker("catalog", a.syncLoop))
+	}
+	if !cfg.Quota.Disabled {
+		service.Add(srv.Worker("quota", poller.Run))
 	}
 	if p := cfg.Probe; !p.Disabled {
 		prober := a.gw.NewProber(gateway.ProberOptions{
@@ -416,9 +427,14 @@ func (a *app) reload(ctx context.Context) error {
 	if err != nil {
 		a.logger.WarnContext(ctx, "cannot read shared cooldowns", slog.Any("error", err))
 	}
+	quotas, err := a.store.Quotas(ctx)
+	if err != nil {
+		a.logger.WarnContext(ctx, "cannot read quotas", slog.Any("error", err))
+	}
 	st := gateway.Build(d, a.clients.get)
 	a.gw.Apply(st)
 	a.gw.ApplyCooldowns(cools...)
+	a.gw.ApplyQuotas(quotas...)
 	a.gw.ForgetKeys()
 	a.lastError = ""
 	a.report(st)
@@ -460,6 +476,9 @@ func (a *app) maintain(ctx context.Context) {
 	}
 	if _, err := a.store.SweepCooldowns(ctx); err != nil {
 		a.logger.WarnContext(ctx, "cannot sweep cooldowns", slog.Any("error", err))
+	}
+	if _, err := a.store.SweepQuotas(ctx); err != nil {
+		a.logger.WarnContext(ctx, "cannot sweep quotas", slog.Any("error", err))
 	}
 	if _, err := a.store.SweepAlertClaims(ctx, time.Now().AddDate(0, 0, -60)); err != nil {
 		a.logger.WarnContext(ctx, "cannot sweep alert claims", slog.Any("error", err))
@@ -522,7 +541,7 @@ func (a *app) listenOnce(ctx context.Context, dsn string, connected func()) erro
 		defer cancel()
 		_ = conn.Close(ctx)
 	}()
-	for _, ch := range []string{store.Channel, store.HealthChannel} {
+	for _, ch := range []string{store.Channel, store.HealthChannel, store.QuotaChannel} {
 		if _, err := conn.Exec(ctx, "LISTEN "+ch); err != nil {
 			return err
 		}
@@ -533,6 +552,12 @@ func (a *app) listenOnce(ctx context.Context, dsn string, connected func()) erro
 		n, err := conn.WaitForNotification(ctx)
 		if err != nil {
 			return err
+		}
+		if n.Channel == store.QuotaChannel {
+			if q, err := store.ParseQuota(n.Payload); err == nil {
+				a.gw.ApplyQuotas(q)
+			}
+			continue
 		}
 		if n.Channel == store.HealthChannel {
 			if c, err := store.ParseCooldown(n.Payload); err == nil {

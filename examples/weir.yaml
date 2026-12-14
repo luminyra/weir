@@ -30,6 +30,12 @@ probe:
   min_backoff: 1m
   max_backoff: 30m
 
+quota:
+  # Reads the balances and allowance windows of providers that have a
+  # quota source, one instance at a time.
+  interval: 1m
+  refresh: 10m
+
 pricing:
   # Prices of models the database sets none for. A JSON array of toll
   # catalog entries, and a copy of LiteLLM's price list as a fallback.
@@ -54,6 +60,8 @@ alerts:
   # Percentages of a budget limit that alert, once per window.
   # thresholds: [80, 100]
   # key_expiry_warning: 168h
+  # Percentage of a provider's allowance window that alerts, once per window.
+  # quota_threshold: 90
   # Webhooks besides those managed with weir admin alerts.
   # endpoints:
   #   - name: ops

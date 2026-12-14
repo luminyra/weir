@@ -47,6 +47,7 @@ type API struct {
 	catalog *catalog.Catalog
 	// syncCatalogFn syncs the catalogs at once; nil when there is none.
 	syncCatalogFn func(context.Context) ([]catalog.Report, error)
+	readQuota     func(ctx context.Context, provider string) []core.Quota
 }
 
 // Alerts queues alerts and tests alert endpoints. *alerts.Notifier
@@ -77,12 +78,14 @@ type Options struct {
 	Catalog *catalog.Catalog
 	// SyncCatalog syncs the model catalogs at once.
 	SyncCatalog func(context.Context) ([]catalog.Report, error)
+	// ReadQuota reads a provider's quotas at once; nil refuses.
+	ReadQuota func(ctx context.Context, provider string) []core.Quota
 }
 
 // New returns the API.
 func New(o Options) *API {
 	a := &API{store: o.Store, gw: o.Gateway, tracker: o.Tracker, reload: o.Reload, logger: o.Logger, now: time.Now, client: o.Client, alerts: o.Alerts,
-		prices: o.Prices, catalog: o.Catalog, syncCatalogFn: o.SyncCatalog}
+		prices: o.Prices, catalog: o.Catalog, syncCatalogFn: o.SyncCatalog, readQuota: o.ReadQuota}
 	if a.logger == nil {
 		a.logger = slog.Default()
 	}
@@ -123,6 +126,9 @@ func New(o Options) *API {
 	admin("PATCH /weir/v1/admin/providers/{id}", a.updateProvider)
 	admin("DELETE /weir/v1/admin/providers/{id}", a.deleteProvider)
 	admin("POST /weir/v1/admin/providers/{id}/test", a.testProvider)
+	admin("GET /weir/v1/admin/providers/{id}/quota", a.providerQuota)
+	admin("POST /weir/v1/admin/providers/{id}/quota/refresh", a.refreshQuota)
+	admin("GET /weir/v1/admin/quota", a.allQuotas)
 	admin("GET /weir/v1/admin/providers/{id}/credentials", a.listCredentials)
 	admin("POST /weir/v1/admin/providers/{id}/credentials", a.createCredential)
 	admin("GET /weir/v1/admin/providers/{id}/credentials/{cred}", a.getCredential)

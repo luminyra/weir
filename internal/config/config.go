@@ -40,6 +40,7 @@ type Config struct {
 	Alerts    Alerts           `yaml:"alerts" env:"ALERTS" reload:"restart"`
 	Probe     Probe            `yaml:"probe" env:"PROBE" reload:"restart"`
 	Catalog   Catalog          `yaml:"catalog" env:"CATALOG" reload:"restart"`
+	Quota     Quota            `yaml:"quota" env:"QUOTA" reload:"restart"`
 	Log       sl.Config        `yaml:"log" env:"LOG" reload:"restart"`
 	AccessLog bool             `yaml:"access_log" env:"ACCESS_LOG" default:"true" reload:"restart" usage:"log every request"`
 	Telemetry telemetry.Config `yaml:"telemetry" env:"TELEMETRY" reload:"restart"`
@@ -66,6 +67,23 @@ func (p Probe) Validate() error {
 	}
 	if p.MinBackoff > p.MaxBackoff {
 		return errors.New("probe: min_backoff must not exceed max_backoff")
+	}
+	return nil
+}
+
+// Quota configures the reading of providers' balances and allowance
+// windows, by one instance at a time.
+type Quota struct {
+	Disabled bool          `yaml:"disabled" env:"DISABLED" usage:"read no quotas"`
+	Interval time.Duration `yaml:"interval" env:"INTERVAL" default:"1m" usage:"how often the poller looks for credentials to read"`
+	Refresh  time.Duration `yaml:"refresh" env:"REFRESH" default:"10m" usage:"how often a credential is read when its quota sets no interval"`
+	Timeout  time.Duration `yaml:"timeout" env:"TIMEOUT" default:"30s" usage:"time one read may take"`
+}
+
+// Validate checks the settings.
+func (q Quota) Validate() error {
+	if q.Interval <= 0 || q.Refresh <= 0 || q.Timeout <= 0 {
+		return errors.New("quota: interval, refresh and timeout must be positive")
 	}
 	return nil
 }
@@ -108,6 +126,9 @@ type Alerts struct {
 	// AllowPrivateNetworks lets alert endpoints be private, loopback or
 	// link-local addresses, which are refused by default.
 	AllowPrivateNetworks bool `yaml:"allow_private_networks" env:"ALLOW_PRIVATE_NETWORKS" usage:"let alert webhooks reach private addresses"`
+	// QuotaThreshold is the percentage of a provider's allowance window
+	// whose use alerts, once per window; zero never.
+	QuotaThreshold int `yaml:"quota_threshold" env:"QUOTA_THRESHOLD" default:"90" usage:"percentage of a provider's allowance window that alerts; zero for never"`
 	// Endpoints are webhooks in addition to those the admin API manages.
 	Endpoints []AlertEndpoint `yaml:"endpoints"`
 }
@@ -147,6 +168,9 @@ func (a Alerts) Validate() error {
 		if t <= 0 || t > 1000 {
 			return fmt.Errorf("alerts.thresholds: %d is not a percentage between 1 and 1000", t)
 		}
+	}
+	if a.QuotaThreshold < 0 || a.QuotaThreshold > 100 {
+		return errors.New("alerts.quota_threshold: must be a percentage between 0 and 100")
 	}
 	if a.KeyExpiryWarning < 0 {
 		return errors.New("alerts.key_expiry_warning: must not be negative")

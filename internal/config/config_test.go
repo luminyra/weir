@@ -74,6 +74,15 @@ func TestValidate(t *testing.T) {
 			t.Errorf("%+v accepted", bad)
 		}
 	}
+	if err := (Quota{Interval: time.Minute, Refresh: time.Minute, Timeout: time.Second}).Validate(); err != nil {
+		t.Error(err)
+	}
+	if err := (Quota{}).Validate(); err == nil {
+		t.Error("empty quota settings accepted")
+	}
+	if err := (Alerts{QuotaThreshold: 101}).Validate(); err == nil {
+		t.Error("quota threshold 101 accepted")
+	}
 	for _, bad := range []Probe{{}, {Interval: 1, MinBackoff: 2, MaxBackoff: 1, Timeout: 1}} {
 		if err := bad.Validate(); err == nil {
 			t.Errorf("%+v accepted", bad)

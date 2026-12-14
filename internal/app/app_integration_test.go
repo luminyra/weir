@@ -101,6 +101,7 @@ func TestServe(t *testing.T) {
 		"WEIR_PROBE_INTERVAL":                "50ms",
 		"WEIR_PROBE_MIN_BACKOFF":             "100ms",
 		"WEIR_CATALOG_ALERT":                 "true",
+		"WEIR_QUOTA_INTERVAL":                "100ms",
 	}
 	var priceMu sync.Mutex
 	inputCost := "0.000002"
@@ -120,6 +121,10 @@ func TestServe(t *testing.T) {
 
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/usage" {
+			_, _ = io.WriteString(w, `{"left":4,"five":{"used":95,"limit":100}}`)
+			return
+		}
 		_, _ = io.WriteString(w, `{"id":"c","object":"chat.completion","created":1,"model":"up-model","choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":100,"total_tokens":1100}}`)
 	}))
 	defer good.Close()
@@ -202,6 +207,9 @@ func TestServe(t *testing.T) {
 		fmt.Sprintf(`{"name":"good","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-1"}`, good.URL+"/v1"),
 		fmt.Sprintf(`{"name":"refused","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-2"}`, refused.URL+"/v1"),
 		fmt.Sprintf(`{"name":"bare","preset":"openai-compatible","endpoints":{"openai":%q}}`, refused.URL+"/v1"),
+		fmt.Sprintf(`{"name":"relay","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-3",
+			"quota":{"kind":"json","url":%q,"balance":"left","low_balance":10,"windows":[{"name":"5h","used":"five.used","limit":"five.limit"}]}}`,
+			good.URL+"/v1", good.URL+"/usage"),
 	} {
 		if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/providers", p); status != 201 {
 			t.Fatalf("create provider: %d %s\n%s", status, body, log.String())
@@ -260,8 +268,12 @@ func TestServe(t *testing.T) {
 		return c.Disabled && strings.Contains(c.DisabledReason, "401")
 	})
 
+	eventually(t, "the quota read", func() bool {
+		_, body := call(t, adminKey, "GET", public+"/weir/v1/admin/quota", "")
+		return strings.Contains(body, `"balance":4`) && strings.Contains(body, `"read_at"`)
+	})
 	eventually(t, "the alerts", func() bool {
-		return alerted("weir test alert") && alerted("credential default of provider refused disabled") && alerted("spent 80% of its day budget")
+		return alerted("has a balance of 4") && alerted("has used 95% of its 5h allowance") && alerted("weir test alert") && alerted("credential default of provider refused disabled") && alerted("spent 80% of its day budget")
 	})
 
 	// The prober finds the credential working again and turns it on.

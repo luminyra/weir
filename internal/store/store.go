@@ -315,6 +315,7 @@ type providerPO struct {
 	DisabledReason string                       `db:"disabled_reason"`
 	DisabledBy     string                       `db:"disabled_by"`
 	NoProbe        bool                         `db:"no_probe"`
+	Quota          *cask.JSON[core.QuotaSource] `db:"quota"`
 	CreatedAt      time.Time                    `db:"created_at"`
 	UpdatedAt      time.Time                    `db:"updated_at"`
 }
@@ -324,6 +325,7 @@ func (po providerPO) domain() core.Provider {
 		ID: po.ID, Name: po.Name, Preset: po.Preset, Endpoints: po.Endpoints.V,
 		Headers: po.Headers.V, Options: po.Options.V, Proxy: po.Proxy, Disabled: po.Disabled, DisabledReason: po.DisabledReason,
 		DisabledBy: po.DisabledBy, NoProbe: po.NoProbe, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
+		Quota: jsonPtr(po.Quota),
 	}
 }
 
@@ -343,7 +345,24 @@ func providerRow(p *core.Provider) providerPO {
 		Headers: cask.JSON[map[string]string]{V: headers},
 		Options: cask.JSON[map[string]string]{V: options}, Proxy: p.Proxy, Disabled: p.Disabled, DisabledReason: p.DisabledReason,
 		DisabledBy: p.DisabledBy, NoProbe: p.NoProbe, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+		Quota: toJSONPtr(p.Quota),
 	}
+}
+
+// jsonPtr and toJSONPtr convert an optional JSON column.
+func jsonPtr[T any](j *cask.JSON[T]) *T {
+	if j == nil {
+		return nil
+	}
+	v := j.V
+	return &v
+}
+
+func toJSONPtr[T any](v *T) *cask.JSON[T] {
+	if v == nil {
+		return nil
+	}
+	return &cask.JSON[T]{V: *v}
 }
 
 // withCredentials adds their credentials, decrypted, to providers.
@@ -443,7 +462,7 @@ func (s *Store) UpdateProvider(ctx context.Context, p *core.Provider) error {
 	p.UpdatedAt = s.stamp()
 	po := providerRow(p)
 	return mapErr(s.providers.Update(ctx, &po, &po.Name, &po.Preset, &po.Endpoints, &po.Headers,
-		&po.Options, &po.Proxy, &po.Disabled, &po.DisabledReason, &po.DisabledBy, &po.NoProbe, &po.UpdatedAt))
+		&po.Options, &po.Proxy, &po.Disabled, &po.DisabledReason, &po.DisabledBy, &po.NoProbe, &po.Quota, &po.UpdatedAt))
 }
 
 // DisableProvider turns a provider off with a reason, unless it is off.

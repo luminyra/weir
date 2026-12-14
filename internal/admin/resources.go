@@ -483,6 +483,9 @@ func (a *API) updateProvider(w http.ResponseWriter, r *http.Request, p *gateway.
 	if present["options"] {
 		prov.Options = nil
 	}
+	if present["quota"] {
+		prov.Quota = nil
+	}
 	id, created, wasDisabled, disabledBy := prov.ID, prov.CreatedAt, prov.Disabled, prov.DisabledBy
 	if err := json.Unmarshal(data, &prov, json.RejectUnknownMembers(true)); err != nil {
 		return badRequest("request body does not fit: " + err.Error())
@@ -599,6 +602,37 @@ func (a *API) testProvider(w http.ResponseWriter, r *http.Request, _ *gateway.Pr
 		return fail(err)
 	}
 	return reply(w, http.StatusOK, map[string]any{"results": results})
+}
+
+// --- quotas ---
+
+// allQuotas lists the quotas of every provider that has a quota source.
+func (a *API) allQuotas(w http.ResponseWriter, _ *http.Request, _ *gateway.Principal) error {
+	return reply(w, http.StatusOK, map[string]any{"quotas": a.gw.Quotas("")})
+}
+
+// providerQuota lists the quotas of one provider's credentials.
+func (a *API) providerQuota(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
+	prov, err := a.providerRef(r, r.PathValue("id"))
+	if err != nil {
+		return fail(err)
+	}
+	return reply(w, http.StatusOK, map[string]any{"quotas": a.gw.Quotas(prov.Name)})
+}
+
+// refreshQuota reads a provider's quotas now.
+func (a *API) refreshQuota(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
+	prov, err := a.providerRef(r, r.PathValue("id"))
+	if err != nil {
+		return fail(err)
+	}
+	if a.readQuota == nil {
+		return badRequest("quotas cannot be read here")
+	}
+	if len(a.readQuota(r.Context(), prov.Name)) == 0 {
+		return badRequest("provider " + prov.Name + " has no quota source")
+	}
+	return reply(w, http.StatusOK, map[string]any{"quotas": a.gw.Quotas(prov.Name)})
 }
 
 // --- credentials ---

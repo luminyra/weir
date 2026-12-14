@@ -200,9 +200,12 @@ type Provider struct {
 	// DisabledAdmin. The admin API sets it.
 	DisabledBy string `json:"disabled_by,omitempty"`
 	// NoProbe keeps the prober from testing the provider.
-	NoProbe   bool      `json:"no_probe,omitzero"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	NoProbe bool `json:"no_probe,omitzero"`
+	// Quota says how to read what the credentials have left; nil uses
+	// the preset's reader, if it has one.
+	Quota     *QuotaSource `json:"quota,omitempty"`
+	CreatedAt time.Time    `json:"created_at"`
+	UpdatedAt time.Time    `json:"updated_at"`
 }
 
 // Validate checks the provider's own fields; the gateway checks it against
@@ -231,6 +234,11 @@ func (p *Provider) Validate() error {
 		}
 		if k == "platform" && !slices.Contains(Platforms, v) {
 			return Invalid("options.platform", "must be one of "+strings.Join(Platforms, ", "))
+		}
+	}
+	if p.Quota != nil {
+		if err := p.Quota.Validate(); err != nil {
+			return err
 		}
 	}
 	for h := range p.Headers {
@@ -326,6 +334,10 @@ const (
 	// not measured yet go first, and a small share of requests go to a
 	// random target to measure it again.
 	StrategyFastest Strategy = "fastest"
+	// StrategyQuota picks, among the targets and credentials with
+	// allowance left, the one whose allowance renews soonest, so that
+	// less of it is lost at the reset. See Quota.Rank.
+	StrategyQuota Strategy = "quota"
 )
 
 // The kinds of route, by the API that serves them.
@@ -393,9 +405,9 @@ func (r *Route) Validate() error {
 	switch r.Strategy {
 	case "":
 		r.Strategy = StrategyPriority
-	case StrategyPriority, StrategyWeighted, StrategyFastest:
+	case StrategyPriority, StrategyWeighted, StrategyFastest, StrategyQuota:
 	default:
-		return Invalid("strategy", `must be "priority", "weighted" or "fastest"`)
+		return Invalid("strategy", `must be "priority", "weighted", "fastest" or "quota"`)
 	}
 	if len(r.Targets) == 0 {
 		return Invalid("targets", "must not be empty")

@@ -5,10 +5,11 @@
 A model gateway for a team, assembled from the [Luminyra](https://github.com/luminyra) libraries. One binary and a PostgreSQL database give you:
 
 - one endpoint and one key per member for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place, plus OpenAI embeddings and Cohere-style rerank;
-- routes: a model name that clients ask for, served by one or more provider models, with priority, weighted or fastest-first choice, sticky sessions for prompt caches, and failover before the first byte;
+- routes: a model name that clients ask for, served by one or more provider models, with priority, weighted, fastest-first or quota-aware choice, sticky sessions for prompt caches, and failover before the first byte;
 - translation between the four APIs when a route's provider speaks another one ([loom](https://github.com/luminyra/loom));
 - providers from built-in presets (Anthropic, OpenAI, Gemini, DeepSeek, Moonshot, Zhipu, Bailian, MiniMax, Volcengine, SiliconFlow, OpenRouter, xAI, Mistral, Groq, Ollama, Voyage AI, Jina AI, Cohere), the cloud platforms (Claude and Gemini on Vertex AI, Claude on Amazon Bedrock, Azure OpenAI) or any OpenAI- or Anthropic-compatible endpoint, each with a pool of credentials sealed in the database;
 - cooldowns from the providers' rate limit headers per credential, outlier ejection, and credentials turned off when a provider refuses them;
+- balances and plan allowance windows read from the vendors' usage endpoints, or any relay's through JSON paths, so that a spent credential rests until its window renews and low balances alert;
 - spending limits per key, member and project, by day, week, month or a rolling window, reserved before a request and settled at its real cost ([toll](https://github.com/luminyra/toll));
 - a usage log of every request with tokens, cost and latency, and Prometheus metrics;
 - an admin HTTP/JSON API and a command line. There is no web console.
@@ -121,6 +122,7 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `pricing.fallback` | | a price, `rates` in dollars per million by meter, for models no source prices; reloads |
 | `alerts.thresholds` | `[80, 100]` | percentages of a budget limit that alert, once per window |
 | `alerts.key_expiry_warning` | `168h` | how long before a key expires it alerts; `0` never |
+| `alerts.quota_threshold` | `90` | percentage of a provider's allowance window whose use alerts, once per window and renewal; `0` never |
 | `alerts.allow_private_networks` | `false` | let alert webhooks reach private, loopback and link-local addresses |
 | `alerts.endpoints` | | webhooks besides those the admin API manages: `name`, `url`, `format`, `secret`, `events` |
 | `alerts.disabled` | `false` | send no alerts |
@@ -133,6 +135,10 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `catalog.timeout`, `catalog.max_bytes` | `1m`, `64 MiB` | limits of one fetch |
 | `catalog.alert` | `false` | send `catalog.changed` alerts |
 | `catalog.disabled` | `false` | sync only on demand |
+| `quota.interval` | `1m` | how often the instance holding the quota lease looks for credentials to read |
+| `quota.refresh` | `10m` | how often a credential is read when its quota sets no `interval` |
+| `quota.timeout` | `30s` | time one read may take |
+| `quota.disabled` | `false` | read quotas only with `weir admin providers quota NAME refresh` |
 | `access_log` | `true` | log every request |
 | `log`, `telemetry`, `lifecycle` | | as in sl, obs and srv |
 | `reload_interval` | `1m` | how often the database configuration is read again in case a notification was missed |
@@ -222,8 +228,9 @@ A route's `strategy` says how it chooses among its targets:
 | `priority` (the default) | the targets of the highest `priority` that can take the request, by `weight` among them |
 | `weighted` | by `weight` among all targets |
 | `fastest` | the target that answered fastest lately, then its fastest credential |
+| `quota` | of the targets and credentials with allowance left, the one whose allowance renews soonest (see [Quotas](#quotas)) |
 
-Within a target, a credential of its provider is chosen by the credentials' weights, or by speed under `fastest`.
+Within a target, a credential of its provider is chosen by the credentials' weights, or by speed under `fastest` and by quota under `quota`.
 
 `fastest` ranks by what this instance measured of each target and credential: a moving average (each new request weighs 30%) of the time from sending a request upstream to the first byte the client got, and, from streamed replies, of the output tokens per second after it. The expected time of a reply of 256 tokens, the time to first token plus 256 tokens at the measured speed, ranks them; when a target has no measured speed yet, the time to first token alone ranks all of them. A target or credential never measured, or not since 10 minutes, goes first, so a new target is tried and a slow one that recovered is noticed; one request in 20 goes to a random target to measure it again. Priorities and weights play no part. The measurements are kept per instance and start afresh at a restart; `weir admin routes status NAME` shows them. A sticky route keeps a session on one target and credential while they are healthy; the session is the key plus `X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`. The target, and then the credential, are chosen by weighted rendezvous hashing of the session over the eligible ones, so every instance picks the same with no shared state, and only the sessions of a target or credential that leaves move.
 
@@ -257,6 +264,47 @@ One instance at a time tests what is out of service and brings it back:
 
 The first test comes `probe.min_backoff` after the provider or target went out, and the wait doubles after each failure up to `probe.max_backoff`. A provider or credential an admin turned off (`disabled_by: admin`) stays off, and `no_probe: true` keeps the prober away from a provider and its credentials altogether. The instance that probes holds a lease in PostgreSQL, renewed every `probe.interval` for three intervals; when it stops it lets the lease go, and when it dies another instance takes over once the lease expires, starting its backoffs afresh. Turning a provider on and ending a cooldown are idempotent, so a success alerts once even across a change of holder.
 
+## Quotas
+
+Many upstreams sold as plans or prepaid accounts say what a key has left: a balance, or allowance windows that renew, such as a coding plan's five hours and week. A provider's `quota` says how weir reads them; weir reads each credential with its own secret, so an allowance per key is per credential and an account's balance shows on each of its keys.
+
+| `kind` | Reads | Endpoint, by default from the provider's `openai` endpoint |
+| --- | --- | --- |
+| `deepseek` | the balance and whether it suffices ([Get User Balance](https://api-docs.deepseek.com/api/get-user-balance)) | `GET https://api.deepseek.com/user/balance` |
+| `moonshot` | the available balance, in yuan on `api.moonshot.cn` and dollars on `api.moonshot.ai` ([Check Balance](https://platform.moonshot.cn/docs/api/balance)) | `GET …/v1/users/me/balance` |
+| `openrouter` | the key's credit limit as a window (`total`, or `daily`, `weekly`, `monthly` renewing at the next UTC day, Monday or month) and each of its `budgets` with their `resets_at` ([Get current API key](https://openrouter.ai/docs/api-reference/api-keys/get-current-key)) | `GET …/api/v1/key` |
+| `siliconflow` | `totalBalance` ([Get user info](https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info)) | `GET …/v1/user/info` |
+| `minimax` | the Token Plan's five-hour and weekly windows, in percent ([usage rules, API query](https://platform.minimax.io/docs/m-plan/usage-rules)); needs the plan's key | `GET https://api.minimax.cn/backend/account/token_plan/remains_percent`, `api.minimax.io` for a provider on `minimax.io` |
+| `sub2api` | a [sub2api](https://github.com/Wei-Shaw/sub2api) relay key's quota, 5-hour, daily and weekly limits, a subscription's daily, weekly and monthly limits, or a wallet balance | `GET …/v1/usage` |
+| `json` | any JSON endpoint, through paths | `url`, required |
+| `off` | nothing, turning off the preset's reader | |
+
+The `deepseek`, `moonshot`, `siliconflow` and `openrouter` presets read their quota without being asked; set `quota` to `{"kind":"off"}` to stop it. Other readers are set on the provider:
+
+```sh
+weir admin providers update minimax quota='{"kind":"minimax","low_balance":0}'
+weir admin providers create -data '{"name":"relay","preset":"anthropic-compatible","endpoints":{"anthropic":"https://relay.example.com"},
+  "credential":"sk-...","quota":{"kind":"json","url":"https://relay.example.com/v1/usage",
+  "windows":[{"name":"5h","used":"rate_limits[window=5h].used","limit":"rate_limits[window=5h].limit","reset":"rate_limits[window=5h].reset_at"}],
+  "balance":"balance","currency":"USD","low_balance":5}}'
+```
+
+A source is `{"kind", "url", "auth", "windows", "balance", "currency", "interval", "low_balance"}`. `auth` is how the `json` reader sends the credential: `bearer` (the default), `x-api-key` or `none`; the others send a Bearer token. A window is `{"name", "used" or "remaining", "limit", "reset", "unit"}`, each a path into the answer: members and array indexes joined by dots (`data.used`, `limits.0.used`), with `[name=value]` taking the element of an array whose member is that value. Numbers may be JSON strings and may end in `%`; `reset` is an RFC 3339 time or Unix seconds or milliseconds. A window's `name` gives its length when it is `5h`, `1d`, `7d`, `day`, `week`, `month` or another duration. `interval` is how often the credentials are read (default `quota.refresh`, 10 minutes, at least `1m`), and `low_balance` the balance under which `provider.balance_low` alerts.
+
+One instance reads, holding the `quota` lease like the prober: every `quota.interval` it reads each credential of a provider that is on, whose last read is older than its interval or one of whose windows renewed since. What it reads is stored in `provider_quotas` and sent to every instance with `NOTIFY`. A read that fails, answers anything but 2xx or does not parse keeps the last windows and records the error; the windows of a failed read no longer steer routing, and a credential never read is unknown. Neither ever keeps a credential out.
+
+**Resting.** A credential, or a provider without credentials, whose last read succeeded rests while it has nothing left: a window whose use reached its limit and has not renewed, a balance of zero or less, or the vendor saying it cannot be used (DeepSeek's `is_available`, sub2api's `quota_exhausted`). It rests until the latest renewal of its spent windows, in every instance, like a rate limit: when every candidate of a request rests or is rate limited, the client gets a 429 with `Retry-After` until the first renews. A spent window whose renewal is unknown, or a spent balance, rests until a read finds something left.
+
+**The `quota` strategy.** It ranks each candidate credential, and each target as its best credential, in three tiers:
+
+1. credentials with a window that renews and less than 90% used of every window, the one whose *decisive* window renews soonest first, compared to the hour. The decisive window is the longest one that renews (the week before the five hours), or with lengths unknown the one renewing last, since what is left of it is lost at its reset;
+2. credentials with no renewal known: no windows, a balance only, never read or the last read failed;
+3. credentials with a window at 90% or more, the least used first.
+
+Ties go by weight, as `weighted` does. Spent credentials rest and are not ranked at all. Priorities play no part.
+
+`weir admin providers quota [NAME]` shows each credential's windows, balance, last read and error, and whether it rests and until when; `weir admin providers quota NAME refresh` reads them now.
+
 ## Budgets
 
 A budget belongs to a key (`key:<id>`), a member (`member:<name or id>`) or a project (`project:<name or id>`) and has limits in US dollars over `day`, `week`, `month` or a rolling duration such as `5h`. A request is charged to its key, its member and its key's project.
@@ -288,6 +336,8 @@ weir posts alerts to webhooks through a hail queue in PostgreSQL, retried with b
 | `budget.threshold` | spending crossed a threshold of `alerts.thresholds`, once per window period |
 | `key.expiring` | a key expires within `alerts.key_expiry_warning`, once per expiry |
 | `catalog.changed` | a catalog sync added, removed or repriced models, with `catalog.alert` |
+| `provider.quota_low` | a read found a credential's allowance window used to `alerts.quota_threshold` or more, once per window and renewal |
+| `provider.balance_low` | a read found a credential's balance under its quota's `low_balance`, at most once a day |
 | `alert.test` | `weir admin alerts test NAME` |
 
 An endpoint's `format` is `standard` (Standard Webhooks JSON, `{"type", "timestamp", "data"}`, signed with a `whsec_` secret that weir generates and shows once when none is given), `feishu`, `wecom`, `dingtalk` or `slack` (the bot's text message). Feishu and DingTalk bots with a signing secret take it as `secret`. Feishu, WeCom and DingTalk bots answer HTTP 200 even when they refuse a message, so weir reads their error code and retries a refused alert like a failed one. `events` filters by type, such as `["budget.*"]`. Manage endpoints with `weir admin alerts create name=ops url=https://... format=slack`; the API shows only the URL's host, since bot URLs carry credentials, and never the secret. Endpoints may not resolve to private addresses unless `alerts.allow_private_networks` is set.
@@ -304,6 +354,8 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/keys/{id}` PATCH | `{"revoked": true}` revokes |
 | `/admin/providers/{id}/test` POST | `{"model": "...", "dialect": "", "credential": ""}` sends a small request to each endpoint, with the named or the first enabled credential, and reports status, latency and the reply; a model of an `embedding` or `rerank` route is tested with an embedding or a rerank |
 | `/admin/routes/{id}/status` | GET: each target and credential of the route as this instance sees it: `available`, `cooling_until`, `rate_limited`, and the measured `ttft_ms`, `tokens_per_second`, `samples` and `measured_at` |
+| `/admin/quota`, `/admin/providers/{id}/quota` | GET: the quota of each credential of every provider with a quota source, or of one: `source`, `windows` (`name`, `used`, `limit`, `unit`, `resets_at`, `span`), `balance`, `currency`, `available`, `read_at`, `error`, `error_at`, `exhausted` and `rests_until` |
+| `/admin/providers/{id}/quota/refresh` | POST: reads the provider's quotas now and shows them |
 | `/admin/providers/{id}/credentials` | GET, POST `{"label", "secret", "weight", "disabled"}`; `/{cred}` GET, PATCH, DELETE; `{cred}` is an ID or a label; not paged |
 | `/admin/models`, `/admin/models/{name}` | GET; PUT replaces `{"price", "context_window", "max_output_tokens"}`, PATCH changes the members it names, DELETE |
 | `/admin/models/unpriced` | GET: route targets whose models have no price |
@@ -319,13 +371,15 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 
 Lists take `?limit=` (default 50, at most 500) and `?after=`, and answer with `next`, the cursor of the following page, until the last one.
 
-A route is `{"name", "kind", "description", "strategy", "sticky", "targets"}`; `strategy` is `priority`, `weighted` or `fastest`; `kind` is `chat` (the default), `embedding` or `rerank`, and an `embedding` or `rerank` route's providers must have an `openai` or `rerank` endpoint.
+A route is `{"name", "kind", "description", "strategy", "sticky", "targets"}`; `strategy` is `priority`, `weighted`, `fastest` or `quota`; `kind` is `chat` (the default), `embedding` or `rerank`, and an `embedding` or `rerank` route's providers must have an `openai` or `rerank` endpoint.
+
+A provider's `quota` is its quota source (see [Quotas](#quotas)); a PATCH replaces it whole, and `null` goes back to the preset's.
 
 Provider credentials are write-only: the API shows `has_credential` and each credential without its `secret`.
 
 ## Operating
 
-- Run several instances against one database for availability; each reloads on notifications and every `reload_interval`. Cooldowns, key request rates and alert deliveries are shared through the database, and catalog syncs and probing are claimed there by one instance at a time; sticky sessions need no sharing.
+- Run several instances against one database for availability; each reloads on notifications and every `reload_interval`. Cooldowns, key request rates and alert deliveries are shared through the database, and catalog syncs, probing and quota reads are claimed there by one instance at a time; sticky sessions need no sharing.
 - An hourly task creates the coming usage partitions, drops those past `usage.retention`, and sweeps expired cooldowns, rate counters and alert claims.
 - Keep `internal.address` private; it serves `/metrics` (see [Observability](#observability)).
 - Rotate the sealing key by moving it to `secrets.previous` under its ID and setting a new `secrets.key` and `secrets.key_id`; weir seals every credential again at startup.

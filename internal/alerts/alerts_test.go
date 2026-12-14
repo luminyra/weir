@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -65,6 +66,16 @@ func TestEvents(t *testing.T) {
 	}
 	if c := CatalogChangedEvent("litellm: 1 new (m)", map[string]any{"x": 1}); c.Type != CatalogChanged || c.Text != "model catalog changed: litellm: 1 new (m)" {
 		t.Errorf("%+v", c)
+	}
+	q := QuotaLowEvent("mm", "k1", "5h", 92, 92, 100, "%", &exp)
+	if q.Type != QuotaLow || q.Once != "quota|mm|k1|5h|"+strconv.FormatInt(exp.Unix(), 10) || !strings.Contains(q.Text, "renews at 2026-12-20T00:00:00Z") {
+		t.Errorf("%+v", q)
+	}
+	if q := QuotaLowEvent("mm", "k1", "total", 95, 95, 100, "USD", nil); q.Once != "quota|mm|k1|total|none" {
+		t.Errorf("%+v", q)
+	}
+	if b := BalanceLowEvent("ds", "default", 1.5, 10, "CNY", "2026-12-16"); b.Type != BalanceLow || b.Once != "balance|ds|default|2026-12-16" {
+		t.Errorf("%+v", b)
 	}
 }
 

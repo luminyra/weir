@@ -112,6 +112,7 @@ type health struct {
 	offCreds map[uuid.UUID]bool // credentials disabled since the last snapshot
 	outlier  *resil.OutlierDetector[string]
 	speeds   *speeds
+	quotas   *quotas
 	now      func() time.Time
 }
 
@@ -125,7 +126,7 @@ func newHealth(cfg resil.OutlierConfig[string], now func() time.Time) (*health, 
 	if err != nil {
 		return nil, err
 	}
-	return &health{cools: map[string]cooling{}, off: map[string]bool{}, offCreds: map[uuid.UUID]bool{}, outlier: d, speeds: newSpeeds(), now: now}, nil
+	return &health{cools: map[string]cooling{}, off: map[string]bool{}, offCreds: map[uuid.UUID]bool{}, outlier: d, speeds: newSpeeds(), quotas: &quotas{m: map[uuid.UUID]core.Quota{}}, now: now}, nil
 }
 
 // available reports whether c may take a request, and when not because it
@@ -161,6 +162,14 @@ func (h *health) available(c candidate) (ok bool, until time.Time, rateLimit boo
 		rateLimit = rateLimit && cl.rateLimit
 	}
 	h.mu.Unlock()
+	if spent, rest := h.exhausted(c, now); spent {
+		// A used-up allowance waits for its renewal like a rate limit;
+		// one whose renewal is unknown waits for the next read.
+		if !rest.IsZero() && (!cooled || rest.After(until)) {
+			return false, rest, rateLimit || !cooled
+		}
+		return false, until, cooled && rateLimit
+	}
 	if cooled {
 		return false, until, rateLimit
 	}
@@ -357,6 +366,8 @@ func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[strin
 		creds = byTarget[targets[rendezvous(len(targets), seed, func(i int) string { return targets[i] }, targetWeight)]]
 	case strategy == core.StrategyFastest:
 		creds = byTarget[targets[h.speeds.fastest(len(targets), func(i int) string { return targets[i] }, now, rnd)]]
+	case strategy == core.StrategyQuota:
+		creds = byTarget[targets[h.byQuota(len(targets), func(i int) []candidate { return byTarget[targets[i]] }, targetWeight, now, rnd)]]
 	default:
 		creds = byTarget[targets[weighted(len(targets), targetWeight, rnd)]]
 	}
@@ -369,6 +380,8 @@ func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[strin
 		return creds[rendezvous(len(creds), seed, func(i int) string { return creds[i].cred.ID.String() }, credWeight)], true, unavailable{}
 	case strategy == core.StrategyFastest:
 		return creds[h.speeds.fastest(len(creds), func(i int) string { return creds[i].id() }, now, rnd)], true, unavailable{}
+	case strategy == core.StrategyQuota:
+		return creds[h.byQuota(len(creds), func(i int) []candidate { return creds[i : i+1] }, credWeight, now, rnd)], true, unavailable{}
 	}
 	return creds[weighted(len(creds), credWeight, rnd)], true, unavailable{}
 }

@@ -2,6 +2,7 @@ package alerts
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/luminyra/toll"
@@ -66,5 +67,31 @@ func KeyExpiringEvent(keyID, keyName, member string, expires time.Time) Event {
 		Text: fmt.Sprintf("key %s of %s expires at %s", label, member, expires.UTC().Format(time.RFC3339)),
 		Data: map[string]any{"key_id": keyID, "key_name": keyName, "member": member, "expires_at": expires.UTC()},
 		Once: fmt.Sprintf("key|%s|%d", keyID, expires.Unix()),
+	}
+}
+
+// QuotaLowEvent tells that a credential used a share of an allowance
+// window, once per window and renewal.
+func QuotaLowEvent(provider, credential, window string, percent int, used, limit float64, unit string, resets *time.Time) Event {
+	text := fmt.Sprintf("provider %s credential %s has used %d%% of its %s allowance (%g of %g %s)", provider, credential, percent, window, used, limit, unit)
+	data := map[string]any{"provider": provider, "credential": credential, "window": window, "percent": percent,
+		"used": used, "limit": limit, "unit": unit}
+	once := "none"
+	if resets != nil {
+		text += "; it renews at " + resets.UTC().Format(time.RFC3339)
+		data["resets_at"] = resets.UTC()
+		once = strconv.FormatInt(resets.Unix(), 10)
+	}
+	return Event{Type: QuotaLow, Text: text, Data: data, Once: fmt.Sprintf("quota|%s|%s|%s|%s", provider, credential, window, once)}
+}
+
+// BalanceLowEvent tells that a credential's balance fell below a
+// threshold, at most once a day.
+func BalanceLowEvent(provider, credential string, balance, threshold float64, currency string, day string) Event {
+	return Event{
+		Type: BalanceLow,
+		Text: fmt.Sprintf("provider %s credential %s has a balance of %g %s, below %g", provider, credential, balance, currency, threshold),
+		Data: map[string]any{"provider": provider, "credential": credential, "balance": balance, "threshold": threshold, "currency": currency},
+		Once: fmt.Sprintf("balance|%s|%s|%s", provider, credential, day),
 	}
 }
