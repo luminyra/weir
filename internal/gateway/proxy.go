@@ -262,7 +262,13 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		if stickyKey != "" {
 			g.sticky.Set(stickyKey, cand.id())
 		}
-		usage := g.relay(w, r, resp, upD, c.dialect, model, stream, info.IncludeUsage, rec, start)
+		// The response names the model the client asked for; an alias equal to
+		// the upstream model needs no rewrite.
+		named := model
+		if named == cand.target.Model {
+			named = ""
+		}
+		usage := g.relay(w, r, resp, upD, c.dialect, named, stream, info.IncludeUsage, rec, start)
 		rec.InputTokens, rec.CacheReadTokens, rec.CacheWrite5m, rec.CacheWrite1h = usage.Input, usage.CacheRead, usage.CacheWrite5m, usage.CacheWrite1h
 		rec.OutputTokens, rec.ReasoningTokens = usage.Output, usage.Reasoning
 		rec.Cost, rec.Unpriced = pricing.Cost(price, found, usage)

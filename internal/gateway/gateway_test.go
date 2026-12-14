@@ -30,9 +30,9 @@ func TestPassthroughOpenAI(t *testing.T) {
 	if got := dig(r.json, "choices", 0, "message", "content"); got != "hello from openai" {
 		t.Errorf("content = %v", got)
 	}
-	// Between the same dialect the body passes through untouched.
-	if got := dig(r.json, "model"); got != "up-model" {
-		t.Errorf("model = %v, want the upstream's", got)
+	// The body passes through with the model the client asked for.
+	if got := dig(r.json, "model"); got != "gpt" {
+		t.Errorf("model = %v, want the client's", got)
 	}
 	req, body := up.request()
 	if got := req.Header.Get("Authorization"); got != "Bearer sk-oa" {
@@ -113,6 +113,9 @@ func TestStreamAnthropicPassthrough(t *testing.T) {
 	r := e.do(http.MethodPost, "/v1/messages", fmt.Sprintf(messagesSSE, "m"), map[string]string{"Authorization": "Bearer " + e.key})
 	if r.status != 200 || !strings.Contains(r.body, "event: message_stop") || !strings.Contains(r.body, "hello stream") {
 		t.Fatalf("status %d: %s", r.status, r.body)
+	}
+	if !strings.Contains(r.body, `"model":"m"`) || strings.Contains(r.body, "up-model") {
+		t.Errorf("message_start does not name the route: %s", r.body)
 	}
 }
 
