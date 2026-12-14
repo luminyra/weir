@@ -1,0 +1,33 @@
+# A minimal weir configuration. Members, keys, providers, routes and budgets
+# live in the database; manage them with `weir admin`.
+listen: ":8080"
+internal:
+  # Probes and Prometheus metrics. Keep it off the public network.
+  address: "127.0.0.1:9902"
+
+database:
+  # Or WEIR_DATABASE_URL. Put the password in WEIR_DATABASE_PASSWORD rather
+  # than in this file.
+  url: postgres://weir@localhost:5432/weir?sslmode=disable
+
+secrets:
+  # Seals provider credentials in the database. Generate one with
+  # `weir keygen` and pass it as WEIR_SECRETS_KEY or through key_file.
+  key_file: /run/secrets/weir-key
+
+gateway:
+  max_attempts: 3
+  default_rpm: 0
+  allow_direct: false
+
+budgets:
+  time_zone: UTC
+
+pricing:
+  # Prices of models the database sets none for. A JSON array of toll
+  # catalog entries, and a copy of LiteLLM's price list as a fallback.
+  # catalog_file: /etc/weir/prices.json
+  # litellm_file: /etc/weir/model_prices_and_context_window.json
+
+log:
+  level: info
