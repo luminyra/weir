@@ -31,10 +31,13 @@ import (
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
+	"github.com/luminyra/weir/internal/adapter/provider"
+	"github.com/luminyra/weir/internal/application/alerting"
 	"github.com/luminyra/weir/internal/application/apps"
 	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/application/members"
 	"github.com/luminyra/weir/internal/application/page"
+	"github.com/luminyra/weir/internal/application/providers"
 	"github.com/luminyra/weir/internal/domain/app"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
@@ -51,6 +54,7 @@ type API struct {
 	store       *store.Store
 	changes     *changes.Service
 	members     *members.Service
+	providers   *providers.Service
 	gw          *gateway.Gateway
 	tracker     *budget.Tracker
 	reload      func(context.Context) error
@@ -121,6 +125,11 @@ func New(o Options) *API {
 		a.logger = slog.Default()
 	}
 	a.members = &members.Service{Repo: o.Store, Keys: o.Gateway, Changes: a.changes}
+	a.providers = &providers.Service{Repo: o.Store, Endpoints: provider.Resolver{}, Runtime: o.Gateway, Alerts: &alerting.Sender{Notifier: o.Alerts, Logger: a.logger},
+		Changes: a.changes, Client: o.Client}
+	if o.ReadQuota != nil {
+		a.providers.Quota = quotaReader(o.ReadQuota)
+	}
 	a.appKeys = apps.Keys{Repository: o.Store, Directory: a.members, Cache: o.Gateway, Prefix: gateway.KeyPrefix}
 	m := http.NewServeMux()
 	a.mux = m
@@ -212,6 +221,13 @@ func New(o Options) *API {
 	return a
 }
 
+// quotaReader reads quotas with a function.
+type quotaReader func(ctx context.Context, provider string) []upstream.Quota
+
+func (f quotaReader) ReadProvider(ctx context.Context, provider string) []upstream.Quota {
+	return f(ctx, provider)
+}
+
 // ServeHTTP serves the API.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.mux.ServeHTTP(w, r) }
 
@@ -288,6 +304,55 @@ func readBody(r *http.Request) ([]byte, error) {
 // and the body's members replace its fields.
 func decode(r *http.Request, v any) error {
 	data, err := readBody(r)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, v, json.RejectUnknownMembers(true)); err != nil {
+		return badRequest("request body does not fit: " + err.Error())
+	}
+	return nil
+}
+
+// jsonMembers lists the top-level members of a JSON object body.
+func jsonMembers(data []byte) map[string]bool {
+	var m map[string]jsontext.Value
+	_ = json.Unmarshal(data, &m)
+	out := make(map[string]bool, len(m))
+	for k := range m {
+		out[k] = true
+	}
+	return out
+}
+
+// bodyPatch is a partial change in a JSON request body, read when it is
+// first needed.
+type bodyPatch struct {
+	r    *http.Request
+	data []byte
+	err  error
+	read bool
+}
+
+func (p *bodyPatch) body() ([]byte, error) {
+	if !p.read {
+		p.data, p.err = readBody(p.r)
+		p.read = true
+	}
+	return p.data, p.err
+}
+
+// Fields lists the top-level members of the body.
+func (p *bodyPatch) Fields() (map[string]bool, error) {
+	data, err := p.body()
+	if err != nil {
+		return nil, err
+	}
+	return jsonMembers(data), nil
+}
+
+// Apply sets the body's members on v.
+func (p *bodyPatch) Apply(v any) error {
+	data, err := p.body()
 	if err != nil {
 		return err
 	}

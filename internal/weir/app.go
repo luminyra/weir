@@ -18,8 +18,10 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/application/alerting"
+	"github.com/luminyra/weir/internal/application/changes"
+	"github.com/luminyra/weir/internal/application/providers"
 	"github.com/luminyra/weir/internal/domain/alert"
-	"github.com/luminyra/weir/internal/domain/upstream"
 
 	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers pgx
@@ -36,6 +38,7 @@ import (
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
+	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/port/admin"
 	"github.com/luminyra/weir/internal/port/gateway"
@@ -107,19 +110,21 @@ func Migrate(ctx context.Context, db *cask.DB, st *store.Store) error {
 }
 
 type app struct {
-	cfg      *config.Config
-	store    *store.Store
-	gw       *gateway.Gateway
-	prices   *pricing.Prices
-	clients  *clients
-	logger   *slog.Logger
-	tracer   trace.Tracer
-	counters *resil.SQLCounterStore
-	alerts   *alerts.Notifier // nil when alerts are off
-	tracker  *budget.Tracker
-	loc      *time.Location
-	spendMu  sync.Mutex
-	checked  map[string]time.Time // budget subjects by when their thresholds were last checked
+	cfg       *config.Config
+	store     *store.Store
+	gw        *gateway.Gateway
+	prices    *pricing.Prices
+	clients   *clients
+	logger    *slog.Logger
+	tracer    trace.Tracer
+	counters  *resil.SQLCounterStore
+	alerts    *alerts.Notifier // nil when alerts are off
+	changes   *changes.Service
+	providers *providers.Service
+	tracker   *budget.Tracker
+	loc       *time.Location
+	spendMu   sync.Mutex
+	checked   map[string]time.Time // budget subjects by when their thresholds were last checked
 
 	syncer    *catalog.Syncer
 	catalog   *catalog.Catalog
@@ -233,7 +238,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 		Logger: logger, TracerProvider: ins.TracerProvider()})
 	g := cfg.Gateway
 	opts := gateway.Options{
-		Keys: st, Prices: a.prices, Recorder: writer, Disabler: disabler{a}, Metrics: metrics,
+		Keys: st, Prices: a.prices, Recorder: writer, Metrics: metrics,
 		TracerProvider: ins.TracerProvider(), Logger: logger, Version: o.Version,
 		MaxBodyBytes: g.MaxBodyBytes, MaxAttempts: g.MaxAttempts, DefaultMaxTokens: g.DefaultMaxTokens, MaxOutputTokens: g.MaxOutputTokens, Catalog: a.catalog,
 		DefaultRPM: g.DefaultRPM, OverloadCooldown: g.OverloadCooldown, RateLimitCooldown: g.RateLimitCooldown,
@@ -267,6 +272,13 @@ func Run(ctx context.Context, args []string, o Options) error {
 			opts.OnSpend = a.spent
 		}
 	}
+	sender := &alerting.Sender{Logger: logger}
+	if a.alerts != nil {
+		sender.Notifier = a.alerts
+	}
+	a.changes = &changes.Service{Store: st, Reload: a.reload, Logger: logger}
+	a.providers = &providers.Service{Repo: st, Endpoints: provider.Resolver{}, Alerts: sender, Changes: a.changes}
+	opts.Disabler = a.providers
 	data, err := a.data(ctx)
 	if err != nil {
 		return err
@@ -283,6 +295,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 		},
 		Release: func(ctx context.Context) error { return st.ReleaseLease(ctx, quotaLease, a.instance) },
 	})
+	a.providers.Runtime, a.providers.Quota = a.gw, poller
 	adminOpts := admin.Options{TrustedWard: cfg.TrustedWard, Store: st, Gateway: a.gw, Tracker: tracker, Reload: a.reload, Logger: logger, ReadQuota: poller.ReadProvider,
 		Prices: a.prices, Catalog: a.catalog, SyncCatalog: func(ctx context.Context) ([]catalog.Report, error) { return a.syncCatalog(ctx, true) }}
 	if a.alerts != nil {
@@ -360,7 +373,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 	if p := cfg.Probe; !p.Disabled {
 		prober := a.gw.NewProber(gateway.ProberOptions{
 			Interval: p.Interval, MinBackoff: p.MinBackoff, MaxBackoff: p.MaxBackoff, Timeout: p.Timeout,
-			Recover: a.recoverProvider, RecoverCredential: a.recoverCredential, Clear: st.ClearCooldown,
+			Recover: a.providers.RecoverProvider, RecoverCredential: a.providers.RecoverCredential, Clear: st.ClearCooldown,
 			Lease: func(ctx context.Context, ttl time.Duration) (bool, error) {
 				return st.ClaimLease(ctx, probeLease, a.instance, ttl)
 			},
@@ -619,68 +632,4 @@ func DSN(p cask.PoolConfig) (string, error) {
 	}
 	u.User = url.UserPassword(u.User.Username(), p.Password)
 	return u.String(), nil
-}
-
-// recoverProvider turns on a provider that weir turned off once a probe
-// succeeded, and makes every instance reload.
-func (a *app) recoverProvider(ctx context.Context, p upstream.Provider) (bool, error) {
-	changed, err := a.store.EnableProvider(ctx, p.ID)
-	if err != nil || !changed {
-		return changed, err
-	}
-	a.emit(ctx, alert.ProviderRecoveredEvent(p.Name))
-	if err := a.store.Notify(ctx); err != nil {
-		a.logger.WarnContext(ctx, "cannot notify other instances", slog.Any("error", err))
-	}
-	return true, a.reload(ctx)
-}
-
-// disabler records a refused credential, or a provider without one, and
-// makes every instance reload.
-type disabler struct{ a *app }
-
-func (d disabler) DisableProvider(ctx context.Context, id uuid.UUID, reason string) (bool, error) {
-	changed, err := d.a.store.DisableProvider(ctx, id, reason)
-	if err != nil || !changed {
-		return changed, err
-	}
-	if p, err := d.a.store.Provider(ctx, id); err == nil {
-		d.a.emit(ctx, alert.ProviderDisabledEvent(p.Name, reason))
-	}
-	if err := d.a.store.Notify(ctx); err != nil {
-		d.a.logger.WarnContext(ctx, "cannot notify other instances", slog.Any("error", err))
-	}
-	return true, d.a.reload(ctx)
-}
-
-func (d disabler) DisableCredential(ctx context.Context, provider, id uuid.UUID, reason string) (bool, error) {
-	changed, err := d.a.store.DisableCredential(ctx, id, reason)
-	if err != nil || !changed {
-		return changed, err
-	}
-	if p, err := d.a.store.Provider(ctx, provider); err == nil {
-		for _, c := range p.Credentials {
-			if c.ID == id {
-				d.a.emit(ctx, alert.CredentialDisabledEvent(p.Name, c.Label, reason))
-			}
-		}
-	}
-	if err := d.a.store.Notify(ctx); err != nil {
-		d.a.logger.WarnContext(ctx, "cannot notify other instances", slog.Any("error", err))
-	}
-	return true, d.a.reload(ctx)
-}
-
-// recoverCredential turns on a credential that weir turned off once a
-// probe succeeded, and makes every instance reload.
-func (a *app) recoverCredential(ctx context.Context, p upstream.Provider, c upstream.Credential) (bool, error) {
-	changed, err := a.store.EnableCredential(ctx, c.ID)
-	if err != nil || !changed {
-		return changed, err
-	}
-	a.emit(ctx, alert.CredentialRecoveredEvent(p.Name, c.Label))
-	if err := a.store.Notify(ctx); err != nil {
-		a.logger.WarnContext(ctx, "cannot notify other instances", slog.Any("error", err))
-	}
-	return true, a.reload(ctx)
 }

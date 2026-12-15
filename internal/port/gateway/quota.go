@@ -10,6 +10,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/application/providers"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 
@@ -122,15 +123,7 @@ func (g *Gateway) ApplyQuotas(qs ...upstream.Quota) {
 }
 
 // QuotaStatus is a credential's quota as the admin API shows it.
-type QuotaStatus struct {
-	upstream.Quota
-	// Source is the reader.
-	Source string `json:"source"`
-	// Exhausted is true when the credential rests for want of quota, and
-	// RestsUntil when that ends, if known.
-	Exhausted  bool       `json:"exhausted"`
-	RestsUntil *time.Time `json:"rests_until,omitzero"`
-}
+type QuotaStatus = providers.QuotaStatus
 
 // Quotas lists the quotas of the providers that have a quota source, or
 // of the one named, each credential whether read yet or not.

@@ -25,32 +25,16 @@ import (
 var presetData []byte
 
 // Auth is how a credential is sent to an anthropic endpoint.
-type Auth string
+type Auth = upstream.Auth
 
 // The auth styles.
 const (
-	AuthXAPIKey Auth = "x-api-key"
-	AuthBoth    Auth = "both"
+	AuthXAPIKey = upstream.AuthXAPIKey
+	AuthBoth    = upstream.AuthBoth
 )
 
 // Preset is a built-in provider template.
-type Preset struct {
-	ID   string `yaml:"id" json:"id"`
-	Name string `yaml:"name" json:"name"`
-	Auth Auth   `yaml:"auth" json:"auth,omitempty"`
-	// Platform is the cloud platform, such as "vertex", whose URLs, body
-	// and authentication differ from the vendor's own API.
-	Platform string `yaml:"platform" json:"platform,omitempty"`
-	// Endpoints are the base URLs by dialect. They may hold placeholders
-	// that the provider's options fill: {region}, {project},
-	// {resource} and {vertex_host}.
-	Endpoints map[string]string `yaml:"endpoints" json:"endpoints,omitempty"`
-	// Options lists the options the preset needs.
-	Options []string `yaml:"options" json:"options,omitempty"`
-	// Quota names the reader of the vendor's balance endpoint, which
-	// providers of the preset use unless they set their own quota.
-	Quota string `yaml:"quota" json:"quota,omitempty"`
-}
+type Preset = upstream.Preset
 
 var presets = mustPresets()
 
@@ -64,6 +48,26 @@ func mustPresets() []Preset {
 
 // Presets returns the built-in presets.
 func Presets() []Preset { return slices.Clone(presets) }
+
+// Resolver resolves provider endpoints and lists the presets for the
+// application services.
+type Resolver struct{}
+
+// Endpoints returns the base URL of each of p's endpoints by dialect.
+func (Resolver) Endpoints(p *upstream.Provider) (map[string]string, error) {
+	eps, err := Endpoints(p)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(eps))
+	for d, e := range eps {
+		out[d] = e.Base
+	}
+	return out, nil
+}
+
+// Presets lists the built-in provider templates.
+func (Resolver) Presets() []Preset { return Presets() }
 
 // LookupPreset returns the preset with an ID.
 func LookupPreset(id string) (Preset, bool) {

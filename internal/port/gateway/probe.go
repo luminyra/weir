@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/luminyra/weir/internal/application/providers"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
@@ -19,17 +20,7 @@ import (
 )
 
 // ProbeResult is the outcome of a test request to one provider endpoint.
-type ProbeResult struct {
-	Dialect string `json:"dialect"`
-	URL     string `json:"url"`
-	OK      bool   `json:"ok"`
-	Status  int    `json:"status,omitempty"`
-	// Latency is the time to the full response, in milliseconds.
-	Latency int64  `json:"latency_ms"`
-	Error   string `json:"error,omitempty"`
-	// Output is the start of the reply on success.
-	Output string `json:"output,omitempty"`
-}
+type ProbeResult = providers.ProbeResult
 
 // probeBody is the test request, in the OpenAI Chat dialect.
 const probeBody = `{"model":"probe","max_tokens":16,"messages":[{"role":"user","content":"Reply with the word: pong"}]}`
