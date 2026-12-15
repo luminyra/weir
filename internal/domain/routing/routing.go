@@ -45,6 +45,11 @@ const (
 	KindEmbedding = "embedding"
 	// KindRerank routes serve POST /v1/rerank.
 	KindRerank = "rerank"
+	// KindTranscription routes serve POST /v1/audio/transcriptions and
+	// POST /v1/audio/translations.
+	KindTranscription = "transcription"
+	// KindSpeech routes serve POST /v1/audio/speech.
+	KindSpeech = "speech"
 )
 
 // Route is a model name that clients ask for, served by one or more
@@ -54,7 +59,7 @@ type Route struct {
 	Name        string    `json:"name"`
 	Description string    `json:"description,omitempty"`
 	// Kind is the API the route serves: KindChat, the default,
-	// KindEmbedding or KindRerank.
+	// KindEmbedding, KindRerank, KindTranscription or KindSpeech.
 	Kind     string   `json:"kind"`
 	Strategy Strategy `json:"strategy"`
 	// Sticky keeps a client's requests on the same target while it can
@@ -122,9 +127,9 @@ func (r *Route) Validate() error {
 	switch r.Kind {
 	case "":
 		r.Kind = KindChat
-	case KindChat, KindEmbedding, KindRerank:
+	case KindChat, KindEmbedding, KindRerank, KindTranscription, KindSpeech:
 	default:
-		return domain.Invalid("kind", `must be "chat", "embedding" or "rerank"`)
+		return domain.Invalid("kind", `must be "chat", "embedding", "rerank", "transcription" or "speech"`)
 	}
 	switch r.Strategy {
 	case "":

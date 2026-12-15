@@ -1,6 +1,7 @@
 // Package gateway serves the model APIs that clients call: OpenAI Chat
 // Completions and Responses, Anthropic Messages and Gemini
-// generateContent. It authenticates the caller's key, resolves the model
+// generateContent, and passes OpenAI embeddings, rerank and the audio
+// APIs through. It authenticates the caller's key, resolves the model
 // to a route, reserves budget, picks a target, translates the request with
 // loom, fails over before the first response byte, and records usage and
 // cost.
@@ -256,6 +257,9 @@ func New(r *inference.Router, o Options) (*Gateway, error) {
 		"POST /v1beta/models/{call}":      g.gemini,
 		"POST /v1/embeddings":             g.pass(embeddingsAPI),
 		"POST /v1/rerank":                 g.pass(rerankAPI),
+		"POST /v1/audio/transcriptions":   g.transcribe(transcriptionsAPI),
+		"POST /v1/audio/translations":     g.transcribe(translationsAPI),
+		"POST /v1/audio/speech":           g.speech,
 		"GET /v1/models":                  g.models,
 		"GET /v1beta/models":              g.models,
 	} {

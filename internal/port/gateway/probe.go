@@ -3,6 +3,7 @@ package gateway
 import (
 	"cmp"
 	"context"
+	"encoding/binary"
 	"encoding/json/jsontext"
 	"io"
 	"net/http"
@@ -93,6 +94,10 @@ func probeOp(kind string, ep upstream.Endpoint) upstream.Op {
 		return upstream.OpRerank
 	case kind == routing.KindEmbedding:
 		return upstream.OpEmbed
+	case kind == routing.KindTranscription:
+		return upstream.OpTranscribe
+	case kind == routing.KindSpeech:
+		return upstream.OpSpeech
 	}
 	return upstream.OpGenerate
 }
@@ -108,8 +113,15 @@ func (g *Gateway) probeEndpoint(ctx context.Context, client *http.Client, p *ups
 	from := translate.For(upstream.DialectOpenAI, false)
 	to := translate.For(ep.Dialect, ep.Compat)
 	var body []byte
+	var form *formBody
 	var err error
 	switch op {
+	case upstream.OpTranscribe:
+		form, err = probeUpload(model)
+	case upstream.OpSpeech:
+		body, err = passBody(map[string]jsontext.Value{
+			"input": jsontext.Value(`"ok"`), "voice": jsontext.Value(`"alloy"`), "response_format": jsontext.Value(`"mp3"`),
+		}, model, false)
 	case upstream.OpEmbed:
 		body, err = passBody(map[string]jsontext.Value{"input": jsontext.Value(`"ping"`)}, model, false)
 	case upstream.OpRerank:
@@ -124,19 +136,28 @@ func (g *Gateway) probeEndpoint(ctx context.Context, client *http.Client, p *ups
 		return res
 	}
 	start := g.o.now()
-	res.Status, res.Output, res.Error = g.probeOne(ctx, client, p, cred, ep, op, body, from, to, model)
+	res.Status, res.Output, res.Error = g.probeOne(ctx, client, p, cred, ep, op, body, form, from, to, model)
 	res.Latency = g.o.now().Sub(start).Milliseconds()
 	res.OK = res.Error == ""
 	return res
 }
 
 func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *upstream.Provider, cred *upstream.Credential, ep upstream.Endpoint,
-	op upstream.Op, body []byte, from, to translate.Dialect, model string) (int, string, string) {
+	op upstream.Op, body []byte, form *formBody, from, to translate.Dialect, model string) (int, string, string) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	up := &inference.Upstream{Provider: *p, Endpoints: map[string]upstream.Endpoint{ep.Dialect: ep}, Client: client}
 	c := inference.Candidate{Up: up, Target: routing.Target{Provider: p.Name, Model: model}, Endpoint: ep, Cred: cred}
-	resp, err := g.call(ctx, &http.Request{Header: http.Header{}}, c, op, body)
+	var resp *http.Response
+	var err error
+	if form != nil {
+		var req *http.Request
+		if req, err = g.formRequest(ctx, &http.Request{Header: http.Header{}}, c, op, form, false, nil); err == nil {
+			resp, err = client.Do(req)
+		}
+	} else {
+		resp, err = g.call(ctx, &http.Request{Header: http.Header{}}, c, op, body)
+	}
 	if err != nil {
 		return 0, "", err.Error()
 	}
@@ -153,9 +174,9 @@ func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *upstream
 		return resp.StatusCode, "", truncate(msg, 500)
 	}
 	switch op {
-	case upstream.OpEmbed:
+	case upstream.OpEmbed, upstream.OpSpeech:
 		return resp.StatusCode, "", ""
-	case upstream.OpRerank:
+	case upstream.OpRerank, upstream.OpTranscribe:
 		return resp.StatusCode, truncate(string(data), 300), ""
 	}
 	reply, _, err := translate.Response(data, to, from, model)
@@ -163,4 +184,25 @@ func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *upstream
 		return resp.StatusCode, "", "cannot read the response: " + err.Error()
 	}
 	return resp.StatusCode, truncate(string(reply), 300), ""
+}
+
+// probeUpload is the form that tests a transcription endpoint: half a
+// second of silence as a 16 kHz WAV file.
+func probeUpload(model string) (*formBody, error) {
+	const rate, samples = 16000, 8000
+	wav := make([]byte, 44+2*samples)
+	copy(wav, "RIFF")
+	binary.LittleEndian.PutUint32(wav[4:], uint32(36+2*samples))
+	copy(wav[8:], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(wav[16:], 16)
+	binary.LittleEndian.PutUint16(wav[20:], 1) // PCM
+	binary.LittleEndian.PutUint16(wav[22:], 1) // mono
+	binary.LittleEndian.PutUint32(wav[24:], rate)
+	binary.LittleEndian.PutUint32(wav[28:], rate*2)
+	binary.LittleEndian.PutUint16(wav[32:], 2)
+	binary.LittleEndian.PutUint16(wav[34:], 16)
+	copy(wav[36:], "data")
+	binary.LittleEndian.PutUint32(wav[40:], 2*samples)
+	u := &upload{fields: []formField{{"response_format", "json"}}, field: "file", name: "probe.wav", contentType: "audio/wav", mem: wav, size: int64(len(wav))}
+	return u.body(u.fieldsJSON(model))
 }

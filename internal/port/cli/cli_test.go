@@ -240,6 +240,16 @@ func TestUsage(t *testing.T) {
 		t.Errorf("session usage %s?%s", got.path, got.query)
 	}
 	out.Reset()
+	a.reply = func(r *http.Request) (int, string) {
+		return 200, `{"rows":[{"group":"whisper-1","requests":2,"audio_seconds":95,"characters":0,"audio_tokens":0,"cost":"0.0095"}],"total_cost":"0.0095","total_requests":2}`
+	}
+	if err := Usage(t.Context(), []string{"-by", "model"}, env); err != nil || !strings.Contains(out.String(), "AUDIO SECONDS") || !strings.Contains(out.String(), "95") {
+		t.Errorf("speech table: %v\n%s", err, out.String())
+	}
+	a.reply = func(r *http.Request) (int, string) {
+		return 200, `{"rows":[{"group":"0193","name":"alice","requests":3}],"total_cost":"1.50","total_requests":4}`
+	}
+	out.Reset()
 	if err := Usage(t.Context(), []string{"-member", "alice", "-json"}, env); err != nil || !strings.Contains(out.String(), `"total_requests": 4`) {
 		t.Errorf("json: %v %s", err, out.String())
 	}

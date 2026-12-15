@@ -103,7 +103,8 @@ func (s *Service) check(ctx context.Context, rt *routing.Route, was string) erro
 }
 
 // checkTargets rejects targets that name no provider, and those of an
-// embedding or rerank route whose provider has no endpoint for it.
+// embedding, rerank, transcription or speech route whose provider has no
+// endpoint for it.
 func (s *Service) checkTargets(ctx context.Context, rt *routing.Route) error {
 	list, err := s.Repo.Providers(ctx)
 	if err != nil {
@@ -119,7 +120,7 @@ func (s *Service) checkTargets(ctx context.Context, rt *routing.Route) error {
 		}
 		need := ""
 		switch rt.Kind {
-		case routing.KindEmbedding:
+		case routing.KindEmbedding, routing.KindTranscription, routing.KindSpeech:
 			need = upstream.DialectOpenAI
 		case routing.KindRerank:
 			need = upstream.EndpointRerank

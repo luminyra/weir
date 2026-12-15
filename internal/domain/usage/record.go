@@ -25,26 +25,37 @@ type Record struct {
 	Session string `json:"session,omitempty"`
 	// TraceID is the request's W3C trace ID, which its spans and log
 	// records carry as trace_id.
-	TraceID         string      `json:"trace_id,omitempty"`
-	UpstreamModel   string      `json:"upstream_model,omitempty"`
-	ClientDialect   string      `json:"client_dialect,omitempty"`
-	UpstreamDialect string      `json:"upstream_dialect,omitempty"`
-	Stream          bool        `json:"stream,omitempty"`
-	Status          int         `json:"status"`
-	ErrorKind       string      `json:"error_kind,omitempty"`
-	Attempts        int         `json:"attempts"`
-	InputTokens     int64       `json:"input_tokens"`
-	CacheReadTokens int64       `json:"cache_read_tokens"`
-	CacheWrite5m    int64       `json:"cache_write_5m_tokens"`
-	CacheWrite1h    int64       `json:"cache_write_1h_tokens"`
-	OutputTokens    int64       `json:"output_tokens"`
-	ReasoningTokens int64       `json:"reasoning_tokens"`
-	Cost            toll.Amount `json:"cost"`
-	Unpriced        bool        `json:"unpriced,omitempty"`
-	TTFTMillis      int         `json:"ttft_ms,omitempty"`
-	DurationMillis  int         `json:"duration_ms"`
-	ClientIP        string      `json:"client_ip,omitempty"`
-	UserAgent       string      `json:"user_agent,omitempty"`
+	TraceID         string `json:"trace_id,omitempty"`
+	UpstreamModel   string `json:"upstream_model,omitempty"`
+	ClientDialect   string `json:"client_dialect,omitempty"`
+	UpstreamDialect string `json:"upstream_dialect,omitempty"`
+	Stream          bool   `json:"stream,omitempty"`
+	Status          int    `json:"status"`
+	ErrorKind       string `json:"error_kind,omitempty"`
+	Attempts        int    `json:"attempts"`
+	InputTokens     int64  `json:"input_tokens"`
+	CacheReadTokens int64  `json:"cache_read_tokens"`
+	CacheWrite5m    int64  `json:"cache_write_5m_tokens"`
+	CacheWrite1h    int64  `json:"cache_write_1h_tokens"`
+	OutputTokens    int64  `json:"output_tokens"`
+	ReasoningTokens int64  `json:"reasoning_tokens"`
+	// AudioInputTokens and AudioOutputTokens are the audio tokens of a
+	// speech request whose provider counts them, apart from the text
+	// tokens in InputTokens and OutputTokens.
+	AudioInputTokens  int64 `json:"audio_input_tokens,omitempty"`
+	AudioOutputTokens int64 `json:"audio_output_tokens,omitempty"`
+	// AudioSeconds is how long the audio of a speech request plays: the
+	// audio transcribed or translated, or the audio generated.
+	AudioSeconds int64 `json:"audio_seconds,omitempty"`
+	// Characters are the characters of the text a speech request
+	// speaks.
+	Characters     int64       `json:"characters,omitempty"`
+	Cost           toll.Amount `json:"cost"`
+	Unpriced       bool        `json:"unpriced,omitempty"`
+	TTFTMillis     int         `json:"ttft_ms,omitempty"`
+	DurationMillis int         `json:"duration_ms"`
+	ClientIP       string      `json:"client_ip,omitempty"`
+	UserAgent      string      `json:"user_agent,omitempty"`
 }
 
 // Tokens are a request's token counts: the input buckets do not overlap,

@@ -337,8 +337,8 @@ func (p *Prober) probeTarget(ctx context.Context, up *inference.Upstream, model,
 	var ep upstream.Endpoint
 	ok := false
 	switch kind {
-	case routing.KindEmbedding:
-		ep, ok = up.Endpoints[embeddingsAPI.endpoint]
+	case routing.KindEmbedding, routing.KindTranscription, routing.KindSpeech:
+		ep, ok = up.Endpoints[upstream.DialectOpenAI]
 	case routing.KindRerank:
 		ep, ok = up.Endpoints[rerankAPI.endpoint]
 	default:

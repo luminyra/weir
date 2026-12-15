@@ -23,7 +23,7 @@ require (
 	github.com/luminyra/sl v0.6.0
 	github.com/luminyra/srv v0.6.0
 	github.com/luminyra/tick v0.2.1
-	github.com/luminyra/toll v0.3.0
+	github.com/luminyra/toll v0.4.0
 	github.com/luminyra/trans v0.6.0
 	github.com/luminyra/ward/api v0.3.0
 	github.com/luminyra/ward/event v0.1.0

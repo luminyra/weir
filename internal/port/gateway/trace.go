@@ -37,6 +37,9 @@ const (
 	attrCacheRead      = attribute.Key("gen_ai.usage.cache_read.input_tokens")
 	attrCacheWrite     = attribute.Key("gen_ai.usage.cache_write.input_tokens")
 	attrReasoning      = attribute.Key("gen_ai.usage.reasoning.output_tokens")
+	attrAudioSeconds   = attribute.Key("weir.audio.seconds")
+	attrAudioTokens    = attribute.Key("weir.audio.tokens")
+	attrCharacters     = attribute.Key("weir.audio.characters")
 	attrFirstChunk     = attribute.Key("gen_ai.response.time_to_first_chunk")
 	attrServerAddress  = attribute.Key("server.address")
 	attrServerPort     = attribute.Key("server.port")
@@ -103,6 +106,8 @@ func operation(clientAPI string) string {
 		return "embeddings"
 	case routing.KindRerank:
 		return "rerank"
+	case transcriptionsAPI.name, translationsAPI.name, speechAPI.name:
+		return clientAPI
 	}
 	return "chat"
 }
@@ -224,6 +229,15 @@ func (a *attempt) succeed(rec *usage.Record) {
 	}
 	if rec.ReasoningTokens > 0 {
 		attrs = append(attrs, attrReasoning.Int64(rec.ReasoningTokens))
+	}
+	if rec.AudioSeconds > 0 {
+		attrs = append(attrs, attrAudioSeconds.Int64(rec.AudioSeconds))
+	}
+	if n := rec.AudioInputTokens + rec.AudioOutputTokens; n > 0 {
+		attrs = append(attrs, attrAudioTokens.Int64(n))
+	}
+	if rec.Characters > 0 {
+		attrs = append(attrs, attrCharacters.Int64(rec.Characters))
 	}
 	a.span.SetAttributes(attrs...)
 	switch {

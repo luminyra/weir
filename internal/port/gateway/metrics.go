@@ -139,6 +139,7 @@ func (m *Metrics) request(ctx context.Context, rec *usage.Record, member string)
 	}{
 		{"input", rec.InputTokens}, {"cache_read", rec.CacheReadTokens},
 		{"cache_write", rec.CacheWrite5m + rec.CacheWrite1h}, {"output", rec.OutputTokens},
+		{"audio_input", rec.AudioInputTokens}, {"audio_output", rec.AudioOutputTokens},
 	} {
 		if t.n > 0 {
 			m.tokens.Add(ctx, t.n, metric.WithAttributes(

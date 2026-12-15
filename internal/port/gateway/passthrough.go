@@ -1,9 +1,9 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-
 	"maps"
 	"net/http"
 	"time"
@@ -17,6 +17,7 @@ import (
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/usage"
 	"github.com/luminyra/weir/internal/port/gateway/translate"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // passAPI is an API that weir passes through to providers that speak it,
@@ -38,13 +39,79 @@ var (
 // it classifies, take on the passthrough APIs.
 var errorDialect = translate.For(upstream.DialectOpenAI, true)
 
-// passCandidates lists the targets of a route whose provider has the
-// API's endpoint, each with every credential of its provider.
-func (g *Gateway) passCandidates(st *inference.State, rt *routing.Route, api passAPI) []inference.Candidate {
+// passCandidates lists the targets of a route whose provider has an
+// endpoint that can do an operation, each with every credential of its
+// provider.
+func (g *Gateway) passCandidates(st *inference.State, rt *routing.Route, endpoint string, op upstream.Op) []inference.Candidate {
 	return inference.Expand(st, rt, func(up *inference.Upstream, t routing.Target) (upstream.Endpoint, bool) {
-		e, ok := up.Endpoints[api.endpoint]
-		return e, ok && g.o.Wire.URL(e, api.op, t.Model, false) != ""
+		e, ok := up.Endpoints[endpoint]
+		return e, ok && g.o.Wire.URL(e, op, t.Model, false) != ""
 	})
+}
+
+// admission is a request of an API with routes of its own kind, admitted
+// to a route: the snapshot, the route and the targets that can serve it.
+type admission struct {
+	st    *inference.State
+	rt    *routing.Route
+	cands []inference.Candidate
+}
+
+// admitRoute admits a request for model to a route of a kind, as the
+// generation APIs do: the key's grants, the route, the account the
+// client selects, the key's rate limits, the targets whose provider has
+// an endpoint for the operation and, under a budget, a price. It answers
+// the client when it does not admit the request, and sets metricRoute to
+// the route the metrics name.
+func (g *Gateway) admitRoute(ctx context.Context, w http.ResponseWriter, r *http.Request, d translate.Dialect, call *inference.Call, span trace.Span,
+	model, kind, endpoint string, op upstream.Op, metricRoute **routing.Route) (admission, bool) {
+	p, rec := call.Caller, call.Record
+	if model == "" {
+		rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest, "model is required", 0)
+		return admission{}, false
+	}
+	st := g.State()
+	if !p.Allows(model) {
+		rec.Status = g.fail(w, d, translate.KindPermission, http.StatusForbidden, "this key may not use model "+strconvQuote(model), 0)
+		return admission{}, false
+	}
+	rt, ok := st.RouteFor(model, g.o.AllowDirect || p.IsAdmin(), kind)
+	if !ok {
+		rec.Status = g.fail(w, d, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
+		return admission{}, false
+	}
+	// Direct routes synthesize their names from untrusted input.
+	*metricRoute, _ = st.Route(model, false)
+	if *metricRoute == nil {
+		*metricRoute = &routing.Route{}
+	}
+	rt, ok = st.SelectAccount(rt, r.Header.Get("X-Weir-Account"))
+	if !ok {
+		rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest, accountRequired, 0)
+		return admission{}, false
+	}
+	if !g.limit(ctx, p.Key) {
+		rec.Status = g.fail(w, d, translate.KindRateLimit, http.StatusTooManyRequests, "this key's request rate limit is exceeded", 10*time.Second)
+		rec.ErrorKind = "key_rate_limit"
+		return admission{}, false
+	}
+	if ok, wait := g.admitTokens(ctx, p.Key); !ok {
+		rec.Status = g.fail(w, d, translate.KindRateLimit, http.StatusTooManyRequests, "this key's token rate limit is exceeded", wait)
+		rec.ErrorKind = "key_token_limit"
+		return admission{}, false
+	}
+	cands := g.passCandidates(st, rt, endpoint, op)
+	resolved(span, rt.Name, len(cands))
+	if len(cands) == 0 {
+		rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest,
+			"no provider of model "+strconvQuote(model)+" serves "+kind+" requests", 0)
+		return admission{}, false
+	}
+	if cands = g.router.Priced(g.o.Budget != nil, call.Budgets, cands, rec.CreatedAt); len(cands) == 0 {
+		g.unpriced(w, d, rec, model)
+		return admission{}, false
+	}
+	return admission{st: st, rt: rt, cands: cands}, true
 }
 
 // pass serves POST /v1/embeddings and POST /v1/rerank: it routes the
@@ -86,52 +153,11 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 		var model string
 		_ = json.Unmarshal(fields["model"], &model)
 		rec.Route = model
-		if model == "" {
-			rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest, "model is required", 0)
-			return
-		}
-		st := g.State()
-		if !p.Allows(model) {
-			rec.Status = g.fail(w, d, translate.KindPermission, http.StatusForbidden, "this key may not use model "+strconvQuote(model), 0)
-			return
-		}
-		rt, ok := st.RouteFor(model, g.o.AllowDirect || p.IsAdmin(), api.kind)
+		adm, ok := g.admitRoute(ctx, w, r, d, call, span, model, api.kind, api.endpoint, api.op, &metricRoute)
 		if !ok {
-			rec.Status = g.fail(w, d, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
 			return
 		}
-		// Direct routes synthesize their names from untrusted input.
-		metricRoute, _ = st.Route(model, false)
-		if metricRoute == nil {
-			metricRoute = &routing.Route{}
-		}
-		rt, ok = st.SelectAccount(rt, r.Header.Get("X-Weir-Account"))
-		if !ok {
-			rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest, accountRequired, 0)
-			return
-		}
-		if !g.limit(ctx, p.Key) {
-			rec.Status = g.fail(w, d, translate.KindRateLimit, http.StatusTooManyRequests, "this key's request rate limit is exceeded", 10*time.Second)
-			rec.ErrorKind = "key_rate_limit"
-			return
-		}
-		if ok, wait := g.admitTokens(ctx, p.Key); !ok {
-			rec.Status = g.fail(w, d, translate.KindRateLimit, http.StatusTooManyRequests, "this key's token rate limit is exceeded", wait)
-			rec.ErrorKind = "key_token_limit"
-			return
-		}
-		cands := g.passCandidates(st, rt, api)
-		resolved(span, rt.Name, len(cands))
-		if len(cands) == 0 {
-			rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest,
-				"no provider of model "+strconvQuote(model)+" serves "+api.kind+" requests", 0)
-			return
-		}
-
-		if cands = g.router.Priced(g.o.Budget != nil, call.Budgets, cands, start); len(cands) == 0 {
-			g.unpriced(w, d, rec, model)
-			return
-		}
+		st, rt, cands := adm.st, adm.rt, adm.cands
 		input := estimateTokens(body)
 		// Embeddings and rerank warm no prompt cache: only session
 		// stickiness applies.

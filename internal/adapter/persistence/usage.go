@@ -18,37 +18,41 @@ import (
 type Usage = usage.Record
 
 type usagePO struct {
-	ApplicationID   *uuid.UUID  `db:"application_id"`
-	ID              uuid.UUID   `db:"id,pk"`
-	CreatedAt       time.Time   `db:"created_at,pk"`
-	RequestID       string      `db:"request_id"`
-	MemberID        *uuid.UUID  `db:"member_id"`
-	KeyID           string      `db:"key_id"`
-	ProjectID       *uuid.UUID  `db:"project_id"`
-	Route           string      `db:"route"`
-	Provider        string      `db:"provider"`
-	Credential      string      `db:"credential"`
-	Session         string      `db:"session"`
-	TraceID         string      `db:"trace_id"`
-	UpstreamModel   string      `db:"upstream_model"`
-	ClientDialect   string      `db:"client_dialect"`
-	UpstreamDialect string      `db:"upstream_dialect"`
-	Stream          bool        `db:"stream"`
-	Status          int         `db:"status"`
-	ErrorKind       string      `db:"error_kind"`
-	Attempts        int         `db:"attempts"`
-	InputTokens     int64       `db:"input_tokens"`
-	CacheReadTokens int64       `db:"cache_read_tokens"`
-	CacheWrite5m    int64       `db:"cache_write_5m_tokens"`
-	CacheWrite1h    int64       `db:"cache_write_1h_tokens"`
-	OutputTokens    int64       `db:"output_tokens"`
-	ReasoningTokens int64       `db:"reasoning_tokens"`
-	Cost            toll.Amount `db:"cost"`
-	Unpriced        bool        `db:"unpriced"`
-	TTFTMillis      int         `db:"ttft_ms"`
-	DurationMillis  int         `db:"duration_ms"`
-	ClientIP        string      `db:"client_ip"`
-	UserAgent       string      `db:"user_agent"`
+	ApplicationID     *uuid.UUID  `db:"application_id"`
+	ID                uuid.UUID   `db:"id,pk"`
+	CreatedAt         time.Time   `db:"created_at,pk"`
+	RequestID         string      `db:"request_id"`
+	MemberID          *uuid.UUID  `db:"member_id"`
+	KeyID             string      `db:"key_id"`
+	ProjectID         *uuid.UUID  `db:"project_id"`
+	Route             string      `db:"route"`
+	Provider          string      `db:"provider"`
+	Credential        string      `db:"credential"`
+	Session           string      `db:"session"`
+	TraceID           string      `db:"trace_id"`
+	UpstreamModel     string      `db:"upstream_model"`
+	ClientDialect     string      `db:"client_dialect"`
+	UpstreamDialect   string      `db:"upstream_dialect"`
+	Stream            bool        `db:"stream"`
+	Status            int         `db:"status"`
+	ErrorKind         string      `db:"error_kind"`
+	Attempts          int         `db:"attempts"`
+	InputTokens       int64       `db:"input_tokens"`
+	CacheReadTokens   int64       `db:"cache_read_tokens"`
+	CacheWrite5m      int64       `db:"cache_write_5m_tokens"`
+	CacheWrite1h      int64       `db:"cache_write_1h_tokens"`
+	OutputTokens      int64       `db:"output_tokens"`
+	ReasoningTokens   int64       `db:"reasoning_tokens"`
+	AudioInputTokens  int64       `db:"audio_input_tokens"`
+	AudioOutputTokens int64       `db:"audio_output_tokens"`
+	AudioSeconds      int64       `db:"audio_seconds"`
+	Characters        int64       `db:"characters"`
+	Cost              toll.Amount `db:"cost"`
+	Unpriced          bool        `db:"unpriced"`
+	TTFTMillis        int         `db:"ttft_ms"`
+	DurationMillis    int         `db:"duration_ms"`
+	ClientIP          string      `db:"client_ip"`
+	UserAgent         string      `db:"user_agent"`
 }
 
 // InsertUsage writes records in one statement.
@@ -135,6 +139,9 @@ func (s *Store) SummarizeUsage(ctx context.Context, q reports.UsageQuery) ([]rep
 		COALESCE(sum(cache_read_tokens), 0) AS cache_read_tokens,
 		COALESCE(sum(cache_write_5m_tokens + cache_write_1h_tokens), 0) AS cache_write_tokens,
 		COALESCE(sum(output_tokens), 0) AS output_tokens,
+		COALESCE(sum(audio_input_tokens + audio_output_tokens), 0) AS audio_tokens,
+		COALESCE(sum(audio_seconds), 0) AS audio_seconds,
+		COALESCE(sum(characters), 0) AS characters,
 		COALESCE(sum(cost), 0) AS cost
 		FROM usage_logs WHERE created_at >= @from AND created_at < @to`
 	args := cask.Args{"from": q.From, "to": q.To}

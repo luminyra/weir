@@ -21,6 +21,9 @@ type usageReport struct {
 		CacheRead    int64       `json:"cache_read_tokens"`
 		CacheWrite   int64       `json:"cache_write_tokens"`
 		OutputTokens int64       `json:"output_tokens"`
+		AudioTokens  int64       `json:"audio_tokens"`
+		AudioSeconds int64       `json:"audio_seconds"`
+		Characters   int64       `json:"characters"`
 		Cost         toll.Amount `json:"cost"`
 	} `json:"rows"`
 	TotalCost     toll.Amount `json:"total_cost"`
@@ -78,7 +81,15 @@ func Usage(ctx context.Context, args []string, env Env) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(env.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintln(tw, "GROUP\tREQUESTS\tERRORS\tINPUT\tCACHE READ\tCACHE WRITE\tOUTPUT\tCOST (USD)\t")
+	speech := false
+	for _, r := range rep.Rows {
+		speech = speech || r.AudioTokens > 0 || r.AudioSeconds > 0 || r.Characters > 0
+	}
+	if speech {
+		fmt.Fprintln(tw, "GROUP\tREQUESTS\tERRORS\tINPUT\tCACHE READ\tCACHE WRITE\tOUTPUT\tAUDIO TOKENS\tAUDIO SECONDS\tCHARACTERS\tCOST (USD)\t")
+	} else {
+		fmt.Fprintln(tw, "GROUP\tREQUESTS\tERRORS\tINPUT\tCACHE READ\tCACHE WRITE\tOUTPUT\tCOST (USD)\t")
+	}
 	for _, r := range rep.Rows {
 		g := r.Group
 		if r.Name != "" {
@@ -87,7 +98,16 @@ func Usage(ctx context.Context, args []string, env Env) error {
 		if g == "" {
 			g = "-"
 		}
+		if speech {
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t\n", g, r.Requests, r.Errors, r.InputTokens, r.CacheRead, r.CacheWrite, r.OutputTokens,
+				r.AudioTokens, r.AudioSeconds, r.Characters, r.Cost)
+			continue
+		}
 		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t\n", g, r.Requests, r.Errors, r.InputTokens, r.CacheRead, r.CacheWrite, r.OutputTokens, r.Cost)
+	}
+	if speech {
+		fmt.Fprintf(tw, "TOTAL\t%d\t\t\t\t\t\t\t\t\t%s\t\n", rep.TotalRequests, rep.TotalCost)
+		return tw.Flush()
 	}
 	fmt.Fprintf(tw, "TOTAL\t%d\t\t\t\t\t\t%s\t\n", rep.TotalRequests, rep.TotalCost)
 	return tw.Flush()

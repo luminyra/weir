@@ -89,6 +89,9 @@ const (
 	OpModels      = upstream.OpModels
 	OpEmbed       = upstream.OpEmbed
 	OpRerank      = upstream.OpRerank
+	OpTranscribe  = upstream.OpTranscribe
+	OpTranslate   = upstream.OpTranslate
+	OpSpeech      = upstream.OpSpeech
 )
 
 // Endpoint is one dialect of a provider.
@@ -110,7 +113,7 @@ func URL(e Endpoint, op Op, model string, stream bool) string {
 			return e.Base + "/rerank"
 		}
 		return ""
-	case op == OpRerank, op == OpEmbed && e.Dialect != upstream.DialectOpenAI:
+	case op == OpRerank, (op == OpEmbed || op.Audio()) && e.Dialect != upstream.DialectOpenAI:
 		return ""
 	}
 	switch e.Platform {
@@ -128,6 +131,9 @@ func URL(e Endpoint, op Op, model string, stream bool) string {
 			return e.Base + "/models"
 		case OpEmbed:
 			return e.Base + "/embeddings"
+		}
+		if op.Audio() {
+			return e.Base + op.AudioPath()
 		}
 		return e.Base + "/chat/completions"
 	case upstream.DialectResponses:
@@ -163,7 +169,7 @@ func URL(e Endpoint, op Op, model string, stream bool) string {
 // vertexURL serves Vertex AI's publisher models, whose base ends in
 // /publishers/anthropic or /publishers/google.
 func vertexURL(e Endpoint, op Op, model string, stream bool) string {
-	if op == OpEmbed {
+	if op == OpEmbed || op.Audio() {
 		return ""
 	}
 	m := e.Base + "/models/" + url.PathEscape(model)
@@ -215,6 +221,8 @@ func azureURL(e Endpoint, op Op, model string) string {
 			return e.Base + "/v1/models"
 		case op == OpEmbed:
 			return e.Base + "/v1/embeddings"
+		case op.Audio():
+			return e.Base + "/v1" + op.AudioPath()
 		case e.Dialect == upstream.DialectResponses && op == OpCountTokens:
 			return ""
 		case e.Dialect == upstream.DialectResponses:
@@ -232,6 +240,8 @@ func azureURL(e Endpoint, op Op, model string) string {
 		return ""
 	case op == OpEmbed:
 		return e.Base + "/deployments/" + url.PathEscape(model) + "/embeddings" + q
+	case op.Audio():
+		return e.Base + "/deployments/" + url.PathEscape(model) + op.AudioPath() + q
 	case e.Dialect == upstream.DialectResponses:
 		return e.Base + "/responses" + q
 	}

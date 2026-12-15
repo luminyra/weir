@@ -4,7 +4,7 @@
 
 A model gateway for a team, assembled from the [Luminyra](https://github.com/luminyra) libraries. One binary and a PostgreSQL database give you:
 
-- one endpoint with application-scoped keys for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place, plus OpenAI embeddings and Cohere-style rerank;
+- one endpoint with application-scoped keys for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place, plus OpenAI embeddings, Cohere-style rerank and OpenAI's speech-to-text and text-to-speech APIs;
 - routes: a model name that clients ask for, served by one or more provider models or other routes, with priority, weighted, fastest-first or quota-aware choice, sessions kept on a warm prompt cache, and failover before the first byte;
 - translation between the four APIs when a route's provider speaks another one ([loom](https://github.com/luminyra/loom));
 - rewrite rules on routes and providers that set, default, cap or remove members of the upstream request and its headers, and prompt cache breakpoints marked on Anthropic requests that have none;
@@ -202,7 +202,7 @@ bin/weir connect claude-code -undo               # puts back what it changed
 | `weir keygen` | prints a new key for `secrets.key` |
 | `weir admin bootstrap [-name ops] [-email ...]` | creates the first admin member and an admin key, straight in the database; refuses when an admin exists |
 | `weir admin <resource> <command>` | manages weir over the admin API; `weir admin help` lists the resources |
-| `weir usage [-by model] [-from 2026-12-01] [-session ID] [-all]` | shows spending: your own, or everyone's with an admin key; `-by session` totals each client session, `-session` keeps one |
+| `weir usage [-by model] [-from 2026-12-01] [-session ID] [-all]` | shows spending: your own, or everyone's with an admin key; `-by session` totals each client session, `-session` keeps one; audio tokens, seconds and characters appear when any group has speech |
 | `weir me [keys [create [data] \| revoke ID] \| budgets]` | shows who you are, your keys and budgets; with a ward token, makes and revokes your own keys |
 | `weir connect claude-code\|codex [-undo]` | points a coding tool at weir |
 | `weir version` | prints the version |
@@ -299,6 +299,8 @@ Sections other than `pricing` take effect at the next start.
 | `POST /v1beta/models/{model}:generateContent`, `:streamGenerateContent`, `:countTokens` | Gemini |
 | `POST /v1/embeddings` | OpenAI embeddings, for `embedding` routes |
 | `POST /v1/rerank` | rerank in the body Cohere, Jina, Voyage and SiliconFlow share, for `rerank` routes |
+| `POST /v1/audio/transcriptions`, `POST /v1/audio/translations` | OpenAI speech-to-text, a multipart upload, for `transcription` routes |
+| `POST /v1/audio/speech` | OpenAI text-to-speech, for `speech` routes |
 | `GET /v1/models`, `GET /v1beta/models` | the chat routes the key may use, in OpenAI, Anthropic (with `Anthropic-Version`) or Gemini form |
 
 A key goes in `Authorization: Bearer`, `x-api-key`, `x-goog-api-key` or `?key=`, so each SDK works unchanged. Errors, weir's own included, come in the API the client called.
@@ -321,6 +323,33 @@ Both are passed through: weir replaces `model` with the target's model and retur
 Keys' `allowed` lists, routing, failover, cooldowns, budgets and the usage log work as for chat. Only input tokens are priced: weir reads them from the answer's `usage.prompt_tokens`, `usage.total_tokens`, `meta.tokens.input_tokens` or `meta.billed_units.input_tokens`, and estimates them from the request as budgets do when the answer has none. A budget reserves the estimated input. Context windows are not checked. The usage log names the client API `embedding` or `rerank`.
 
 Gemini's own embeddings API (`embedContent`) and embeddings on Vertex AI and Bedrock are not supported; Gemini, Anthropic, Vertex AI and Bedrock providers cannot serve `embedding` routes. Cohere's embeddings are not reachable through its preset, which has only the rerank endpoint.
+
+### Speech
+
+A `transcription` route serves `POST /v1/audio/transcriptions` and `POST /v1/audio/translations`; a `speech` route serves `POST /v1/audio/speech`. Their providers need an `openai` endpoint: weir sends the request to its `/audio/transcriptions`, `/audio/translations` or `/audio/speech` (the `/v1/audio/...` or deployment URLs on Azure OpenAI) with the target's model, and returns the provider's answer, or its last error, as the provider sent it.
+
+```sh
+weir admin routes create -data '{"name":"stt","kind":"transcription","targets":[{"provider":"openai","model":"gpt-4o-mini-transcribe"},{"provider":"groq","model":"whisper-large-v3-turbo"}]}'
+weir admin routes create -data '{"name":"tts","kind":"speech","targets":[{"provider":"openai","model":"gpt-4o-mini-tts"}]}'
+curl $WEIR/v1/audio/transcriptions -H "Authorization: Bearer $KEY" -F model=stt -F file=@clip.m4a -F response_format=json
+```
+
+A transcription is a `multipart/form-data` upload with one file and text fields, at most `gateway.max_body_bytes` in all and 1 MiB of fields. weir keeps the first MiB of the file in memory and the rest in a temporary file, removed when the request ends, so that a failover sends the same file again without holding it in memory; each attempt streams it from there with the fields first, `model` replaced, and the file last. Every response format passes through: `json`, `text`, `verbose_json`, `srt`, `vtt` and `diarized_json`. With `stream=true` a provider that streams (OpenAI's GPT transcription models) answers with server-sent events, which weir relays as they come. Speech returns the audio as the provider streams it, in any `response_format`, or the events of `stream_format: "sse"`. Failover happens only before the first byte reaches the client, as for chat.
+
+Rewrite rules apply: a transcription's text fields are rules' JSON members, each a string, an array of strings for a field that repeats such as `timestamp_granularities[]`, and members that rules add or change are sent as their text. Their dialect is `openai`. Keys' `allowed` lists, routing, failover, cooldowns, sticky sessions by `session`, budgets, the key rate limits (audio tokens count toward `tpm`) and the usage log work as for chat; the usage log names the client API `transcription`, `translation` or `speech`. Context windows do not apply.
+
+Speech is metered by what the provider bills it by, in toll's meters:
+
+| Request | When the provider reports tokens | Otherwise |
+| --- | --- | --- |
+| transcription, translation | `input_tokens` (text), `audio_input_tokens`, `output_tokens` from the answer's `usage`, or the `usage` of the stream's `transcript.text.done` event | `audio_seconds`: the answer's `usage.seconds` or `duration`, else the duration of the uploaded file |
+| speech | `input_tokens` (text) and `audio_output_tokens` of the `speech.audio.done` event of `stream_format: "sse"` | `input_characters` of `input`, and `seconds` of the generated audio |
+
+Seconds are rounded to the nearest second, and to one for any shorter audio, as OpenAI bills them. weir measures audio by reading its container, without decoding: WAV, MP3, AAC in ADTS, MP4 and M4A (fragmented ones too), FLAC, Ogg (Opus, Vorbis, FLAC) and WebM or Matroska, the last from its `Duration` or, as browsers' recorders leave it out, from its last block. Raw PCM speech (`response_format: "pcm"`) is taken as 24 kHz 16-bit mono, as OpenAI sends it, or at the request's `sample_rate`. A file weir cannot measure counts as 16 kbit/s compressed voice, which errs on the long side for voice and short for uncompressed audio.
+
+Price a speech model by one of these: `audio_seconds` for Whisper (`toll.PerMinute` turns $0.006 a minute into a rate), `input_characters` for `tts-1`, or tokens for the GPT models, as LiteLLM's catalog does (`input_cost_per_second`, `input_cost_per_character`, `input_cost_per_audio_token`, `output_cost_per_audio_token`). Since a request is metered by tokens or by duration, never both, a price may carry both kinds of rate: a GPT transcription model with a per-second rate is priced even when it answers in `text`, which reports no tokens. A request whose meters have no rate is logged `unpriced`; the characters and seconds of speech count as one, priced when either is. Budgets reserve a generous estimate: the measured duration at 25 audio tokens and 10 text tokens a second for a transcription, and for speech its characters at two a second.
+
+Speech goes only to OpenAI-compatible endpoints. OpenAI, Azure OpenAI, Groq, Mistral (transcription) and SiliconFlow serve these paths; set `endpoints.openai` for another provider. Gemini's audio, which takes audio in a generation request and returns speech as base64 PCM, and the Realtime APIs are not supported, nor are Vertex AI and Bedrock.
 
 ### Token counting
 
@@ -388,7 +417,7 @@ Providers cache prompt prefixes for a few minutes, and a request that lands wher
 | `session` | on one target and credential for as long as they are healthy, chosen by weighted rendezvous hashing of the session, so every instance picks the same with no shared state, and only the sessions of a target or credential that leaves move |
 | `off` | nowhere: the strategy chooses for every request |
 
-Under `auto` the warm target goes first while it can take requests, whatever the strategy would choose; when it cannot, the strategy chooses and the session follows whatever serves it. Each instance remembers its sessions in memory, at most `gateway.max_sessions`, dropping cold ones first. With `gateway.share_sessions` the instances also share them through PostgreSQL: an instance that has not seen a session looks it up there, and each writes a session when it moves and at most every 30 seconds while it stays, so a session that alternates between instances behind a load balancer keeps its cache. Embedding and rerank routes warm no prompt cache, so `auto` sends their requests by strategy; `session` still applies. `sticky` is `false` exactly when `stickiness` is `off`; setting only `sticky` sets `stickiness` to `auto` or `off`.
+Under `auto` the warm target goes first while it can take requests, whatever the strategy would choose; when it cannot, the strategy chooses and the session follows whatever serves it. Each instance remembers its sessions in memory, at most `gateway.max_sessions`, dropping cold ones first. With `gateway.share_sessions` the instances also share them through PostgreSQL: an instance that has not seen a session looks it up there, and each writes a session when it moves and at most every 30 seconds while it stays, so a session that alternates between instances behind a load balancer keeps its cache. Embedding, rerank, transcription and speech routes warm no prompt cache, so `auto` sends their requests by strategy; `session` still applies. `sticky` is `false` exactly when `stickiness` is `off`; setting only `sticky` sets `stickiness` to `auto` or `off`.
 
 ### Nested routes
 
@@ -416,7 +445,7 @@ weir admin providers update relay -data '{"rewrite":[{"dialects":["openai"],"rem
   "default":{"temperature":0.7},"headers":{"X-Relay-Team":"core"}}]}'
 ```
 
-A rule applies to a request when its `models` (upstream model names or patterns with `*`) and `dialects` (`openai`, `responses`, `anthropic`, `gemini` or `rerank`, the API the provider speaks) match, either one empty matching everything. It changes the body by member paths, names joined with dots such as `thinking.budget_tokens`:
+A rule applies to a request when its `models` (upstream model names or patterns with `*`) and `dialects` (`openai`, `responses`, `anthropic`, `gemini` or `rerank`, the API the provider speaks; speech is `openai`) match, either one empty matching everything. It changes the body by member paths, names joined with dots such as `thinking.budget_tokens`:
 
 | Member | Does |
 | --- | --- |
@@ -469,7 +498,7 @@ When every credential of every target is cooling down for a rate limit, weir ans
 One instance at a time tests what is out of service and brings it back:
 
 - a credential weir turned off because the provider refused it is tested with its models list, which costs nothing, or, where an endpoint has none (Vertex AI, Bedrock) or it fails for another reason, with a 16-token request for a model a route sends it. When the test succeeds, weir turns the credential on in the database, sends `credential.recovered` and tells every instance through `NOTIFY`. A provider without credentials that weir turned off is tested the same way and sends `provider.recovered`;
-- a target cooling down for an overload, or a credential cooling down for a 403, is tested with a 16-token request; success ends the cooldown in every instance. A target of an `embedding` or `rerank` route is tested with a one-word embedding or a one-document rerank instead. Rate limit cooldowns end when the provider said they would and are not tested.
+- a target cooling down for an overload, or a credential cooling down for a 403, is tested with a 16-token request; success ends the cooldown in every instance. A target of an `embedding` or `rerank` route is tested with a one-word embedding or a one-document rerank instead, a `transcription` target with half a second of silence as a WAV file, and a `speech` target with "ok" in the voice `alloy`. Rate limit cooldowns end when the provider said they would and are not tested.
 
 The first test comes `probe.min_backoff` after the provider or target went out, and the wait doubles after each failure up to `probe.max_backoff`. A provider or credential an admin turned off (`disabled_by: admin`) stays off, and `no_probe: true` keeps the prober away from a provider and its credentials altogether. The instance that probes holds a lease in PostgreSQL, renewed every `probe.interval` for three intervals; when it stops it lets the lease go, and when it dies another instance takes over once the lease expires, starting its backoffs afresh. Turning a provider on and ending a cooldown are idempotent, so a success alerts once even across a change of holder.
 
@@ -573,7 +602,7 @@ Members and keys that existed before ward was configured keep working, and admin
 
 A key may make `rpm` requests and use `tpm` tokens a minute, or else `gateway.default_rpm` and `gateway.default_tpm`; zero is no limit. Tokens are the uncached input, cache writes and output of each request; cache reads do not count, as in Anthropic's own input limits, so that an agent rereading a long cached context is not held back by it.
 
-Both are counted per key in PostgreSQL, shared by every instance. Requests are counted as they start. Tokens are counted when a request ends, into a sliding minute weighed from two fixed ones, and a request is admitted while the key's count is under its limit: requests in flight are not counted yet, so a key may go over by what they use. A key over either limit gets a 429 in the client's API with `Retry-After`, recorded as `key_rate_limit` or `key_token_limit`. When the counters cannot be read, requests are admitted and the error is logged. Embeddings and rerank count their input tokens; token counting counts toward `rpm` only.
+Both are counted per key in PostgreSQL, shared by every instance. Requests are counted as they start. Tokens are counted when a request ends, into a sliding minute weighed from two fixed ones, and a request is admitted while the key's count is under its limit: requests in flight are not counted yet, so a key may go over by what they use. A key over either limit gets a 429 in the client's API with `Retry-After`, recorded as `key_rate_limit` or `key_token_limit`. When the counters cannot be read, requests are admitted and the error is logged. Embeddings and rerank count their input tokens, speech its text and audio tokens; token counting counts toward `rpm` only.
 
 ```sh
 weir admin keys update KEY tpm=200000
@@ -587,7 +616,7 @@ Before a request goes upstream, weir reserves its most expensive outcome: its es
 
 ## Usage and prices
 
-Every request is logged in `usage_logs`, partitioned by month: application, member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, cost, time to first byte, duration and the W3C trace ID. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, and shutdown writes what is left.
+Every request is logged in `usage_logs`, partitioned by month: application, member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, audio tokens, seconds of audio and characters spoken, cost, time to first byte, duration and the W3C trace ID. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, and shutdown writes what is left.
 
 A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then the synced LiteLLM catalog, then `pricing.litellm_file`, trying `preset/model` after `model`. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. `pricing.fallback` prices the models no source prices. A model with neither is refused, with a 403 in the client's API, to keys whose application, key, member or project has budget limits; keys without limits are served and the request is logged with `unpriced` set. `weir admin models unpriced` lists the routed models without a price, and weir logs a warning for each at startup and on every reload.
 
@@ -638,7 +667,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/alerts`, `/admin/alerts/{id}` | GET, POST; GET, PATCH, DELETE |
 | `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error` |
 | `/admin/budgets`, `/admin/budgets/{subject}` | GET with spending; PUT `{"limits": [...]}`, DELETE |
-| `/admin/usage` | GET `?by=application\|member\|project\|key\|route\|provider\|credential\|model\|day\|session&from=&to=&application=&member=&project=&session=` |
+| `/admin/usage` | GET `?by=application\|member\|project\|key\|route\|provider\|credential\|model\|day\|session&from=&to=&application=&member=&project=&session=`; each row totals requests, errors, input, cache and output tokens, `audio_tokens`, `audio_seconds`, `characters` and cost |
 | `/admin/usage/recent`, `/admin/audit` | GET `?application=&member=&session=&trace_id=` on recent usage |
 | `/admin/catalog` | GET: each catalog source's last sync, model count and error |
 | `/admin/catalog/sync` | POST: syncs the catalogs at once and reports what changed |
@@ -647,7 +676,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 
 Lists take `?limit=` (default 50, at most 500) and `?after=`, and answer with `next`, the cursor of the following page, until the last one.
 
-A route is `{"name", "kind", "description", "strategy", "stickiness", "sticky", "targets", "rewrite"}`; `strategy` is `priority`, `weighted`, `fastest` or `quota`; `stickiness` is `auto` (the default), `session` or `off` (see [Sticky sessions](#sticky-sessions)); `kind` is `chat` (the default), `embedding` or `rerank`, and an `embedding` or `rerank` route's providers must have an `openai` or `rerank` endpoint. A target is `{"provider", "model", "priority", "weight"}` or, for a [nested route](#nested-routes), `{"route", "priority", "weight"}`.
+A route is `{"name", "kind", "description", "strategy", "stickiness", "sticky", "targets", "rewrite"}`; `strategy` is `priority`, `weighted`, `fastest` or `quota`; `stickiness` is `auto` (the default), `session` or `off` (see [Sticky sessions](#sticky-sessions)); `kind` is `chat` (the default), `embedding`, `rerank`, `transcription` or `speech`, and the providers of an `embedding`, `transcription` or `speech` route must have an `openai` endpoint, those of a `rerank` route a `rerank` one. A target is `{"provider", "model", "priority", "weight"}` or, for a [nested route](#nested-routes), `{"route", "priority", "weight"}`.
 
 A provider's `quota` is its quota source (see [Quotas](#quotas)); a PATCH replaces it whole, and `null` goes back to the preset's. A route's or a provider's `rewrite` is its list of [rewrite rules](#rewrite-rules); a PATCH replaces it whole, and `[]` clears it.
 
@@ -686,7 +715,7 @@ POST /v1/messages                  server    http.route, http.response.status_co
 | --- | --- |
 | server, `METHOD route` | as in the OpenTelemetry HTTP conventions; the route is the API's pattern, such as `/v1/chat/completions` or `/v1beta/models/{call}` without the model, or the admin API's, such as `/weir/v1/admin/routes/{id}` |
 | `gateway ROUTE` (`gateway` while the model is unknown) | `gen_ai.operation.name`, `gen_ai.request.model` and `weir.route` (the route asked for), `weir.client_api`, `weir.request_id`, `weir.member`, `weir.key_id`, `weir.session`, `weir.candidates`, `weir.attempts`, `weir.cost_usd`, `weir.error_kind`, `gen_ai.request.stream`, `gen_ai.response.time_to_first_chunk` (seconds, for a stream); events `budget reserved` (`weir.budget.estimate_usd`), `budget settled` or `budget released`, and `target skipped` |
-| `OPERATION MODEL`, one per attempt | `gen_ai.operation.name` (`chat`, `generate_content`, `embeddings`, `rerank`), `gen_ai.provider.name` (such as `anthropic`, `gcp.vertex_ai`, `aws.bedrock`, else the preset), `gen_ai.request.model` (the upstream model), `gen_ai.request.max_tokens`, `gen_ai.request.stream`, `server.address`, `server.port`, `weir.provider`, `weir.credential` (the label), `weir.upstream_api`, `weir.attempt`, `weir.rewrite.rules`, `weir.cache.auto_breakpoints`, `weir.outcome` (`success`, `failover`, `failed` or `canceled`), `error.type` (weir's error kind, such as `rate_limit`, `overloaded` or `connection`), `weir.cooldown` and `weir.cooldown_seconds`, `weir.disabled`, and on success `gen_ai.usage.input_tokens` (cache included), `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens` and `gen_ai.usage.reasoning.output_tokens`; a stream's attempt has a `first chunk` event and ends when the stream does |
+| `OPERATION MODEL`, one per attempt | `gen_ai.operation.name` (`chat`, `generate_content`, `embeddings`, `rerank`, `transcription`, `translation`, `speech`), `gen_ai.provider.name` (such as `anthropic`, `gcp.vertex_ai`, `aws.bedrock`, else the preset), `gen_ai.request.model` (the upstream model), `gen_ai.request.max_tokens`, `gen_ai.request.stream`, `server.address`, `server.port`, `weir.provider`, `weir.credential` (the label), `weir.upstream_api`, `weir.attempt`, `weir.rewrite.rules`, `weir.cache.auto_breakpoints`, `weir.outcome` (`success`, `failover`, `failed` or `canceled`), `error.type` (weir's error kind, such as `rate_limit`, `overloaded` or `connection`), `weir.cooldown` and `weir.cooldown_seconds`, `weir.disabled`, and on success `gen_ai.usage.input_tokens` (cache included), `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens`, `gen_ai.usage.reasoning.output_tokens`, `weir.audio.seconds`, `weir.audio.tokens` and `weir.audio.characters`; a stream's attempt has a `first chunk` event and ends when the stream does |
 
 The GenAI attributes follow the [OpenTelemetry GenAI conventions](https://github.com/open-telemetry/semantic-conventions-genai), weir's own are under `weir.`. Spans never hold prompts, responses, keys or other secrets. A failed attempt is a span error; the gateway span is one only for a 5xx, since a 4xx is the client's.
 
@@ -716,7 +745,7 @@ Logs are JSON or text on standard error (`log.level`, `log.format`), with creden
 | `weir_upstream_errors_total` | `provider`, `model`, `credential`, `status`, `kind` | every failed upstream attempt, failed over or not |
 | `weir_request_duration_seconds` | `provider`, `model` | time to the end of a request, a histogram |
 | `weir_time_to_first_byte_seconds` | `provider`, `model` | time until the first byte reached the client, a histogram |
-| `weir_tokens_total` | `provider`, `model`, `member`, `type` | tokens: `input`, `cache_read`, `cache_write`, `output` |
+| `weir_tokens_total` | `provider`, `model`, `member`, `type` | tokens: `input`, `cache_read`, `cache_write`, `output`, `audio_input`, `audio_output` |
 | `weir_cost_usd_total` | `provider`, `model`, `member`, `project` | cost at provider prices, in dollars |
 | `weir_cooldowns_total` | `provider`, `model`, `credential`, `reason` | credentials and targets sent to cool down: `rate_limit`, `overload` (the whole target, no credential), `forbidden` |
 | `weir_targets_cooling` | `provider`, `reason` | targets and credentials cooling down now: `rate_limit` or `other` |
@@ -771,6 +800,8 @@ Every authenticated request reads current key and member access from PostgreSQL 
 PostgreSQL LISTEN/NOTIFY refreshes local secret lookup caches. A notification, reconnect or periodic reload clears the cache even when configuration loading fails. The cache TTL bounds reuse of a secret lookup after a missed notification. No NATS or ward connection is required.
 
 ## Upgrade notes
+
+The schema gains `audio_input_tokens`, `audio_output_tokens`, `audio_seconds` and `characters` on `usage_logs` and the route kinds `transcription` and `speech` (migration 0020); existing rows count zero. `weir_tokens_total` gains the types `audio_input` and `audio_output`.
 
 The schema gains `rewrite` on routes and providers and `tpm` on keys; existing rows get no rules and no token limit. `gateway.auto_cache` is on by default, so Anthropic requests without breakpoints start writing prompt caches: set it to `false` to keep requests as they were.
 

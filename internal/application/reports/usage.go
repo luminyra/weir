@@ -46,15 +46,22 @@ type UsageQuery struct {
 
 // UsageRow is one group of a summary.
 type UsageRow struct {
-	Group           string      `json:"group" db:"grp"`
-	Name            string      `json:"name,omitempty" db:"-"`
-	Requests        int64       `json:"requests" db:"requests"`
-	Errors          int64       `json:"errors" db:"errors"`
-	InputTokens     int64       `json:"input_tokens" db:"input_tokens"`
-	CacheReadTokens int64       `json:"cache_read_tokens" db:"cache_read_tokens"`
-	CacheWrite      int64       `json:"cache_write_tokens" db:"cache_write_tokens"`
-	OutputTokens    int64       `json:"output_tokens" db:"output_tokens"`
-	Cost            toll.Amount `json:"cost" db:"cost"`
+	Group           string `json:"group" db:"grp"`
+	Name            string `json:"name,omitempty" db:"-"`
+	Requests        int64  `json:"requests" db:"requests"`
+	Errors          int64  `json:"errors" db:"errors"`
+	InputTokens     int64  `json:"input_tokens" db:"input_tokens"`
+	CacheReadTokens int64  `json:"cache_read_tokens" db:"cache_read_tokens"`
+	CacheWrite      int64  `json:"cache_write_tokens" db:"cache_write_tokens"`
+	OutputTokens    int64  `json:"output_tokens" db:"output_tokens"`
+	// AudioTokens are the audio tokens of speech requests, input and
+	// output.
+	AudioTokens int64 `json:"audio_tokens" db:"audio_tokens"`
+	// AudioSeconds is the audio transcribed, translated or generated.
+	AudioSeconds int64 `json:"audio_seconds" db:"audio_seconds"`
+	// Characters are the characters of text spoken.
+	Characters int64       `json:"characters" db:"characters"`
+	Cost       toll.Amount `json:"cost" db:"cost"`
 }
 
 // UsageFilter selects usage records; its zero value selects all.

@@ -210,6 +210,11 @@ func TestRoutes(t *testing.T) {
 	if _, err := s.Create(ctx, actor, rerank); err != nil {
 		t.Errorf("rerank %v", err)
 	}
+	stt := route("stt", routing.Target{Provider: "rr", Model: "whisper-1"})
+	stt.Kind = routing.KindTranscription
+	if _, err := s.Create(ctx, actor, stt); err == nil || !strings.Contains(err.Error(), "no openai endpoint for transcription") {
+		t.Errorf("transcription without an openai endpoint %v", err)
+	}
 	if _, err := s.Create(ctx, actor, route("loop", routing.Target{Route: "loop"})); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("loop %v", err)
 	}

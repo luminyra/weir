@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Speech APIs: `POST /v1/audio/transcriptions` and `/v1/audio/translations` for `transcription` routes, `POST /v1/audio/speech` for `speech` routes, passed through to providers' OpenAI endpoints (Azure OpenAI's v1 and deployment URLs included) with routing, failover before the first byte, cooldowns, sticky sessions, rewrite rules, key limits and budgets as for chat. Uploads are multipart forms of one file, spooled past 1 MiB to a temporary file so that failover resends them without holding them in memory; every response format and streamed transcript events pass through, and speech audio streams back as it comes.
+- Speech metering: tokens when the provider reports them (`audio_input_tokens`, `audio_output_tokens`), else the seconds of audio from the answer or measured from the file's container (WAV, MP3, ADTS AAC, MP4/M4A including fragmented, FLAC, Ogg, WebM) and the characters spoken, priced with toll's `audio_seconds`, `input_characters` and `seconds` meters. Budgets reserve an estimate from the file's duration or the text's length.
+- The usage log, `/admin/usage` and `/me/usage` summaries, `weir usage`, attempt spans and `weir_tokens_total` carry audio tokens, seconds and characters. Probes test speech targets with half a second of silence or a one-word sentence.
+
+### Changed
+
+- The schema gains four `usage_logs` columns and the route kinds `transcription` and `speech` (migration 0020).
+- Requires toll v0.4.0.
+
 ## [0.2.0] - 2026-12-15
 
 Released as `v0.2.0`.

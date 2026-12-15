@@ -361,6 +361,8 @@ func TestUsage(t *testing.T) {
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &alice, KeyID: "k1", Route: "claude", Provider: "a", UpstreamModel: "m1", Status: 200, InputTokens: 10, OutputTokens: 5, Cost: 300},
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &alice, KeyID: "k1", Route: "claude", Provider: "a", UpstreamModel: "m1", Status: 429, ErrorKind: "rate_limit"},
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &bob, KeyID: "k2", Route: "gpt", Provider: "b", UpstreamModel: "m2", Status: 200, InputTokens: 1, OutputTokens: 1, Cost: 100, CacheWrite5m: 2, CacheWrite1h: 3},
+		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &bob, KeyID: "k2", Route: "stt", Provider: "b", UpstreamModel: "whisper-1", ClientDialect: "transcription", Status: 200, AudioSeconds: 95, Cost: 9_500_000},
+		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &bob, KeyID: "k2", Route: "tts", Provider: "b", UpstreamModel: "gpt-4o-mini-tts", ClientDialect: "speech", Status: 200, Characters: 40, InputTokens: 12, AudioOutputTokens: 300, AudioSeconds: 4, Cost: 50},
 		// Far in the past, in the default partition.
 		{ID: uuid.NewV7(), CreatedAt: now.AddDate(-3, 0, 0), MemberID: &bob, KeyID: "k2", Status: 200, Cost: 1000},
 	}
@@ -372,12 +374,14 @@ func TestUsage(t *testing.T) {
 	}
 	q := reports.UsageQuery{From: now.Add(-time.Hour), To: now.Add(time.Hour), By: reports.ByMember}
 	rows, err := st.SummarizeUsage(ctx, q)
-	if err != nil || len(rows) != 2 || rows[0].Group != alice.String() || rows[0].Requests != 2 || rows[0].Errors != 1 || rows[0].Cost != 300 {
+	if err != nil || len(rows) != 2 || rows[1].Group != alice.String() || rows[1].Requests != 2 || rows[1].Errors != 1 || rows[1].Cost != 300 ||
+		rows[0].AudioSeconds != 99 || rows[0].Characters != 40 {
 		t.Errorf("by member %+v %v", rows, err)
 	}
 	q.By, q.Member = reports.ByModel, &bob
 	rows, err = st.SummarizeUsage(ctx, q)
-	if err != nil || len(rows) != 1 || rows[0].Group != "m2" || rows[0].CacheWrite != 5 {
+	if err != nil || len(rows) != 3 || rows[0].Group != "whisper-1" || rows[0].AudioSeconds != 95 || rows[1].Group != "m2" || rows[1].CacheWrite != 5 ||
+		rows[2].Characters != 40 || rows[2].AudioTokens != 300 || rows[2].AudioSeconds != 4 {
 		t.Errorf("bob by model %+v %v", rows, err)
 	}
 	q.By, q.Member = reports.ByDay, nil
@@ -392,6 +396,14 @@ func TestUsage(t *testing.T) {
 	recent, err := st.UsagePage(ctx, reports.UsageFilter{Member: &alice}, page.Query{})
 	if err != nil || len(recent.Items) != 2 {
 		t.Errorf("recent %d %v", len(recent.Items), err)
+	}
+	speech, err := st.UsagePage(ctx, reports.UsageFilter{Member: &bob}, page.Query{})
+	found := false
+	for _, u := range speech.Items {
+		found = found || u.ClientDialect == "speech" && u.Characters == 40 && u.AudioOutputTokens == 300 && u.AudioSeconds == 4
+	}
+	if err != nil || !found {
+		t.Errorf("speech records %+v %v", speech.Items, err)
 	}
 	if all, _ := st.UsagePage(ctx, reports.UsageFilter{}, page.Query{Limit: 2}); len(all.Items) != 2 || all.Next == "" {
 		t.Errorf("limit: %+v", all)

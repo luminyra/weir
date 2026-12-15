@@ -24,7 +24,22 @@ func Cost(price toll.Price, found bool, u usage.Tokens) (cost toll.Amount, unpri
 	if !found {
 		return 0, !u.IsZero()
 	}
-	b, err := price.Charge(Meter(u), "")
+	return Charge(price, true, Meter(u))
+}
+
+// Charge charges metered usage at a price, as [Cost] does: unpriced
+// reports a quantity of a meter the price has no rate for, apart from
+// requests and reasoning tokens, which only describe a call.
+func Charge(price toll.Price, found bool, u toll.Usage) (cost toll.Amount, unpriced bool) {
+	if !found {
+		for m, q := range u {
+			if q > 0 && m != toll.Requests {
+				return 0, true
+			}
+		}
+		return 0, false
+	}
+	b, err := price.Charge(u, "")
 	if err != nil {
 		return 0, true
 	}
@@ -43,7 +58,16 @@ func Estimate(price toll.Price, found bool, inputTokens, maxTokens int) toll.Amo
 	if !found {
 		return 0
 	}
-	b, err := price.Charge(Meter(usage.Tokens{Input: int64(inputTokens), Output: int64(maxTokens)}), "")
+	return EstimateUsage(price, found, Meter(usage.Tokens{Input: int64(inputTokens), Output: int64(maxTokens)}))
+}
+
+// EstimateUsage is what usage that a request may reach costs, for a
+// budget reservation.
+func EstimateUsage(price toll.Price, found bool, u toll.Usage) toll.Amount {
+	if !found {
+		return 0
+	}
+	b, err := price.Charge(u, "")
 	if err != nil {
 		return 0
 	}

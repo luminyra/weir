@@ -92,6 +92,11 @@ func TestURL(t *testing.T) {
 		{Endpoint{Dialect: "other", Base: "https://o"}, OpGenerate, false, "https://o"},
 		{Endpoint{Dialect: "openai", Base: "https://x/v1"}, OpEmbed, false, "https://x/v1/embeddings"},
 		{Endpoint{Dialect: "openai", Base: "https://x/v1"}, OpRerank, false, ""},
+		{Endpoint{Dialect: "openai", Base: "https://x/v1"}, OpTranscribe, false, "https://x/v1/audio/transcriptions"},
+		{Endpoint{Dialect: "openai", Base: "https://x/v1"}, OpTranslate, true, "https://x/v1/audio/translations"},
+		{Endpoint{Dialect: "openai", Base: "https://x/v1"}, OpSpeech, false, "https://x/v1/audio/speech"},
+		{Endpoint{Dialect: "responses", Base: "https://x/v1"}, OpSpeech, false, ""},
+		{Endpoint{Dialect: "rerank", Base: "https://r/v1"}, OpTranscribe, false, ""},
 		{Endpoint{Dialect: "anthropic", Base: "https://x"}, OpEmbed, false, ""},
 		{Endpoint{Dialect: "rerank", Base: "https://r/v1"}, OpRerank, false, "https://r/v1/rerank"},
 		{Endpoint{Dialect: "rerank", Base: "https://r/v1"}, OpGenerate, false, ""},
@@ -225,6 +230,10 @@ func TestPlatformURL(t *testing.T) {
 		{azv, OpEmbed, false, "https://a/openai/deployments/claude-x@1/embeddings?api-version=2024-10-21"},
 		{vg, OpEmbed, false, ""},
 		{br, OpEmbed, false, ""},
+		{az, OpTranscribe, false, "https://a/openai/v1/audio/transcriptions"},
+		{azv, OpSpeech, false, "https://a/openai/deployments/claude-x@1/audio/speech?api-version=2024-10-21"},
+		{vg, OpTranscribe, false, ""},
+		{br, OpSpeech, false, ""},
 	} {
 		if got := URL(tc.e, tc.op, "claude-x@1", tc.stream); got != tc.want {
 			t.Errorf("%s/%s op %d: %q, want %q", tc.e.Platform, tc.e.Dialect, tc.op, got, tc.want)

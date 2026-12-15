@@ -64,8 +64,14 @@ type exchange struct {
 	body func(c inference.Candidate) ([]byte, error)
 	// errorDialect is the dialect of a target's errors.
 	errorDialect func(c inference.Candidate) translate.Dialect
+	// send, when set, builds the upstream request of a target from its
+	// rewritten body, instead of sending the body as JSON.
+	send func(ctx context.Context, c inference.Candidate, rw rewritten) (*http.Request, error)
 	// relay writes an accepted response to the client.
 	relay func(w http.ResponseWriter, a *lane.Attempt, s *attemptState) error
+	// charge, when set, prices the usage of the attempt that answered
+	// and fills the record with it, instead of pricing its tokens.
+	charge func(s *attemptState) (cost toll.Amount, unpriced bool)
 	// larger finds the targets with a larger context window than c, for a
 	// request c found too long; nil when no window applies.
 	larger func(c inference.Candidate) []inference.Candidate
@@ -98,6 +104,8 @@ type attemptState struct {
 	status int
 	broke  string
 	usage  translate.Usage
+	// audio is what an audio API's answer used.
+	audio *speechUsage
 }
 
 // forward sends the request to the targets until one answers, and answers
@@ -182,7 +190,12 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 		if x.onAttempt != nil {
 			x.onAttempt(s.at)
 		}
-		req, err := g.request(s.ctx, x.r, cand, x.op, rw.body, x.stream, rw.headers)
+		var req *http.Request
+		if x.send != nil {
+			req, err = x.send(s.ctx, cand, rw)
+		} else {
+			req, err = g.request(s.ctx, x.r, cand, x.op, rw.body, x.stream, rw.headers)
+		}
 		if err != nil {
 			if ce, ok := errors.AsType[*upstream.CredentialError](err); ok {
 				g.disable(s.ctx, cand, "the credential cannot be used: "+truncate(ce.Error(), 200))
@@ -286,7 +299,11 @@ func (x *exchange) done(a *lane.Attempt) {
 	u := s.usage
 	rec.InputTokens, rec.CacheReadTokens, rec.CacheWrite5m, rec.CacheWrite1h = u.Input, u.CacheRead, u.CacheWrite5m, u.CacheWrite1h
 	rec.OutputTokens, rec.ReasoningTokens = u.Output, u.Reasoning
-	rec.Cost, rec.Unpriced = inference.Cost(s.price, s.found, usage.Tokens(u))
+	if x.charge != nil {
+		rec.Cost, rec.Unpriced = x.charge(s)
+	} else {
+		rec.Cost, rec.Unpriced = inference.Cost(s.price, s.found, usage.Tokens(u))
+	}
 	rec.Unpriced = rec.Unpriced || s.fallback
 	switch {
 	case a.Written():
@@ -340,6 +357,9 @@ func (g *Gateway) request(ctx context.Context, client *http.Request, c inference
 		return nil, err
 	}
 	g.headers(req, client, c, stream)
+	if op.Audio() && !stream {
+		req.Header.Set("Accept", "*/*") // audio, text or JSON
+	}
 	setHeaders(req.Header, extra)
 	if err := g.o.Wire.Authorize(ctx, req, c.Up.Client, c.Endpoint, c.Secret(), body, g.o.now()); err != nil {
 		return nil, err

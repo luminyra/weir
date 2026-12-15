@@ -35,3 +35,25 @@ func TestCostAndEstimate(t *testing.T) {
 		t.Errorf("meter %v", m)
 	}
 }
+
+func TestCharge(t *testing.T) {
+	price := toll.Price{Rates: map[toll.Meter]toll.Rate{toll.AudioSeconds: toll.PerMinute(6 * toll.Milli)}}
+	if cost, unpriced := Charge(price, true, toll.Usage{toll.Requests: 1, toll.AudioSeconds: 60}); cost != 6*toll.Milli || unpriced {
+		t.Errorf("seconds %v %v", cost, unpriced)
+	}
+	if cost, unpriced := Charge(price, true, toll.Usage{toll.InputCharacters: 5}); cost != 0 || !unpriced {
+		t.Errorf("characters %v %v", cost, unpriced)
+	}
+	if _, unpriced := Charge(toll.Price{}, false, toll.Usage{toll.Requests: 1}); unpriced {
+		t.Error("a request alone is not unpriced")
+	}
+	if _, unpriced := Charge(toll.Price{}, false, toll.Usage{toll.Requests: 1, toll.AudioSeconds: 3}); !unpriced {
+		t.Error("no price")
+	}
+	if got := EstimateUsage(price, true, toll.Usage{toll.AudioSeconds: 120}); got != 12*toll.Milli {
+		t.Errorf("estimate %v", got)
+	}
+	if got := EstimateUsage(toll.Price{Rates: map[toll.Meter]toll.Rate{"x": -1}}, true, toll.Usage{"x": 1}); got != 0 {
+		t.Errorf("bad price estimate %v", got)
+	}
+}

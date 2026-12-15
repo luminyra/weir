@@ -14,7 +14,24 @@ const (
 	OpEmbed
 	// OpRerank is /rerank, at a rerank endpoint.
 	OpRerank
+	// OpTranscribe is OpenAI's /audio/transcriptions, at an openai
+	// endpoint.
+	OpTranscribe
+	// OpTranslate is OpenAI's /audio/translations, at an openai endpoint.
+	OpTranslate
+	// OpSpeech is OpenAI's /audio/speech, at an openai endpoint.
+	OpSpeech
 )
+
+// Audio reports whether the operation is one of the audio APIs.
+func (o Op) Audio() bool { return o == OpTranscribe || o == OpTranslate || o == OpSpeech }
+
+// audioPaths are the paths of the audio operations under an OpenAI base.
+var audioPaths = map[Op]string{OpTranscribe: "/audio/transcriptions", OpTranslate: "/audio/translations", OpSpeech: "/audio/speech"}
+
+// AudioPath returns the path of an audio operation under an OpenAI API
+// base, such as "/audio/speech", or "".
+func (o Op) AudioPath() string { return audioPaths[o] }
 
 // Endpoint is one dialect of a provider, resolved from its preset and its
 // own settings.

@@ -450,6 +450,19 @@ func TestProvidersRoutesAndTraffic(t *testing.T) {
 	h.must(404, h.call(h.admin, "POST", "/v1/chat/completions", `{"model":"emb","messages":[{"role":"user","content":"ping"}]}`))
 	h.must(200, h.call(h.admin, "POST", "/v1/embeddings", `{"model":"emb","input":"ping"}`))
 	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/routes/emb", ""))
+	// Speech and transcription routes take an openai endpoint too.
+	r = h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"say","kind":"speech","targets":[{"provider":"compat","model":"tts-1"}]}`))
+	if str(r.v, "kind") != "speech" {
+		t.Errorf("speech route: %s", r.body)
+	}
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"hear","kind":"transcription","targets":[{"provider":"compat","model":"whisper-1"}]}`))
+	if r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/routes/hear", "")); str(r.v, "kind") != "transcription" {
+		t.Errorf("stored transcription kind: %s", r.body)
+	}
+	h.must(404, h.call(h.admin, "POST", "/v1/chat/completions", `{"model":"say","messages":[{"role":"user","content":"ping"}]}`))
+	h.must(200, h.call(h.admin, "POST", "/v1/audio/speech", `{"model":"say","input":"ping","voice":"alloy"}`))
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/routes/say", ""))
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/routes/hear", ""))
 
 	// A wrong credential fails the test, and an update fixes it.
 	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/compat", `{"credential":"sk-wrong"}`))
@@ -509,7 +522,7 @@ func TestProvidersRoutesAndTraffic(t *testing.T) {
 	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/routes/chat", ""))
 
 	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/audit?limit=100", ""))
-	if n := len(list(r.v, "entries")); n != 21 {
+	if n := len(list(r.v, "entries")); n != 25 {
 		t.Errorf("audit has %d entries", n)
 	}
 	if strings.Contains(r.body, "sk-test") || strings.Contains(r.body, "sk-wrong") {
