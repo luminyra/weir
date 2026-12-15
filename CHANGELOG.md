@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-15
+
+Released as `v0.1.0`.
+
 - Classify provider stream errors and separate clean truncation from upstream disconnects. Preserve credential updates on queue saturation. The default three-minute upstream idle limit includes non-streaming calls.
 
 - Track RPM by key ID and reclaim idle buckets after five minutes. At 100,000 keys the oldest bucket is replaced. Shared counters use weir_rpm and start a new window on upgrade.
