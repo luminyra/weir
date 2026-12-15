@@ -19,6 +19,7 @@ type Repository interface {
 	CountAdmins(ctx context.Context) (int64, error)
 
 	Project(ctx context.Context, id uuid.UUID) (access.Project, error)
+	ProjectByWard(ctx context.Context, organizationID string) (access.Project, error)
 	Projects(ctx context.Context) ([]access.Project, error)
 	ProjectsPage(ctx context.Context, q page.Query) (page.Page[access.Project], error)
 	CreateProject(ctx context.Context, p *access.Project) error

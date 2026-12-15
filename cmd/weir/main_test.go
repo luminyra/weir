@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/luminyra/seal/safe"
+	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/port/cli"
-	"github.com/luminyra/weir/internal/weir"
 )
 
 func testEnv(t *testing.T, vars map[string]string) (cli.Env, *bytes.Buffer, *bytes.Buffer) {
@@ -68,7 +68,7 @@ func TestCommands(t *testing.T) {
 }
 
 func TestExampleConfig(t *testing.T) {
-	cfg, err := weir.Load([]string{"-config", "../../examples/weir.yaml"}, func(string) (string, bool) { return "", false }, io.Discard)
+	cfg, err := config.Load([]string{"-config", "../../examples/weir.yaml"}, func(string) (string, bool) { return "", false }, io.Discard)
 	if err != nil || cfg.Listen != ":8080" || cfg.Secrets.KeyFile == "" {
 		t.Errorf("%+v %v", cfg, err)
 	}

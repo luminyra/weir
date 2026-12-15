@@ -209,3 +209,38 @@ alerts:
 		t.Error("negative retention accepted")
 	}
 }
+
+func TestWard(t *testing.T) {
+	ok := Ward{Issuer: "https://ward.example", Apps: []string{"tools"}, AdminRoles: []string{"weir.admin"}, Webhook: WardWebhook{Path: "/hooks/ward"},
+		Events: WardEvents{Stream: "WARD_EVENTS", SubjectPrefix: "ward.events", Group: "weir"}}
+	if err := ok.Validate(); err != nil || !ok.Enabled() {
+		t.Fatal(err)
+	}
+	local := ok
+	local.Issuer = "http://127.0.0.1:8080"
+	local.Address, local.SecretKeys = "127.0.0.1:9090", map[string]string{"tools": "sk_x"}
+	local.Events.URL = "nats://127.0.0.1:4222"
+	local.Webhook.AppSecrets = map[string][]string{"tools": {"whsec_x"}}
+	if err := local.Validate(); err != nil || !local.Webhook.Configured() {
+		t.Fatal(err)
+	}
+	if err := (Ward{Webhook: WardWebhook{Path: "/hooks/ward"}}).Validate(); err != nil {
+		t.Errorf("standalone: %v", err)
+	}
+	for name, edit := range map[string]func(*Ward){
+		"no issuer":       func(w *Ward) { w.Issuer = "" },
+		"plain http":      func(w *Ward) { w.Issuer = "http://ward.example" },
+		"no apps":         func(w *Ward) { w.Apps = nil },
+		"no admin roles":  func(w *Ward) { w.AdminRoles = nil },
+		"negative leeway": func(w *Ward) { w.Leeway = -1 },
+		"address alone":   func(w *Ward) { w.Address = "ward:9090" },
+		"relative path":   func(w *Ward) { w.Webhook.Path = "hooks" },
+		"wildcard prefix": func(w *Ward) { w.Events.URL, w.Events.SubjectPrefix = "nats://x", "ward.*" },
+	} {
+		w := ok
+		edit(&w)
+		if err := w.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

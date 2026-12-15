@@ -1,0 +1,267 @@
+package weir
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/luminyra/cask"
+	"github.com/luminyra/conf"
+	"github.com/luminyra/ioc"
+	"github.com/luminyra/obs/telemetry"
+	"github.com/luminyra/resil"
+	"github.com/luminyra/sl"
+	"github.com/luminyra/srv"
+	"github.com/luminyra/weir/internal/adapter/catalog"
+	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/pricing"
+	"github.com/luminyra/weir/internal/adapter/ward"
+	"github.com/luminyra/weir/internal/application/identity"
+	"github.com/luminyra/weir/internal/compose"
+	"github.com/luminyra/weir/internal/config"
+	"github.com/luminyra/weir/internal/port/admin"
+	"github.com/luminyra/weir/internal/port/gateway"
+)
+
+const readHeaderTimeout, idleTimeout = 10 * time.Second, 2 * time.Minute
+
+// The leases of the instance that probes and the one that reads quotas.
+const (
+	probeLease = "probe"
+	quotaLease = "quota"
+)
+
+// Service is the assembled weir process, which srv runs: the internal
+// listener first, so that it answers while weir migrates, then the
+// database setup, the usage writer and the alert dispatcher, the public
+// listener and the background work. They stop in the reverse order, so
+// the usage writer writes what the servers recorded while they drained.
+type Service struct {
+	lifecycle *srv.App
+	runtime   *runtime
+	logger    *slog.Logger
+}
+
+// Watch reloads live while the service runs: the price lists take effect
+// at once, and a change of any setting tagged reload:"restart" is logged
+// as one that waits for a restart. Call Watch before Run.
+func (s *Service) Watch(live *conf.Live[config.Config]) {
+	live.OnChange(func(_, next *config.Config) {
+		if err := loadPrices(s.runtime.prices, next.Pricing, s.logger); err != nil {
+			s.logger.Error("price lists not reloaded", slog.Any("error", err))
+		}
+	})
+	watch(live, s.logger)
+	s.lifecycle.Add(srv.Worker("config", live.Run))
+}
+
+// Run serves until ctx ends, then shuts down gracefully.
+func (s *Service) Run(ctx context.Context) error { return s.lifecycle.Run(ctx) }
+
+func registerService(c *ioc.Container) {
+	// The gateway, with an empty configuration until the database is set
+	// up, and the services bound to it.
+	c.Provide(func(c *ioc.Container) (*runtime, error) {
+		cfg, logger, st := c.Need[*config.Config](), c.Need[*slog.Logger](), c.Need[*store.Store]()
+		ins, services := c.Need[*telemetry.Instruments](), c.Need[*compose.Services]()
+		a := &runtime{cfg: cfg, store: st, prices: c.Need[*pricing.Prices](), clients: c.Need[*clients](), logger: logger,
+			tracer: ins.TracerProvider().Tracer(gateway.Instrumentation), counters: c.Need[*resil.SQLCounterStore](),
+			services: services, catalog: c.Need[*catalog.Catalog]()}
+		metrics, err := gateway.NewMetrics(ins.MeterProvider())
+		if err != nil {
+			return nil, err
+		}
+		g := cfg.Gateway
+		opts := gateway.Options{
+			Keys: st, Prices: a.prices, Recorder: c.Need[*store.UsageWriter](), Metrics: metrics,
+			TracerProvider: ins.TracerProvider(), Logger: logger, Version: c.Need[Options]().Version,
+			MaxBodyBytes: g.MaxBodyBytes, MaxAttempts: g.MaxAttempts, DefaultMaxTokens: g.DefaultMaxTokens, MaxOutputTokens: g.MaxOutputTokens, Catalog: a.catalog,
+			DefaultRPM: g.DefaultRPM, OverloadCooldown: g.OverloadCooldown, RateLimitCooldown: g.RateLimitCooldown,
+			MaxCooldown: g.MaxCooldown, AllowDirect: g.AllowDirect, KeyCacheTTL: g.KeyCacheTTL,
+			Cooldowns: st, CacheTTL: g.CacheTTL, MaxSessions: g.MaxSessions, Counters: a.counters,
+			Disabler: services.Providers,
+		}
+		if g.ShareSessions {
+			opts.Sessions = st
+		}
+		if t := c.Need[tracker](); t.Tracker != nil {
+			opts.Budget = t.Tracker
+			if c.Need[notifier]().Notifier != nil {
+				opts.OnSpend = services.Watch.Spent
+			}
+		}
+		if a.gw, err = gateway.New(gateway.Build(gateway.Data{}, a.clients.get), opts); err != nil {
+			return nil, err
+		}
+		quota := leases{st: st, name: quotaLease, instance: c.Need[instance]()}
+		a.poller = a.gw.NewQuotaPoller(gateway.QuotaOptions{
+			Interval: cfg.Quota.Interval, Refresh: cfg.Quota.Refresh, Timeout: cfg.Quota.Timeout,
+			Save: st.SaveQuota, Read: services.Watch.QuotaRead, Lease: quota.claim, Release: quota.release,
+		})
+		services.Bind(a.gw, a.poller)
+		if id := c.Need[*identity.Service](); id != nil {
+			id.KeysRevoked = func(_ context.Context, ids []string) {
+				for _, k := range ids {
+					a.gw.ForgetKey(k)
+				}
+			}
+		}
+		return a, nil
+	})
+	c.Provide(func(c *ioc.Container) (*Service, error) {
+		cfg, logger, a := c.Need[*config.Config](), c.Need[*slog.Logger](), c.Need[*runtime]()
+		life := cfg.Lifecycle
+		life.Logger = logger
+		lifecycle := srv.New(life)
+		s := &Service{lifecycle: lifecycle, runtime: a, logger: logger}
+		db := c.Need[*cask.DB]()
+		lifecycle.Check("postgres", db.Ping)
+
+		servers := map[string]*srv.HTTPServer{}
+		// First, so that weir answers /livez while it migrates; probes and
+		// scrapes are not traced.
+		if !cfg.Internal.Disabled {
+			servers["internal"] = lifecycle.InternalServer(cfg.Internal.Address, map[string]http.Handler{
+				"GET /metrics": c.Need[*telemetry.Instruments]().PrometheusHandler(),
+			})
+			lifecycle.Add(srv.Serve("internal", servers["internal"]))
+		}
+		lifecycle.Add(srv.Hook("database", func(ctx context.Context) error { return setUp(ctx, cfg, db, a) }, nil))
+		// Before the servers, so that it stops after them and writes what
+		// they recorded while they drained.
+		lifecycle.Add(srv.Worker("usage", c.Need[*store.UsageWriter]().Run))
+		if n := c.Need[notifier](); n.Notifier != nil {
+			// Stops after the servers, which may still emit alerts.
+			lifecycle.Add(srv.Serve("alerts", n.Dispatcher()))
+		}
+		public, err := publicHandler(c, a)
+		if err != nil {
+			return nil, err
+		}
+		protocols := new(http.Protocols)
+		protocols.SetHTTP1(true)
+		protocols.SetUnencryptedHTTP2(true)
+		servers["public"] = srv.HTTP(cfg.Listen, &http.Server{
+			Handler: public, Protocols: protocols,
+			ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout,
+			ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelDebug),
+			// No ReadTimeout or WriteTimeout: they would cut streams short.
+		})
+		lifecycle.Add(srv.Serve("public", servers["public"]))
+		addWorkers(c, lifecycle, a)
+		if started := c.Need[Options]().Started; started != nil {
+			lifecycle.Add(srv.Hook("started", func(context.Context) error {
+				addrs := map[string]net.Addr{}
+				for name, s := range servers {
+					addrs[name] = s.Addr()
+				}
+				started(addrs)
+				return nil
+			}, nil))
+		}
+		for name, s := range servers {
+			lifecycle.Add(srv.Hook("log-"+name, func(context.Context) error {
+				logger.Info("listening", slog.String("listener", name), slog.String("address", s.Addr().String()))
+				return nil
+			}, nil))
+		}
+		return s, nil
+	})
+}
+
+// setUp migrates the database when cfg says so, claims its schema for a
+// team gateway, seals the credentials of an old key with the current one,
+// and loads the configuration the gateway serves.
+func setUp(ctx context.Context, cfg *config.Config, db *cask.DB, a *runtime) error {
+	if err := db.Ping(ctx); err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	if cfg.Migrate {
+		if err := store.MigrateAll(ctx, db, a.store); err != nil {
+			return err
+		}
+	}
+	if err := a.store.ClaimWorkspace(ctx, "team"); err != nil {
+		return err
+	}
+	if n, err := a.store.ResealCredentials(ctx); err != nil {
+		return fmt.Errorf("reseal credentials: %w", err)
+	} else if n > 0 {
+		a.logger.Info("credentials sealed with the current key", slog.Int("credentials", n))
+	}
+	return a.reload(ctx)
+}
+
+// publicHandler serves the model APIs, the admin API and, with ward,
+// ward's webhooks, with the access log and the server spans.
+func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
+	cfg, logger := c.Need[*config.Config](), c.Need[*slog.Logger]()
+	opts := admin.Options{Services: a.services.Admin(), Auth: a.gw}
+	mux := http.NewServeMux()
+	if id := c.Need[*identity.Service](); id != nil {
+		opts.Tokens = id
+		if w := cfg.Ward.Webhook; w.Configured() {
+			h, err := ward.Webhook(ward.WebhookConfig{Secrets: w.Secrets, AppSecrets: w.AppSecrets}, id, logger)
+			if err != nil {
+				return nil, fmt.Errorf("ward.webhook: %w", err)
+			}
+			mux.Handle("POST "+w.Path, h)
+		}
+	}
+	mux.Handle(admin.Prefix, admin.New(opts))
+	mux.Handle("/", a.gw)
+	handler := http.Handler(mux)
+	if cfg.AccessLog {
+		handler = sl.HTTPMiddleware(logger, sl.HTTPConfig{RequestIDHeader: "X-Request-Id"})(handler)
+	}
+	// Outermost, so that the access log records the server span, which
+	// continues a trace the client sent in traceparent.
+	return c.Need[*telemetry.Instruments]().HTTP(handler), nil
+}
+
+// addWorkers adds the background work: the configuration's notifications
+// and refresh, maintenance, alerts on keys about to expire, the catalog
+// sync, the quota reads, the prober and ward's events.
+func addWorkers(c *ioc.Container, lifecycle *srv.App, a *runtime) {
+	cfg, st := c.Need[*config.Config](), c.Need[*store.Store]()
+	lifecycle.Add(
+		srv.Worker("listen", func(ctx context.Context) error { a.listen(ctx); return nil }),
+		srv.Worker("refresh", func(ctx context.Context) error { every(ctx, cfg.ReloadInterval, a.refresh); return nil }),
+		srv.Worker("maintenance", func(ctx context.Context) error {
+			maintain := a.job("maintenance", a.maintain)
+			maintain(ctx)
+			every(ctx, time.Hour, maintain)
+			return nil
+		}),
+		srv.Worker("key-expiry", func(ctx context.Context) error {
+			check := a.job("keys.expiry", a.services.Watch.KeysExpiring)
+			check(ctx)
+			every(ctx, time.Hour, check)
+			return nil
+		}),
+	)
+	if !cfg.Catalog.Disabled {
+		lifecycle.Add(srv.Worker("catalog", a.syncLoop))
+	}
+	if !cfg.Quota.Disabled {
+		lifecycle.Add(srv.Worker("quota", a.poller.Run))
+	}
+	if p := cfg.Probe; !p.Disabled {
+		probe := leases{st: st, name: probeLease, instance: c.Need[instance]()}
+		prober := a.gw.NewProber(gateway.ProberOptions{
+			Interval: p.Interval, MinBackoff: p.MinBackoff, MaxBackoff: p.MaxBackoff, Timeout: p.Timeout,
+			Recover: a.services.Providers.RecoverProvider, RecoverCredential: a.services.Providers.RecoverCredential, Clear: st.ClearCooldown,
+			Lease: probe.claim, Release: probe.release,
+		})
+		lifecycle.Add(srv.Worker("probe", prober.Run))
+	}
+	if id := c.Need[*identity.Service](); id != nil && cfg.Ward.Events.URL != "" {
+		e := cfg.Ward.Events
+		consumer := ward.NewConsumer(ward.EventsConfig{URL: e.URL, CredsFile: e.CredsFile, Stream: e.Stream, SubjectPrefix: e.SubjectPrefix, Group: e.Group},
+			id, c.Need[*slog.Logger]())
+		lifecycle.Add(srv.Worker("ward-events", consumer.Run))
+	}
+}

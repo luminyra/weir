@@ -2,9 +2,11 @@ package apps
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/app"
 )
@@ -36,7 +38,16 @@ func TestGrantsAndLink(t *testing.T) {
 	if _, err := c.Save(t.Context(), actor, name, change); err == nil || r.commits != 1 {
 		t.Fatal("unverified link committed")
 	}
-	c.TrustedWard = func(i, s string) bool { return i == issuer && s == id }
+	c.Wards = wards(func(i, s string) error {
+		if i != issuer || s != "tool" {
+			return domain.ErrInvalid
+		}
+		return nil
+	})
+	other := "other"
+	if _, err := c.Save(t.Context(), actor, name, Change{WardIssuer: &issuer, WardAppID: &other}); !errors.Is(err, domain.ErrInvalid) || r.commits != 1 {
+		t.Fatal("refused link committed", err)
+	}
 	b, err := c.Save(t.Context(), actor, name, change)
 	if err != nil || b.ID != a.ID || !b.Allows("FAST") || !b.Allows("team/long") || b.Allows("long") {
 		t.Fatal(b, err)
@@ -47,3 +58,7 @@ func TestGrantsAndLink(t *testing.T) {
 		t.Fatal("disabled caller")
 	}
 }
+
+type wards func(issuer, id string) error
+
+func (w wards) VerifyApp(_ context.Context, issuer, id string) error { return w(issuer, id) }

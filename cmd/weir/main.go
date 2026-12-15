@@ -8,6 +8,7 @@
 //	weir admin bootstrap -config weir.yaml  create the first admin and key
 //	weir admin <resource> <command>         manage weir over its admin API
 //	weir usage                              show spending
+//	weir me keys create name=laptop         make a key for yourself with a ward token
 //	weir connect claude-code|codex          point a coding tool at weir
 //	weir version                            print the version
 package main
@@ -24,8 +25,10 @@ import (
 
 	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/srv"
+	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/application/members"
+	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/personal"
 	"github.com/luminyra/weir/internal/port/cli"
 	"github.com/luminyra/weir/internal/port/gateway"
@@ -61,6 +64,8 @@ func run(ctx context.Context, args []string, env cli.Env) error {
 		}
 	case "usage":
 		err = cli.Usage(ctx, args, env)
+	case "me":
+		err = cli.Me(ctx, args, env)
 	case "connect":
 		err = cli.Connect(ctx, args, env)
 	case "version":
@@ -88,6 +93,7 @@ const help = `usage: weir <command> [flags]
   keygen     print a new key for secrets.key
   admin      bootstrap, or manage members, keys, providers, routes and budgets
   usage      show spending
+  me         your own keys and budgets; with a ward token, make and revoke keys
   connect    point Claude Code or Codex at weir
   version    print the version
 
@@ -95,16 +101,16 @@ Run a command with -h for its flags.
 `
 
 func migrate(ctx context.Context, args []string, env cli.Env) error {
-	cfg, err := weir.Load(args, env.Lookup, env.Stderr)
+	cfg, err := config.Load(args, env.Lookup, env.Stderr)
 	if err != nil {
 		return err
 	}
-	db, st, err := weir.Open(&cfg, nil, nil)
+	db, st, err := persistence.Open(cfg.Database, nil, nil)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	if err := weir.Migrate(ctx, db, st); err != nil {
+	if err := persistence.MigrateAll(ctx, db, st); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintln(env.Stdout, "schema up to date")
@@ -123,32 +129,32 @@ func bootstrap(ctx context.Context, args []string, env cli.Env) error {
 	fs.SetOutput(env.Stderr)
 	name := fs.String("name", "admin", "name of the admin member")
 	email := fs.String("email", "", "email of the admin member")
-	config := fs.String("config", "", "configuration file (WEIR_CONFIG)")
+	configFile := fs.String("config", "", "configuration file (WEIR_CONFIG)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	var confArgs []string
-	if *config != "" {
-		confArgs = []string{"-config", *config}
+	if *configFile != "" {
+		confArgs = []string{"-config", *configFile}
 	}
-	cfg, err := weir.Load(confArgs, env.Lookup, env.Stderr)
+	cfg, err := config.Load(confArgs, env.Lookup, env.Stderr)
 	if err != nil {
 		return err
 	}
-	db, st, err := weir.Open(&cfg, nil, nil)
+	db, st, err := persistence.Open(cfg.Database, nil, nil)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 	if cfg.Migrate {
-		if err := weir.Migrate(ctx, db, st); err != nil {
+		if err := persistence.MigrateAll(ctx, db, st); err != nil {
 			return err
 		}
 	}
 	if err := st.ClaimWorkspace(ctx, "team"); err != nil {
 		return err
 	}
-	svc := members.Service{Repo: st, Changes: &changes.Service{Store: st}, Prefix: gateway.KeyPrefix}
+	svc := members.Service{Repo: st, Changes: &changes.Service{Store: st}, Prefix: gateway.KeyPrefix, Ward: cfg.Ward.Enabled()}
 	raw, m, err := svc.Bootstrap(ctx, *name, *email)
 	if err != nil {
 		return err

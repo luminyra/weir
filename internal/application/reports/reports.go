@@ -71,10 +71,14 @@ func (s *Service) Summary(ctx context.Context, req SummaryRequest) (Summary, err
 	return s.summarize(ctx, q, req.Project)
 }
 
-// OwnSummary totals a member's usage of one application, by day unless
-// req says otherwise; req's member and application are ignored.
+// OwnSummary totals a member's usage of one application, or of all with a
+// zero application, by day unless req says otherwise; req's member and
+// application are ignored.
 func (s *Service) OwnSummary(ctx context.Context, member, application uuid.UUID, req SummaryRequest) (Summary, error) {
-	q := UsageQuery{From: req.From, To: req.To, By: req.By, Session: req.Session, Member: &member, Application: &application}
+	q := UsageQuery{From: req.From, To: req.To, By: req.By, Session: req.Session, Member: &member}
+	if application != (uuid.UUID{}) {
+		q.Application = &application
+	}
 	if q.By == "" {
 		q.By = ByDay
 	}

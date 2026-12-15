@@ -1,4 +1,7 @@
-package weir
+// Package compose builds weir's application services over its adapters.
+// Both composition roots use it: the team server in internal/weir and the
+// personal gateway in internal/personal.
+package compose
 
 import (
 	"context"
@@ -26,9 +29,11 @@ import (
 // required.
 type Deps struct {
 	Store *store.Store
-	// TrustedWard checks an operator-verified Ward link of an
-	// application.
-	TrustedWard func(issuer, id string) bool
+	// Wards checks the ward apps that applications link to; nil refuses
+	// links.
+	Wards apps.Wards
+	// Ward is set when ward signs members in.
+	Ward bool
 	// Reload applies the database configuration in this process after a
 	// change; other processes reload on the notification.
 	Reload func(context.Context) error
@@ -79,10 +84,10 @@ func NewServices(d Deps) *Services {
 	st := d.Store
 	sender := &alerting.Sender{Notifier: d.Notifier, Logger: d.Logger}
 	s := &Services{Changes: &changes.Service{Store: st, Reload: d.Reload, Logger: d.Logger}}
-	s.Members = &members.Service{Repo: st, Changes: s.Changes, Prefix: gateway.KeyPrefix}
-	s.AppCommands = apps.Commands{Repository: st, TrustedWard: d.TrustedWard}
+	s.Members = &members.Service{Repo: st, Changes: s.Changes, Prefix: gateway.KeyPrefix, Ward: d.Ward}
+	s.AppCommands = apps.Commands{Repository: st, Wards: d.Wards}
 	s.AppQueries = apps.Queries{Reader: st}
-	s.Keys = apps.Keys{Repository: st, Directory: s.Members, Prefix: gateway.KeyPrefix}
+	s.Keys = apps.Keys{Repository: st, Directory: s.Members, Prefix: gateway.KeyPrefix, Ward: d.Ward}
 	s.Providers = &providers.Service{Repo: st, Endpoints: provider.Resolver{}, Alerts: sender, Changes: s.Changes}
 	s.Routes = &routes.Service{Repo: st, Endpoints: provider.Resolver{}, Syncer: d.Syncer, Alerts: sender, Changes: s.Changes,
 		AlertCatalog: d.Alerts.Catalog, Logger: d.Logger}

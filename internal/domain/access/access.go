@@ -24,14 +24,21 @@ const (
 
 // Member is a person or service that uses the gateway.
 type Member struct {
-	ID        uuid.UUID `json:"id"`
-	Name      string    `json:"name"`
-	Email     string    `json:"email,omitempty"`
-	Role      Role      `json:"role"`
-	Disabled  bool      `json:"disabled,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID       uuid.UUID `json:"id"`
+	Name     string    `json:"name"`
+	Email    string    `json:"email,omitempty"`
+	Role     Role      `json:"role"`
+	Disabled bool      `json:"disabled,omitempty"`
+	// WardAppID and WardUserID name the ward user the member stands for,
+	// empty for a member weir keeps alone.
+	WardAppID  string    `json:"ward_app_id,omitempty"`
+	WardUserID string    `json:"ward_user_id,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
+
+// Linked reports whether the member stands for a ward user.
+func (m *Member) Linked() bool { return m.WardUserID != "" }
 
 // Validate checks the member's fields.
 func (m *Member) Validate() error {
@@ -41,6 +48,9 @@ func (m *Member) Validate() error {
 	if m.Role != RoleAdmin && m.Role != RoleMember {
 		return domain.Invalid("role", `must be "admin" or "member"`)
 	}
+	if (m.WardAppID == "") != (m.WardUserID == "") {
+		return domain.Invalid("ward_user_id", "set or clear both ward fields")
+	}
 	return nil
 }
 
@@ -49,8 +59,12 @@ type Project struct {
 	ID          uuid.UUID `json:"id"`
 	Name        string    `json:"name"`
 	Description string    `json:"description,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	// WardOrganizationID is the ward organization the project stands for:
+	// the keys its members make for themselves while acting for the
+	// organization go to the project.
+	WardOrganizationID string    `json:"ward_organization_id,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
 }
 
 // Validate checks the project's fields.

@@ -7,6 +7,7 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/luminyra/weir/internal/application/alerting"
 	"github.com/luminyra/weir/internal/application/apps"
 	"github.com/luminyra/weir/internal/application/budgets"
+	"github.com/luminyra/weir/internal/application/identity"
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/application/members"
 	"github.com/luminyra/weir/internal/application/providers"
@@ -37,6 +39,7 @@ type API struct {
 	svc     Services
 	private *PrivateControl
 	auth    Authenticator
+	tokens  Tokens
 	now     func() time.Time
 	mux     *http.ServeMux
 }
@@ -46,6 +49,15 @@ type API struct {
 // *gateway.Gateway implements it.
 type Authenticator interface {
 	Authenticate(r *http.Request) (*inference.Principal, error)
+}
+
+// Tokens signs in the users of ward access tokens. *identity.Service
+// implements it.
+type Tokens interface {
+	// Authenticate returns the principal of a token. Its errors match
+	// seal.ErrUnauthenticated, identity.ErrForbidden or
+	// inference.ErrUnavailable.
+	Authenticate(ctx context.Context, token string) (*inference.Principal, error)
 }
 
 // Services are the application services the API calls. A private API
@@ -75,11 +87,13 @@ type Options struct {
 	Services
 	Private *PrivateControl
 	Auth    Authenticator
+	// Tokens, when set, takes ward access tokens besides keys.
+	Tokens Tokens
 }
 
 // New returns the API.
 func New(o Options) *API {
-	a := &API{svc: o.Services, private: o.Private, auth: o.Auth, now: time.Now}
+	a := &API{svc: o.Services, private: o.Private, auth: o.Auth, tokens: o.Tokens, now: time.Now}
 	m := http.NewServeMux()
 	a.mux = m
 	admin := func(pattern string, h handler) { m.Handle(pattern, a.wrap(h, true)) }
@@ -87,6 +101,8 @@ func New(o Options) *API {
 
 	self("GET /weir/v1/me", a.me)
 	self("GET /weir/v1/me/keys", a.myKeys)
+	self("POST /weir/v1/me/keys", a.createMyKey)
+	self("DELETE /weir/v1/me/keys/{id}", a.revokeMyKey)
 	self("GET /weir/v1/me/usage", a.myUsage)
 	self("GET /weir/v1/me/budgets", a.myBudgets)
 
@@ -186,18 +202,31 @@ func (a *API) wrap(h handler, adminOnly bool) http.Handler {
 			}
 			return h(w, r, &inference.Principal{Member: a.private.Owner, Key: &access.Key{ID: "personal-control", MemberID: a.private.Owner.ID, ApplicationID: app.DefaultID}})
 		}
-		p, err := a.auth.Authenticate(r)
+		p, err := a.authenticate(r)
 		switch {
+		case errors.Is(err, identity.ErrForbidden):
+			return errs.Wrap(err, "authenticate", trans.Status(trans.PermissionDenied), errs.Public.Attr(err.Error()))
 		case errors.Is(err, inference.ErrUnavailable):
 			return errs.Wrap(err, "authenticate", trans.Status(trans.Unavailable), errs.Public.Attr("keys cannot be checked right now"))
 		case err != nil:
 			w.Header().Set("WWW-Authenticate", "Bearer")
-			return errs.Wrap(seal.ErrUnauthenticated, "authenticate", trans.Status(trans.Unauthenticated), errs.Public.Attr("invalid API key"))
+			return errs.Wrap(seal.ErrUnauthenticated, "authenticate", trans.Status(trans.Unauthenticated), errs.Public.Attr("invalid API key or token"))
 		case adminOnly && !p.IsAdmin():
 			return errs.New("not an admin key", trans.Status(trans.PermissionDenied), errs.Public.Attr("this key may not use the admin API"))
 		}
 		return h(w, r, p)
 	})
+}
+
+// authenticate checks the request's key, or its ward access token when
+// ward signs members in: a bearer token that is a JWT.
+func (a *API) authenticate(r *http.Request) (*inference.Principal, error) {
+	if a.tokens != nil {
+		if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && strings.Count(token, ".") == 2 {
+			return a.tokens.Authenticate(r.Context(), strings.TrimSpace(token))
+		}
+	}
+	return a.auth.Authenticate(r)
 }
 
 // fail maps domain errors to API errors.

@@ -8,11 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/luminyra/seal"
 	"github.com/luminyra/weir/internal/domain/alert"
 
 	"github.com/luminyra/cask"
@@ -28,8 +31,9 @@ import (
 // Config is the whole configuration file. Sections tagged reload:"restart"
 // keep their value until the next start.
 type Config struct {
-	WardIssuer string   `yaml:"ward_issuer" env:"WARD_ISSUER" reload:"restart"`
-	WardApps   []string `yaml:"ward_apps" env:"WARD_APPS" reload:"restart"`
+	// Ward makes ward the identity source of the admin API; without it
+	// weir runs standalone, with its own members and admin keys.
+	Ward Ward `yaml:"ward" env:"WARD" reload:"restart"`
 	// Listen is the address of the model APIs and the admin API.
 	Listen string `yaml:"listen" env:"LISTEN" default:":8080" reload:"restart" usage:"address of the model and admin APIs"`
 	// Internal is the address of the probes and the metrics.
@@ -384,10 +388,110 @@ func (p Pricing) Catalog() ([]toll.Entry, error) {
 	return entries, nil
 }
 
+// Ward signs weir's members in: the admin API and the CLI take ward access
+// tokens of Apps, ward's roles say who administers weir, and ward's events
+// disable the members whose users ward disables or deletes. Without an
+// issuer weir runs standalone.
+type Ward struct {
+	// Issuer is ward's issuer setting; its keys are read from
+	// <issuer>/.well-known/jwks.json.
+	Issuer string          `yaml:"issuer" env:"ISSUER" usage:"ward's issuer URL; empty runs weir standalone"`
+	JWKS   seal.JWKSConfig `yaml:"jwks" env:"JWKS"`
+	Leeway time.Duration   `yaml:"leeway" env:"LEEWAY" default:"30s" usage:"clock skew allowed on ward's tokens"`
+	// Apps are the ward apps whose access tokens weir takes, the aud of
+	// the tokens.
+	Apps []string `yaml:"apps" env:"APPS" usage:"ward apps whose access tokens weir takes"`
+	// AdminRoles are the app roles that make a user a weir admin; the
+	// other users of Apps are members.
+	AdminRoles []string `yaml:"admin_roles" env:"ADMIN_ROLES" default:"weir.admin" usage:"ward app roles that make a user a weir admin"`
+	// MemberRoles, when set, are the roles a user needs to be let in at
+	// all; empty lets every user of Apps in as a member.
+	MemberRoles []string `yaml:"member_roles" env:"MEMBER_ROLES" usage:"ward app roles that let a user in; empty lets every user in"`
+	// Address is ward's gRPC address, host:port, with which weir checks the
+	// ward apps that applications link to, using SecretKeys.
+	Address string `yaml:"address" env:"ADDRESS" usage:"ward's gRPC address, which checks the apps that applications link to"`
+	// SecretKeys are the ward secret keys (sk_...) of the apps that weir
+	// may link applications to, by app ID.
+	SecretKeys map[string]string `yaml:"secret_keys" secret:"true"`
+	// Insecure calls ward without TLS, inside a private network only.
+	Insecure bool `yaml:"insecure" env:"INSECURE" usage:"call ward's gRPC API without TLS"`
+	// Webhook receives ward's user events on the public listener.
+	Webhook WardWebhook `yaml:"webhook" env:"WEBHOOK"`
+	// Events reads ward's user events from NATS JetStream.
+	Events WardEvents `yaml:"events" env:"EVENTS"`
+}
+
+// Enabled reports whether ward is the identity source.
+func (w Ward) Enabled() bool { return w.Issuer != "" }
+
+// WardWebhook receives the webhooks ward posts of its users.
+type WardWebhook struct {
+	Path string `yaml:"path" env:"PATH" default:"/hooks/ward" usage:"where ward posts its webhooks"`
+	// Secrets are the whsec_ secrets of webhooks that take the events of
+	// every app; AppSecrets those of each app's own, by app ID. No secret
+	// turns the webhook off.
+	Secrets    []string            `yaml:"secrets" env:"SECRETS" secret:"true" usage:"whsec_ secrets of ward's webhooks"`
+	AppSecrets map[string][]string `yaml:"app_secrets" secret:"true"`
+}
+
+// Configured reports whether a secret is set, which turns the webhook on.
+func (w WardWebhook) Configured() bool {
+	return len(w.Secrets) > 0 || slices.ContainsFunc(slices.Collect(maps.Values(w.AppSecrets)), func(s []string) bool { return len(s) > 0 })
+}
+
+// WardEvents reads the user events that ward publishes to NATS JetStream.
+type WardEvents struct {
+	// URL is the NATS that ward publishes to; empty reads no events.
+	URL       string `yaml:"url" env:"URL" usage:"NATS that ward publishes its events to; empty reads none"`
+	CredsFile string `yaml:"creds_file" env:"CREDS_FILE" usage:"NATS credentials file"`
+	// Stream is ward's stream and SubjectPrefix its nats.subject_prefix.
+	Stream        string `yaml:"stream" env:"STREAM" default:"WARD_EVENTS" usage:"ward's JetStream stream"`
+	SubjectPrefix string `yaml:"subject_prefix" env:"SUBJECT_PREFIX" default:"ward.events" usage:"ward's nats.subject_prefix"`
+	// Group is the durable consumer that weir's replicas share.
+	Group string `yaml:"group" env:"GROUP" default:"weir" usage:"durable consumer weir's replicas share"`
+}
+
+// Validate checks the settings.
+func (w Ward) Validate() error {
+	if !w.Enabled() {
+		if len(w.Apps) > 0 || w.Address != "" || w.Webhook.Configured() || w.Events.URL != "" {
+			return errors.New("ward: issuer is required with the other ward settings")
+		}
+		return nil
+	}
+	var errs []error
+	u, err := url.Parse(w.Issuer)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Hostname()))) {
+		errs = append(errs, errors.New("ward.issuer: expected an HTTPS URL, or HTTP on loopback"))
+	}
+	if len(w.Apps) == 0 {
+		errs = append(errs, errors.New("ward.apps: name the ward apps whose tokens weir takes"))
+	}
+	if len(w.AdminRoles) == 0 {
+		errs = append(errs, errors.New("ward.admin_roles: name the roles of weir's admins"))
+	}
+	if w.Leeway < 0 {
+		errs = append(errs, errors.New("ward.leeway: must not be negative"))
+	}
+	if (w.Address == "") != (len(w.SecretKeys) == 0) {
+		errs = append(errs, errors.New("ward.address and ward.secret_keys: set both or neither"))
+	}
+	if !strings.HasPrefix(w.Webhook.Path, "/") {
+		errs = append(errs, errors.New("ward.webhook.path: must start with /"))
+	}
+	if w.Events.URL != "" && (w.Events.Stream == "" || w.Events.Group == "" || w.Events.SubjectPrefix == "" || strings.ContainsAny(w.Events.SubjectPrefix, "*> ")) {
+		errs = append(errs, errors.New("ward.events: stream, group and a subject_prefix without wildcards are required"))
+	}
+	return errors.Join(errs...)
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
+}
+
 // Decode decodes a YAML configuration file.
 func Decode(data []byte, v any) error { return yaml.Unmarshal(data, v) }
-
-// TrustedWard checks an association preverified by the deployment operator.
-func (c *Config) TrustedWard(issuer, id string) bool {
-	return issuer != "" && id != "" && issuer == c.WardIssuer && slices.Contains(c.WardApps, id)
-}

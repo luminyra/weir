@@ -94,6 +94,15 @@ func (m *memory) Project(_ context.Context, id uuid.UUID) (access.Project, error
 	return access.Project{}, domain.ErrNotFound
 }
 
+func (m *memory) ProjectByWard(_ context.Context, org string) (access.Project, error) {
+	for _, v := range m.projects {
+		if v.WardOrganizationID == org {
+			return v, nil
+		}
+	}
+	return access.Project{}, domain.ErrNotFound
+}
+
 func (m *memory) Projects(context.Context) ([]access.Project, error) {
 	var out []access.Project
 	for _, v := range m.projects {

@@ -25,9 +25,11 @@ import (
 	"github.com/luminyra/seal"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/tick"
+	wardsdk "github.com/luminyra/ward/sdk"
+	"github.com/luminyra/weir/internal/adapter/ward"
+	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/port/cli"
 	"github.com/luminyra/weir/internal/port/gateway"
-	"github.com/luminyra/weir/internal/weir"
 )
 
 // Persist the personal API key separately from the CLI and plugin logins.
@@ -177,25 +179,33 @@ func Serve(ctx context.Context, args []string, env cli.Env) error {
 	if *configFile != "" {
 		confArgs = []string{"-config", *configFile}
 	}
-	cfg, err := weir.Load(confArgs, env.Lookup, env.Stderr)
+	cfg, err := config.Load(confArgs, env.Lookup, env.Stderr)
 	if err != nil {
 		return err
 	}
 	if cfg.Database.URL == "" {
 		return errors.New("personal mode requires PostgreSQL, set WEIR_DATABASE_URL")
 	}
-	db, st, err := weir.Open(&cfg, nil, nil)
+	db, st, err := persistence.Open(cfg.Database, nil, nil)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 	if cfg.Migrate {
-		if err := weir.Migrate(ctx, db, st); err != nil {
+		if err := persistence.MigrateAll(ctx, db, st); err != nil {
 			return err
 		}
 	}
 	writer := persistence.NewUsageWriter(st, persistence.UsageWriterConfig{})
-	boot := startup{trustedWard: cfg.TrustedWard, st: st, seed: seed, recorder: writer}
+	boot := startup{st: st, seed: seed, recorder: writer}
+	if w := cfg.Ward; w.Address != "" {
+		d, err := ward.Dial(w.Issuer, wardsdk.ClientConfig{Address: w.Address, SecretKeys: w.SecretKeys, Insecure: w.Insecure})
+		if err != nil {
+			return fmt.Errorf("ward: %w", err)
+		}
+		defer d.Close()
+		boot.wards = d
+	}
 	plugins := map[string]*plugin{"codex": newPlugin("codex", "openai"), "claude": newPlugin("claude", "openai")}
 	for _, file := range files {
 		id, p, err := inspect(ctx, file)

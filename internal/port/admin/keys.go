@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/luminyra/errs"
+	"github.com/luminyra/trans"
 	"github.com/luminyra/weir/internal/application/apps"
 	"github.com/luminyra/weir/internal/application/inference"
 )
@@ -113,8 +115,46 @@ func (a *API) myKeys(w http.ResponseWriter, r *http.Request, p *inference.Princi
 		return err
 	}
 	list, err := a.svc.Keys.Own(r.Context(), p.Member.ID, p.Key.ApplicationID, q)
+	if p.Ward != nil {
+		list, err = a.svc.Keys.Mine(r.Context(), p.Member.ID, q)
+	}
 	if err != nil {
 		return fail(err)
 	}
 	return replyPage(w, "keys", list)
+}
+
+type ownKeyRequest struct {
+	Application string     `json:"application"`
+	Name        string     `json:"name"`
+	Project     string     `json:"project"`
+	Allowed     []string   `json:"allowed"`
+	RPM         int        `json:"rpm"`
+	ExpiresAt   *time.Time `json:"expires_at"`
+}
+
+// createMyKey makes a key for the member signed in with ward.
+func (a *API) createMyKey(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {
+	if p.Ward == nil {
+		return errs.New("not signed in with ward", trans.Status(trans.PermissionDenied), errs.Public.Attr("sign in with a ward access token to make keys for yourself"))
+	}
+	var req ownKeyRequest
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	in := apps.Issue{Application: req.Application, Project: req.Project, Name: req.Name, Allowed: req.Allowed, RPM: req.RPM, ExpiresAt: req.ExpiresAt}
+	raw, k, err := a.svc.Keys.IssueOwn(r.Context(), actorOf(p), p.Member, p.Ward.OrganizationID, in)
+	if err != nil {
+		return fail(err)
+	}
+	return reply(w, http.StatusCreated, map[string]any{"key": raw, "record": k})
+}
+
+// revokeMyKey revokes a key of the caller's.
+func (a *API) revokeMyKey(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {
+	k, err := a.svc.Keys.RevokeOwn(r.Context(), actorOf(p), p.Member.ID, r.PathValue("id"), a.now())
+	if err != nil {
+		return fail(err)
+	}
+	return reply(w, http.StatusOK, k)
 }

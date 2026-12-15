@@ -41,7 +41,16 @@ func (s *keyStore) Member(_ context.Context, ref string) (access.Member, error) 
 
 func (s *keyStore) Project(_ context.Context, ref string) (access.Project, error) {
 	for _, p := range s.projects {
-		if p.Name == ref {
+		if p.Name == ref || p.ID.String() == ref {
+			return p, nil
+		}
+	}
+	return access.Project{}, domain.ErrNotFound
+}
+
+func (s *keyStore) ProjectByWard(_ context.Context, org string) (access.Project, error) {
+	for _, p := range s.projects {
+		if p.WardOrganizationID == org {
 			return p, nil
 		}
 	}
@@ -165,5 +174,48 @@ func TestKeys(t *testing.T) {
 	}
 	if len(s.forgot) != 3 {
 		t.Errorf("forgot %v", s.forgot)
+	}
+}
+
+func TestOwnKeys(t *testing.T) {
+	ctx := t.Context()
+	admin := access.Member{ID: uuid.NewV7(), Name: "root", Role: access.RoleAdmin, WardAppID: "tools", WardUserID: "u-root"}
+	ann := access.Member{ID: uuid.NewV7(), Name: "ann", Role: access.RoleMember, WardAppID: "tools", WardUserID: "u-ann"}
+	local := access.Member{ID: uuid.NewV7(), Name: "local", Role: access.RoleMember}
+	acme := access.Project{ID: uuid.NewV7(), Name: "acme", WardOrganizationID: "org-acme"}
+	other := access.Project{ID: uuid.NewV7(), Name: "other"}
+	s := &keyStore{keys: map[string]access.Key{}, members: []access.Member{admin, ann, local}, projects: []access.Project{acme, other}}
+	keys := Keys{Repository: keyRepo{s}, Directory: s, Cache: s, Prefix: "weir", Ward: true}
+
+	if _, _, err := keys.Issue(ctx, access.Actor{}, Issue{Member: "local"}); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("key of a local member in ward mode: %v", err)
+	}
+	_, k, err := keys.IssueOwn(ctx, access.Actor{Member: ann.ID}, ann, "org-acme", Issue{Name: "laptop", Admin: true})
+	if err != nil || k.Admin || k.MemberID != ann.ID || k.ProjectID == nil || *k.ProjectID != acme.ID {
+		t.Fatalf("own key %+v %v", k, err)
+	}
+	if _, _, err := keys.IssueOwn(ctx, access.Actor{Member: ann.ID}, ann, "org-acme", Issue{Project: "other"}); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("another project: %v", err)
+	}
+	if _, _, err := keys.IssueOwn(ctx, access.Actor{Member: ann.ID}, ann, "", Issue{Project: "acme"}); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("project without the organization: %v", err)
+	}
+	if _, k2, err := keys.IssueOwn(ctx, access.Actor{Member: admin.ID}, admin, "", Issue{Project: "other"}); err != nil || *k2.ProjectID != other.ID {
+		t.Errorf("admin's project: %+v %v", k2, err)
+	}
+	if _, k3, err := keys.IssueOwn(ctx, access.Actor{Member: ann.ID}, ann, "org-none", Issue{}); err != nil || k3.ProjectID != nil {
+		t.Errorf("unlinked organization: %+v %v", k3, err)
+	}
+	if list, err := keys.Mine(ctx, ann.ID, page.Query{}); err != nil || len(list.Items) != 2 || s.listed[1] != nil {
+		t.Errorf("mine %+v %v", list, err)
+	}
+	if _, err := keys.RevokeOwn(ctx, access.Actor{Member: admin.ID}, admin.ID, k.ID, time.Now()); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("revoked another's key: %v", err)
+	}
+	if _, err := keys.RevokeOwn(ctx, access.Actor{Member: ann.ID}, ann.ID, "missing", time.Now()); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("revoked a missing key: %v", err)
+	}
+	if r, err := keys.RevokeOwn(ctx, access.Actor{Member: ann.ID}, ann.ID, k.ID, time.Now()); err != nil || r.RevokedAt == nil {
+		t.Errorf("revoke own %+v %v", r, err)
 	}
 }

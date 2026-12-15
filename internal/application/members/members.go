@@ -23,7 +23,14 @@ type Service struct {
 	Changes Changes
 	// Prefix is the prefix of the API keys Bootstrap issues.
 	Prefix string
+	// Ward is set when ward signs members in: they appear on their first
+	// call instead of being created here, and ward says their role.
+	Ward bool
 }
+
+// ErrWardMembers reports a member created by hand while ward signs
+// members in.
+var ErrWardMembers = domain.Violation("ward signs weir's members in: a member appears on their first call with a ward token")
 
 // ErrHasAdmin reports that weir already has an admin to bootstrap from.
 var ErrHasAdmin = errors.New("weir already has an admin; create more keys with weir admin keys create")
@@ -43,6 +50,10 @@ func (s *Service) Member(ctx context.Context, ref string) (access.Member, error)
 
 // CreateMember adds a member.
 func (s *Service) CreateMember(ctx context.Context, actor access.Actor, m access.Member) (access.Member, error) {
+	if s.Ward {
+		return m, ErrWardMembers
+	}
+	m.WardAppID, m.WardUserID = "", ""
 	if err := s.Repo.CreateMember(ctx, &m); err != nil {
 		return m, err
 	}
@@ -58,11 +69,11 @@ func (s *Service) UpdateMember(ctx context.Context, actor access.Actor, ref stri
 	if err != nil {
 		return m, err
 	}
-	id, created := m.ID, m.CreatedAt
+	id, created, app, user := m.ID, m.CreatedAt, m.WardAppID, m.WardUserID
 	if err := edit(&m); err != nil {
 		return m, err
 	}
-	m.ID, m.CreatedAt = id, created
+	m.ID, m.CreatedAt, m.WardAppID, m.WardUserID = id, created, app, user
 	if m.ID == actor.Member && (m.Disabled || m.Role != access.RoleAdmin) {
 		return m, domain.Violation("you cannot disable or demote yourself")
 	}
@@ -155,6 +166,14 @@ func (s *Service) DeleteProject(ctx context.Context, actor access.Actor, ref str
 	return nil
 }
 
+// ProjectByWard returns the project that stands for a ward organization.
+func (s *Service) ProjectByWard(ctx context.Context, organizationID string) (access.Project, error) {
+	if organizationID == "" {
+		return access.Project{}, domain.ErrNotFound
+	}
+	return s.Repo.ProjectByWard(ctx, organizationID)
+}
+
 // CountAdmins counts the enabled admin members.
 func (s *Service) CountAdmins(ctx context.Context) (int64, error) { return s.Repo.CountAdmins(ctx) }
 
@@ -168,6 +187,9 @@ func (s *Service) Bootstrap(ctx context.Context, name, email string) (string, ac
 	}
 	if n > 0 {
 		return "", access.Member{}, ErrHasAdmin
+	}
+	if s.Ward {
+		return "", access.Member{}, ErrWardMembers
 	}
 	raw, rec, err := seal.GenerateAPIKey(s.Prefix)
 	if err != nil {

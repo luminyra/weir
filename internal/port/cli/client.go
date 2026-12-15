@@ -60,7 +60,7 @@ type client struct {
 }
 
 // connection holds the flags every API command takes.
-type connection struct{ server, key string }
+type connection struct{ server, key, token string }
 
 func (c *connection) flags(fs *flag.FlagSet, env Env) {
 	server := env.get("WEIR_SERVER")
@@ -69,17 +69,22 @@ func (c *connection) flags(fs *flag.FlagSet, env Env) {
 	}
 	fs.StringVar(&c.server, "server", server, "weir's address (WEIR_SERVER)")
 	fs.StringVar(&c.key, "key", env.get("WEIR_KEY"), "API key (WEIR_KEY)")
+	fs.StringVar(&c.token, "token", env.get("WEIR_TOKEN"), "ward access token, when ward signs weir's members in (WEIR_TOKEN)")
 }
 
 func (c *connection) client(env Env) (*client, error) {
-	if c.key == "" {
-		return nil, usageErr("an API key is required: set WEIR_KEY or pass -key")
+	credential := c.key
+	if credential == "" {
+		credential = c.token
+	}
+	if credential == "" {
+		return nil, usageErr("an API key or a ward access token is required: set WEIR_KEY or WEIR_TOKEN, or pass -key or -token")
 	}
 	hc := env.HTTP
 	if hc == nil {
 		hc = http.DefaultClient
 	}
-	return &client{server: strings.TrimRight(c.server, "/"), key: c.key, http: hc}, nil
+	return &client{server: strings.TrimRight(c.server, "/"), key: credential, http: hc}, nil
 }
 
 // APIError is an error the API answered with.

@@ -14,6 +14,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/access"
 
 	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/application/apps"
 	poolapp "github.com/luminyra/weir/internal/application/pools"
 	"github.com/luminyra/weir/internal/domain/pool"
 	"github.com/luminyra/weir/internal/port/gateway"
@@ -53,11 +54,11 @@ func seedSelection(refs []string, path string) (pool.Selection, error) {
 }
 
 type startup struct {
-	st          *store.Store
-	recorder    gateway.Recorder
-	trustedWard func(string, string) bool
-	seed        pool.Selection
-	preview     io.Writer
+	st       *store.Store
+	recorder gateway.Recorder
+	wards    apps.Wards // nil without ward.address
+	seed     pool.Selection
+	preview  io.Writer
 }
 
 func (b startup) prepare(ctx context.Context, home string, key access.Key, models []string, plugins map[string]*plugin) (poolapp.State, map[string][]*plugin, error) {

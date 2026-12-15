@@ -2,6 +2,7 @@ package apps
 
 import (
 	"context"
+	"errors"
 	"time"
 	"uuid"
 
@@ -23,6 +24,9 @@ type Keys struct {
 	Cache KeyCache
 	// Prefix is the prefix of the keys Issue makes.
 	Prefix string
+	// Ward is set when ward signs members in: keys go only to the members
+	// of ward users.
+	Ward bool
 }
 
 // Issue asks for a new key.
@@ -96,6 +100,9 @@ func (c Keys) Issue(ctx context.Context, actor access.Actor, in Issue) (string, 
 	if err != nil {
 		return "", access.Key{}, domain.Invalid("member", "names no member")
 	}
+	if c.Ward && !m.Linked() {
+		return "", access.Key{}, domain.Invalid("member", "ward signs members in: keys go to members of ward users")
+	}
 	project, err := c.project(ctx, in.Project)
 	if err != nil {
 		return "", access.Key{}, err
@@ -122,6 +129,52 @@ func (c Keys) Issue(ctx context.Context, actor access.Actor, in Issue) (string, 
 	}
 	c.forget(key.ID)
 	return raw, key, nil
+}
+
+// Mine lists every key of a member, newest first.
+func (c Keys) Mine(ctx context.Context, member uuid.UUID, q page.Query) (page.Page[access.Key], error) {
+	return c.Repository.ApplicationKeys(ctx, &member, nil, q)
+}
+
+// IssueOwn makes a key for a member themselves, acting for the ward
+// organization organization when it is not empty. The key is never an
+// admin key. Its project is by default the one that stands for the
+// organization; a member who is not an admin may name no other.
+func (c Keys) IssueOwn(ctx context.Context, actor access.Actor, m access.Member, organization string, in Issue) (string, access.Key, error) {
+	in.Member, in.Admin = m.ID.String(), false
+	var linked *access.Project
+	if organization != "" {
+		p, err := c.Directory.ProjectByWard(ctx, organization)
+		switch {
+		case err == nil:
+			linked = &p
+		case !errors.Is(err, domain.ErrNotFound):
+			return "", access.Key{}, err
+		}
+	}
+	switch {
+	case in.Project == "" && linked != nil:
+		in.Project = linked.ID.String()
+	case in.Project != "" && m.Role != access.RoleAdmin:
+		p, err := c.Directory.Project(ctx, in.Project)
+		if err != nil || linked == nil || p.ID != linked.ID {
+			return "", access.Key{}, domain.Invalid("project", "you may use only the project of the ward organization you act for")
+		}
+	}
+	return c.Issue(ctx, actor, in)
+}
+
+// RevokeOwn revokes a key of member's as of now.
+func (c Keys) RevokeOwn(ctx context.Context, actor access.Actor, member uuid.UUID, id string, now time.Time) (access.Key, error) {
+	k, err := c.Repository.Key(ctx, id)
+	if err != nil {
+		return access.Key{}, err
+	}
+	if k.MemberID != member {
+		return access.Key{}, domain.ErrNotFound
+	}
+	revoked := true
+	return c.Update(ctx, actor, id, Patch{Revoked: &revoked}, now)
 }
 
 // project resolves the project ref names, nil for none.

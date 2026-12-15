@@ -17,9 +17,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/luminyra/weir/internal/compose"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
-	"github.com/luminyra/weir/internal/weir"
 
 	"github.com/luminyra/seal"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
@@ -92,7 +92,7 @@ func openManager(ctx context.Context, b startup, home string, port int, key seal
 	}
 	m.server = &server{Gateway: gw, member: plan.Owner, accounts: subscriptions(st, active), quotas: b.st}
 	m.server.bootstrapID = key.ID
-	services := weir.NewServices(weir.Deps{Store: b.st, TrustedWard: b.trustedWard}).Bind(gw, nil)
+	services := compose.NewServices(compose.Deps{Store: b.st, Wards: b.wards}).Bind(gw, nil)
 	m.api = admin.New(admin.Options{Services: services.Admin(), Auth: gw, Private: &admin.PrivateControl{Authorize: m.authorized, Owner: plan.Owner, BootstrapKey: key.ID}})
 	readings, err := b.st.LastReadings(ctx, plan.Owner)
 	if err != nil {

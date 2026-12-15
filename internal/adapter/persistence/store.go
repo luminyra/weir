@@ -102,21 +102,25 @@ func mapErr(err error) error {
 // --- members ---
 
 type memberPO struct {
-	ID        uuid.UUID `db:"id,pk"`
-	Name      string    `db:"name"`
-	Email     string    `db:"email"`
-	Role      string    `db:"role"`
-	Disabled  bool      `db:"disabled"`
-	CreatedAt time.Time `db:"created_at"`
-	UpdatedAt time.Time `db:"updated_at"`
+	ID         uuid.UUID `db:"id,pk"`
+	Name       string    `db:"name"`
+	Email      string    `db:"email"`
+	Role       string    `db:"role"`
+	Disabled   bool      `db:"disabled"`
+	WardAppID  string    `db:"ward_app_id"`
+	WardUserID string    `db:"ward_user_id"`
+	CreatedAt  time.Time `db:"created_at"`
+	UpdatedAt  time.Time `db:"updated_at"`
 }
 
 func (po memberPO) domain() access.Member {
-	return access.Member{ID: po.ID, Name: po.Name, Email: po.Email, Role: access.Role(po.Role), Disabled: po.Disabled, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
+	return access.Member{ID: po.ID, Name: po.Name, Email: po.Email, Role: access.Role(po.Role), Disabled: po.Disabled,
+		WardAppID: po.WardAppID, WardUserID: po.WardUserID, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
 }
 
 func memberRow(m *access.Member) memberPO {
-	return memberPO{ID: m.ID, Name: m.Name, Email: m.Email, Role: string(m.Role), Disabled: m.Disabled, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt}
+	return memberPO{ID: m.ID, Name: m.Name, Email: m.Email, Role: string(m.Role), Disabled: m.Disabled,
+		WardAppID: m.WardAppID, WardUserID: m.WardUserID, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt}
 }
 
 // Members lists the members by name.
@@ -135,6 +139,47 @@ func (s *Store) Member(ctx context.Context, id uuid.UUID) (access.Member, error)
 func (s *Store) MemberByName(ctx context.Context, name string) (access.Member, error) {
 	po, err := s.db.Get[memberPO](ctx, "SELECT * FROM members WHERE lower(name) = lower(@name)", cask.Args{"name": name})
 	return po.domain(), mapErr(err)
+}
+
+// MemberByWard returns the member of a ward user.
+func (s *Store) MemberByWard(ctx context.Context, appID, userID string) (access.Member, error) {
+	po, err := s.db.Get[memberPO](ctx, "SELECT * FROM members WHERE ward_app_id = @app AND ward_user_id = @user AND ward_user_id <> ''", cask.Args{"app": appID, "user": userID})
+	return po.domain(), mapErr(err)
+}
+
+// DisableMember turns a member off and revokes their usable keys at t,
+// with the audit entry and a new revision, and returns the revoked keys.
+func (s *Store) DisableMember(ctx context.Context, id uuid.UUID, t time.Time, e audit.Entry) ([]string, error) {
+	var ids []string
+	err := s.Tx(ctx, func(ctx context.Context) error {
+		stamp := t.UTC().Truncate(time.Microsecond)
+		res, err := s.db.Exec(ctx, "UPDATE members SET disabled = true, updated_at = @t WHERE id = @id", cask.Args{"id": id, "t": stamp})
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return domain.ErrNotFound
+		}
+		rows, err := s.db.List[struct {
+			ID string `db:"id"`
+		}](ctx, "UPDATE keys SET revoked_at = @t WHERE member_id = @id AND revoked_at IS NULL RETURNING id", cask.Args{"id": id, "t": stamp})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			ids = append(ids, r.ID)
+		}
+		rev, err := s.revise(ctx)
+		if err != nil {
+			return err
+		}
+		if e.Detail == nil {
+			e.Detail = map[string]any{}
+		}
+		e.Detail["revision"], e.Detail["keys_revoked"] = rev, ids
+		return s.Audit(ctx, e)
+	})
+	return ids, err
 }
 
 // CreateMember inserts m, setting its ID and times.
@@ -156,7 +201,7 @@ func (s *Store) UpdateMember(ctx context.Context, m *access.Member) error {
 	}
 	m.UpdatedAt = s.stamp()
 	po := memberRow(m)
-	return mapErr(s.members.Update(ctx, &po, &po.Name, &po.Email, &po.Role, &po.Disabled, &po.UpdatedAt))
+	return mapErr(s.members.Update(ctx, &po, &po.Name, &po.Email, &po.Role, &po.Disabled, &po.WardAppID, &po.WardUserID, &po.UpdatedAt))
 }
 
 // DeleteMember deletes a member and its keys.
@@ -172,15 +217,22 @@ func (s *Store) CountAdmins(ctx context.Context) (int64, error) {
 // --- projects ---
 
 type projectPO struct {
-	ID          uuid.UUID `db:"id,pk"`
-	Name        string    `db:"name"`
-	Description string    `db:"description"`
-	CreatedAt   time.Time `db:"created_at"`
-	UpdatedAt   time.Time `db:"updated_at"`
+	ID                 uuid.UUID `db:"id,pk"`
+	Name               string    `db:"name"`
+	Description        string    `db:"description"`
+	WardOrganizationID string    `db:"ward_organization_id"`
+	CreatedAt          time.Time `db:"created_at"`
+	UpdatedAt          time.Time `db:"updated_at"`
 }
 
 func (po projectPO) domain() access.Project {
-	return access.Project{ID: po.ID, Name: po.Name, Description: po.Description, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
+	return access.Project{ID: po.ID, Name: po.Name, Description: po.Description, WardOrganizationID: po.WardOrganizationID, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
+}
+
+// ProjectByWard returns the project of a ward organization.
+func (s *Store) ProjectByWard(ctx context.Context, organizationID string) (access.Project, error) {
+	po, err := s.db.Get[projectPO](ctx, "SELECT * FROM projects WHERE ward_organization_id = @org AND ward_organization_id <> ''", cask.Args{"org": organizationID})
+	return po.domain(), mapErr(err)
 }
 
 // Projects lists the projects by name.
@@ -203,7 +255,7 @@ func (s *Store) CreateProject(ctx context.Context, p *access.Project) error {
 	p.ID = uuid.NewV7()
 	p.CreatedAt = s.stamp()
 	p.UpdatedAt = p.CreatedAt
-	po := projectPO{ID: p.ID, Name: p.Name, Description: p.Description, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+	po := projectPO{ID: p.ID, Name: p.Name, Description: p.Description, WardOrganizationID: p.WardOrganizationID, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
 	return mapErr(s.projects.Insert(ctx, &po))
 }
 
@@ -213,8 +265,8 @@ func (s *Store) UpdateProject(ctx context.Context, p *access.Project) error {
 		return err
 	}
 	p.UpdatedAt = s.stamp()
-	po := projectPO{ID: p.ID, Name: p.Name, Description: p.Description, UpdatedAt: p.UpdatedAt}
-	return mapErr(s.projects.Update(ctx, &po, &po.Name, &po.Description, &po.UpdatedAt))
+	po := projectPO{ID: p.ID, Name: p.Name, Description: p.Description, WardOrganizationID: p.WardOrganizationID, UpdatedAt: p.UpdatedAt}
+	return mapErr(s.projects.Update(ctx, &po, &po.Name, &po.Description, &po.WardOrganizationID, &po.UpdatedAt))
 }
 
 // DeleteProject deletes a project; its keys lose their project.

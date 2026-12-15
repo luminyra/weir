@@ -66,6 +66,9 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request, _ *inference.Princi
 // --- self service ---
 
 func (a *API) me(w http.ResponseWriter, _ *http.Request, p *inference.Principal) error {
+	if p.Ward != nil {
+		return reply(w, http.StatusOK, map[string]any{"member": p.Member, "ward": p.Ward})
+	}
 	return reply(w, http.StatusOK, map[string]any{"member": p.Member, "key": p.Key, "application": map[string]any{"id": p.Application.ID, "name": p.Application.Name}})
 }
 

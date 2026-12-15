@@ -1,0 +1,172 @@
+package weir
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+	"uuid"
+
+	"github.com/luminyra/cask"
+	"github.com/luminyra/ioc"
+	"github.com/luminyra/obs/otelcask"
+	"github.com/luminyra/obs/telemetry"
+	"github.com/luminyra/resil"
+	"github.com/luminyra/srv"
+	"github.com/luminyra/toll/budget"
+	wardsdk "github.com/luminyra/ward/sdk"
+	"github.com/luminyra/weir/internal/adapter/alerts"
+	"github.com/luminyra/weir/internal/adapter/catalog"
+	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/pricing"
+	"github.com/luminyra/weir/internal/adapter/ward"
+	"github.com/luminyra/weir/internal/config"
+	"github.com/luminyra/weir/internal/domain/alert"
+)
+
+// tracker enforces budgets; its Tracker is nil when budgets are off.
+type tracker struct{ *budget.Tracker }
+
+func (t tracker) Close() error {
+	if t.Tracker == nil {
+		return nil
+	}
+	return t.Tracker.Close()
+}
+
+// notifier sends alerts; its Notifier is nil when alerts are off.
+type notifier struct{ *alerts.Notifier }
+
+// directory checks ward apps; its Directory is nil without ward.address.
+type directory struct{ *ward.Directory }
+
+func (d directory) Close() error {
+	if d.Directory == nil {
+		return nil
+	}
+	return d.Directory.Close()
+}
+
+// verifier checks ward access tokens; its Verifier is nil without ward.
+type verifier struct{ *ward.Verifier }
+
+// instance names this process to the leases it holds.
+type instance string
+
+func registerAdapters(c *ioc.Container) {
+	c.Provide(func(c *ioc.Container) (*telemetry.Instruments, error) {
+		cfg := c.Need[*config.Config]()
+		tc := cfg.Telemetry
+		// The internal listener serves /metrics, so the metrics are kept for it.
+		tc.Prometheus = tc.Prometheus || !cfg.Internal.Disabled
+		ins, err := telemetry.Setup(context.Background(), tc, telemetry.WithService("weir", c.Need[Options]().Version),
+			telemetry.WithErrorLogger(c.Need[*slog.Logger]()))
+		if err != nil {
+			return nil, fmt.Errorf("telemetry: %w", err)
+		}
+		return ins, nil
+	})
+	c.Provide(func(c *ioc.Container) (*cask.DB, error) {
+		cfg := c.Need[*config.Config]()
+		db, err := cask.Open("pgx", cfg.Database, cask.Config{Dialect: cask.Postgres, Hook: otelcask.Hook(c.Need[*telemetry.Instruments]())})
+		if err != nil {
+			return nil, srv.UsageError(fmt.Errorf("database: %w", err))
+		}
+		return db, nil
+	})
+	c.Provide(func(c *ioc.Container) (*store.Store, error) {
+		keys, err := c.Need[*config.Config]().Secrets.Keyring()
+		if err != nil {
+			return nil, srv.UsageError(err)
+		}
+		return store.New(c.Need[*cask.DB](), keys), nil
+	})
+	c.Provide(func(c *ioc.Container) (tracker, error) {
+		cfg := c.Need[*config.Config]()
+		if cfg.Budgets.Disabled {
+			return tracker{}, nil
+		}
+		bs, err := budget.NewPostgresStore(c.Need[*cask.DB]().Pool())
+		if err != nil {
+			return tracker{}, err
+		}
+		loc, _ := cfg.Budgets.Location() // validated
+		t, err := budget.New(bs, budget.Config{Location: loc, HoldTTL: cfg.Budgets.HoldTTL, Logger: c.Need[*slog.Logger]()})
+		return tracker{t}, err
+	})
+	c.Provide(func(c *ioc.Container) (notifier, error) {
+		cfg := c.Need[*config.Config]()
+		if cfg.Alerts.Disabled {
+			return notifier{}, nil
+		}
+		static := make([]alert.Endpoint, len(cfg.Alerts.Endpoints))
+		for i, e := range cfg.Alerts.Endpoints {
+			static[i] = e.Endpoint()
+		}
+		db := c.Need[*cask.DB]()
+		n, err := alerts.New(db.Pool(), c.Need[*store.Store](), alerts.Config{
+			Static: static, AllowPrivateNetworks: cfg.Alerts.AllowPrivateNetworks, TxOf: db.TxOf,
+			Logger: c.Need[*slog.Logger](), Telemetry: c.Need[*telemetry.Instruments](),
+		})
+		return notifier{n}, err
+	})
+	c.Provide(func(c *ioc.Container) (*resil.SQLCounterStore, error) {
+		return resil.NewSQLCounterStore(c.Need[*cask.DB]().Pool(), store.CounterTable)
+	})
+	c.Provide(func(c *ioc.Container) (*store.UsageWriter, error) {
+		cfg, ins := c.Need[*config.Config]().Usage, c.Need[*telemetry.Instruments]()
+		return store.NewUsageWriter(c.Need[*store.Store](), store.UsageWriterConfig{Buffer: cfg.Buffer, Batch: cfg.Batch, Interval: cfg.Interval,
+			Logger: c.Need[*slog.Logger](), TracerProvider: ins.TracerProvider()}), nil
+	})
+	c.Provide(func(c *ioc.Container) (*pricing.Prices, error) {
+		prices := pricing.New()
+		return prices, loadPrices(prices, c.Need[*config.Config]().Pricing, c.Need[*slog.Logger]())
+	})
+	c.Provide(func(*ioc.Container) (*catalog.Catalog, error) { return &catalog.Catalog{}, nil })
+	c.Provide(func(c *ioc.Container) (*catalog.Syncer, error) {
+		return newSyncer(c.Need[*config.Config]().Catalog, c.Need[*store.Store](), c.Need[*telemetry.Instruments]()), nil
+	})
+	c.Provide(func(c *ioc.Container) (*clients, error) {
+		return newClients(c.Need[*config.Config]().Gateway, c.Need[*telemetry.Instruments]()), nil
+	})
+	c.Provide(func(*ioc.Container) (instance, error) { return instance(uuid.NewV7().String()), nil })
+
+	// ward, when it signs members in.
+	c.Provide(func(c *ioc.Container) (verifier, error) {
+		cfg := c.Need[*config.Config]().Ward
+		if !cfg.Enabled() {
+			return verifier{}, nil
+		}
+		v, err := ward.NewVerifier(wardsdk.VerifierConfig{Issuer: cfg.Issuer, Apps: cfg.Apps, JWKS: cfg.JWKS, Leeway: cfg.Leeway})
+		if err != nil {
+			return verifier{}, srv.UsageError(fmt.Errorf("ward: %w", err))
+		}
+		return verifier{v}, nil
+	})
+	c.Provide(func(c *ioc.Container) (directory, error) {
+		cfg := c.Need[*config.Config]().Ward
+		if cfg.Address == "" {
+			return directory{}, nil
+		}
+		d, err := ward.Dial(cfg.Issuer, wardsdk.ClientConfig{Address: cfg.Address, SecretKeys: cfg.SecretKeys, Insecure: cfg.Insecure})
+		if err != nil {
+			return directory{}, srv.UsageError(fmt.Errorf("ward: %w", err))
+		}
+		return directory{d}, nil
+	})
+}
+
+// leases claims and releases a lease of this instance's.
+type leases struct {
+	st       *store.Store
+	name     string
+	instance instance
+}
+
+func (l leases) claim(ctx context.Context, ttl time.Duration) (bool, error) {
+	return l.st.ClaimLease(ctx, l.name, string(l.instance), ttl)
+}
+
+func (l leases) release(ctx context.Context) error {
+	return l.st.ReleaseLease(ctx, l.name, string(l.instance))
+}

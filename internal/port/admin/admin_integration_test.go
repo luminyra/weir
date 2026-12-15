@@ -18,10 +18,11 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/compose"
+	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/alert"
 	"github.com/luminyra/weir/internal/domain/upstream"
-	"github.com/luminyra/weir/internal/weir"
 
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll/budget"
@@ -130,7 +131,7 @@ func newHarness(t *testing.T) *harness {
 		}
 		return reports, err
 	})
-	services := weir.NewServices(weir.Deps{Store: st, TrustedWard: func(issuer, id string) bool { return issuer == "https://ward.example" && id == "editor" },
+	services := compose.NewServices(compose.Deps{Store: st, Wards: trustedWard{},
 		Reload: reload, Logger: logger, Tracker: tracker, Notifier: h.alerts, Prices: h.prices, Catalog: h.cat, Syncer: syncCatalog})
 	services.Bind(h.gw, h.gw.NewQuotaPoller(gateway.QuotaOptions{}))
 	api := admin.New(admin.Options{Services: services.Admin(), Auth: h.gw})
@@ -941,4 +942,14 @@ func TestApplicationScope(t *testing.T) {
 	op(400, "DELETE", "apps/editor", "")
 	op(201, "POST", "apps", `{"name":"spare"}`)
 	op(204, "DELETE", "apps/spare", "")
+}
+
+// trustedWard knows one ward app, as ward would with its secret key.
+type trustedWard struct{}
+
+func (trustedWard) VerifyApp(_ context.Context, issuer, id string) error {
+	if issuer != "https://ward.example" || id != "editor" {
+		return domain.ErrInvalid
+	}
+	return nil
 }

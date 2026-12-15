@@ -42,6 +42,9 @@ type KeyRepository interface {
 type Directory interface {
 	Member(ctx context.Context, ref string) (access.Member, error)
 	Project(ctx context.Context, ref string) (access.Project, error)
+	// ProjectByWard returns the project of a ward organization, or an
+	// error matching domain.ErrNotFound.
+	ProjectByWard(ctx context.Context, organizationID string) (access.Project, error)
 }
 
 // KeyCache forgets a key, so that the next request reads it again.

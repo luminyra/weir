@@ -2,6 +2,7 @@ package apps
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"uuid"
 
@@ -14,8 +15,15 @@ import (
 // Commands runs the application commands.
 type Commands struct {
 	Repository Repository
-	// TrustedWard checks an operator-verified mapping. A link never grants access.
-	TrustedWard func(issuer, id string) bool
+	// Wards checks the ward apps that applications link to; nil refuses
+	// every link. A link never grants access.
+	Wards Wards
+}
+
+// Wards checks with ward that an app exists and that weir may act for it.
+// The ward adapter's *Directory implements it.
+type Wards interface {
+	VerifyApp(ctx context.Context, issuer, appID string) error
 }
 
 // Change sets the fields of an application that are not nil.
@@ -61,8 +69,13 @@ func (c Commands) Save(ctx context.Context, actor access.Actor, ref string, chan
 	if a.Disabled && actor.Application == a.ID {
 		return app.Application{}, domain.Invalid("disabled", "cannot disable your own application")
 	}
-	if a.WardIssuer != "" && (change.WardIssuer != nil || change.WardAppID != nil) && (c.TrustedWard == nil || !c.TrustedWard(a.WardIssuer, a.WardAppID)) {
-		return app.Application{}, domain.Invalid("ward_app_id", "unverified Ward association")
+	if a.WardIssuer != "" && (change.WardIssuer != nil || change.WardAppID != nil) {
+		if c.Wards == nil {
+			return app.Application{}, domain.Invalid("ward_app_id", "weir cannot check ward apps: set ward.address and ward.secret_keys")
+		}
+		if err := c.Wards.VerifyApp(ctx, a.WardIssuer, a.WardAppID); err != nil {
+			return app.Application{}, fmt.Errorf("ward_app_id: %w", err)
+		}
 	}
 	err := c.Repository.Commit(ctx, actor, action, &a)
 	return a, err

@@ -474,8 +474,8 @@ func TestApplicationMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := store.New(db, dbtest.Keyring(t))
-	m := access.Member{Name: "before", Role: access.RoleMember}
-	if err = st.CreateMember(ctx, &m); err != nil {
+	m := access.Member{ID: uuid.NewV7(), Name: "before", Role: access.RoleMember}
+	if _, err = db.Exec(ctx, `INSERT INTO members (id,name,role,created_at,updated_at) VALUES (@id,@name,'member',now(),now())`, cask.Args{"id": m.ID, "name": m.Name}); err != nil {
 		t.Fatal(err)
 	}
 	_, key, _ := seal.GenerateAPIKey("weir")

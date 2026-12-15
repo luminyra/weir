@@ -246,7 +246,7 @@ func TestServe(t *testing.T) {
 		t.Fatalf("create route: %d %s", status, body)
 	}
 	if status, _ := call(t, adminKey, "POST", public+"/v1/chat/completions", `{"model":"bare","max_tokens":1,"messages":[{"role":"user","content":"ping"}]}`); status != 401 {
-		t.Fatalf("bare provider: %d", status)
+		t.Fatalf("bare provider: %d\n%s", status, log.String())
 	}
 	bareDisabled := func() bool {
 		ps, _ := st.Providers(t.Context())
@@ -369,11 +369,16 @@ func TestServe(t *testing.T) {
 		}
 	}
 
+	// The client's transport may hold a connection it dialed for a request
+	// that another connection served: the server sees it as new, and
+	// http.Server.Shutdown waits five seconds for a new connection, longer
+	// than the public listener's share of the shutdown budget.
+	http.DefaultClient.CloseIdleConnections()
 	cancel()
 	select {
 	case err := <-done:
 		if err != nil {
-			t.Errorf("Run: %v", err)
+			t.Errorf("Run: %v\n%s", err, log.String())
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("weir did not stop")
@@ -384,14 +389,14 @@ func TestServe(t *testing.T) {
 }
 
 func TestDSN(t *testing.T) {
-	got, err := DSN(cask.PoolConfig{URL: "postgres://weir@db/weir", Password: "p@ss"})
+	got, err := store.DSN(cask.PoolConfig{URL: "postgres://weir@db/weir", Password: "p@ss"})
 	if err != nil || got != "postgres://weir:p%40ss@db/weir" {
 		t.Errorf("DSN = %q, %v", got, err)
 	}
-	if got, _ := DSN(cask.PoolConfig{URL: "postgres://x"}); got != "postgres://x" {
+	if got, _ := store.DSN(cask.PoolConfig{URL: "postgres://x"}); got != "postgres://x" {
 		t.Errorf("DSN = %q", got)
 	}
-	if _, err := DSN(cask.PoolConfig{URL: "postgres://db/weir", Password: "p"}); err == nil {
+	if _, err := store.DSN(cask.PoolConfig{URL: "postgres://db/weir", Password: "p"}); err == nil {
 		t.Error("no user accepted")
 	}
 }
