@@ -166,7 +166,7 @@ func (w *world) Probe(_ context.Context, p upstream.Provider, credential, dialec
 }
 
 func (w *world) Quotas(name string) []QuotaStatus {
-	return []QuotaStatus{{Quota: upstream.Quota{Provider: name}}}
+	return []QuotaStatus{{Provider: name}}
 }
 
 func (w *world) ReadProvider(context.Context, string) []upstream.Quota { return w.read }

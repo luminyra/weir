@@ -204,8 +204,7 @@ func TestViolation(t *testing.T) {
 	if !errors.Is(err, domain.ErrInvalid) || err.Error() != "you cannot delete yourself" {
 		t.Errorf("violation %v", err)
 	}
-	var fe *domain.FieldError
-	if errors.As(err, &fe) {
+	if _, ok := errors.AsType[*domain.FieldError](err); ok {
 		t.Error("a violation names a field")
 	}
 }
