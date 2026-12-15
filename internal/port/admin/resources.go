@@ -618,18 +618,3 @@ func (a *API) myUsage(w http.ResponseWriter, r *http.Request, p *gateway.Princip
 	}
 	return reply(w, http.StatusOK, usageReply(rows, from, to))
 }
-
-func (a *API) myBudgets(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	subjects := p.Key.Subjects()
-	out := make([]budgetView, 0, len(subjects))
-	for _, s := range subjects {
-		v, err := a.budgetView(r, s)
-		if err != nil {
-			return err
-		}
-		if len(v.Limits) > 0 {
-			out = append(out, v)
-		}
-	}
-	return reply(w, http.StatusOK, map[string]any{"budgets": out})
-}

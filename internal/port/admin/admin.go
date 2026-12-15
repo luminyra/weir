@@ -34,6 +34,7 @@ import (
 	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/application/alerting"
 	"github.com/luminyra/weir/internal/application/apps"
+	"github.com/luminyra/weir/internal/application/budgets"
 	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/application/members"
 	"github.com/luminyra/weir/internal/application/page"
@@ -57,6 +58,7 @@ type API struct {
 	members     *members.Service
 	providers   *providers.Service
 	routes      *routes.Service
+	budgets     *budgets.Service
 	gw          *gateway.Gateway
 	tracker     *budget.Tracker
 	reload      func(context.Context) error
@@ -138,6 +140,10 @@ func New(o Options) *API {
 	a.routes = o.Routes
 	if a.routes == nil {
 		a.routes = a.newRoutes(o)
+	}
+	a.budgets = &budgets.Service{Repo: o.Store, Directory: a.members, Changes: a.changes}
+	if o.Tracker != nil {
+		a.budgets.Tracker = o.Tracker
 	}
 	a.appKeys = apps.Keys{Repository: o.Store, Directory: a.members, Cache: o.Gateway, Prefix: gateway.KeyPrefix}
 	m := http.NewServeMux()
