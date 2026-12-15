@@ -268,3 +268,11 @@ func (s *State) selectAccount(rt *routing.Route, choice string) (*routing.Route,
 	}
 	return nil, false
 }
+
+// MemberName returns a member's name in the served snapshot, or its ID
+// when unknown.
+func (g *Gateway) MemberName(id uuid.UUID) string { return g.State().MemberName(id) }
+
+// SubjectName names the member or project of a budget subject in the
+// served snapshot.
+func (g *Gateway) SubjectName(subject string) string { return g.State().SubjectName(subject) }

@@ -66,7 +66,7 @@ type API struct {
 	now         func() time.Time
 	mux         *http.ServeMux
 	client      *http.Client
-	alerts      Alerts
+	alerts      *alerting.Endpoints
 	prices      *pricing.Prices
 	catalog     *catalog.Catalog
 	// syncCatalogFn syncs the catalogs at once; nil when there is none.
@@ -126,13 +126,15 @@ func New(o Options) *API {
 		appCommands: apps.Commands{Repository: o.Store, TrustedWard: o.TrustedWard},
 		appQueries:  apps.Queries{Reader: o.Store},
 		changes:     &changes.Service{Store: o.Store, Reload: o.Reload, Logger: o.Logger},
-		store:       o.Store, gw: o.Gateway, tracker: o.Tracker, reload: o.Reload, logger: o.Logger, now: time.Now, client: o.Client, alerts: o.Alerts,
+		store:       o.Store, gw: o.Gateway, tracker: o.Tracker, reload: o.Reload, logger: o.Logger, now: time.Now, client: o.Client,
 		prices: o.Prices, catalog: o.Catalog, syncCatalogFn: o.SyncCatalog, readQuota: o.ReadQuota}
 	if a.logger == nil {
 		a.logger = slog.Default()
 	}
 	a.members = &members.Service{Repo: o.Store, Keys: o.Gateway, Changes: a.changes}
-	a.providers = &providers.Service{Repo: o.Store, Endpoints: provider.Resolver{}, Runtime: o.Gateway, Alerts: &alerting.Sender{Notifier: o.Alerts, Logger: a.logger},
+	sender := &alerting.Sender{Notifier: o.Alerts, Logger: a.logger}
+	a.alerts = &alerting.Endpoints{Repo: o.Store, Sender: sender, Changes: a.changes}
+	a.providers = &providers.Service{Repo: o.Store, Endpoints: provider.Resolver{}, Runtime: o.Gateway, Alerts: sender,
 		Changes: a.changes, Client: o.Client}
 	if o.ReadQuota != nil {
 		a.providers.Quota = quotaReader(o.ReadQuota)

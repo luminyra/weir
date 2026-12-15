@@ -1,82 +1,33 @@
 package admin
 
 import (
-	"context"
-	"encoding/json/v2"
-	"log/slog"
 	"net/http"
 
-	"github.com/luminyra/weir/internal/application/page"
-	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/application/alerting"
 	"github.com/luminyra/weir/internal/domain/alert"
-
-	"github.com/luminyra/hail"
-	"github.com/luminyra/hail/bot"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
-
-// alertView is an alert endpoint as the API shows it: the URL without its
-// path and query, which often carry a bot's credential, and never the
-// secret.
-type alertView struct {
-	alert.Endpoint
-	HasSecret bool `json:"has_secret"`
-}
-
-func viewAlert(e alert.Endpoint) alertView {
-	v := alertView{Endpoint: e, HasSecret: e.Secret != ""}
-	v.Secret = ""
-	v.URL = bot.Redact(e.URL)
-	return v
-}
-
-func (a *API) emit(ctx context.Context, e alert.Event) {
-	if a.alerts == nil {
-		return
-	}
-	if err := a.alerts.Emit(ctx, e); err != nil {
-		a.logger.WarnContext(ctx, "cannot queue an alert", slog.String("type", e.Type), slog.Any("error", err))
-	}
-}
-
-func (a *API) alert(r *http.Request) (alert.Endpoint, error) {
-	ref := r.PathValue("id")
-	if id, ok := parseID(ref); ok {
-		return a.store.AlertEndpoint(r.Context(), id)
-	}
-	return a.store.AlertEndpointByName(r.Context(), ref)
-}
 
 func (a *API) listAlerts(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
 	q, err := pageQuery(r)
 	if err != nil {
 		return err
 	}
-	list, err := a.store.AlertEndpointsPage(r.Context(), q)
+	list, err := a.alerts.List(r.Context(), q)
 	if err != nil {
 		return fail(err)
 	}
-	views := page.Page[alertView]{Items: make([]alertView, len(list.Items)), Next: list.Next}
-	for i, e := range list.Items {
-		views.Items[i] = viewAlert(e)
-	}
-	return replyPage(w, "endpoints", views)
+	return replyPage(w, "endpoints", list)
 }
 
-// checkSecret generates the secret of a standard endpoint that has none,
-// and reports it so that it is shown once.
-func checkSecret(e *alert.Endpoint) (generated bool, err error) {
-	if e.Format != alert.FormatStandard {
-		return false, nil
+// endpointReply is the body of a saved endpoint, with the secret weir
+// generated, which is shown once.
+func endpointReply(v alerting.View, secret string) map[string]any {
+	body := map[string]any{"endpoint": v}
+	if secret != "" {
+		body["secret"] = secret
 	}
-	if e.Secret == "" {
-		e.Secret = hail.NewSecret().Encode()
-		return true, nil
-	}
-	if _, err := hail.ParseSecret(e.Secret); err != nil {
-		return false, domain.Invalid("secret", "must be a Standard Webhooks secret, whsec_ and base64")
-	}
-	return false, nil
+	return body
 }
 
 func (a *API) createAlert(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
@@ -84,99 +35,42 @@ func (a *API) createAlert(w http.ResponseWriter, r *http.Request, p *gateway.Pri
 	if err := decode(r, &e); err != nil {
 		return err
 	}
-	if err := e.Validate(); err != nil {
-		return fail(err)
-	}
-	generated, err := checkSecret(&e)
+	v, secret, err := a.alerts.Create(r.Context(), actorOf(p), e)
 	if err != nil {
 		return fail(err)
 	}
-	if err := a.store.CreateAlertEndpoint(r.Context(), &e); err != nil {
-		return fail(err)
-	}
-	a.changed(r.Context(), p, "create", "alert", e.ID.String(), map[string]any{"name": e.Name, "format": e.Format})
-	body := map[string]any{"endpoint": viewAlert(e)}
-	if generated {
-		body["secret"] = e.Secret
-	}
-	return reply(w, http.StatusCreated, body)
+	return reply(w, http.StatusCreated, endpointReply(v, secret))
 }
 
 func (a *API) getAlert(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	e, err := a.alert(r)
+	v, err := a.alerts.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return fail(err)
 	}
-	return reply(w, http.StatusOK, viewAlert(e))
+	return reply(w, http.StatusOK, v)
 }
 
 func (a *API) updateAlert(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	e, err := a.alert(r)
+	v, secret, err := a.alerts.Update(r.Context(), actorOf(p), r.PathValue("id"), &bodyPatch{r: r})
 	if err != nil {
 		return fail(err)
 	}
-	data, err := readBody(r)
-	if err != nil {
-		return err
-	}
-	present := jsonMembers(data)
-	if present["events"] {
-		e.Events = nil
-	}
-	id, created, format := e.ID, e.CreatedAt, e.Format
-	if err := json.Unmarshal(data, &e, json.RejectUnknownMembers(true)); err != nil {
-		return badRequest("request body does not fit: " + err.Error())
-	}
-	e.ID, e.CreatedAt = id, created
-	if e.Format != format && !present["secret"] {
-		e.Secret = "" // a secret means something else in another format
-	}
-	if err := e.Validate(); err != nil {
-		return fail(err)
-	}
-	generated, err := checkSecret(&e)
-	if err != nil {
-		return fail(err)
-	}
-	if err := a.store.UpdateAlertEndpoint(r.Context(), &e); err != nil {
-		return fail(err)
-	}
-	changes := map[string]any{"name": e.Name}
-	for k := range present {
-		changes["set_"+k] = true
-	}
-	a.changed(r.Context(), p, "update", "alert", e.ID.String(), changes)
-	body := map[string]any{"endpoint": viewAlert(e)}
-	if generated {
-		body["secret"] = e.Secret
-	}
-	return reply(w, http.StatusOK, body)
+	return reply(w, http.StatusOK, endpointReply(v, secret))
 }
 
 func (a *API) deleteAlert(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	e, err := a.alert(r)
-	if err != nil {
+	if err := a.alerts.Delete(r.Context(), actorOf(p), r.PathValue("id")); err != nil {
 		return fail(err)
 	}
-	if err := a.store.DeleteAlertEndpoint(r.Context(), e.ID); err != nil {
-		return fail(err)
-	}
-	a.changed(r.Context(), p, "delete", "alert", e.ID.String(), map[string]any{"name": e.Name})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
 // testAlert sends a test alert at once and says what came of it.
 func (a *API) testAlert(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	e, err := a.alert(r)
+	res, err := a.alerts.Test(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return fail(err)
 	}
-	if a.alerts == nil {
-		return badRequest("alerts are off (alerts.disabled)")
-	}
-	if err := a.alerts.SendTest(r.Context(), e); err != nil {
-		return reply(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
-	}
-	return reply(w, http.StatusOK, map[string]any{"ok": true})
+	return reply(w, http.StatusOK, res)
 }

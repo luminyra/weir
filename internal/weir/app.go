@@ -123,10 +123,7 @@ type app struct {
 	changes   *changes.Service
 	providers *providers.Service
 	routes    *routes.Service
-	tracker   *budget.Tracker
-	loc       *time.Location
-	spendMu   sync.Mutex
-	checked   map[string]time.Time // budget subjects by when their thresholds were last checked
+	watch     *alerting.Watch
 
 	syncer    *catalog.Syncer
 	catalog   *catalog.Catalog
@@ -139,8 +136,11 @@ type app struct {
 	instance string
 }
 
-// probeLease is the lease of the instance that probes.
-const probeLease = "probe"
+// The leases of the instance that probes and the one that reads quotas.
+const (
+	probeLease = "probe"
+	quotaLease = "quota"
+)
 
 // Run serves until ctx ends. args are the command-line arguments.
 func Run(ctx context.Context, args []string, o Options) error {
@@ -254,10 +254,13 @@ func Run(ctx context.Context, args []string, o Options) error {
 		return err
 	}
 	opts.Counters = a.counters
+	sender := &alerting.Sender{Logger: logger}
+	a.watch = &alerting.Watch{Repo: st, Sender: sender, Levels: cfg.Alerts.Levels(), KeyExpiryWarning: cfg.Alerts.KeyExpiryWarning,
+		QuotaThreshold: cfg.Alerts.QuotaThreshold, Logger: logger}
 	if tracker != nil {
 		opts.Budget = tracker
-		a.tracker = tracker
-		a.loc, _ = cfg.Budgets.Location() // validated
+		a.watch.Tracker = tracker
+		a.watch.Location, _ = cfg.Budgets.Location() // validated
 	}
 	if !cfg.Alerts.Disabled {
 		static := make([]alert.Endpoint, len(cfg.Alerts.Endpoints))
@@ -270,13 +273,10 @@ func Run(ctx context.Context, args []string, o Options) error {
 		if err != nil {
 			return err
 		}
-		if tracker != nil {
-			opts.OnSpend = a.spent
-		}
-	}
-	sender := &alerting.Sender{Logger: logger}
-	if a.alerts != nil {
 		sender.Notifier = a.alerts
+		if tracker != nil {
+			opts.OnSpend = a.watch.Spent
+		}
 	}
 	a.changes = &changes.Service{Store: st, Reload: a.reload, Logger: logger}
 	a.providers = &providers.Service{Repo: st, Endpoints: provider.Resolver{}, Alerts: sender, Changes: a.changes}
@@ -293,7 +293,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 	a.report(ctx, a.gw.State())
 	poller := a.gw.NewQuotaPoller(gateway.QuotaOptions{
 		Interval: cfg.Quota.Interval, Refresh: cfg.Quota.Refresh, Timeout: cfg.Quota.Timeout,
-		Save: st.SaveQuota, Read: a.quotaRead,
+		Save: st.SaveQuota, Read: a.watch.QuotaRead,
 		Lease: func(ctx context.Context, ttl time.Duration) (bool, error) {
 			return st.ClaimLease(ctx, quotaLease, a.instance, ttl)
 		},
@@ -301,6 +301,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 	})
 	a.providers.Runtime, a.providers.Quota = a.gw, poller
 	a.routes.Runtime = a.gw
+	a.watch.Names = a.gw
 	adminOpts := admin.Options{TrustedWard: cfg.TrustedWard, Store: st, Gateway: a.gw, Tracker: tracker, Reload: a.reload, Logger: logger, ReadQuota: poller.ReadProvider,
 		Prices: a.prices, Catalog: a.catalog, Routes: a.routes}
 	if a.alerts != nil {
@@ -363,7 +364,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 			return nil
 		}),
 		srv.Worker("key-expiry", func(ctx context.Context) error {
-			check := a.job("keys.expiry", a.keysExpiring)
+			check := a.job("keys.expiry", a.watch.KeysExpiring)
 			check(ctx)
 			a.every(ctx, time.Hour, check)
 			return nil
