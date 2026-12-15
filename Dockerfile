@@ -24,4 +24,4 @@ COPY --from=build /out/weir /weir
 USER 65532:65532
 EXPOSE 8080/tcp 9902/tcp
 ENTRYPOINT ["/weir"]
-CMD ["serve", "-config", "/etc/weir/weir.yaml"]
+CMD ["serve", "-config", "/etc/weir/weir.toml"]

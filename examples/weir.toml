@@ -1,0 +1,82 @@
+# A minimal weir configuration. Members, keys, providers, routes and budgets
+# live in the database; manage them with `weir admin`.
+listen = ":8080"
+
+[internal]
+# Probes and Prometheus metrics. Keep it off the public network.
+address = "127.0.0.1:9902"
+
+[database]
+# Or WEIR_DATABASE_URL. Put the password in WEIR_DATABASE_PASSWORD rather
+# than in this file.
+url = "postgres://weir@localhost:5432/weir?sslmode=disable"
+
+[secrets]
+# Seals provider credentials in the database. Generate one with
+# `weir keygen` and pass it as WEIR_SECRETS_KEY or through key_file.
+key_file = "/run/secrets/weir-key"
+
+[gateway]
+max_attempts = 3
+default_rpm = 0
+allow_direct = false
+# How long an auto sticky route keeps a session on the target whose
+# prompt cache it warmed; requests with a 1h cache breakpoint keep it
+# an hour. share_sessions shares them between instances.
+cache_ttl = "5m"
+share_sessions = false
+
+[budgets]
+time_zone = "UTC"
+
+[probe]
+# Tests providers weir turned off and targets cooling down, and brings
+# back those that work again.
+interval = "30s"
+min_backoff = "1m"
+max_backoff = "30m"
+
+[quota]
+# Reads the balances and allowance windows of providers that have a
+# quota source, one instance at a time.
+interval = "1m"
+refresh = "10m"
+
+[pricing]
+# Prices of models the database sets none for. A JSON array of toll
+# catalog entries, and a copy of LiteLLM's price list as a fallback.
+# catalog_file = "/etc/weir/prices.json"
+# litellm_file = "/etc/weir/model_prices_and_context_window.json"
+# A price, in USD per million as a decimal string, for models no source
+# prices. Without it, keys under a budget cannot use an unpriced model.
+# fallback.rates = { input_tokens = "3", output_tokens = "15" }
+
+[catalog]
+# models.dev metadata and LiteLLM prices, synced into the database.
+interval = "24h"
+# alert = true
+
+[log]
+level = "info"
+# format = "text"
+
+[telemetry]
+# Export traces and metrics to an OTLP/gRPC collector; without one,
+# requests are still traced so that their logs and usage share a
+# trace_id.
+# otlp_endpoint = "otel-collector:4317"
+# otlp_insecure = true
+# trace_sample_ratio = 0.1
+
+[alerts]
+# Percentages of a budget limit that alert, once per window.
+# thresholds = [80, 100]
+# key_expiry_warning = "168h"
+# Percentage of a provider's allowance window that alerts, once per window.
+# quota_threshold = 90
+# Webhooks besides those managed with weir admin alerts.
+# [[alerts.endpoints]]
+# name = "ops"
+# url = "https://hooks.slack.com/services/..."
+# format = "slack"
+# events = ["provider.*", "budget.*"]

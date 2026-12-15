@@ -69,11 +69,11 @@ Each request starts a fresh CLI in a temporary directory. The CLI owns login and
 To give local tools a port that routes only model calls and discovery, run [Quay](https://github.com/luminyra/quay) on the same machine as `weir personal`. From the Weir root, start Quay in a second terminal.
 
 ```sh
-quay check -config examples/personal/quay.yaml
-quay -config examples/personal/quay.yaml
+quay check -config examples/personal/quay.toml
+quay -config examples/personal/quay.toml
 ```
 
-Use `http://127.0.0.1:8789/v1` and the personal key. The [configuration](examples/personal/quay.yaml) passes the original bearer token or `x-api-key` to Weir. Quay delegates authentication to Weir with `auth.public`. It allows `GET /v1/models` and POST requests for Chat Completions, Responses and Messages, with up to four in-flight requests per generation route. Weir still serializes generations per account.
+Use `http://127.0.0.1:8789/v1` and the personal key. The [configuration](examples/personal/quay.toml) passes the original bearer token or `x-api-key` to Weir. Quay delegates authentication to Weir with `auth.public`. It allows `GET /v1/models` and POST requests for Chat Completions, Responses and Messages, with up to four in-flight requests per generation route. Weir still serializes generations per account.
 
 Keep both services on loopback. Use port 8787 directly for account changes, quotas, probes and Gemini. Local processes can still reach that port, so keep the control key private. Changes made with `weir auth add` or `remove` take effect through Quay without restarting either service.
 
@@ -197,8 +197,8 @@ bin/weir connect claude-code -undo               # puts back what it changed
 | `weir auth mounted`, `weir auth add provider:profile`, `weir auth remove provider:profile` | show or change the running personal gateway’s account pools |
 | `weir auth list` and `weir auth usage [REF ...]` | list local profiles and query subscription allowances |
 | `weir auth login` or `weir auth status` followed by `codex`, `claude` or a plugin file | delegates to the CLI or plugin |
-| `weir serve -config weir.yaml` | serves; `serve` is the default command |
-| `weir migrate` | applies the database schema, weir's and the budget tables; `serve` does it too unless `migrate: false` |
+| `weir serve -config weir.toml` | serves; `serve` is the default command |
+| `weir migrate` | applies the database schema, weir's and the budget tables; `serve` does it too unless `migrate = false` |
 | `weir keygen` | prints a new key for `secrets.key` |
 | `weir admin bootstrap [-name ops] [-email ...]` | creates the first admin member and an admin key, straight in the database; refuses when an admin exists |
 | `weir admin <resource> <command>` | manages weir over the admin API; `weir admin help` lists the resources |
@@ -213,7 +213,7 @@ Commands that call the API read `WEIR_SERVER` (default `http://localhost:8080`) 
 
 ## Configuration
 
-The file holds how weir runs; members, keys, providers, routes, model prices and budgets live in the database. `-config` or `WEIR_CONFIG` names the file, and every key can also be set by a `WEIR_` variable: `WEIR_DATABASE_URL`, `WEIR_SECRETS_KEY`, `WEIR_GATEWAY_MAX_ATTEMPTS` and so on. `weir serve -h` lists them. Durations are written like `500ms`, `10s` or `5m`. [examples/weir.yaml](examples/weir.yaml) is a starting point.
+The file holds how weir runs; members, keys, providers, routes, model prices and budgets live in the database. `-config` or `WEIR_CONFIG` names the file, and every key can also be set by a `WEIR_` variable: `WEIR_DATABASE_URL`, `WEIR_SECRETS_KEY`, `WEIR_GATEWAY_MAX_ATTEMPTS` and so on. `weir serve -h` lists them. The file is [TOML](https://toml.io) and unknown keys are errors. Durations are strings such as `"500ms"`, `"10s"` or `"5m"`, and prices are decimal strings such as `"3"` or `"0.075"`. [examples/weir.toml](examples/weir.toml) is a starting point.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -721,11 +721,11 @@ Background work runs in traces of its own, one per run: `probe`, `quota.refresh`
 
 Spans are exported when `telemetry.otlp_endpoint` names an OTLP/gRPC collector, such as an OpenTelemetry Collector, Jaeger or Tempo; `telemetry.trace_sample_ratio` samples new traces, while a request that arrives with a trace follows its caller's decision. Without an endpoint, nothing is exported, but requests are still traced so that their logs and usage share a trace ID. `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` override the service name `weir` and add resource attributes:
 
-```yaml
-telemetry:
-  otlp_endpoint: otel-collector:4317
-  otlp_insecure: true
-  trace_sample_ratio: 0.1
+```toml
+[telemetry]
+otlp_endpoint = "otel-collector:4317"
+otlp_insecure = true
+trace_sample_ratio = 0.1
 ```
 
 ### Logs and usage

@@ -2,10 +2,10 @@
 // member for the OpenAI, Anthropic and Gemini APIs, routed to the team's
 // providers with failover, budgets and usage accounting.
 //
-//	weir [serve] -config weir.yaml          serve
-//	weir migrate -config weir.yaml          apply the database schema
+//	weir [serve] -config weir.toml          serve
+//	weir migrate -config weir.toml          apply the database schema
 //	weir keygen                             make a credential-sealing key
-//	weir admin bootstrap -config weir.yaml  create the first admin and key
+//	weir admin bootstrap -config weir.toml  create the first admin and key
 //	weir admin <resource> <command>         manage weir over its admin API
 //	weir usage                              show spending
 //	weir me keys create name=laptop         make a key for yourself with a ward token

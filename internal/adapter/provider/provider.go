@@ -17,11 +17,11 @@ import (
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/upstream"
 
-	"github.com/luminyra/codec/yaml"
+	"github.com/luminyra/codec/toml"
 	"github.com/luminyra/weir/internal/adapter/cloud"
 )
 
-//go:embed presets.yaml
+//go:embed presets.toml
 var presetData []byte
 
 // Auth is how a credential is sent to an anthropic endpoint.
@@ -39,11 +39,13 @@ type Preset = upstream.Preset
 var presets = mustPresets()
 
 func mustPresets() []Preset {
-	var list []Preset
-	if err := yaml.Unmarshal(presetData, &list); err != nil {
-		panic("provider: presets.yaml: " + err.Error())
+	var file struct {
+		Presets []Preset `toml:"presets"`
 	}
-	return list
+	if err := toml.Unmarshal(presetData, &file); err != nil {
+		panic("provider: presets.toml: " + err.Error())
+	}
+	return file.Presets
 }
 
 // Presets returns the built-in presets.

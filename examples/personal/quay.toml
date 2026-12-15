@@ -1,0 +1,40 @@
+# Run on the same machine as weir personal. Keep both listeners on loopback.
+# Quay forwards the original Authorization or x-api-key header to Weir.
+# Only inference and model discovery are routed. Never proxy /personal/*.
+listeners = [{ name = "local", address = "127.0.0.1:8789" }]
+admin.address = "127.0.0.1:9903"
+
+[[clusters]]
+name = "personal"
+protocol = "http1"
+endpoints = [{ address = "127.0.0.1:8787" }]
+
+[[routes]]
+name = "models"
+match = { path = "/v1/models", methods = ["GET"] }
+cluster = "personal"
+plugins.auth.public = true
+
+[[routes]]
+name = "chat"
+match = { path = "/v1/chat/completions", methods = ["POST"] }
+cluster = "personal"
+timeout = "10m"
+stream_timeout = "10m"
+plugins = { auth = { public = true }, max_concurrency = 4 }
+
+[[routes]]
+name = "responses"
+match = { path = "/v1/responses", methods = ["POST"] }
+cluster = "personal"
+timeout = "10m"
+stream_timeout = "10m"
+plugins = { auth = { public = true }, max_concurrency = 4 }
+
+[[routes]]
+name = "messages"
+match = { path = "/v1/messages", methods = ["POST"] }
+cluster = "personal"
+timeout = "10m"
+stream_timeout = "10m"
+plugins = { auth = { public = true }, max_concurrency = 4 }

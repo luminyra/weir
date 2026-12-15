@@ -17,7 +17,7 @@ func Program(lookup func(string) (string, bool)) conf.Program {
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
-	return conf.Program{Name: "weir", Decode: Decode, Keys: "yaml", Env: true, Lookup: lookup}
+	return conf.Program{Name: "weir", Decode: Decode, Keys: "toml", Env: true, Lookup: lookup}
 }
 
 // Load reads the configuration once, writing help and errors to out.

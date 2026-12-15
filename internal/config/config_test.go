@@ -17,18 +17,11 @@ import (
 func TestDecode(t *testing.T) {
 	var c Config
 	err := Decode([]byte(`
-listen: ":9000"
-database:
-  url: postgres://weir@db/weir
-gateway:
-  max_attempts: 2
-budgets:
-  time_zone: Asia/Shanghai
-pricing:
-  fallback:
-    rates:
-      input_tokens: 3
-      output_tokens: 15
+listen = ":9000"
+database.url = "postgres://weir@db/weir"
+gateway.max_attempts = 2
+budgets.time_zone = "Asia/Shanghai"
+pricing.fallback.rates = { input_tokens = "3", output_tokens = "15" }
 `), &c)
 	if err != nil || c.Listen != ":9000" || c.Database.URL != "postgres://weir@db/weir" || c.Gateway.MaxAttempts != 2 {
 		t.Errorf("%+v %v", c, err)
@@ -38,6 +31,10 @@ pricing:
 	}
 	if err := c.Pricing.Validate(); err != nil {
 		t.Error(err)
+	}
+	// A price is a decimal string: a bare number would be read as micro-dollars.
+	if err := Decode([]byte("pricing.fallback.rates = { input_tokens = 3 }\n"), new(Config)); err == nil {
+		t.Error("an integer price was accepted")
 	}
 	if err := (Pricing{Fallback: &Price{Rates: map[toll.Meter]toll.Rate{"input_tokens": -1}}}).Validate(); err == nil {
 		t.Error("negative fallback accepted")
@@ -176,13 +173,14 @@ func TestCatalog(t *testing.T) {
 func TestAlerts(t *testing.T) {
 	var c Config
 	err := Decode([]byte(`
-alerts:
-  thresholds: [50, 90]
-  endpoints:
-    - name: ops
-      url: https://hooks.slack.com/services/x
-      format: slack
-      events: ["provider.*"]
+[alerts]
+thresholds = [50, 90]
+
+[[alerts.endpoints]]
+name = "ops"
+url = "https://hooks.slack.com/services/x"
+format = "slack"
+events = ["provider.*"]
 `), &c)
 	if err != nil || c.Alerts.Validate() != nil {
 		t.Fatalf("%+v %v", c.Alerts, err)

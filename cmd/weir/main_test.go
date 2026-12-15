@@ -68,7 +68,7 @@ func TestCommands(t *testing.T) {
 }
 
 func TestExampleConfig(t *testing.T) {
-	cfg, err := config.Load([]string{"-config", "../../examples/weir.yaml"}, func(string) (string, bool) { return "", false }, io.Discard)
+	cfg, err := config.Load([]string{"-config", "../../examples/weir.toml"}, func(string) (string, bool) { return "", false }, io.Discard)
 	if err != nil || cfg.Listen != ":8080" || cfg.Secrets.KeyFile == "" {
 		t.Errorf("%+v %v", cfg, err)
 	}

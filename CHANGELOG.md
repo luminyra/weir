@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-16
+
+Released as `v0.6.0`.
+
+- **Breaking:** the configuration is TOML. `-config` names a `.toml` file, the image reads `/etc/weir/weir.toml`, and durations and prices are strings, such as `cache_ttl = "5m"` and `rates = { input_tokens = "3" }`; a bare number is refused for a price. The example is `examples/weir.toml`, and quay's configuration for `weir personal` is `examples/personal/quay.toml`.
+- The built-in provider presets are embedded as `presets.toml`. The Prometheus rules stay YAML, Prometheus's format.
+- Require cask v0.5.0, codec v0.5.0, conf v0.5.0, dove nats/v0.7.0, lane v0.6.0, obs/telemetry v0.7.0, seal v0.7.0, sl v0.7.0, srv v0.7.0 and ward sdk/v0.6.0, whose configuration types carry TOML keys.
+
 ## [0.5.0] - 2026-12-15
 
 Released as `v0.5.0`.

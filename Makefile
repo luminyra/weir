@@ -59,8 +59,8 @@ bench: ## Benchmark the hot paths
 build: ## Build bin/weir
 	CGO_ENABLED=0 $(GO) build -trimpath -o bin/weir ./cmd/weir
 
-run: ## Run weir with the configuration file CONFIG, examples/weir.yaml by default
-	$(GO) run ./cmd/weir serve -config $(or $(CONFIG),examples/weir.yaml)
+run: ## Run weir with the configuration file CONFIG, examples/weir.toml by default
+	$(GO) run ./cmd/weir serve -config $(or $(CONFIG),examples/weir.toml)
 
 image: ## Build the weir image from the workspace root, using go.work
 	docker build --build-arg GOPROXY="$$($(GO) env GOPROXY)" -f Dockerfile -t weir:dev ..
