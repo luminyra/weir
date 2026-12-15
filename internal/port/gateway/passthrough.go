@@ -3,7 +3,7 @@ package gateway
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"io"
+
 	"maps"
 	"net/http"
 	"time"
@@ -146,9 +146,9 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 			return upBody, nil
 		}
 		x.relay = func(w http.ResponseWriter, a *lane.Attempt, s *attemptState) error {
-			data, err := io.ReadAll(io.LimitReader(a.Response.Body, maxResponse))
+			data, err := s.readResponse(a.Response.Body)
 			if err != nil {
-				s.broke = "upstream_read"
+
 				return err
 			}
 			n, ok := inputTokens(data)

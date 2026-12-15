@@ -1,6 +1,7 @@
 package inference
 
 import (
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,17 +25,19 @@ const (
 // Affinity remembers, per session of an auto sticky route, the candidate
 // that last served it and until when its prompt cache is likely warm.
 type Affinity struct {
-	mu    sync.Mutex
-	m     map[string]warm
-	max   int
-	share AffinityStore
-	log   *slog.Logger
+	mu     sync.Mutex
+	m      map[string]warm
+	recent list.List
+	max    int
+	share  AffinityStore
+	log    *slog.Logger
 }
 
 type warm struct {
-	target string // the candidate's id
-	until  time.Time
-	saved  time.Time // when the shared store last heard of it
+	element *list.Element
+	target  string // the candidate's id
+	until   time.Time
+	saved   time.Time // when the shared store last heard of it
 }
 
 func newAffinity(max int, share AffinityStore, log *slog.Logger) *Affinity {
@@ -57,8 +60,11 @@ func (a *Affinity) Get(ctx context.Context, key string, now time.Time) string {
 	a.mu.Lock()
 	w, ok := a.m[key]
 	if ok && !w.until.After(now) {
+		a.recent.Remove(w.element)
 		delete(a.m, key)
 		ok = false
+	} else if ok {
+		a.recent.MoveToFront(w.element)
 	}
 	a.mu.Unlock()
 	if ok {
@@ -78,7 +84,7 @@ func (a *Affinity) Get(ctx context.Context, key string, now time.Time) string {
 		return ""
 	}
 	a.mu.Lock()
-	a.put(key, warm{target: target, until: until, saved: now}, now)
+	a.put(key, warm{target: target, until: until, saved: now})
 	a.mu.Unlock()
 	return target
 }
@@ -97,35 +103,28 @@ func (a *Affinity) Set(ctx context.Context, key, target string, now time.Time, t
 	if save {
 		w.saved = now
 	}
-	a.put(key, w, now)
+	a.put(key, w)
 	a.mu.Unlock()
 	if !save {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), affinityTimeout)
-		defer cancel()
+	Background(ctx, affinityTimeout, func(ctx context.Context) {
 		if err := a.share.SaveAffinity(ctx, key, target, until); err != nil {
 			a.log.WarnContext(ctx, "cannot share a session's target", slog.Any("error", err))
 		}
-	}()
+	})
 }
 
-// put stores w under key, making room when the map is full: first by
-// dropping what went cold, then any entry. a.mu is held.
-func (a *Affinity) put(key string, w warm, now time.Time) {
-	if _, ok := a.m[key]; !ok && len(a.m) >= a.max {
-		for k, v := range a.m {
-			if !v.until.After(now) {
-				delete(a.m, k)
-			}
+// put stores w and evicts the least recently used session. a.mu is held.
+func (a *Affinity) put(key string, w warm) {
+	if prev, ok := a.m[key]; ok {
+		w.element = prev.element
+		a.recent.MoveToFront(w.element)
+	} else {
+		if len(a.m) >= a.max {
+			delete(a.m, a.recent.Remove(a.recent.Back()).(string))
 		}
-		for k := range a.m {
-			if len(a.m) < a.max {
-				break
-			}
-			delete(a.m, k)
-		}
+		w.element = a.recent.PushFront(key)
 	}
 	a.m[key] = w
 }

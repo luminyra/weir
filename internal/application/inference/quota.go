@@ -29,8 +29,9 @@ func quotaKey(c Candidate) uuid.UUID {
 
 // quotas holds the last quota read of each credential, by quotaKey.
 type quotas struct {
-	mu sync.Mutex
-	m  map[uuid.UUID]upstream.Quota
+	mu     sync.Mutex
+	m      map[uuid.UUID]upstream.Quota
+	active map[uuid.UUID]bool
 }
 
 func (q *quotas) get(id uuid.UUID) (upstream.Quota, bool) {
@@ -42,8 +43,16 @@ func (q *quotas) get(id uuid.UUID) (upstream.Quota, bool) {
 
 func (q *quotas) set(v upstream.Quota) {
 	q.mu.Lock()
-	q.m[v.CredentialID] = v
-	q.mu.Unlock()
+	defer q.mu.Unlock()
+	id := v.CredentialID
+	if q.active != nil && !q.active[id] {
+		return
+	}
+	old := q.m[id]
+	if old.ReadAt != nil && (v.ReadAt == nil || v.ReadAt.Before(*old.ReadAt)) {
+		return
+	}
+	q.m[id] = v
 }
 
 // exhausted reports whether c's quota is used up at now, and until when

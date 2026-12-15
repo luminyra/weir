@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -259,6 +260,15 @@ func TestWard(t *testing.T) {
 		edit(&w)
 		if err := w.Validate(); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestAlertSecrets(t *testing.T) {
+	for _, key := range []string{"URL", "Secret"} {
+		f, _ := reflect.TypeFor[AlertEndpoint]().FieldByName(key)
+		if f.Tag.Get("secret") != "true" {
+			t.Error(key)
 		}
 	}
 }

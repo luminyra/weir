@@ -1,6 +1,7 @@
 package cloud
 
 import (
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -139,4 +140,35 @@ func TestServiceAccountErrors(t *testing.T) {
 	if _, err := ts.Token(t.Context()); err == nil {
 		t.Error("unreachable endpoint gave a token")
 	}
+}
+
+func TestCancelRefreshWaiter(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-release
+		_, _ = w.Write([]byte("{\"access_token\":\"ok\"}"))
+	}))
+	defer srv.Close()
+	data, _ := serviceAccount(t, srv.URL, false)
+	sa, _ := ParseServiceAccount(data)
+	ts, err := NewTokenSource(sa, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go ts.Token(t.Context())
+	<-entered
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	done := make(chan error, 1)
+	go func() { _, err := ts.Token(ctx); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
+	case <-time.After(time.Second):
+		t.Error("waiter blocked")
+	}
+	close(release)
 }

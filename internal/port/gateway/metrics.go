@@ -16,6 +16,7 @@ import (
 
 // Metrics records weir's request metrics with OpenTelemetry.
 type Metrics struct {
+	counts   metric.Int64Counter
 	requests metric.Int64Counter
 	tokens   metric.Int64Counter
 	cost     metric.Float64Counter
@@ -43,6 +44,9 @@ func NewMetrics(mp metric.MeterProvider) (*Metrics, error) {
 	var out Metrics
 	var err error
 	out.meter = m
+	if out.counts, err = m.Int64Counter("weir.token_counts", metric.WithUnit("{request}")); err != nil {
+		return nil, err
+	}
 	if out.requests, err = m.Int64Counter("weir.requests", metric.WithUnit("{request}"), metric.WithDescription("Model requests by route, provider, model, member, dialects, status and error kind.")); err != nil {
 		return nil, err
 	}

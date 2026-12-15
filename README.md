@@ -224,12 +224,13 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `gateway.max_attempts` | `3` | most targets one request tries |
 | `gateway.default_max_tokens` | `8192` | output limit for an upstream that requires one when the request sets none and the model's output limit is unknown, and for budget estimates |
 | `gateway.max_output_tokens` | `32768` | the most output tokens weir asks for on a request's behalf, from the model's known output limit, when the request sets none and the upstream requires a limit |
+| `gateway.stream_idle_timeout` | `3m` | maximum idle interval between upstream body reads and deadline per downstream stream write or flush |
 | `gateway.default_rpm` | `0` | requests per minute per key when the key sets none; `0` is no limit |
 | `gateway.overload_cooldown` | `10s` | how long a target that answered 503 or 529 is skipped |
 | `gateway.rate_limit_cooldown` | `30s` | how long a rate-limited target is skipped when the provider does not say |
 | `gateway.max_cooldown` | `10m` | the longest cooldown |
 | `gateway.allow_direct` | `false` | let every key call `provider/model` directly; admin keys always may |
-| `gateway.key_cache_ttl` | `30s` | fallback lifetime if a change notification or reload fails |
+| `gateway.key_cache_ttl` | `30s` | secret lookup cache lifetime, including misses. Admission rechecks current policy on every request |
 | `gateway.cache_ttl` | `5m` | how long an `auto` sticky route keeps a session on the target and credential that last served it (see [Sticky sessions](#sticky-sessions)) |
 | `gateway.max_sessions` | `100000` | most sessions of `auto` sticky routes each instance remembers |
 | `gateway.share_sessions` | `false` | share the sessions of `auto` sticky routes through PostgreSQL |
@@ -318,7 +319,9 @@ Gemini's own embeddings API (`embedContent`) and embeddings on Vertex AI and Bed
 
 ### Token counting
 
-Token counting asks the first available target whose provider counts natively (Anthropic `count_tokens`, Gemini `countTokens`, OpenAI `responses/input_tokens`), preferring the client's API and translating the request otherwise. Only when none can does weir estimate: four bytes a token, with each image or other base64 blob counted as 1,600 tokens instead of its size. `X-Weir-Token-Count: upstream` or `estimate` says which.
+Non-streaming responses above 64 MiB fail with HTTP 502 and release the reservation. A stream without its protocol terminator records a stream error. Known usage is charged, with unresolved holds left for expiry. Server-mode members receive generic provider errors without provider account details. Personal mode keeps local worker diagnostics, including sign-in instructions.
+
+Token counting shares the key rate limit and has a ten-second upstream budget. Token counting asks the first available target whose provider counts natively (Anthropic `count_tokens`, Gemini `countTokens`, OpenAI `responses/input_tokens`), preferring the client's API and translating the request otherwise. Only when none can does weir estimate: four bytes a token, with each image or other base64 blob counted as 1,600 tokens instead of its size. `X-Weir-Token-Count: upstream` or `estimate` says which.
 
 ## Cloud platforms
 
@@ -517,6 +520,8 @@ bin/weir me keys create name=laptop            # an inference key for yourself, 
 bin/weir me keys revoke <id>
 ```
 
+Ordinary members can issue keys only for `default`. Their RPM may inherit the default or be lower. When the default is unlimited, self-service keys must inherit it. Administrators can choose other applications and rates. An instance accepts at most 256 distinct positive RPM settings over its lifetime and refuses new rates beyond that limit.
+
 Model calls keep using weir keys, which only the members of ward users get in this mode: a member makes and revokes their own keys under `/weir/v1/me/keys`, and an admin may issue them as before. Members are not made by hand, nor bootstrapped. A project with `ward_organization_id` stands for that ward organization: a key a member makes while their token acts for the organization goes to the project, and a member who is not an admin may name no other project.
 
 ward tells weir of its users by webhook (`ward.webhook`) or over NATS JetStream (`ward.events`), or both: an event that arrives twice changes nothing the second time. When ward disables or deletes a user, weir disables the member and revokes every key of theirs in one transaction, with an audit entry, and every instance stops accepting them at once. An admin turns the member back on with `weir admin members update NAME disabled=false`; the revoked keys stay revoked.
@@ -655,6 +660,7 @@ Logs are JSON or text on standard error (`log.level`, `log.format`), with creden
 
 | Metric | Labels | Meaning |
 | --- | --- | --- |
+| `weir_token_counts_total` | none | authenticated token counting requests, including rate-limited requests |
 | `weir_requests_total` | `route`, `provider`, `model`, `member`, `client_dialect`, `upstream_dialect`, `status`, `error` | model requests, by the target that answered last. The route label uses the configured name, `unknown` before resolution, or `direct` for synthetic provider routes; `error` is weir's error kind, such as `budget`, `rate_limit` or `unavailable` |
 | `weir_upstream_errors_total` | `provider`, `model`, `credential`, `status`, `kind` | every failed upstream attempt, failed over or not |
 | `weir_request_duration_seconds` | `provider`, `model` | time to the end of a request, a histogram |
@@ -691,7 +697,7 @@ weir is a modular Go monolith over one PostgreSQL schema, laid out in hexagonal 
 
 Dependencies point inward: ports and adapters depend on the application and the domain, never the reverse, and only the composition roots wire concrete types together. The gateway reaches providers, prices, the catalog and quota sources only through the interfaces of `inference`, which `internal/weir` fills with the adapters. `TestLayers` in `internal/weir` fails the build when a port, the application or the domain imports an adapter, or the application or the domain a port, directly or through another package.
 
-A model call goes through admission, routing, reservation, execution and settlement. Authorization reads the current key, member, application and budget policies together on each admission, so a revoked key or a disabled member stops at once on the instance that changed it and within `gateway.key_cache_ttl` elsewhere. Budget is reserved before dispatch and no database transaction is held open during an upstream call. weir tells apart a request refused before dispatch, a confirmed failure and an outcome it cannot know: it never replays a call the upstream may have accepted, and once response bytes reach the client, a failed stream ends on that upstream. A change made through the admin API is written with its audit entry and a workspace revision in one transaction, and PostgreSQL notifies every instance on commit; instances also reread on startup, on reconnect and every `reload_interval`.
+A model call goes through admission, routing, reservation, execution and settlement. Authorization reads the current key, member, application and budget policies together on each admission, so revocations and disabled members take effect at the next admission against the committed database state. Budget is reserved before dispatch and no database transaction is held open during an upstream call. weir tells apart a request refused before dispatch, a confirmed failure and an outcome it cannot know: it never replays a call the upstream may have accepted, and once response bytes reach the client, a failed stream ends on that upstream. A change made through the admin API is written with its audit entry and a workspace revision in one transaction, and PostgreSQL notifies every instance on commit; instances also reread on startup, on reconnect and every `reload_interval`.
 
 Provider protocols, authentication and quota readers are built in as Go adapters; there is no plugin SDK, apart from the [OpenCode compatibility layer](#opencode-provider-plugins) of personal mode.
 
@@ -713,6 +719,6 @@ MIT
 
 ## API key invalidation
 
-Key updates and revocations advance the workspace revision and issue PostgreSQL NOTIFY inside the write transaction. Rollback discards the notification. After commit the writer evicts the key and every listening instance reloads and purges its key cache. A reconnect triggers another reload. The periodic refresh and `gateway.key_cache_ttl` bound reuse if notifications or reloads fail. Delivery is asynchronous, so a request already in flight may still finish.
+Key updates and revocations advance the workspace revision and issue PostgreSQL NOTIFY inside the write transaction. Rollback discards the notification. After commit the writer evicts the key and every listening instance reloads and purges its key cache. A reconnect triggers another reload. The periodic refresh and `gateway.key_cache_ttl` bound reuse of cached secret lookups if notifications or reloads fail. Delivery is asynchronous, so a request already in flight may still finish.
 
 This works without ward or a NATS connection. A second invalidation bus would duplicate the existing commit notification and would still need the PostgreSQL path for installations without NATS.

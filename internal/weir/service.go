@@ -82,7 +82,7 @@ func registerService(c *ioc.Container) {
 			Keys: st, Wire: wire, Recorder: c.Need[*store.UsageWriter](), Metrics: metrics,
 			TracerProvider: ins.TracerProvider(), Logger: logger, Version: c.Need[Options]().Version,
 			MaxBodyBytes: g.MaxBodyBytes, MaxAttempts: g.MaxAttempts, DefaultMaxTokens: g.DefaultMaxTokens, MaxOutputTokens: g.MaxOutputTokens,
-			DefaultRPM: g.DefaultRPM, OverloadCooldown: g.OverloadCooldown, RateLimitCooldown: g.RateLimitCooldown,
+			StreamIdleTimeout: g.StreamIdleTimeout, DefaultRPM: g.DefaultRPM, OverloadCooldown: g.OverloadCooldown, RateLimitCooldown: g.RateLimitCooldown,
 			MaxCooldown: g.MaxCooldown, AllowDirect: g.AllowDirect, KeyCacheTTL: g.KeyCacheTTL,
 			Cooldowns: st, CacheTTL: g.CacheTTL, Counters: a.counters,
 			Disabler: services.Providers,

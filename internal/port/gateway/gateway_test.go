@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -392,7 +393,7 @@ func TestBadRequestDoesNotFailOver(t *testing.T) {
 		newProvider("b", "openai-compatible", map[string]string{"openai": good.srv.URL + "/v1"}),
 	}, []routing.Route{newRoute("m", routing.StrategyPriority, target("a", "up-model", 10, 0), target("b", "up-model", 1, 0))})
 	r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
-	if r.status != 400 || good.calls.Load() != 0 || !strings.Contains(r.body, "too long") {
+	if r.status != 400 || good.calls.Load() != 0 || strings.Contains(r.body, "too long") {
 		t.Errorf("status %d, other target calls %d: %s", r.status, good.calls.Load(), r.body)
 	}
 }
@@ -719,5 +720,91 @@ func TestUncertainDispatchDoesNotReplay(t *testing.T) {
 	r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
 	if r.status != 500 || lost.calls.Load() != 1 || second.calls.Load() != 0 || e.rec.last(t).ErrorKind != "uncertain" {
 		t.Fatalf("unexpected replay %d %s %+v", r.status, r.body, e.rec.last(t))
+	}
+}
+
+func TestGatewayBounds(t *testing.T) {
+	up := newFake(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		writeBody(w, 400, "{\"error\":{\"message\":\"org-secret\"}}")
+	})
+	e := newEnv(t, []upstream.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})}, []routing.Route{newRoute("m", routing.StrategyPriority, target("a", "up-model", 0, 0))})
+	if e.gw.fwd.IdleTimeout != 3*time.Minute {
+		t.Error("no stream idle timeout")
+	}
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); strings.Contains(r.body, "org-secret") {
+		t.Error("leaked provider error")
+	}
+	k := e.keyRec
+	k.RPM = 1
+	e.setKey(k)
+	for _, status := range []int{200, 429} {
+		if r := e.post("/v1/messages/count_tokens", fmt.Sprintf(messagesBody, "m")); r.status != status {
+			t.Errorf("count %d want %d", r.status, status)
+		}
+	}
+	for i := 1; i < 300; i++ {
+		_, _ = e.gw.limiter(i)
+	}
+	if len(e.gw.limiters) > 256 {
+		t.Error("unbounded limiters")
+	}
+}
+
+func TestTruncatedStream(t *testing.T) {
+	up := newFake(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\n")
+	})
+	e := newEnv(t, []upstream.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})}, []routing.Route{newRoute("m", routing.StrategyPriority, target("a", "up-model", 0, 0))})
+	r := e.post("/v1/chat/completions", fmt.Sprintf(chatStream, "m"))
+	if strings.Contains(r.body, "[DONE]") || !strings.Contains(r.body, "partial") || e.rec.last(t).ErrorKind != "stream" {
+		t.Fatalf("truncated %s %+v", r.body, e.rec.last(t))
+	}
+}
+
+func TestOversizeReleasesBudget(t *testing.T) {
+	tracker, err := budget.New(&budget.MemoryStore{}, budget.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tracker.Close()
+	up := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		block := make([]byte, 1<<20)
+		for range 64 {
+			_, _ = w.Write(block)
+		}
+		_, _ = w.Write([]byte{1})
+	})
+	e := newEnv(t, []upstream.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})}, []routing.Route{newRoute("m", routing.StrategyPriority, target("a", "up-model", 0, 0)), kindRoute("emb", routing.KindEmbedding, target("a", "up-model", 0, 0))}, func(o *Options) { o.Budget = tracker })
+	sub := spend.Subject(spend.SubjectMember, e.member.ID.String())
+	e.setBudget(spend.Budget{Subject: sub, Limits: []spend.Limit{{Window: "day", Max: toll.Dollar}}})
+	e.apply()
+	for path, body := range map[string]string{"/v1/chat/completions": fmt.Sprintf(chatBody, "m"), "/v1/embeddings": "{\"model\":\"emb\",\"input\":\"hello\"}"} {
+		r := e.post(path, body)
+		sp, err := tracker.Spent(t.Context(), sub, budget.Day)
+		if r.status != 502 || e.rec.last(t).ErrorKind != "response_too_large" || err != nil || sp.Reserved != 0 {
+			t.Errorf("%s status %d %+v %+v", path, r.status, e.rec.last(t), sp)
+		}
+	}
+}
+
+type deadlineWriter struct {
+	*httptest.ResponseRecorder
+	deadlines []time.Time
+}
+
+func (w *deadlineWriter) SetWriteDeadline(d time.Time) error {
+	w.deadlines = append(w.deadlines, d)
+	return nil
+}
+func TestStreamingDeadlines(t *testing.T) {
+	up := newFake(t, openAIUpstream)
+	e := newEnv(t, []upstream.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})}, []routing.Route{newRoute("m", routing.StrategyPriority, target("a", "up-model", 0, 0))})
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(fmt.Sprintf(chatStream, "m")))
+	req.Header.Set("Authorization", "Bearer "+e.key)
+	w := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+	e.gw.ServeHTTP(w, req)
+	if len(w.deadlines) < 4 || w.deadlines[0].IsZero() || !w.deadlines[len(w.deadlines)-1].IsZero() {
+		t.Fatalf("deadlines %v status %d", w.deadlines, w.Code)
 	}
 }

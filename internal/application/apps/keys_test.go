@@ -24,6 +24,9 @@ type keyStore struct {
 }
 
 func (s *keyStore) Application(_ context.Context, ref string) (app.Application, error) {
+	if ref == "foreign" {
+		return app.Application{ID: uuid.NewV7(), Name: "other"}, nil
+	}
 	if ref == "default" || ref == app.DefaultID.String() {
 		return app.Application{ID: app.DefaultID, Name: "default"}, nil
 	}
@@ -189,6 +192,11 @@ func TestOwnKeys(t *testing.T) {
 
 	if _, _, err := keys.Issue(ctx, access.Actor{}, Issue{Member: "local"}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("key of a local member in ward mode: %v", err)
+	}
+	for _, in := range []Issue{{Application: "foreign"}, {RPM: 1000000}} {
+		if _, _, err := keys.IssueOwn(ctx, access.Actor{}, ann, "", in); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("accepted %+v: %v", in, err)
+		}
 	}
 	_, k, err := keys.IssueOwn(ctx, access.Actor{Member: ann.ID}, ann, "org-acme", Issue{Name: "laptop", Admin: true})
 	if err != nil || k.Admin || k.MemberID != ann.ID || k.ProjectID == nil || *k.ProjectID != acme.ID {

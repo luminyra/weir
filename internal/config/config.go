@@ -144,9 +144,9 @@ type Alerts struct {
 // AlertEndpoint is a webhook in the configuration file.
 type AlertEndpoint struct {
 	Name   string   `yaml:"name"`
-	URL    string   `yaml:"url"`
+	URL    string   `yaml:"url" secret:"true"`
 	Format string   `yaml:"format"`
-	Secret string   `yaml:"secret"`
+	Secret string   `yaml:"secret" secret:"true"`
 	Events []string `yaml:"events"`
 }
 
@@ -258,6 +258,7 @@ func (s Secrets) Keyring() (*safe.Keyring, error) {
 
 // Gateway tunes request handling.
 type Gateway struct {
+	StreamIdleTimeout time.Duration `yaml:"stream_idle_timeout" env:"STREAM_IDLE_TIMEOUT" default:"3m" usage:"maximum wait between response reads and per stream write"`
 	MaxBodyBytes      int64         `yaml:"max_body_bytes" env:"MAX_BODY_BYTES" default:"33554432" usage:"largest request body"`
 	MaxAttempts       int           `yaml:"max_attempts" env:"MAX_ATTEMPTS" default:"3" usage:"most targets one request tries"`
 	DefaultMaxTokens  int           `yaml:"default_max_tokens" env:"DEFAULT_MAX_TOKENS" default:"8192" usage:"output limit when a request sets none and the model's is unknown, and for budget estimates"`
@@ -281,6 +282,9 @@ type Gateway struct {
 // Validate checks the settings.
 func (g Gateway) Validate() error {
 	var errs []error
+	if g.StreamIdleTimeout < 0 {
+		errs = append(errs, errors.New("gateway.stream_idle_timeout: must not be negative"))
+	}
 	if g.MaxBodyBytes <= 0 {
 		errs = append(errs, errors.New("gateway.max_body_bytes: must be positive"))
 	}

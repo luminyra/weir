@@ -16,6 +16,7 @@ import (
 
 // Keys runs the API key use cases of applications.
 type Keys struct {
+	DefaultRPM int
 	Repository KeyRepository
 	// Directory resolves the members and projects a request names.
 	Directory Directory
@@ -142,6 +143,21 @@ func (c Keys) Mine(ctx context.Context, member uuid.UUID, q page.Query) (page.Pa
 // organization; a member who is not an admin may name no other.
 func (c Keys) IssueOwn(ctx context.Context, actor access.Actor, m access.Member, organization string, in Issue) (string, access.Key, error) {
 	in.Member, in.Admin = m.ID.String(), false
+	if m.Role != access.RoleAdmin {
+		if in.RPM < 0 || in.RPM > c.DefaultRPM {
+			return "", access.Key{}, domain.Invalid("rpm", "must not exceed the configured default")
+		}
+		if in.Application != "" {
+			a, err := c.Repository.Application(ctx, in.Application)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				return "", access.Key{}, err
+			}
+			if err != nil || a.ID != app.DefaultID {
+				return "", access.Key{}, domain.Invalid("application", "only the default application is available for self-service")
+			}
+			in.Application = "" // use the immutable ID even if the name was reassigned
+		}
+	}
 	var linked *access.Project
 	if organization != "" {
 		p, err := c.Directory.ProjectByWard(ctx, organization)

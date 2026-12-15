@@ -1,12 +1,14 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
@@ -47,6 +49,13 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	if !ok {
 		return
 	}
+	if m := g.o.Metrics; m != nil {
+		m.counts.Add(r.Context(), 1)
+	}
+	if !g.limit(r.Context(), p.Key) {
+		g.fail(w, c.dialect, translate.KindRateLimit, http.StatusTooManyRequests, "this key's request rate limit is exceeded", 10*time.Second)
+		return
+	}
 	body, ok := g.readBody(w, r, c.dialect)
 	if !ok {
 		return
@@ -80,8 +89,14 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, accountRequired, 0)
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	order := append([]string{c.name}, counting...)
 	for _, t := range st.Leaves(rt) {
+		if ctx.Err() != nil {
+			break
+		}
 		up, ok := st.Upstream(t.Provider)
 		if !ok {
 			continue

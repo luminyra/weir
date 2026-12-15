@@ -2,6 +2,8 @@ package inference
 
 import (
 	"context"
+	"github.com/luminyra/conc"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -71,7 +73,7 @@ func (c *Call) Finish(ctx context.Context, now time.Time, sink Recorder, onSpend
 				c.err = c.hold.Release(bg)
 			}
 			if c.err == nil && r.Cost > 0 && onSpend != nil {
-				go onSpend(context.WithoutCancel(ctx), c.Budgets)
+				Background(ctx, 5*time.Second, func(ctx context.Context) { onSpend(ctx, c.Budgets) })
 			}
 		}
 		if sink != nil {
@@ -79,4 +81,18 @@ func (c *Call) Finish(ctx context.Context, now time.Time, sink Recorder, onSpend
 		}
 	})
 	return c.event, c.err
+}
+
+// Share a process-wide limit for best-effort notifications and persistence.
+var background = sync.OnceValue(func() *conc.Pool { return conc.NewPool(16, 512) })
+
+// Background schedules bounded work independent of client cancellation.
+func Background(ctx context.Context, timeout time.Duration, fn func(context.Context)) {
+	if err := background().TrySubmit(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer cancel()
+		fn(ctx)
+	}); err != nil {
+		slog.WarnContext(ctx, "gateway background work dropped", slog.Any("error", err))
+	}
 }

@@ -87,6 +87,7 @@ func newGateway(st *inference.State, o gateway.Options) (*gateway.Gateway, error
 	if err != nil {
 		return nil, err
 	}
+	o.LocalDiagnostics = true
 	o.Wire = wire
 	return gateway.New(r, o)
 }

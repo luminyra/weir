@@ -86,7 +86,10 @@ func New(db *sql.DB, st Store, cfg Config) (*Notifier, error) {
 	n := &Notifier{store: st, cfg: cfg, queue: q, tracer: noop.NewTracerProvider().Tracer(""),
 		sender: &bot.Sender{UserAgent: "weir", Client: cfg.Client, Now: cfg.now}}
 	if cfg.Client == nil {
-		n.sender.Client = client(cfg.AllowPrivateNetworks)
+		n.sender.Client, err = client(cfg.AllowPrivateNetworks)
+		if err != nil {
+			return nil, err
+		}
 		if ins := cfg.Telemetry; ins != nil {
 			n.sender.Client.Transport = ins.HTTPTransport(n.sender.Client.Transport)
 		}
@@ -112,15 +115,18 @@ const instrumentation = "github.com/luminyra/weir"
 
 // client is hail's own client: it follows no redirect and, unless private
 // networks are allowed, refuses internal addresses.
-func client(private bool) *http.Client {
+func client(private bool) (*http.Client, error) {
 	base := http.DefaultTransport.(*http.Transport).Clone()
 	base.MaxIdleConnsPerHost = hail.DefaultInFlight
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if private {
-		return &http.Client{Transport: base, CheckRedirect: noRedirect}
+		return &http.Client{Transport: base, CheckRedirect: noRedirect}, nil
 	}
-	guard, _ := trans.NewGuard(trans.GuardConfig{MaxRedirects: -1}) // a valid config
-	return guard.Client(base)
+	guard, err := trans.NewGuard(trans.GuardConfig{MaxRedirects: -1})
+	if err != nil {
+		return nil, err
+	}
+	return guard.Client(base), nil
 }
 
 // Migrate creates the queue's tables.

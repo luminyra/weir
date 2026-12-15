@@ -1,6 +1,7 @@
 package inference
 
 import (
+	"github.com/luminyra/weir/internal/domain/routing"
 	"log/slog"
 	"slices"
 	"sync/atomic"
@@ -80,6 +81,21 @@ func NewRouter(st *State, o RouterOptions) (*Router, error) {
 func (r *Router) Apply(st *State) {
 	r.state.Store(st)
 	r.health.Reset()
+	active := make(map[uuid.UUID]bool)
+	for _, up := range st.upstreams {
+		for _, c := range Credentials(up, routing.Target{}, upstream.Endpoint{}) {
+			active[quotaKey(c)] = true
+		}
+	}
+	q := r.health.quotas
+	q.mu.Lock()
+	q.active = active
+	for id := range q.m {
+		if !active[id] {
+			delete(q.m, id)
+		}
+	}
+	q.mu.Unlock()
 }
 
 // State returns the current snapshot.

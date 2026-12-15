@@ -163,7 +163,10 @@ func TestSendTest(t *testing.T) {
 
 func TestClientFollowsNoRedirect(t *testing.T) {
 	for _, private := range []bool{false, true} {
-		c := client(private)
+		c, err := client(private)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if c.Transport == nil || c.CheckRedirect(nil, nil) != http.ErrUseLastResponse {
 			t.Errorf("private %v: %+v", private, c)
 		}

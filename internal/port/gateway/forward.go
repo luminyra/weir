@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -111,6 +112,12 @@ func (x *exchange) forward() {
 	case a != nil && a.Target.(*attemptState).relayed:
 		// The last target's response broke off before reaching the client.
 		rec.ErrorKind = a.Target.(*attemptState).broke
+		if rec.ErrorKind == "response_too_large" {
+			_, body := translate.Error(x.dialect, translate.KindServer, 502, "the provider response exceeds 64 MiB")
+			rec.Status = http.StatusBadGateway
+			writeJSON(x.w, rec.Status, body)
+			return
+		}
 		msg := "the provider's response broke off"
 		if rec.ErrorKind == "upstream_response" {
 			msg = "the provider's response cannot be read"
@@ -205,7 +212,7 @@ func (x *exchange) judge(a *lane.Attempt) lane.Verdict {
 		if a.Err != nil {
 			// The accepted response broke off, or cannot be read, before
 			// any of it reached the client: another target may answer.
-			if a.Kind == lane.Canceled {
+			if a.Kind == lane.Canceled || s.broke == "response_too_large" {
 				return lane.Reject
 			}
 			g.health.Failure(c)
@@ -213,13 +220,16 @@ func (x *exchange) judge(a *lane.Attempt) lane.Verdict {
 				slog.String("credential", c.Label()), slog.Any("error", a.Err))
 			return lane.Retry
 		}
-		g.health.Success(c)
 		return lane.Accept
 	}
 	kind, msg, retry := g.judge(s.ctx, c, s.errorDialect, res, a.ErrorBody)
 	s.kind = kindName(kind)
 	g.o.Metrics.upstreamError(s.ctx, c, res.StatusCode, s.kind)
-	x.last = &failure{status: res.StatusCode, body: a.ErrorBody, dialect: s.errorDialect, kind: kind, retryAfter: res.Header.Get("Retry-After")}
+	var detail []byte
+	if x.call.Caller.IsAdmin() || g.o.LocalDiagnostics {
+		detail = a.ErrorBody
+	}
+	x.last = &failure{status: res.StatusCode, body: detail, dialect: s.errorDialect, kind: kind, retryAfter: res.Header.Get("Retry-After")}
 	if retry {
 		return lane.Retry
 	}
@@ -285,6 +295,12 @@ func (x *exchange) done(a *lane.Attempt) {
 	default:
 		rec.ErrorKind = s.broke
 	}
+	if rec.ErrorKind == "" {
+		g.health.Success(s.cand)
+	} else if rec.ErrorKind == "stream" {
+		g.health.Failure(s.cand)
+		g.o.Metrics.upstreamError(s.ctx, s.cand, rec.Status, "stream")
+	}
 	s.at.succeed(rec)
 	g.measure(s.cand, rec, a, u.Output, x.stream)
 }
@@ -323,4 +339,36 @@ func (g *Gateway) call(ctx context.Context, client *http.Request, c inference.Ca
 		return nil, err
 	}
 	return c.Up.Client.Do(req)
+}
+
+func (s *attemptState) readResponse(body io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, maxResponse+1))
+	if len(data) > maxResponse {
+		s.broke = "response_too_large"
+		return nil, errors.New("response exceeds 64 MiB")
+	}
+	if err != nil {
+		s.broke = "upstream_read"
+	}
+	return data, err
+}
+
+// streamWriter restores an unlimited deadline between chunks while the
+// provider is computing. A flush can block just like a write.
+type streamWriter struct {
+	http.ResponseWriter
+	timeout time.Duration
+}
+
+func (w streamWriter) Write(p []byte) (int, error) {
+	rc := http.NewResponseController(w.ResponseWriter)
+	_ = rc.SetWriteDeadline(time.Now().Add(w.timeout))
+	defer rc.SetWriteDeadline(time.Time{})
+	return w.ResponseWriter.Write(p)
+}
+func (w streamWriter) Flush() error {
+	rc := http.NewResponseController(w.ResponseWriter)
+	_ = rc.SetWriteDeadline(time.Now().Add(w.timeout))
+	defer rc.SetWriteDeadline(time.Time{})
+	return rc.Flush()
 }

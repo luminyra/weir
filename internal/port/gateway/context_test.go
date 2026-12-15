@@ -94,7 +94,7 @@ func TestTooLongFailsOverToLargerWindow(t *testing.T) {
 	}
 	// No larger window: the upstream's 400 goes back at once.
 	r = e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "n"))
-	if r.status != 400 || !strings.Contains(r.body, "prompt is too long") || same.calls.Load() != 0 {
+	if r.status != 400 || strings.Contains(r.body, "prompt is too long") || same.calls.Load() != 0 {
 		t.Errorf("no larger window: %d %s, %d calls", r.status, r.body, same.calls.Load())
 	}
 }

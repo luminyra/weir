@@ -266,9 +266,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	x.relay = func(w http.ResponseWriter, a *lane.Attempt, s *attemptState) error {
 		from := s.errorDialect
 		if !stream {
-			data, err := io.ReadAll(io.LimitReader(a.Response.Body, maxResponse))
+			data, err := s.readResponse(a.Response.Body)
 			if err != nil {
-				s.broke = "upstream_read"
+
 				return err
 			}
 			out, usage, err := translate.Response(data, from, c.dialect, named(s.cand))
@@ -289,7 +289,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		h.Set("X-Accel-Buffering", "no")
 		w.WriteHeader(http.StatusOK)
 		s.status = http.StatusOK
-		usage, err := translate.Stream(s.ctx, events, from, c.dialect, w, named(s.cand), info.IncludeUsage)
+		usage, err := translate.Stream(s.ctx, events, from, c.dialect, streamWriter{w, g.o.StreamIdleTimeout}, named(s.cand), info.IncludeUsage)
 		s.usage = usage
 		if err != nil {
 			s.broke = "upstream_read"
@@ -297,7 +297,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		return err
 	}
 	x.forward()
-	if stuck.key != "" && rec.Status == http.StatusOK && x.answered != nil {
+	if rec.ErrorKind == "" && stuck.key != "" && rec.Status == http.StatusOK && x.answered != nil {
 		g.router.Affinity().Set(ctx, stuck.key, x.answered.ID(), g.o.now(), stuck.ttl)
 	}
 }
@@ -323,7 +323,9 @@ func (g *Gateway) giveUp(w http.ResponseWriter, d translate.Dialect, rec *usage.
 	switch {
 	case last != nil && last.status > 0 && last.dialect != nil:
 		status, data := last.status, last.body
-		if !raw {
+		if data == nil {
+			_, data = translate.Error(d, last.kind, status, "the provider rejected the request")
+		} else if !raw {
 			status, data = translate.UpstreamError(last.status, last.body, last.dialect, d)
 		}
 		if last.retryAfter != "" {
@@ -478,13 +480,11 @@ func (g *Gateway) cooldown(ctx context.Context, c inference.Candidate, d time.Du
 		return
 	}
 	cd := upstream.Cooldown{Target: id, Until: until, RateLimit: rateLimit}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
+	inference.Background(ctx, 5*time.Second, func(ctx context.Context) {
 		if err := g.o.Cooldowns.SetCooldown(ctx, cd); err != nil {
 			g.o.Logger.WarnContext(ctx, "cannot share a cooldown", slog.String("target", cd.Target), slog.Any("error", err))
 		}
-	}()
+	})
 }
 
 // disable turns off c's credential, or the provider when it has none, in
@@ -505,9 +505,7 @@ func (g *Gateway) disable(ctx context.Context, c inference.Candidate, reason str
 	if g.o.Disabler == nil {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
+	inference.Background(ctx, 10*time.Second, func(ctx context.Context) {
 		var err error
 		if c.Cred != nil {
 			_, err = g.o.Disabler.DisableCredential(ctx, c.Up.ID, c.Cred.ID, reason)
@@ -518,7 +516,7 @@ func (g *Gateway) disable(ctx context.Context, c inference.Candidate, reason str
 			g.o.Logger.ErrorContext(ctx, "cannot record that a credential is disabled", slog.String("provider", c.Up.Name),
 				slog.String("credential", c.Label()), slog.Any("error", err))
 		}
-	}()
+	})
 }
 
 func (g *Gateway) finish(ctx context.Context, call *inference.Call, metricRoute *routing.Route) {

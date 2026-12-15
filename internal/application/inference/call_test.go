@@ -40,10 +40,15 @@ func TestOneSettlementPerAdmission(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
+		notified := make(chan bool, 2)
+		onSpend := func(ctx context.Context, _ []budget.Budget) { _, ok := ctx.Deadline(); notified <- ok }
 		for range 2 {
-			if _, err := call.Finish(ctx, time.Now(), &sink, nil); err != nil {
+			if _, err := call.Finish(ctx, time.Now(), &sink, onSpend); err != nil {
 				t.Fatal(err)
 			}
+		}
+		if r.Cost > 0 && !<-notified {
+			t.Error("unbounded spend notification")
 		}
 	}
 	spent, err := tracker.Spent(t.Context(), sub, budget.Day)

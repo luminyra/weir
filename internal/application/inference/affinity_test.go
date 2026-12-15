@@ -96,3 +96,17 @@ func TestAffinityBounds(t *testing.T) {
 		t.Error("default bound")
 	}
 }
+
+func TestSessionLRU(t *testing.T) {
+	a := newAffinity(2, nil, nil)
+	now := time.Now()
+	for range 20 {
+		a.Set(t.Context(), "a", "1", now, time.Hour)
+		a.Set(t.Context(), "b", "2", now, time.Hour)
+		a.Get(t.Context(), "a", now)
+		a.Set(t.Context(), "c", "3", now, time.Hour)
+		if a.Get(t.Context(), "a", now) != "1" || a.Get(t.Context(), "b", now) != "" {
+			t.Fatal("lost recent session")
+		}
+	}
+}

@@ -37,11 +37,12 @@ type UsageWriterConfig struct {
 
 // UsageWriter batches records. Record never blocks; Run writes.
 type UsageWriter struct {
-	sink    UsageSink
-	cfg     UsageWriterConfig
-	ch      chan Usage
-	dropped atomic.Int64
-	tracer  trace.Tracer
+	sink        UsageSink
+	cfg         UsageWriterConfig
+	ch          chan Usage
+	dropped     atomic.Int64
+	tracer      trace.Tracer
+	lastFailure time.Time // written only by Run
 }
 
 // New returns a writer to sink.
@@ -86,9 +87,11 @@ func (w *UsageWriter) Run(ctx context.Context) error {
 	ticker := time.NewTicker(w.cfg.Interval)
 	defer ticker.Stop()
 	var pending []Usage
+	input := w.ch
+	delay := w.cfg.Interval
 	for {
 		select {
-		case u := <-w.ch:
+		case u := <-input:
 			pending = append(pending, u)
 			if len(pending) < w.cfg.Batch {
 				continue
@@ -117,7 +120,21 @@ func (w *UsageWriter) Run(ctx context.Context) error {
 			}
 			return nil
 		}
+		before := len(pending)
 		pending = w.write(ctx, pending)
+		if before > 0 && len(pending) == before {
+			// Leave new records in the bounded channel. A full batch cannot
+			// trigger further attempts until the retry timer fires.
+			input = nil
+			ticker.Reset(delay)
+			if delay < time.Minute {
+				delay = min(delay*2, time.Minute)
+			}
+		} else if input == nil {
+			input = w.ch
+			delay = w.cfg.Interval
+			ticker.Reset(delay)
+		}
 	}
 }
 
@@ -133,7 +150,10 @@ func (w *UsageWriter) write(ctx context.Context, pending []Usage) []Usage {
 	defer span.End()
 	if err := w.sink.InsertUsage(ctx, batch); err != nil {
 		span.SetStatus(codes.Error, err.Error())
-		w.cfg.Logger.ErrorContext(ctx, "cannot write usage records", slog.Int("records", n), slog.Any("error", err))
+		if time.Since(w.lastFailure) >= time.Minute {
+			w.lastFailure = time.Now()
+			w.cfg.Logger.ErrorContext(ctx, "cannot write usage records", slog.Int("records", n), slog.Any("error", err))
+		}
 		if len(pending) > w.cfg.Buffer {
 			w.dropped.Add(int64(n))
 			return slices.Delete(pending, 0, n)

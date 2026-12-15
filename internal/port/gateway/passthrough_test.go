@@ -114,12 +114,12 @@ func TestEmbeddingsFailoverAndErrors(t *testing.T) {
 	if r := e.post("/v1/embeddings", `{"model":"emb","input":"x"}`); r.status != 200 || e.rec.last(t).InputTokens == 0 {
 		t.Errorf("estimate: %d %+v", r.status, e.rec.last(t))
 	}
-	// The upstream's error goes back as it is once no target is left.
+	// Keep the upstream status but hide vendor-specific details from members.
 	bad.setHandler(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 		writeBody(w, 400, `{"error":{"message":"input too long","code":"vendor"}}`)
 	})
 	r = e.post("/v1/embeddings", `{"model":"only-bad","input":"x"}`)
-	if r.status != 400 || dig(r.json, "error", "code") != "vendor" {
+	if r.status != 400 || dig(r.json, "error", "code") == "vendor" || strings.Contains(r.body, "input too long") {
 		t.Errorf("upstream error: %d %s", r.status, r.body)
 	}
 	// Gemini has no OpenAI embeddings endpoint.

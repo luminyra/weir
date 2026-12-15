@@ -55,7 +55,9 @@ type Budget = inference.Budget
 
 // Options configure a [Gateway].
 type Options struct {
-	Keys KeyStore
+	// LocalDiagnostics preserves sign-in instructions from personal workers.
+	LocalDiagnostics bool
+	Keys             KeyStore
 	// Wire reaches the providers; it is required.
 	Wire     inference.Wire
 	Recorder Recorder
@@ -87,7 +89,8 @@ type Options struct {
 	MaxOutputTokens int
 	// DefaultRPM caps each key's requests per minute when the key sets no
 	// limit. Zero means no limit.
-	DefaultRPM int
+	DefaultRPM        int
+	StreamIdleTimeout time.Duration
 	// OverloadCooldown keeps an overloaded target out. Zero means 10s.
 	OverloadCooldown time.Duration
 	// RateLimitCooldown keeps a rate-limited target out when the upstream
@@ -226,7 +229,10 @@ func New(r *inference.Router, o Options) (*Gateway, error) {
 	}
 	// Each request fails over to other targets for as long as nothing has
 	// reached the client, within the attempts and the retry budget.
-	g.fwd = &lane.Forwarder{Attempts: o.MaxAttempts, Budget: g.retries, ErrorBodyBytes: maxErrorBody}
+	if o.StreamIdleTimeout <= 0 {
+		g.o.StreamIdleTimeout = 3 * time.Minute
+	}
+	g.fwd = &lane.Forwarder{IdleTimeout: g.o.StreamIdleTimeout, Attempts: o.MaxAttempts, Budget: g.retries, ErrorBodyBytes: maxErrorBody}
 	g.mux = http.NewServeMux()
 	for pattern, h := range map[string]http.HandlerFunc{
 		"POST /v1/chat/completions":       g.generate(clientOpenAI),
@@ -374,7 +380,7 @@ func (g *Gateway) limit(ctx context.Context, k *access.Key) bool {
 	l, err := g.limiter(rpm)
 	if err != nil {
 		g.o.Logger.ErrorContext(ctx, "cannot build a rate limiter", slog.Int("rpm", rpm), slog.Any("error", err))
-		return true
+		return false
 	}
 	if l.local.Do(ctx, k.ID, func(context.Context) error { return nil }) != nil {
 		return false
@@ -387,6 +393,10 @@ func (g *Gateway) limiter(rpm int) (*keyLimiter, error) {
 	defer g.limitMu.Unlock()
 	if l, ok := g.limiters[rpm]; ok {
 		return l, nil
+	}
+	// Do not evict active buckets and reset their limits under churn.
+	if len(g.limiters) >= 256 {
+		return nil, errors.New("too many distinct RPM limits")
 	}
 	local, err := resil.NewKeyedLimiter(resil.LimiterConfig{Rate: float64(rpm), Per: time.Minute, Burst: max(rpm/6, 1)}, 100000)
 	if err != nil {

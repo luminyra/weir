@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"uuid"
 )
@@ -137,4 +138,26 @@ func TestDefaults(t *testing.T) {
 	if w.cfg.Buffer != 10000 || w.cfg.Batch != 500 || w.cfg.Interval != time.Second || w.cfg.Logger == nil {
 		t.Errorf("%+v", w.cfg)
 	}
+}
+
+func TestUsageBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &memorySink{fail: 100}
+		w := NewUsageWriter(s, UsageWriterConfig{Batch: 1, Interval: time.Second, Logger: quiet})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go w.Run(ctx)
+		for range 50 {
+			w.Record(Usage{})
+		}
+		synctest.Wait()
+		if s.fail != 99 {
+			t.Errorf("%d writes before tick", 100-s.fail)
+		}
+		time.Sleep(2500 * time.Millisecond)
+		synctest.Wait()
+		if s.fail != 98 {
+			t.Errorf("%d writes after backoff", 100-s.fail)
+		}
+	})
 }

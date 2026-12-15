@@ -199,9 +199,6 @@ func instant(v any) (time.Time, bool) {
 	return time.Unix(int64(f), 0).UTC(), true
 }
 
-//go:fix inline
-func ptr[T any](v T) *T { return new(v) }
-
 // deepSeek reads GET /user/balance:
 // https://api-docs.deepseek.com/api/get-user-balance
 func deepSeek(data []byte, q *upstream.Quota) error {

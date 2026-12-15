@@ -206,6 +206,12 @@ func (h *Health) Reset() {
 	h.mu.Lock()
 	clear(h.off)
 	clear(h.offCreds)
+	now := h.now()
+	for id, c := range h.cools {
+		if !c.Until.After(now) {
+			delete(h.cools, id)
+		}
+	}
 	h.mu.Unlock()
 }
 

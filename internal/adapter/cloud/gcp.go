@@ -79,6 +79,7 @@ type TokenSource struct {
 	now    func() time.Time
 
 	mu     sync.Mutex
+	flight *refresh
 	token  string
 	expiry time.Time
 }
@@ -125,11 +126,50 @@ const refreshBefore = 5 * time.Minute
 // Token returns an access token, fetching a new one when the cached one
 // is missing or about to expire.
 func (t *TokenSource) Token(ctx context.Context) (string, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.token != "" && t.now().Add(refreshBefore).Before(t.expiry) {
-		return t.token, nil
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
+	t.mu.Lock()
+	now := t.now()
+	if t.token != "" && now.Before(t.expiry) && (t.flight != nil || now.Add(refreshBefore).Before(t.expiry)) {
+		token := t.token
+		t.mu.Unlock()
+		return token, nil
+	}
+	f := t.flight
+	if f == nil {
+		f = &refresh{done: make(chan struct{})}
+		t.flight = f
+		go func() {
+			bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			token, err := t.fetch(bg)
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			if err != nil && t.token != "" && t.now().Before(t.expiry) {
+				token, err = t.token, nil
+			}
+			f.token, f.err = token, err
+			t.flight = nil
+			close(f.done)
+		}()
+	}
+	t.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-f.done:
+		return f.token, f.err
+	}
+}
+
+type refresh struct {
+	done  chan struct{}
+	token string
+	err   error
+}
+
+func (t *TokenSource) fetch(ctx context.Context) (string, error) {
 	assertion, err := t.signer.Sign(ctx, seal.Token{Subject: t.sa.ClientEmail, Audience: []string{t.sa.TokenURI}, Scopes: []string{GoogleScope}})
 	if err != nil {
 		return "", fmt.Errorf("cloud: sign the token request: %w", err)
@@ -163,6 +203,8 @@ func (t *TokenSource) Token(ctx context.Context) (string, error) {
 	if out.ExpiresIn <= 0 {
 		out.ExpiresIn = 3600
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.token, t.expiry = out.AccessToken, t.now().Add(time.Duration(out.ExpiresIn)*time.Second)
 	return t.token, nil
 }

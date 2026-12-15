@@ -22,8 +22,9 @@ import (
 // that an access token lasts across requests and snapshots. It is safe
 // for concurrent use.
 type Wire struct {
-	mu      sync.Mutex
-	sources map[string]tokenSource // by hash of the key
+	mu        sync.Mutex
+	nextSweep time.Time
+	sources   map[string]tokenSource // by hash of the key
 }
 
 // NewWire returns a wire.
@@ -52,6 +53,7 @@ func (*Wire) Events(e Endpoint, body io.ReadCloser) io.ReadCloser {
 }
 
 type tokenSource struct {
+	used   time.Time
 	client *http.Client
 	*cloud.TokenSource
 }
@@ -61,7 +63,18 @@ func (w *Wire) source(credential string, client *http.Client) (*cloud.TokenSourc
 	k := hex.EncodeToString(sum[:])
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	now := time.Now()
+	if !now.Before(w.nextSweep) {
+		for key, v := range w.sources {
+			if now.Sub(v.used) >= time.Hour {
+				delete(w.sources, key)
+			}
+		}
+		w.nextSweep = now.Add(10 * time.Minute)
+	}
 	if ts, ok := w.sources[k]; ok && ts.client == client {
+		ts.used = now
+		w.sources[k] = ts
 		return ts.TokenSource, nil
 	}
 	sa, err := cloud.ParseServiceAccount([]byte(credential))
@@ -75,7 +88,13 @@ func (w *Wire) source(credential string, client *http.Client) (*cloud.TokenSourc
 	if w.sources == nil {
 		w.sources = map[string]tokenSource{}
 	}
-	w.sources[k] = tokenSource{client, ts}
+	if _, exists := w.sources[k]; !exists && len(w.sources) >= 1024 {
+		for key := range w.sources {
+			delete(w.sources, key)
+			break
+		}
+	}
+	w.sources[k] = tokenSource{now, client, ts}
 	return ts, nil
 }
 
