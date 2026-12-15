@@ -87,7 +87,10 @@ type Key struct {
 	// *; empty inherits the application unless DenyAll is set.
 	Allowed []string `json:"allowed,omitempty"`
 	// RPM caps the requests per minute; zero uses the gateway's default.
-	RPM        int        `json:"rpm,omitempty"`
+	RPM int `json:"rpm,omitempty"`
+	// TPM caps the tokens per minute: uncached input, cache writes and
+	// output; zero uses the gateway's default.
+	TPM        int        `json:"tpm,omitempty"`
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
@@ -103,6 +106,9 @@ func (k *Key) Validate() error {
 	}
 	if k.RPM < 0 {
 		return domain.Invalid("rpm", "must not be negative")
+	}
+	if k.TPM < 0 {
+		return domain.Invalid("tpm", "must not be negative")
 	}
 	return nil
 }

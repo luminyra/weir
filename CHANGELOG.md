@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
+Released as `v0.2.0`.
+
+### Added
+
+- Rewrite rules on routes and providers (`rewrite`): matched by upstream model and API, they `remove`, `default`, `set` or `cap` members of the upstream body by dotted paths, and set or remove headers. The rules of the route asked for apply first, then those of nested routes, then the provider's. `model`, `stream`, `stream_options` and credential headers cannot be changed. Attempt spans carry `weir.rewrite.rules`.
+- Automatic prompt cache breakpoints (`gateway.auto_cache`, on by default): an Anthropic request without any `cache_control`, Claude on Vertex AI and Bedrock included, gets breakpoints on the last tool, the end of the system prompt, the last message and the latest user message before it. A rule's `auto_cache` turns it off or on per route, provider or model. Attempt spans carry `weir.cache.auto_breakpoints`.
+- Tokens per minute per key (`tpm`, `gateway.default_tpm`): uncached input, cache writes and output, counted when a request ends in a sliding minute shared through PostgreSQL. A key over its limit gets a 429 with `Retry-After`, recorded as `key_token_limit`. Self-service keys may not exceed the default.
+
+### Changed
+
+- The schema gains `routes.rewrite`, `providers.rewrite` and `keys.tpm` (migration 0019).
+- With `gateway.auto_cache` on by default, Anthropic requests that marked no breakpoints now write prompt caches; set it to `false` to send them as before.
+
 ## [0.1.0] - 2026-12-15
 
 Released as `v0.1.0`.

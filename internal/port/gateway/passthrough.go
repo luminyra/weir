@@ -115,6 +115,11 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 			rec.ErrorKind = "key_rate_limit"
 			return
 		}
+		if ok, wait := g.admitTokens(ctx, p.Key); !ok {
+			rec.Status = g.fail(w, d, translate.KindRateLimit, http.StatusTooManyRequests, "this key's token rate limit is exceeded", wait)
+			rec.ErrorKind = "key_token_limit"
+			return
+		}
 		cands := g.passCandidates(st, rt, api)
 		resolved(span, rt.Name, len(cands))
 		if len(cands) == 0 {
@@ -131,7 +136,7 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 		// Embeddings and rerank warm no prompt cache: only session
 		// stickiness applies.
 		stuck := g.sticky(rt, p, r, body, false)
-		x := &exchange{g: g, w: w, r: r, span: span, call: call, st: st, start: start, begin: begin, model: model,
+		x := &exchange{g: g, w: w, r: r, span: span, call: call, st: st, route: rt, start: start, begin: begin, model: model,
 			dialect: d, raw: true, op: api.op, opName: operation(api.kind),
 			cands: cands, strategy: rt.Strategy, seed: stuck.seed,
 			estimate:     func(price toll.Price, found bool) toll.Amount { return inference.Estimate(price, found, input, 0) },

@@ -20,6 +20,7 @@ type keyRequest struct {
 	Admin       bool       `json:"admin"`
 	Allowed     []string   `json:"allowed"`
 	RPM         int        `json:"rpm"`
+	TPM         int        `json:"tpm"`
 	ExpiresAt   *time.Time `json:"expires_at"`
 }
 
@@ -30,6 +31,7 @@ type keyPatch struct {
 	Admin     *bool     `json:"admin"`
 	Allowed   *[]string `json:"allowed"`
 	RPM       *int      `json:"rpm"`
+	TPM       *int      `json:"tpm"`
 	ExpiresAt *string   `json:"expires_at"` // "" clears
 	Revoked   *bool     `json:"revoked"`
 }
@@ -57,7 +59,7 @@ func (a *API) createKey(w http.ResponseWriter, r *http.Request, p *inference.Pri
 		}
 		req.Member = a.private.Owner.Name
 	}
-	in := apps.Issue{Member: req.Member, Project: req.Project, Application: req.Application, Name: req.Name, Admin: req.Admin, Allowed: req.Allowed, RPM: req.RPM, ExpiresAt: req.ExpiresAt}
+	in := apps.Issue{Member: req.Member, Project: req.Project, Application: req.Application, Name: req.Name, Admin: req.Admin, Allowed: req.Allowed, RPM: req.RPM, TPM: req.TPM, ExpiresAt: req.ExpiresAt}
 	raw, k, err := a.svc.Keys.Issue(r.Context(), actorOf(p), in)
 	if err != nil {
 		return fail(err)
@@ -81,7 +83,7 @@ func (a *API) updateKey(w http.ResponseWriter, r *http.Request, p *inference.Pri
 	if err := decode(r, &patch); err != nil {
 		return err
 	}
-	in := apps.Patch{Name: patch.Name, Project: patch.Project, Admin: patch.Admin, RPM: patch.RPM, Allowed: patch.Allowed, Inherit: patch.Inherit,
+	in := apps.Patch{Name: patch.Name, Project: patch.Project, Admin: patch.Admin, RPM: patch.RPM, TPM: patch.TPM, Allowed: patch.Allowed, Inherit: patch.Inherit,
 		Revoked: patch.Revoked, SetExpiry: patch.ExpiresAt != nil}
 	if patch.ExpiresAt != nil && *patch.ExpiresAt != "" {
 		t, err := time.Parse(time.RFC3339, *patch.ExpiresAt)
@@ -130,6 +132,7 @@ type ownKeyRequest struct {
 	Project     string     `json:"project"`
 	Allowed     []string   `json:"allowed"`
 	RPM         int        `json:"rpm"`
+	TPM         int        `json:"tpm"`
 	ExpiresAt   *time.Time `json:"expires_at"`
 }
 
@@ -142,7 +145,7 @@ func (a *API) createMyKey(w http.ResponseWriter, r *http.Request, p *inference.P
 	if err := decode(r, &req); err != nil {
 		return err
 	}
-	in := apps.Issue{Application: req.Application, Project: req.Project, Name: req.Name, Allowed: req.Allowed, RPM: req.RPM, ExpiresAt: req.ExpiresAt}
+	in := apps.Issue{Application: req.Application, Project: req.Project, Name: req.Name, Allowed: req.Allowed, RPM: req.RPM, TPM: req.TPM, ExpiresAt: req.ExpiresAt}
 	raw, k, err := a.svc.Keys.IssueOwn(r.Context(), actorOf(p), p.Member, p.Ward.OrganizationID, in)
 	if err != nil {
 		return fail(err)

@@ -89,7 +89,13 @@ type Options struct {
 	MaxOutputTokens int
 	// DefaultRPM caps each key's requests per minute when the key sets no
 	// limit. Zero means no limit.
-	DefaultRPM        int
+	DefaultRPM int
+	// DefaultTPM caps each key's tokens per minute when the key sets no
+	// limit. Zero means no limit.
+	DefaultTPM int
+	// AutoCache marks prompt cache breakpoints on Anthropic requests that
+	// have none, unless a rewrite rule turns it off.
+	AutoCache         bool
 	StreamIdleTimeout time.Duration
 	// OverloadCooldown keeps an overloaded target out. Zero means 10s.
 	OverloadCooldown time.Duration
@@ -102,8 +108,8 @@ type Options struct {
 	// Cooldowns shares the targets cooling down with other instances; nil
 	// keeps them in this process.
 	Cooldowns CooldownStore
-	// Counters shares the keys' request rate counts with other instances;
-	// nil counts in this process alone.
+	// Counters shares the keys' request and token rate counts with other
+	// instances; nil counts in this process alone.
 	Counters resil.CounterStore
 	// AllowDirect lets every key address a provider model directly as
 	// "<provider>/<model>"; admin keys always may.
@@ -134,6 +140,7 @@ type Gateway struct {
 	fwd      *lane.Forwarder
 	mux      *http.ServeMux
 	tracer   trace.Tracer
+	tokens   *tokenLimits
 
 	limitMu    sync.Mutex
 	limiters   map[string]*list.Element
@@ -198,7 +205,8 @@ func New(r *inference.Router, o Options) (*Gateway, error) {
 	if o.KeyCacheTTL == 0 {
 		o.KeyCacheTTL = 30 * time.Second
 	}
-	g := &Gateway{o: o, router: r, health: r.Health(), limiters: map[string]*list.Element{}, tracer: tracerOf(o.TracerProvider)}
+	g := &Gateway{o: o, router: r, health: r.Health(), limiters: map[string]*list.Element{}, tracer: tracerOf(o.TracerProvider),
+		tokens: newTokenLimits(o.Counters)}
 	var err error
 	g.keys, err = memo.New(memo.Config[string, *access.Key]{
 		Capacity: 10000, TTL: o.KeyCacheTTL, CacheMissing: true,

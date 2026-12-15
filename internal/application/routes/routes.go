@@ -205,6 +205,9 @@ func (s *Service) Update(ctx context.Context, actor access.Actor, ref string, pa
 	if present["targets"] {
 		rt.Targets = nil
 	}
+	if present["rewrite"] {
+		rt.Rewrite = nil
+	}
 	if present["sticky"] && !present["stickiness"] {
 		rt.Stickiness = "" // taken from sticky
 	}

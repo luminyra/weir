@@ -61,6 +61,8 @@ const (
 	attrCooldownFor    = attribute.Key("weir.cooldown_seconds")
 	attrDisabled       = attribute.Key("weir.disabled")
 	attrBudgetEstimate = attribute.Key("weir.budget.estimate_usd")
+	attrRewriteRules   = attribute.Key("weir.rewrite.rules")
+	attrBreakpoints    = attribute.Key("weir.cache.auto_breakpoints")
 )
 
 // The outcomes of an attempt, its weir.outcome: success, failover when
@@ -298,4 +300,14 @@ func serverOf(base string) (string, int, bool) {
 		}
 	}
 	return u.Hostname(), port, true
+}
+
+// rewrote notes on an attempt's span how its request was rewritten.
+func rewrote(span trace.Span, rw rewritten) {
+	if rw.rules > 0 {
+		span.SetAttributes(attrRewriteRules.Int(rw.rules))
+	}
+	if rw.breakpoints > 0 {
+		span.SetAttributes(attrBreakpoints.Int(rw.breakpoints))
+	}
 }

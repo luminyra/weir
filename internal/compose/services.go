@@ -35,6 +35,7 @@ type Deps struct {
 	// Ward is set when ward signs members in.
 	Ward       bool
 	DefaultRPM int
+	DefaultTPM int
 	// Reload applies the database configuration in this process after a
 	// change; other processes reload on the notification.
 	Reload func(context.Context) error
@@ -88,7 +89,7 @@ func NewServices(d Deps) *Services {
 	s.Members = &members.Service{Repo: st, Changes: s.Changes, Prefix: gateway.KeyPrefix, Ward: d.Ward}
 	s.AppCommands = apps.Commands{Repository: st, Wards: d.Wards}
 	s.AppQueries = apps.Queries{Reader: st}
-	s.Keys = apps.Keys{DefaultRPM: d.DefaultRPM, Repository: st, Directory: s.Members, Prefix: gateway.KeyPrefix, Ward: d.Ward}
+	s.Keys = apps.Keys{DefaultRPM: d.DefaultRPM, DefaultTPM: d.DefaultTPM, Repository: st, Directory: s.Members, Prefix: gateway.KeyPrefix, Ward: d.Ward}
 	s.Providers = &providers.Service{Repo: st, Endpoints: provider.Resolver{}, Alerts: sender, Changes: s.Changes}
 	s.Routes = &routes.Service{Repo: st, Endpoints: provider.Resolver{}, Syncer: d.Syncer, Alerts: sender, Changes: s.Changes,
 		AlertCatalog: d.Alerts.Catalog, Logger: d.Logger}

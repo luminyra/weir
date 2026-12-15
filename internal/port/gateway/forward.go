@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/rewrite"
 	"github.com/luminyra/weir/internal/domain/routing"
 
 	"github.com/luminyra/lane"
@@ -35,6 +36,9 @@ type exchange struct {
 	span trace.Span
 	call *inference.Call
 	st   *inference.State
+	// route is the route the client asked for, whose rewrite rules
+	// apply first.
+	route *routing.Route
 
 	// start is when the request arrived by the gateway's clock, for the
 	// record; begin by the wall clock, for durations lane measures.
@@ -166,11 +170,19 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 			g.o.Logger.InfoContext(ctx, "request cannot be translated for a target", slog.String("target", cand.TargetID()), slog.Any("error", err))
 			continue
 		}
+		rw, err := g.rewrite(x.st.Rewrite(x.route, cand, g.o.AutoCache), cand, x.op, body)
+		if err != nil {
+			x.last = &failure{status: http.StatusBadRequest, kind: translate.KindInvalidRequest}
+			skipped(x.span, cand, "unrewritable")
+			g.o.Logger.WarnContext(ctx, "request cannot be rewritten for a target", slog.String("target", cand.TargetID()), slog.Any("error", err))
+			continue
+		}
 		s.ctx, s.at = g.startAttempt(ctx, x.opName, cand, n, x.stream)
+		rewrote(s.at.span, rw)
 		if x.onAttempt != nil {
 			x.onAttempt(s.at)
 		}
-		req, err := g.request(s.ctx, x.r, cand, x.op, body, x.stream)
+		req, err := g.request(s.ctx, x.r, cand, x.op, rw.body, x.stream, rw.headers)
 		if err != nil {
 			if ce, ok := errors.AsType[*upstream.CredentialError](err); ok {
 				g.disable(s.ctx, cand, "the credential cannot be used: "+truncate(ce.Error(), 200))
@@ -310,7 +322,7 @@ func (x *exchange) done(a *lane.Attempt) {
 
 // request builds the upstream request of an operation for c: its URL, its
 // body shaped for the endpoint's platform, its headers and its credential.
-func (g *Gateway) request(ctx context.Context, client *http.Request, c inference.Candidate, op upstream.Op, body []byte, stream bool) (*http.Request, error) {
+func (g *Gateway) request(ctx context.Context, client *http.Request, c inference.Candidate, op upstream.Op, body []byte, stream bool, extra []rewrite.Header) (*http.Request, error) {
 	u := g.o.Wire.URL(c.Endpoint, op, c.Target.Model, stream)
 	if u == "" {
 		return nil, errors.New("the endpoint cannot do this operation")
@@ -328,6 +340,7 @@ func (g *Gateway) request(ctx context.Context, client *http.Request, c inference
 		return nil, err
 	}
 	g.headers(req, client, c, stream)
+	setHeaders(req.Header, extra)
 	if err := g.o.Wire.Authorize(ctx, req, c.Up.Client, c.Endpoint, c.Secret(), body, g.o.now()); err != nil {
 		return nil, err
 	}
@@ -346,7 +359,7 @@ func streamOutcome(err error, transport lane.ErrorKind) (string, bool) {
 // call sends one upstream request of an operation outside a client's
 // request, such as a token count or a probe.
 func (g *Gateway) call(ctx context.Context, client *http.Request, c inference.Candidate, op upstream.Op, body []byte) (*http.Response, error) {
-	req, err := g.request(ctx, client, c, op, body, false)
+	req, err := g.request(ctx, client, c, op, body, false, nil)
 	if err != nil {
 		return nil, err
 	}

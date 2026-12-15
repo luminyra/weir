@@ -17,6 +17,9 @@ import (
 // Keys runs the API key use cases of applications.
 type Keys struct {
 	DefaultRPM int
+	// DefaultTPM caps the tokens per minute of a key a member makes for
+	// themselves; zero caps none.
+	DefaultTPM int
 	Repository KeyRepository
 	// Directory resolves the members and projects a request names.
 	Directory Directory
@@ -43,6 +46,7 @@ type Issue struct {
 	Admin     bool
 	Allowed   []string
 	RPM       int
+	TPM       int
 	ExpiresAt *time.Time
 }
 
@@ -55,6 +59,7 @@ type Patch struct {
 	Admin   *bool
 	Allowed *[]string
 	RPM     *int
+	TPM     *int
 	// ExpiresAt replaces the expiry when SetExpiry is true; nil clears it.
 	ExpiresAt *time.Time
 	SetExpiry bool
@@ -122,7 +127,7 @@ func (c Keys) Issue(ctx context.Context, actor access.Actor, in Issue) (string, 
 			id = a.ID
 		}
 		*k = access.Key{ID: record.ID, Hash: record.Hash, ApplicationID: id, Name: in.Name, MemberID: m.ID, ProjectID: project,
-			Admin: in.Admin, Allowed: in.Allowed, DenyAll: in.Allowed != nil && len(in.Allowed) == 0, RPM: in.RPM, ExpiresAt: in.ExpiresAt}
+			Admin: in.Admin, Allowed: in.Allowed, DenyAll: in.Allowed != nil && len(in.Allowed) == 0, RPM: in.RPM, TPM: in.TPM, ExpiresAt: in.ExpiresAt}
 		return c.validate(ctx, k)
 	})
 	if err != nil {
@@ -146,6 +151,9 @@ func (c Keys) IssueOwn(ctx context.Context, actor access.Actor, m access.Member,
 	if m.Role != access.RoleAdmin {
 		if in.RPM < 0 || in.RPM > c.DefaultRPM {
 			return "", access.Key{}, domain.Invalid("rpm", "must not exceed the configured default")
+		}
+		if in.TPM < 0 || (c.DefaultTPM > 0 && in.TPM > c.DefaultTPM) {
+			return "", access.Key{}, domain.Invalid("tpm", "must not exceed the configured default")
 		}
 		if in.Application != "" {
 			a, err := c.Repository.Application(ctx, in.Application)
@@ -244,6 +252,9 @@ func (c Keys) Update(ctx context.Context, actor access.Actor, id string, p Patch
 		}
 		if p.RPM != nil {
 			k.RPM = *p.RPM
+		}
+		if p.TPM != nil {
+			k.TPM = *p.TPM
 		}
 		if p.SetExpiry {
 			k.ExpiresAt = p.ExpiresAt

@@ -7,10 +7,11 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 - one endpoint with application-scoped keys for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place, plus OpenAI embeddings and Cohere-style rerank;
 - routes: a model name that clients ask for, served by one or more provider models or other routes, with priority, weighted, fastest-first or quota-aware choice, sessions kept on a warm prompt cache, and failover before the first byte;
 - translation between the four APIs when a route's provider speaks another one ([loom](https://github.com/luminyra/loom));
+- rewrite rules on routes and providers that set, default, cap or remove members of the upstream request and its headers, and prompt cache breakpoints marked on Anthropic requests that have none;
 - providers from built-in presets (Anthropic, OpenAI, Gemini, DeepSeek, Moonshot, Zhipu, Bailian, MiniMax, Volcengine, SiliconFlow, OpenRouter, xAI, Mistral, Groq, Ollama, Voyage AI, Jina AI, Cohere), the cloud platforms (Claude and Gemini on Vertex AI, Claude on Amazon Bedrock, Azure OpenAI) or any OpenAI- or Anthropic-compatible endpoint, each with a pool of credentials sealed in the database;
 - cooldowns from the providers' rate limit headers per credential, outlier ejection, and credentials turned off when a provider refuses them;
 - balances and plan allowance windows read from the vendors' usage endpoints, or any relay's through JSON paths, so that a spent credential rests until its window renews and low balances alert;
-- spending limits per application, key, member and project, by day, week, month or a rolling window, reserved before a request and settled at its real cost ([toll](https://github.com/luminyra/toll));
+- spending limits per application, key, member and project, by day, week, month or a rolling window, reserved before a request and settled at its real cost ([toll](https://github.com/luminyra/toll)), and requests and tokens per minute per key;
 - a usage log of every request with tokens, cost and latency, and Prometheus metrics;
 - an admin HTTP/JSON API and a command line, with weir's own members and admin keys or with [ward](https://github.com/luminyra/ward) signing members in. There is no web console.
 
@@ -228,6 +229,8 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `gateway.max_output_tokens` | `32768` | the most output tokens weir asks for on a request's behalf, from the model's known output limit, when the request sets none and the upstream requires a limit |
 | `gateway.stream_idle_timeout` | `3m` | maximum idle interval between upstream body reads for both streaming and non-streaming calls, and deadline per downstream stream write or flush |
 | `gateway.default_rpm` | `0` | requests per minute per key when the key sets none; `0` is no limit |
+| `gateway.default_tpm` | `0` | tokens per minute per key when the key sets none; `0` is no limit (see [Rate limits](#rate-limits)) |
+| `gateway.auto_cache` | `true` | mark prompt cache breakpoints on Anthropic requests that have none (see [Prompt cache breakpoints](#prompt-cache-breakpoints)) |
 | `gateway.overload_cooldown` | `10s` | how long a target that answered 503 or 529 is skipped |
 | `gateway.rate_limit_cooldown` | `30s` | how long a rate-limited target is skipped when the provider does not say |
 | `gateway.max_cooldown` | `10m` | the longest cooldown |
@@ -400,6 +403,42 @@ Failover passes through nested routes: a failed provider model is left out for t
 
 Routes nest at most 3 levels below a route. The admin API refuses a target route that does not exist, is of another kind, leads back to the route, or nests deeper, and refuses to delete or rename a route that another targets. A route that still has such a target, from a database changed by other means, serves without its route targets and is reported at load like a target naming no usable provider.
 
+### Rewrite rules
+
+A route and a provider each take a list of `rewrite` rules, which change the request weir sends upstream: after translation, so in the API the provider speaks, before the cloud platforms' own shaping. A team can make a route of a model with thinking turned on, fill in the defaults a provider needs, strip what an OpenAI-compatible provider refuses, or cap the output asked for, without touching any client.
+
+```sh
+# Claude with thinking, as a route of its own.
+weir admin routes create -data '{"name":"claude-think","targets":[{"provider":"anthropic","model":"claude-sonnet-4-5"}],
+  "rewrite":[{"set":{"thinking":{"type":"enabled","budget_tokens":8000}},"cap":{"max_tokens":32000}}]}'
+# What this relay refuses, and a header it wants.
+weir admin providers update relay -data '{"rewrite":[{"dialects":["openai"],"remove":["parallel_tool_calls","service_tier"],
+  "default":{"temperature":0.7},"headers":{"X-Relay-Team":"core"}}]}'
+```
+
+A rule applies to a request when its `models` (upstream model names or patterns with `*`) and `dialects` (`openai`, `responses`, `anthropic`, `gemini` or `rerank`, the API the provider speaks) match, either one empty matching everything. It changes the body by member paths, names joined with dots such as `thinking.budget_tokens`:
+
+| Member | Does |
+| --- | --- |
+| `remove` | deletes the members listed |
+| `default` | writes members the body does not have, making the objects on the way |
+| `set` | writes members, replacing what the body has |
+| `cap` | lowers a number above the limit to it; a member the body does not have stays absent |
+| `headers` | sets upstream request headers; an empty value removes one |
+| `auto_cache` | turns [prompt cache breakpoints](#prompt-cache-breakpoints) on or off |
+
+A rule does `remove`, then `default`, `set` and `cap`. The rules of the route the client asked for apply first, then those of each nested route on the way, then the provider's, so the last word is the provider's. Arrays are replaced whole, not addressed inside. The members weir owns, `model`, `stream` and `stream_options`, cannot be changed, nor can the headers that carry credentials or frame the request; headers that rules set are shown by the admin API, so they must not hold secrets. Rules apply to chat, embedding and rerank requests and to their failover attempts, but not to token counting or probes. A rule that raises `max_tokens` is not seen by budgets, which reserve on the client's request, though the settlement charges what was used. A route or a provider has at most 32 rules; the admin API refuses one that changes nothing, a member path that is empty or deeper than 8 names, or a value that is not JSON. The attempt's span counts the rules applied in `weir.rewrite.rules`.
+
+### Prompt cache breakpoints
+
+The Anthropic API caches a prompt prefix only up to a `cache_control` breakpoint that the request marks. Claude Code marks its own, but a client that speaks the OpenAI APIs, which weir translates, or an SDK that does not bother, pays full price for the same prefix on every turn. With `gateway.auto_cache` on, the default, weir marks breakpoints on a request to an Anthropic endpoint, Claude on Vertex AI and Bedrock included, when it has none:
+
+- on the last tool, which caches the tool definitions;
+- at the end of the system prompt;
+- on the last message and on the latest user message before it, which the previous turn marked last, so that each turn reads what the one before wrote.
+
+These are at most the four breakpoints the API takes, with the default five-minute lifetime. A request with a single message gets no message breakpoint, since a one-off prompt gains nothing from a cache write, which costs more than plain input; thinking blocks and empty texts are passed over. A request that already has a `cache_control` anywhere is sent as it is. A prefix shorter than the model's minimum is not cached and costs nothing extra. Rewrite rules with `"auto_cache": false` turn it off for the routes, providers or models they match, and `true` turns it on where `gateway.auto_cache` is off. [Sticky sessions](#sticky-sessions) keep a session where its cache is warm; the attempt's span counts the breakpoints weir marked in `weir.cache.auto_breakpoints`.
+
 ### Failover
 
 weir moves to the next target only before anything has been sent to the client; [lane](https://github.com/luminyra/lane)'s `Forwarder` runs the attempts, holding the response back until its first byte. What an upstream answer does:
@@ -522,13 +561,23 @@ bin/weir me keys create name=laptop            # an inference key for yourself, 
 bin/weir me keys revoke <id>
 ```
 
-Ordinary members can issue keys only for `default`. Their RPM may inherit the default or be lower. When the default is unlimited, self-service keys must inherit it. Administrators can choose other applications and rates. Each key ID has its own bucket at its current RPM. Each instance keeps up to 100,000 buckets, evicting the least recently used at capacity and reclaiming buckets idle for five minutes on the next access. Store errors are logged at most once per minute. The shared counter namespace changes to weir_rpm, so allow a fresh rate window during rollout.
+Ordinary members can issue keys only for `default`. Their RPM may inherit the default or be lower, and so may their TPM; when `gateway.default_tpm` is unlimited they may set any. When the default is unlimited, self-service keys must inherit it. Administrators can choose other applications and rates. Each key ID has its own bucket at its current RPM. Each instance keeps up to 100,000 buckets, evicting the least recently used at capacity and reclaiming buckets idle for five minutes on the next access. Store errors are logged at most once per minute. The shared counter namespace changes to weir_rpm, so allow a fresh rate window during rollout.
 
 Model calls keep using weir keys, which only the members of ward users get in this mode: a member makes and revokes their own keys under `/weir/v1/me/keys`, and an admin may issue them as before. Members are not made by hand, nor bootstrapped. A project with `ward_organization_id` stands for that ward organization: a key a member makes while their token acts for the organization goes to the project, and a member who is not an admin may name no other project.
 
 ward tells weir of its users by webhook (`ward.webhook`) or over NATS JetStream (`ward.events`), or both: an event that arrives twice changes nothing the second time. When ward disables or deletes a user, weir disables the member and revokes every key of theirs in one transaction, with an audit entry, and every instance stops accepting them at once. An admin turns the member back on with `weir admin members update NAME disabled=false`; the revoked keys stay revoked.
 
 Members and keys that existed before ward was configured keep working, and admins manage them as before.
+
+## Rate limits
+
+A key may make `rpm` requests and use `tpm` tokens a minute, or else `gateway.default_rpm` and `gateway.default_tpm`; zero is no limit. Tokens are the uncached input, cache writes and output of each request; cache reads do not count, as in Anthropic's own input limits, so that an agent rereading a long cached context is not held back by it.
+
+Both are counted per key in PostgreSQL, shared by every instance. Requests are counted as they start. Tokens are counted when a request ends, into a sliding minute weighed from two fixed ones, and a request is admitted while the key's count is under its limit: requests in flight are not counted yet, so a key may go over by what they use. A key over either limit gets a 429 in the client's API with `Retry-After`, recorded as `key_rate_limit` or `key_token_limit`. When the counters cannot be read, requests are admitted and the error is logged. Embeddings and rerank count their input tokens; token counting counts toward `rpm` only.
+
+```sh
+weir admin keys update KEY tpm=200000
+```
 
 ## Budgets
 
@@ -574,7 +623,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | Path | Methods |
 | --- | --- |
 | `/weir/v1/me`, `/me/keys`, `/me/usage`, `/me/budgets` | GET: the caller's member, keys, usage and budgets; `/me/usage` takes `by`, `from`, `to` and `session` like `/admin/usage`; with a ward token, `/me` shows the ward identity, and keys and usage span every application |
-| `/me/keys` POST | with a ward token: `{"name", "application", "project", "allowed", "rpm", "expires_at"}` makes a key for the caller, never an admin key, and returns it once |
+| `/me/keys` POST | with a ward token: `{"name", "application", "project", "allowed", "rpm", "tpm", "expires_at"}` makes a key for the caller, never an admin key, and returns it once |
 | `/me/keys/{id}` DELETE | revokes a key of the caller's and returns it |
 | `/admin/apps`, `/admin/members`, `/admin/projects`, `/admin/keys`, `/admin/providers`, `/admin/routes` | GET, POST; `/{id}` GET, PATCH, DELETE; `{id}` is an ID or a name |
 | `/admin/keys` POST | returns the key once, as `key` |
@@ -598,9 +647,9 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 
 Lists take `?limit=` (default 50, at most 500) and `?after=`, and answer with `next`, the cursor of the following page, until the last one.
 
-A route is `{"name", "kind", "description", "strategy", "stickiness", "sticky", "targets"}`; `strategy` is `priority`, `weighted`, `fastest` or `quota`; `stickiness` is `auto` (the default), `session` or `off` (see [Sticky sessions](#sticky-sessions)); `kind` is `chat` (the default), `embedding` or `rerank`, and an `embedding` or `rerank` route's providers must have an `openai` or `rerank` endpoint. A target is `{"provider", "model", "priority", "weight"}` or, for a [nested route](#nested-routes), `{"route", "priority", "weight"}`.
+A route is `{"name", "kind", "description", "strategy", "stickiness", "sticky", "targets", "rewrite"}`; `strategy` is `priority`, `weighted`, `fastest` or `quota`; `stickiness` is `auto` (the default), `session` or `off` (see [Sticky sessions](#sticky-sessions)); `kind` is `chat` (the default), `embedding` or `rerank`, and an `embedding` or `rerank` route's providers must have an `openai` or `rerank` endpoint. A target is `{"provider", "model", "priority", "weight"}` or, for a [nested route](#nested-routes), `{"route", "priority", "weight"}`.
 
-A provider's `quota` is its quota source (see [Quotas](#quotas)); a PATCH replaces it whole, and `null` goes back to the preset's.
+A provider's `quota` is its quota source (see [Quotas](#quotas)); a PATCH replaces it whole, and `null` goes back to the preset's. A route's or a provider's `rewrite` is its list of [rewrite rules](#rewrite-rules); a PATCH replaces it whole, and `[]` clears it.
 
 Provider credentials are write-only: the API shows `has_credential` and each credential without its `secret`.
 
@@ -637,7 +686,7 @@ POST /v1/messages                  server    http.route, http.response.status_co
 | --- | --- |
 | server, `METHOD route` | as in the OpenTelemetry HTTP conventions; the route is the API's pattern, such as `/v1/chat/completions` or `/v1beta/models/{call}` without the model, or the admin API's, such as `/weir/v1/admin/routes/{id}` |
 | `gateway ROUTE` (`gateway` while the model is unknown) | `gen_ai.operation.name`, `gen_ai.request.model` and `weir.route` (the route asked for), `weir.client_api`, `weir.request_id`, `weir.member`, `weir.key_id`, `weir.session`, `weir.candidates`, `weir.attempts`, `weir.cost_usd`, `weir.error_kind`, `gen_ai.request.stream`, `gen_ai.response.time_to_first_chunk` (seconds, for a stream); events `budget reserved` (`weir.budget.estimate_usd`), `budget settled` or `budget released`, and `target skipped` |
-| `OPERATION MODEL`, one per attempt | `gen_ai.operation.name` (`chat`, `generate_content`, `embeddings`, `rerank`), `gen_ai.provider.name` (such as `anthropic`, `gcp.vertex_ai`, `aws.bedrock`, else the preset), `gen_ai.request.model` (the upstream model), `gen_ai.request.max_tokens`, `gen_ai.request.stream`, `server.address`, `server.port`, `weir.provider`, `weir.credential` (the label), `weir.upstream_api`, `weir.attempt`, `weir.outcome` (`success`, `failover`, `failed` or `canceled`), `error.type` (weir's error kind, such as `rate_limit`, `overloaded` or `connection`), `weir.cooldown` and `weir.cooldown_seconds`, `weir.disabled`, and on success `gen_ai.usage.input_tokens` (cache included), `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens` and `gen_ai.usage.reasoning.output_tokens`; a stream's attempt has a `first chunk` event and ends when the stream does |
+| `OPERATION MODEL`, one per attempt | `gen_ai.operation.name` (`chat`, `generate_content`, `embeddings`, `rerank`), `gen_ai.provider.name` (such as `anthropic`, `gcp.vertex_ai`, `aws.bedrock`, else the preset), `gen_ai.request.model` (the upstream model), `gen_ai.request.max_tokens`, `gen_ai.request.stream`, `server.address`, `server.port`, `weir.provider`, `weir.credential` (the label), `weir.upstream_api`, `weir.attempt`, `weir.rewrite.rules`, `weir.cache.auto_breakpoints`, `weir.outcome` (`success`, `failover`, `failed` or `canceled`), `error.type` (weir's error kind, such as `rate_limit`, `overloaded` or `connection`), `weir.cooldown` and `weir.cooldown_seconds`, `weir.disabled`, and on success `gen_ai.usage.input_tokens` (cache included), `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens` and `gen_ai.usage.reasoning.output_tokens`; a stream's attempt has a `first chunk` event and ends when the stream does |
 
 The GenAI attributes follow the [OpenTelemetry GenAI conventions](https://github.com/open-telemetry/semantic-conventions-genai), weir's own are under `weir.`. Spans never hold prompts, responses, keys or other secrets. A failed attempt is a span error; the gateway span is one only for a 5xx, since a 4xx is the client's.
 
@@ -722,6 +771,8 @@ Every authenticated request reads current key and member access from PostgreSQL 
 PostgreSQL LISTEN/NOTIFY refreshes local secret lookup caches. A notification, reconnect or periodic reload clears the cache even when configuration loading fails. The cache TTL bounds reuse of a secret lookup after a missed notification. No NATS or ward connection is required.
 
 ## Upgrade notes
+
+The schema gains `rewrite` on routes and providers and `tpm` on keys; existing rows get no rules and no token limit. `gateway.auto_cache` is on by default, so Anthropic requests without breakpoints start writing prompt caches: set it to `false` to keep requests as they were.
 
 Stream failures now emit a terminal error event. Chat Completions accepts a finish_reason without a final sentinel. Explicit provider errors retain their kind. Client errors and a missing terminator at clean EOF do not reduce upstream health. A reset or timeout does. A full background queue runs the task synchronously under its timeout, including credential disablement.
 

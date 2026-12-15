@@ -186,6 +186,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		rec.ErrorKind = "key_rate_limit"
 		return
 	}
+	if ok, wait := g.admitTokens(ctx, p.Key); !ok {
+		rec.Status = g.fail(w, c.dialect, translate.KindRateLimit, http.StatusTooManyRequests, "this key's token rate limit is exceeded", wait)
+		rec.ErrorKind = "key_token_limit"
+		return
+	}
 	cands := inference.Candidates(st, rt, c.name, info.Stateful)
 	resolved(span, rt.Name, len(cands))
 	if len(cands) == 0 {
@@ -230,7 +235,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		}
 		return model
 	}
-	x := &exchange{g: g, w: w, r: r, span: span, call: call, st: st, start: start, begin: begin, model: model,
+	x := &exchange{g: g, w: w, r: r, span: span, call: call, st: st, route: rt, start: start, begin: begin, model: model,
 		dialect: c.dialect, op: upstream.OpGenerate, opName: operation(c.name), stream: stream,
 		cands: cands, strategy: rt.Strategy, seed: stuck.seed, prefer: prefer,
 		estimate: func(price toll.Price, found bool) toll.Amount {
@@ -521,6 +526,7 @@ func (g *Gateway) disable(ctx context.Context, c inference.Candidate, reason str
 }
 
 func (g *Gateway) finish(ctx context.Context, call *inference.Call, metricRoute *routing.Route) {
+	g.countTokens(ctx, call)
 	event, err := call.Finish(ctx, g.o.now(), g.o.Recorder, g.o.OnSpend)
 	if err != nil {
 		g.o.Logger.ErrorContext(ctx, "cannot settle a budget hold", slog.String("request_id", call.Record.RequestID), slog.Any("error", err))

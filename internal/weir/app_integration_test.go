@@ -123,11 +123,16 @@ func TestServe(t *testing.T) {
 	env["WEIR_CATALOG_LITELLM_URL"] = docs.URL + "/prices.json"
 	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
 
+	var chatBody atomic.Value
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/usage" {
 			_, _ = io.WriteString(w, `{"left":4,"five":{"used":95,"limit":100}}`)
 			return
+		}
+		if r.URL.Path == "/v1/chat/completions" {
+			b, _ := io.ReadAll(r.Body)
+			chatBody.Store(string(b))
 		}
 		_, _ = io.WriteString(w, `{"id":"c","object":"chat.completion","created":1,"model":"up-model","choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":100,"total_tokens":1100}}`)
 	}))
@@ -233,8 +238,12 @@ func TestServe(t *testing.T) {
 		}
 	}
 	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/routes",
-		`{"name":"chat","targets":[{"provider":"refused","model":"up-model","priority":10},{"provider":"good","model":"up-model"}]}`); status != 201 {
+		`{"name":"chat","targets":[{"provider":"refused","model":"up-model","priority":10},{"provider":"good","model":"up-model"}],
+		"rewrite":[{"default":{"user":"weir"}}]}`); status != 201 || !strings.Contains(body, `"rewrite":[{"default":{"user":"weir"}}]`) {
 		t.Fatalf("create route: %d %s", status, body)
+	}
+	if status, body := call(t, adminKey, "PATCH", public+"/weir/v1/admin/routes/chat", `{"rewrite":[{"set":{"model":"x"}}]}`); status != 400 || !strings.Contains(body, "model") {
+		t.Fatalf("rewrite of the model: %d %s", status, body)
 	}
 	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/alerts/ops/test", ""); status != 200 || !strings.Contains(body, `"ok":true`) {
 		t.Fatalf("test alert: %d %s", status, body)
@@ -246,6 +255,9 @@ func TestServe(t *testing.T) {
 	status, body := call(t, adminKey, "POST", public+"/v1/chat/completions", `{"model":"chat","max_tokens":1,"messages":[{"role":"user","content":"ping"}]}`)
 	if status != 200 || !strings.Contains(body, "pong") {
 		t.Fatalf("chat: %d %s", status, body)
+	}
+	if sent, _ := chatBody.Load().(string); !strings.Contains(sent, `"user":"weir"`) {
+		t.Errorf("the route's rewrite did not reach the upstream: %s", sent)
 	}
 
 	// A provider without credentials is turned off itself.

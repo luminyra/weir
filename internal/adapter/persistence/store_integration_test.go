@@ -3,6 +3,7 @@
 package persistence_test
 
 import (
+	"encoding/json/jsontext"
 	"errors"
 	"io/fs"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/audit"
+	"github.com/luminyra/weir/internal/domain/rewrite"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/upstream"
@@ -70,7 +72,7 @@ func TestMembersProjectsKeys(t *testing.T) {
 	}
 
 	_, rec, _ := seal.GenerateAPIKey("weir")
-	k := access.Key{ID: rec.ID, Hash: rec.Hash, Name: "laptop", MemberID: m.ID, ProjectID: &p.ID, Allowed: []string{"claude-*"}, RPM: 60}
+	k := access.Key{ID: rec.ID, Hash: rec.Hash, Name: "laptop", MemberID: m.ID, ProjectID: &p.ID, Allowed: []string{"claude-*"}, RPM: 60, TPM: 50000}
 	if err := st.CreateKey(ctx, &k); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +81,7 @@ func TestMembersProjectsKeys(t *testing.T) {
 		t.Errorf("key of no member: %v", err)
 	}
 	got2, err := st.Key(ctx, k.ID)
-	if err != nil || got2.Hash != rec.Hash || got2.Allowed[0] != "claude-*" || *got2.ProjectID != p.ID {
+	if err != nil || got2.Hash != rec.Hash || got2.Allowed[0] != "claude-*" || *got2.ProjectID != p.ID || got2.TPM != 50000 {
 		t.Errorf("key %+v %v", got2, err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
@@ -218,8 +220,12 @@ func TestProvidersSealed(t *testing.T) {
 	}
 	got.Disabled, got.DisabledReason = false, ""
 	got.Options = map[string]string{"region": "us-east-1"}
+	got.Rewrite = []rewrite.Rule{{Models: []string{"m*"}, Set: map[string]jsontext.Value{"thinking.type": jsontext.Value(`"enabled"`)}, AutoCache: new(false)}}
 	if err := st.UpdateProvider(ctx, &got); err != nil {
 		t.Fatal(err)
+	}
+	if got, _ := st.Provider(ctx, p.ID); len(got.Rewrite) != 1 || string(got.Rewrite[0].Set["thinking.type"]) != `"enabled"` || *got.Rewrite[0].AutoCache {
+		t.Errorf("rewrite %+v", got.Rewrite)
 	}
 	cred := got.Credentials[0]
 	cred.Secret = "sk-new"
@@ -276,11 +282,12 @@ func TestRoutesModelsBudgetsAudit(t *testing.T) {
 		t.Errorf("duplicate route: %v", err)
 	}
 	r.Targets = r.Targets[:1]
+	r.Rewrite = []rewrite.Rule{{Remove: []string{"metadata"}, Cap: map[string]float64{"max_tokens": 4096}}}
 	if err := st.UpdateRoute(ctx, &r); err != nil {
 		t.Fatal(err)
 	}
 	got, err := st.Route(ctx, r.ID)
-	if err != nil || len(got.Targets) != 1 || !got.Sticky {
+	if err != nil || len(got.Targets) != 1 || !got.Sticky || len(got.Rewrite) != 1 || got.Rewrite[0].Cap["max_tokens"] != 4096 {
 		t.Errorf("route %+v %v", got, err)
 	}
 	if err := st.DeleteRoute(ctx, r.ID); err != nil {

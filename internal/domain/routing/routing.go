@@ -12,6 +12,7 @@ import (
 
 	"github.com/luminyra/toll"
 	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/rewrite"
 )
 
 // Strategy is how a route picks among its targets.
@@ -65,8 +66,11 @@ type Route struct {
 	// Sticky.
 	Stickiness Stickiness `json:"stickiness"`
 	Targets    []Target   `json:"targets"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	// Rewrite changes the requests sent to the route's targets, before
+	// the rules of nested routes and of the providers.
+	Rewrite   []rewrite.Rule `json:"rewrite,omitempty"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
 }
 
 // Stickiness is how a route keeps a client session on one target.
@@ -157,7 +161,7 @@ func (r *Route) Validate() error {
 			return domain.Invalid(field+".weight", "must not be negative")
 		}
 	}
-	return nil
+	return rewrite.Validate(r.Rewrite)
 }
 
 // MaxNesting is how deep routes may nest: a route's target may be a

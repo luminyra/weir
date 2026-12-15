@@ -11,6 +11,7 @@ import (
 	"uuid"
 
 	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/rewrite"
 )
 
 // The dialects a provider endpoint can speak, by loom's dialect names.
@@ -84,9 +85,12 @@ type Provider struct {
 	NoProbe bool `json:"no_probe,omitzero"`
 	// Quota says how to read what the credentials have left; nil uses
 	// the preset's reader, if it has one.
-	Quota     *QuotaSource `json:"quota,omitempty"`
-	CreatedAt time.Time    `json:"created_at"`
-	UpdatedAt time.Time    `json:"updated_at"`
+	Quota *QuotaSource `json:"quota,omitempty"`
+	// Rewrite changes the requests sent to the provider, after the
+	// rules of the routes that lead to it.
+	Rewrite   []rewrite.Rule `json:"rewrite,omitempty"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
 }
 
 // Validate checks the provider's own fields; the gateway checks it against
@@ -121,6 +125,9 @@ func (p *Provider) Validate() error {
 		if err := p.Quota.Validate(); err != nil {
 			return err
 		}
+	}
+	if err := rewrite.Validate(p.Rewrite); err != nil {
+		return err
 	}
 	for h := range p.Headers {
 		switch strings.ToLower(h) {

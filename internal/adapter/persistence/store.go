@@ -12,6 +12,7 @@ import (
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/audit"
+	"github.com/luminyra/weir/internal/domain/rewrite"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/upstream"
@@ -287,6 +288,7 @@ type keyPO struct {
 	Admin         bool                `db:"admin"`
 	Allowed       cask.JSON[[]string] `db:"allowed"`
 	RPM           int                 `db:"rpm"`
+	TPM           int                 `db:"tpm"`
 	ExpiresAt     *time.Time          `db:"expires_at"`
 	RevokedAt     *time.Time          `db:"revoked_at"`
 	LastUsedAt    *time.Time          `db:"last_used_at"`
@@ -296,7 +298,7 @@ type keyPO struct {
 func (po keyPO) domain() access.Key {
 	k := access.Key{
 		ID: po.ID, Name: po.Name, MemberID: po.MemberID, ProjectID: po.ProjectID, Admin: po.Admin, ApplicationID: po.ApplicationID, DenyAll: po.DenyAll,
-		Allowed: po.Allowed.V, RPM: po.RPM, ExpiresAt: po.ExpiresAt, RevokedAt: po.RevokedAt,
+		Allowed: po.Allowed.V, RPM: po.RPM, TPM: po.TPM, ExpiresAt: po.ExpiresAt, RevokedAt: po.RevokedAt,
 		LastUsedAt: po.LastUsedAt, CreatedAt: po.CreatedAt,
 	}
 	copy(k.Hash[:], po.Hash)
@@ -310,7 +312,7 @@ func keyRow(k *access.Key) keyPO {
 	}
 	return keyPO{
 		ID: k.ID, Hash: k.Hash[:], Name: k.Name, MemberID: k.MemberID, ProjectID: k.ProjectID, Admin: k.Admin, ApplicationID: k.ApplicationID, DenyAll: k.DenyAll,
-		Allowed: cask.JSON[[]string]{V: allowed}, RPM: k.RPM, ExpiresAt: k.ExpiresAt, RevokedAt: k.RevokedAt,
+		Allowed: cask.JSON[[]string]{V: allowed}, RPM: k.RPM, TPM: k.TPM, ExpiresAt: k.ExpiresAt, RevokedAt: k.RevokedAt,
 		LastUsedAt: k.LastUsedAt, CreatedAt: k.CreatedAt,
 	}
 }
@@ -339,13 +341,13 @@ func (s *Store) CreateKey(ctx context.Context, k *access.Key) error {
 }
 
 // UpdateKey writes the settable fields of k: name, project, admin,
-// allowed, rpm, expiry and revocation.
+// allowed, rpm, tpm, expiry and revocation.
 func (s *Store) UpdateKey(ctx context.Context, k *access.Key) error {
 	if err := k.Validate(); err != nil {
 		return err
 	}
 	po := keyRow(k)
-	err := s.apiKeys.Update(ctx, &po, &po.Name, &po.ProjectID, &po.Admin, &po.DenyAll, &po.Allowed, &po.RPM, &po.ExpiresAt, &po.RevokedAt)
+	err := s.apiKeys.Update(ctx, &po, &po.Name, &po.ProjectID, &po.Admin, &po.DenyAll, &po.Allowed, &po.RPM, &po.TPM, &po.ExpiresAt, &po.RevokedAt)
 	if err != nil && isForeignKey(err) {
 		return domain.Invalid("project_id", "names no project")
 	}
@@ -382,6 +384,7 @@ type providerPO struct {
 	DisabledBy     string                           `db:"disabled_by"`
 	NoProbe        bool                             `db:"no_probe"`
 	Quota          *cask.JSON[upstream.QuotaSource] `db:"quota"`
+	Rewrite        cask.JSON[[]rewrite.Rule]        `db:"rewrite"`
 	CreatedAt      time.Time                        `db:"created_at"`
 	UpdatedAt      time.Time                        `db:"updated_at"`
 }
@@ -391,7 +394,7 @@ func (po providerPO) domain() upstream.Provider {
 		ID: po.ID, Name: po.Name, Preset: po.Preset, Endpoints: po.Endpoints.V,
 		Headers: po.Headers.V, Options: po.Options.V, Proxy: po.Proxy, Disabled: po.Disabled, DisabledReason: po.DisabledReason,
 		DisabledBy: po.DisabledBy, NoProbe: po.NoProbe, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
-		Quota: jsonPtr(po.Quota),
+		Quota: jsonPtr(po.Quota), Rewrite: po.Rewrite.V,
 	}
 }
 
@@ -411,8 +414,16 @@ func providerRow(p *upstream.Provider) providerPO {
 		Headers: cask.JSON[map[string]string]{V: headers},
 		Options: cask.JSON[map[string]string]{V: options}, Proxy: p.Proxy, Disabled: p.Disabled, DisabledReason: p.DisabledReason,
 		DisabledBy: p.DisabledBy, NoProbe: p.NoProbe, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
-		Quota: toJSONPtr(p.Quota),
+		Quota: toJSONPtr(p.Quota), Rewrite: cask.JSON[[]rewrite.Rule]{V: rules(p.Rewrite)},
 	}
+}
+
+// rules stores no rules as an empty list, as the column's default does.
+func rules(r []rewrite.Rule) []rewrite.Rule {
+	if r == nil {
+		return []rewrite.Rule{}
+	}
+	return r
 }
 
 // jsonPtr and toJSONPtr convert an optional JSON column.
@@ -528,7 +539,7 @@ func (s *Store) UpdateProvider(ctx context.Context, p *upstream.Provider) error 
 	p.UpdatedAt = s.stamp()
 	po := providerRow(p)
 	return mapErr(s.providers.Update(ctx, &po, &po.Name, &po.Preset, &po.Endpoints, &po.Headers,
-		&po.Options, &po.Proxy, &po.Disabled, &po.DisabledReason, &po.DisabledBy, &po.NoProbe, &po.Quota, &po.UpdatedAt))
+		&po.Options, &po.Proxy, &po.Disabled, &po.DisabledReason, &po.DisabledBy, &po.NoProbe, &po.Quota, &po.Rewrite, &po.UpdatedAt))
 }
 
 // DisableProvider turns a provider off with a reason, unless it is off.
@@ -720,18 +731,19 @@ type routePO struct {
 	Sticky      bool                        `db:"sticky"`
 	Stickiness  string                      `db:"stickiness"`
 	Targets     cask.JSON[[]routing.Target] `db:"targets"`
+	Rewrite     cask.JSON[[]rewrite.Rule]   `db:"rewrite"`
 	CreatedAt   time.Time                   `db:"created_at"`
 	UpdatedAt   time.Time                   `db:"updated_at"`
 }
 
 func (po routePO) domain() routing.Route {
 	return routing.Route{ID: po.ID, Name: po.Name, Description: po.Description, Kind: po.Kind, Strategy: routing.Strategy(po.Strategy),
-		Sticky: po.Sticky, Stickiness: routing.Stickiness(po.Stickiness), Targets: po.Targets.V, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
+		Sticky: po.Sticky, Stickiness: routing.Stickiness(po.Stickiness), Targets: po.Targets.V, Rewrite: po.Rewrite.V, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
 }
 
 func routeRow(r *routing.Route) routePO {
 	return routePO{ID: r.ID, Name: r.Name, Description: r.Description, Kind: r.Kind, Strategy: string(r.Strategy), Sticky: r.Sticky,
-		Stickiness: string(r.Stickiness), Targets: cask.JSON[[]routing.Target]{V: r.Targets}, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+		Stickiness: string(r.Stickiness), Targets: cask.JSON[[]routing.Target]{V: r.Targets}, Rewrite: cask.JSON[[]rewrite.Rule]{V: rules(r.Rewrite)}, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
 // Routes lists the routes by name.
@@ -765,7 +777,7 @@ func (s *Store) UpdateRoute(ctx context.Context, r *routing.Route) error {
 	}
 	r.UpdatedAt = s.stamp()
 	po := routeRow(r)
-	return mapErr(s.routes.Update(ctx, &po, &po.Name, &po.Description, &po.Kind, &po.Strategy, &po.Sticky, &po.Stickiness, &po.Targets, &po.UpdatedAt))
+	return mapErr(s.routes.Update(ctx, &po, &po.Name, &po.Description, &po.Kind, &po.Strategy, &po.Sticky, &po.Stickiness, &po.Targets, &po.Rewrite, &po.UpdatedAt))
 }
 
 // DeleteRoute deletes a route.

@@ -47,7 +47,7 @@ var columns = map[string][]string{
 	"members":   {"id", "name", "email", "role", "disabled"},
 	"apps":      {"id", "name", "disabled", "allowed", "ward_issuer", "ward_app_id", "revision"},
 	"projects":  {"id", "name", "description"},
-	"keys":      {"id", "name", "member_id", "application_id", "project_id", "admin", "rpm", "expires_at", "revoked_at", "last_used_at"},
+	"keys":      {"id", "name", "member_id", "application_id", "project_id", "admin", "rpm", "tpm", "expires_at", "revoked_at", "last_used_at"},
 	"providers": {"id", "name", "preset", "has_credential", "disabled", "disabled_reason"},
 	"routes":    {"id", "name", "strategy", "stickiness", "targets"},
 	"models":    {"name", "context_window", "price"},

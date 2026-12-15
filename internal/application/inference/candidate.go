@@ -5,6 +5,7 @@ import (
 	"strings"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain/rewrite"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
@@ -147,4 +148,24 @@ func Candidates(st *State, rt *routing.Route, client string, stateful bool) []Ca
 	return Expand(st, rt, func(up *Upstream, t routing.Target) (upstream.Endpoint, bool) {
 		return upstream.Choose(up.Endpoints, client, t.Model, stateful)
 	})
+}
+
+// Rewrite returns how a candidate's requests change: by the rules of the
+// route the client asked for, then of each nested route on the way to the
+// target, then of its provider, starting from autoCache.
+func (s *State) Rewrite(top *routing.Route, c Candidate, autoCache bool) rewrite.Plan {
+	lists := make([][]rewrite.Rule, 0, len(c.path)+2)
+	if top != nil {
+		lists = append(lists, top.Rewrite)
+	}
+	for _, h := range c.path {
+		if h.route == "" {
+			continue
+		}
+		if r, ok := s.routes[strings.ToLower(h.route)]; ok {
+			lists = append(lists, r.Rewrite)
+		}
+	}
+	lists = append(lists, c.Up.Rewrite)
+	return rewrite.For(autoCache, c.Endpoint.Dialect, c.Target.Model, lists...)
 }

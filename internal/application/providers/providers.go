@@ -161,6 +161,9 @@ func (s *Service) Update(ctx context.Context, actor access.Actor, ref string, pa
 	if present["quota"] {
 		p.Quota = nil
 	}
+	if present["rewrite"] {
+		p.Rewrite = nil
+	}
 	id, created, wasDisabled, disabledBy := p.ID, p.CreatedAt, p.Disabled, p.DisabledBy
 	if err := patch.Apply(&p); err != nil {
 		return View{}, err

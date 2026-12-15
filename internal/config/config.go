@@ -264,6 +264,8 @@ type Gateway struct {
 	DefaultMaxTokens  int           `yaml:"default_max_tokens" env:"DEFAULT_MAX_TOKENS" default:"8192" usage:"output limit when a request sets none and the model's is unknown, and for budget estimates"`
 	MaxOutputTokens   int           `yaml:"max_output_tokens" env:"MAX_OUTPUT_TOKENS" default:"32768" usage:"most output tokens weir asks for when a request sets none and the upstream needs a limit"`
 	DefaultRPM        int           `yaml:"default_rpm" env:"DEFAULT_RPM" usage:"requests per minute per key when the key sets none; zero for no limit"`
+	DefaultTPM        int           `yaml:"default_tpm" env:"DEFAULT_TPM" usage:"tokens per minute per key (uncached input, cache writes and output) when the key sets none; zero for no limit"`
+	AutoCache         bool          `yaml:"auto_cache" env:"AUTO_CACHE" default:"true" usage:"mark prompt cache breakpoints on Anthropic requests that have none; rewrite rules can turn it off per route, provider or model"`
 	OverloadCooldown  time.Duration `yaml:"overload_cooldown" env:"OVERLOAD_COOLDOWN" default:"10s" usage:"how long an overloaded target is skipped"`
 	RateLimitCooldown time.Duration `yaml:"rate_limit_cooldown" env:"RATE_LIMIT_COOLDOWN" default:"30s" usage:"how long a rate-limited target is skipped when the provider does not say"`
 	MaxCooldown       time.Duration `yaml:"max_cooldown" env:"MAX_COOLDOWN" default:"10m" usage:"longest cooldown"`
@@ -297,7 +299,7 @@ func (g Gateway) Validate() error {
 	if g.MaxSessions < 0 {
 		errs = append(errs, errors.New("gateway.max_sessions: must not be negative"))
 	}
-	if g.DefaultRPM < 0 || g.DefaultMaxTokens < 0 || g.MaxOutputTokens < 0 {
+	if g.DefaultRPM < 0 || g.DefaultTPM < 0 || g.DefaultMaxTokens < 0 || g.MaxOutputTokens < 0 {
 		errs = append(errs, errors.New("gateway: limits must not be negative"))
 	}
 	return errors.Join(errs...)
