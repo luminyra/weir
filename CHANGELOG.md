@@ -22,6 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- A two-server regression test verifies key revocation via PostgreSQL notifications before TTL or scheduled reload, without NATS.
+
 - ward as the identity source (`ward.*` settings): the admin API and the CLI take ward access tokens (`-token`, `WEIR_TOKEN`), ward roles make admins, members are created on a user's first call, and ward's user events, by webhook or NATS JetStream, disable the members of users ward disables or deletes and revoke their keys.
 - `ward.jwks_url` reads ward's keys from another address than `<issuer>/.well-known/jwks.json`, such as ward inside the cluster (ward/sdk v0.4.2); a plain `http` URL off loopback needs `ward.jwks.allow_http`.
 - `weir me` and `POST`/`DELETE /weir/v1/me/keys`: members signed in with ward make and revoke their own keys; a project's `ward_organization_id` takes the keys made for that ward organization.

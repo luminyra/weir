@@ -229,7 +229,7 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `gateway.rate_limit_cooldown` | `30s` | how long a rate-limited target is skipped when the provider does not say |
 | `gateway.max_cooldown` | `10m` | the longest cooldown |
 | `gateway.allow_direct` | `false` | let every key call `provider/model` directly; admin keys always may |
-| `gateway.key_cache_ttl` | `30s` | how long another instance may keep accepting a revoked key |
+| `gateway.key_cache_ttl` | `30s` | fallback lifetime if a change notification or reload fails |
 | `gateway.cache_ttl` | `5m` | how long an `auto` sticky route keeps a session on the target and credential that last served it (see [Sticky sessions](#sticky-sessions)) |
 | `gateway.max_sessions` | `100000` | most sessions of `auto` sticky routes each instance remembers |
 | `gateway.share_sessions` | `false` | share the sessions of `auto` sticky routes through PostgreSQL |
@@ -710,3 +710,9 @@ Set `WEIR_TEST_DATABASE_URL` to use an existing database instead of Docker; each
 ## License
 
 MIT
+
+## API key invalidation
+
+Key updates and revocations advance the workspace revision and issue PostgreSQL NOTIFY inside the write transaction. Rollback discards the notification. After commit the writer evicts the key and every listening instance reloads and purges its key cache. A reconnect triggers another reload. The periodic refresh and `gateway.key_cache_ttl` bound reuse if notifications or reloads fail. Delivery is asynchronous, so a request already in flight may still finish.
+
+This works without ward or a NATS connection. A second invalidation bus would duplicate the existing commit notification and would still need the PostgreSQL path for installations without NATS.

@@ -400,3 +400,73 @@ func TestDSN(t *testing.T) {
 		t.Error("no user accepted")
 	}
 }
+
+// A successful remote revocation must not depend on a periodic reload,
+// a local TTL expiring or a ward/NATS connection.
+func TestReplicaKeyRevocation(t *testing.T) {
+	dsn := dbtest.URL(t)
+	secret := safe.GenerateKey()
+	env := map[string]string{"WEIR_DATABASE_URL": dsn, "WEIR_SECRETS_KEY": secret, "WEIR_LISTEN": "127.0.0.1:0", "WEIR_INTERNAL_ADDRESS": "127.0.0.1:0", "WEIR_RELOAD_INTERVAL": "1h", "WEIR_GATEWAY_KEY_CACHE_TTL": "1m"}
+	start := func() string {
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		addr := make(chan string, 1)
+		log := new(syncBuffer)
+		go func() {
+			done <- Run(ctx, nil, Options{Version: "test", Log: log, Lookup: func(k string) (string, bool) { v, ok := env[k]; return v, ok }, Started: func(a map[string]net.Addr) { addr <- "http://" + a["public"].String() }})
+		}()
+		select {
+		case err := <-done:
+			cancel()
+			t.Fatalf("startup: %v %s", err, log.String())
+		case a := <-addr:
+			t.Cleanup(func() {
+				cancel()
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+			})
+			return a
+		case <-time.After(15 * time.Second):
+			cancel()
+			t.Fatal(log.String())
+		}
+		return ""
+	}
+	a, b := start(), start()
+	db, err := cask.Open("pgx", cask.PoolConfig{URL: dsn}, cask.Config{Dialect: cask.Postgres})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	raw, _ := safe.ParseKey(secret)
+	ring, _ := safe.NewKeyring(safe.Key{ID: "1", Secret: raw})
+	st := store.New(db, ring.WithScheme(config.Scheme))
+	root := access.Member{Name: "root", Role: access.RoleAdmin}
+	if err := st.CreateMember(t.Context(), &root); err != nil {
+		t.Fatal(err)
+	}
+	issue := func(admin bool) (string, string) {
+		k, r, _ := seal.GenerateAPIKey(gateway.KeyPrefix)
+		if err := st.CreateKey(t.Context(), &access.Key{ID: r.ID, Hash: r.Hash, MemberID: root.ID, Admin: admin, Name: r.ID}); err != nil {
+			t.Fatal(err)
+		}
+		return k, r.ID
+	}
+	operator, _ := issue(true)
+	k, id := issue(false)
+	status := func() int { code, _ := call(t, k, "GET", b+"/v1/models", ""); return code }
+	if code := status(); code != 200 {
+		t.Fatal("warm peer", code)
+	}
+	if code, body := call(t, operator, "PATCH", a+"/weir/v1/admin/keys/"+id, `{"revoked":true}`); code != 200 {
+		t.Fatal(code, body)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for status() != 401 {
+		if time.Now().After(deadline) {
+			t.Fatal("peer still accepts revoked key")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
