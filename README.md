@@ -23,7 +23,7 @@ Use `weir serve` for your team's API keys and enterprise endpoints. [Personal mo
 
 Local and cloud standalone gateways use PostgreSQL. One schema represents one workspace. See [personal pool migration](#import-a-personal-pool) and [application grants](#applications-and-model-grants) for setup instructions.
 
-Milestone 0, unreleased. The schema, the configuration and the admin API may change. Build it from the Luminyra workspace:
+Released as v0.x: the schema, the configuration and the admin API may still change between minor versions; the [CHANGELOG](CHANGELOG.md) lists each change and its migration. Build it from a checkout:
 
 ```sh
 make build        # bin/weir
