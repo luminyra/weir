@@ -1,4 +1,4 @@
-<img align="right" src="https://images.luminyra.dev/luminyra/github/weir/logo-v4.webp" alt="A leaf above a cascade." width="96" height="96">
+<img align="right" src="https://images.luminyra.dev/luminyra/github/weir/logo-v5.webp" alt="A wooden spillway directing a stream through one channel." width="96" height="96">
 
 # weir
 
