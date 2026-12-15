@@ -18,7 +18,7 @@ trap 'exit 143' TERM
 
 if [ -z "${WEIR_TEST_DATABASE_URL:-}" ]; then
     password=$(openssl rand -hex 16)
-    pg=$(docker run -d --rm -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=weir -p 127.0.0.1::5432 postgres:17-alpine)
+    pg=$(docker run -d --rm -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=weir -p 127.0.0.1::5432 postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328)
     host=$(docker port "$pg" 5432/tcp | head -n 1)
     attempts=90
     until docker exec "$pg" pg_isready -h 127.0.0.1 -U postgres -d weir >/dev/null 2>&1; do

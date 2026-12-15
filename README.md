@@ -146,9 +146,11 @@ Set the provider's `npm` to `@ai-sdk/openai` for Responses, `@ai-sdk/anthropic` 
 
 <p align="center"><a href="https://images.luminyra.dev/luminyra/github/weir/demo-v4.webp"><img src="https://images.luminyra.dev/luminyra/github/weir/demo-v4.webp" alt="The gateway reserves $0.05 before the call, charges $0.03 for usage and releases the remaining $0.02." width="760"></a></p>
 
+The example starts a fresh PostgreSQL 18.7 database. To keep an existing database, use its connection URL and skip the Docker command. To upgrade an older major version, use `pg_upgrade` or restore a logical backup into a new database. Keep the original volume until you have verified the upgrade.
+
 ```sh
 # a database
-docker run -d --name weir-pg -e POSTGRES_PASSWORD=weir -e POSTGRES_USER=weir -e POSTGRES_DB=weir -p 127.0.0.1:5432:5432 postgres:17-alpine
+docker run -d --name weir-pg -e POSTGRES_PASSWORD=weir -e POSTGRES_USER=weir -e POSTGRES_DB=weir -p 127.0.0.1:5432:5432 postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
 
 export WEIR_DATABASE_URL='postgres://weir:weir@127.0.0.1:5432/weir?sslmode=disable'
 export WEIR_SECRETS_KEY=$(bin/weir keygen)     # keep it: it opens the provider credentials
