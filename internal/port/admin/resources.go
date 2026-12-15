@@ -29,19 +29,12 @@ import (
 
 // --- members ---
 
-func (a *API) member(r *http.Request, ref string) (access.Member, error) {
-	if id, ok := parseID(ref); ok {
-		return a.store.Member(r.Context(), id)
-	}
-	return a.store.MemberByName(r.Context(), ref)
-}
-
 func (a *API) listMembers(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
 	q, err := pageQuery(r)
 	if err != nil {
 		return err
 	}
-	list, err := a.store.MembersPage(r.Context(), q)
+	list, err := a.members.Members(r.Context(), q)
 	if err != nil {
 		return fail(err)
 	}
@@ -53,15 +46,15 @@ func (a *API) createMember(w http.ResponseWriter, r *http.Request, p *gateway.Pr
 	if err := decode(r, &m); err != nil {
 		return err
 	}
-	if err := a.store.CreateMember(r.Context(), &m); err != nil {
+	m, err := a.members.CreateMember(r.Context(), actorOf(p), m)
+	if err != nil {
 		return fail(err)
 	}
-	a.changed(r.Context(), p, "create", "member", m.ID.String(), map[string]any{"name": m.Name, "role": m.Role})
 	return reply(w, http.StatusCreated, m)
 }
 
 func (a *API) getMember(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	m, err := a.member(r, r.PathValue("id"))
+	m, err := a.members.Member(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return fail(err)
 	}
@@ -69,67 +62,29 @@ func (a *API) getMember(w http.ResponseWriter, r *http.Request, _ *gateway.Princ
 }
 
 func (a *API) updateMember(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	m, err := a.member(r, r.PathValue("id"))
+	m, err := a.members.UpdateMember(r.Context(), actorOf(p), r.PathValue("id"), func(m *access.Member) error { return decode(r, m) })
 	if err != nil {
 		return fail(err)
 	}
-	id, created := m.ID, m.CreatedAt
-	if err := decode(r, &m); err != nil {
-		return err
-	}
-	m.ID, m.CreatedAt = id, created
-	if m.ID == p.Member.ID && (m.Disabled || m.Role != access.RoleAdmin) {
-		return badRequest("you cannot disable or demote yourself")
-	}
-	if err := a.store.UpdateMember(r.Context(), &m); err != nil {
-		return fail(err)
-	}
-	a.gw.ForgetKeys()
-	a.changed(r.Context(), p, "update", "member", m.ID.String(), map[string]any{"name": m.Name, "role": m.Role, "disabled": m.Disabled})
 	return reply(w, http.StatusOK, m)
 }
 
 func (a *API) deleteMember(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	m, err := a.member(r, r.PathValue("id"))
-	if err != nil {
+	if err := a.members.DeleteMember(r.Context(), actorOf(p), r.PathValue("id")); err != nil {
 		return fail(err)
 	}
-	if m.ID == p.Member.ID {
-		return badRequest("you cannot delete yourself")
-	}
-	if err := a.store.DeleteMember(r.Context(), m.ID); err != nil {
-		return fail(err)
-	}
-	a.gw.ForgetKeys()
-	a.changed(r.Context(), p, "delete", "member", m.ID.String(), map[string]any{"name": m.Name})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
 // --- projects ---
 
-func (a *API) project(r *http.Request, ref string) (access.Project, error) {
-	if id, ok := parseID(ref); ok {
-		return a.store.Project(r.Context(), id)
-	}
-	list, err := a.store.Projects(r.Context())
-	if err != nil {
-		return access.Project{}, err
-	}
-	for _, p := range list {
-		if strings.EqualFold(p.Name, ref) {
-			return p, nil
-		}
-	}
-	return access.Project{}, domain.ErrNotFound
-}
-
 func (a *API) listProjects(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
 	q, err := pageQuery(r)
 	if err != nil {
 		return err
 	}
-	list, err := a.store.ProjectsPage(r.Context(), q)
+	list, err := a.members.Projects(r.Context(), q)
 	if err != nil {
 		return fail(err)
 	}
@@ -141,15 +96,15 @@ func (a *API) createProject(w http.ResponseWriter, r *http.Request, p *gateway.P
 	if err := decode(r, &proj); err != nil {
 		return err
 	}
-	if err := a.store.CreateProject(r.Context(), &proj); err != nil {
+	proj, err := a.members.CreateProject(r.Context(), actorOf(p), proj)
+	if err != nil {
 		return fail(err)
 	}
-	a.changed(r.Context(), p, "create", "project", proj.ID.String(), map[string]any{"name": proj.Name})
 	return reply(w, http.StatusCreated, proj)
 }
 
 func (a *API) getProject(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	proj, err := a.project(r, r.PathValue("id"))
+	proj, err := a.members.Project(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return fail(err)
 	}
@@ -157,32 +112,17 @@ func (a *API) getProject(w http.ResponseWriter, r *http.Request, _ *gateway.Prin
 }
 
 func (a *API) updateProject(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	proj, err := a.project(r, r.PathValue("id"))
+	proj, err := a.members.UpdateProject(r.Context(), actorOf(p), r.PathValue("id"), func(proj *access.Project) error { return decode(r, proj) })
 	if err != nil {
 		return fail(err)
 	}
-	id, created := proj.ID, proj.CreatedAt
-	if err := decode(r, &proj); err != nil {
-		return err
-	}
-	proj.ID, proj.CreatedAt = id, created
-	if err := a.store.UpdateProject(r.Context(), &proj); err != nil {
-		return fail(err)
-	}
-	a.changed(r.Context(), p, "update", "project", proj.ID.String(), map[string]any{"name": proj.Name})
 	return reply(w, http.StatusOK, proj)
 }
 
 func (a *API) deleteProject(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	proj, err := a.project(r, r.PathValue("id"))
-	if err != nil {
+	if err := a.members.DeleteProject(r.Context(), actorOf(p), r.PathValue("id")); err != nil {
 		return fail(err)
 	}
-	if err := a.store.DeleteProject(r.Context(), proj.ID); err != nil {
-		return fail(err)
-	}
-	a.gw.ForgetKeys()
-	a.changed(r.Context(), p, "delete", "project", proj.ID.String(), map[string]any{"name": proj.Name})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -214,7 +154,7 @@ type keyPatch struct {
 func (a *API) listKeys(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
 	var member *uuid.UUID
 	if ref := r.URL.Query().Get("member"); ref != "" {
-		m, err := a.member(r, ref)
+		m, err := a.members.Member(r.Context(), ref)
 		if err != nil {
 			return fail(err)
 		}
@@ -253,13 +193,13 @@ func (a *API) createKey(w http.ResponseWriter, r *http.Request, p *gateway.Princ
 	if req.Member == "" {
 		return badRequest("member is required")
 	}
-	m, err := a.member(r, req.Member)
+	m, err := a.members.Member(r.Context(), req.Member)
 	if err != nil {
 		return fail(domain.Invalid("member", "names no member"))
 	}
 	in := apps.Issue{Member: m.ID, Application: req.Application, Name: req.Name, Admin: req.Admin, Allowed: req.Allowed, RPM: req.RPM, ExpiresAt: req.ExpiresAt}
 	if req.Project != "" {
-		proj, err := a.project(r, req.Project)
+		proj, err := a.members.Project(r.Context(), req.Project)
 		if err != nil {
 			return fail(domain.Invalid("project", "names no project"))
 		}
@@ -292,7 +232,7 @@ func (a *API) updateKey(w http.ResponseWriter, r *http.Request, p *gateway.Princ
 	in := apps.Patch{Name: patch.Name, Admin: patch.Admin, RPM: patch.RPM, Allowed: patch.Allowed, Inherit: patch.Inherit,
 		Revoked: patch.Revoked, SetProject: patch.Project != nil, SetExpiry: patch.ExpiresAt != nil}
 	if patch.Project != nil && *patch.Project != "" {
-		proj, err := a.project(r, *patch.Project)
+		proj, err := a.members.Project(r.Context(), *patch.Project)
 		if err != nil {
 			return fail(domain.Invalid("project", "names no project"))
 		}
@@ -429,8 +369,8 @@ func (a *API) getProvider(w http.ResponseWriter, r *http.Request, _ *gateway.Pri
 	return reply(w, http.StatusOK, viewProvider(prov))
 }
 
-// replaced lists the top-level members of a JSON object body.
-func members(data []byte) map[string]bool {
+// jsonMembers lists the top-level members of a JSON object body.
+func jsonMembers(data []byte) map[string]bool {
 	var m map[string]jsontext.Value
 	_ = json.Unmarshal(data, &m)
 	out := make(map[string]bool, len(m))
@@ -449,7 +389,7 @@ func (a *API) updateProvider(w http.ResponseWriter, r *http.Request, p *gateway.
 	if err != nil {
 		return err
 	}
-	present := members(data)
+	present := jsonMembers(data)
 	if present["credentials"] {
 		return badRequest("change credentials with /weir/v1/admin/providers/{id}/credentials")
 	}
@@ -914,7 +854,7 @@ func (a *API) updateRoute(w http.ResponseWriter, r *http.Request, p *gateway.Pri
 	if err != nil {
 		return err
 	}
-	m := members(data)
+	m := jsonMembers(data)
 	if m["targets"] {
 		rt.Targets = nil
 	}
@@ -1012,7 +952,7 @@ func (a *API) patchModel(w http.ResponseWriter, r *http.Request, p *gateway.Prin
 		return err
 	}
 	body := modelBody{Price: m.Price, ContextWindow: m.ContextWindow, MaxOutputTokens: m.MaxOutputTokens}
-	if members(data)["price"] {
+	if jsonMembers(data)["price"] {
 		body.Price = nil // replaced, not merged
 	}
 	if err := json.Unmarshal(data, &body, json.RejectUnknownMembers(true)); err != nil {
@@ -1054,7 +994,7 @@ func (a *API) summary(r *http.Request, member, application *uuid.UUID, def store
 	}
 	q := store.UsageQuery{Application: application, From: from, To: to, By: by, Member: member, Session: r.URL.Query().Get("session")}
 	if ref := r.URL.Query().Get("member"); ref != "" && member == nil {
-		m, err := a.member(r, ref)
+		m, err := a.members.Member(r.Context(), ref)
 		if err != nil {
 			return nil, from, to, fail(err)
 		}
@@ -1068,7 +1008,7 @@ func (a *API) summary(r *http.Request, member, application *uuid.UUID, def store
 		q.Application = &item.ID
 	}
 	if ref := r.URL.Query().Get("project"); ref != "" {
-		proj, err := a.project(r, ref)
+		proj, err := a.members.Project(r.Context(), ref)
 		if err != nil {
 			return nil, from, to, fail(err)
 		}
@@ -1122,7 +1062,7 @@ func usageReply(rows []store.UsageRow, from, to time.Time) map[string]any {
 func (a *API) recentUsage(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
 	var member *uuid.UUID
 	if ref := r.URL.Query().Get("member"); ref != "" {
-		m, err := a.member(r, ref)
+		m, err := a.members.Member(r.Context(), ref)
 		if err != nil {
 			return fail(err)
 		}

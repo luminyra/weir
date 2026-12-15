@@ -119,7 +119,7 @@ func (a *API) updateAlert(w http.ResponseWriter, r *http.Request, p *gateway.Pri
 	if err != nil {
 		return err
 	}
-	present := members(data)
+	present := jsonMembers(data)
 	if present["events"] {
 		e.Events = nil
 	}

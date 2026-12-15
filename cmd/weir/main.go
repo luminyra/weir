@@ -22,11 +22,10 @@ import (
 	"runtime/debug"
 	"strings"
 
-	"github.com/luminyra/weir/internal/domain/access"
-
-	"github.com/luminyra/seal"
 	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/srv"
+	"github.com/luminyra/weir/internal/application/changes"
+	"github.com/luminyra/weir/internal/application/members"
 	"github.com/luminyra/weir/internal/personal"
 	"github.com/luminyra/weir/internal/port/cli"
 	"github.com/luminyra/weir/internal/port/gateway"
@@ -149,30 +148,11 @@ func bootstrap(ctx context.Context, args []string, env cli.Env) error {
 	if err := st.ClaimWorkspace(ctx, "team"); err != nil {
 		return err
 	}
-	n, err := st.CountAdmins(ctx)
+	svc := members.Service{Repo: st, Changes: &changes.Service{Store: st}, Prefix: gateway.KeyPrefix}
+	raw, m, err := svc.Bootstrap(ctx, *name, *email)
 	if err != nil {
 		return err
 	}
-	if n > 0 {
-		return errors.New("weir already has an admin; create more keys with weir admin keys create")
-	}
-	raw, rec, err := seal.GenerateAPIKey(gateway.KeyPrefix)
-	if err != nil {
-		return err
-	}
-	m := access.Member{Name: *name, Email: *email, Role: access.RoleAdmin}
-	k := access.Key{ID: rec.ID, Hash: rec.Hash, Name: "bootstrap", Admin: true}
-	err = st.Tx(ctx, func(ctx context.Context) error {
-		if err := st.CreateMember(ctx, &m); err != nil {
-			return err
-		}
-		k.MemberID = m.ID
-		return st.CreateKey(ctx, &k)
-	})
-	if err != nil {
-		return err
-	}
-	_ = st.Notify(ctx) // a running weir learns of the member at once
 	_, err = fmt.Fprintf(env.Stdout, "admin member %q created.\nadmin key (shown once): %s\n", m.Name, raw)
 	return err
 }

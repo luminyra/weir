@@ -49,13 +49,13 @@ func (a *API) subject(r *http.Request, ref string) (string, string, error) {
 		}
 		return spend.Subject(kind, k.ID), k.Name, nil
 	case spend.SubjectMember:
-		m, err := a.member(r, id)
+		m, err := a.members.Member(r.Context(), id)
 		if err != nil {
 			return "", "", err
 		}
 		return spend.Subject(kind, m.ID.String()), m.Name, nil
 	case spend.SubjectProject:
-		p, err := a.project(r, id)
+		p, err := a.members.Project(r.Context(), id)
 		if err != nil {
 			return "", "", err
 		}
