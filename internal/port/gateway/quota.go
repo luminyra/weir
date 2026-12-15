@@ -10,7 +10,9 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/weir/internal/provider"
 	"github.com/luminyra/weir/internal/quota"
 	"go.opentelemetry.io/otel/attribute"
@@ -29,17 +31,17 @@ func quotaKey(c candidate) uuid.UUID {
 // quotas holds the last quota read of each credential, by quotaKey.
 type quotas struct {
 	mu sync.Mutex
-	m  map[uuid.UUID]core.Quota
+	m  map[uuid.UUID]upstream.Quota
 }
 
-func (q *quotas) get(id uuid.UUID) (core.Quota, bool) {
+func (q *quotas) get(id uuid.UUID) (upstream.Quota, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	v, ok := q.m[id]
 	return v, ok
 }
 
-func (q *quotas) set(v core.Quota) {
+func (q *quotas) set(v upstream.Quota) {
 	q.mu.Lock()
 	q.m[v.CredentialID] = v
 	q.mu.Unlock()
@@ -113,7 +115,7 @@ func (h *health) byQuota(n int, group func(int) []candidate, weight func(int) in
 }
 
 // ApplyQuotas takes quotas read by this or another instance.
-func (g *Gateway) ApplyQuotas(qs ...core.Quota) {
+func (g *Gateway) ApplyQuotas(qs ...upstream.Quota) {
 	for _, q := range qs {
 		g.health.quotas.set(q)
 	}
@@ -121,7 +123,7 @@ func (g *Gateway) ApplyQuotas(qs ...core.Quota) {
 
 // QuotaStatus is a credential's quota as the admin API shows it.
 type QuotaStatus struct {
-	core.Quota
+	upstream.Quota
 	// Source is the reader.
 	Source string `json:"source"`
 	// Exhausted is true when the credential rests for want of quota, and
@@ -144,7 +146,7 @@ func (g *Gateway) Quotas(name string) []QuotaStatus {
 		if !ok {
 			continue
 		}
-		for _, c := range credentials(up, core.Target{}, provider.Endpoint{}) {
+		for _, c := range credentials(up, routing.Target{}, provider.Endpoint{}) {
 			q, _ := g.health.quotas.get(quotaKey(c))
 			q.ProviderID, q.CredentialID, q.Provider, q.Credential = up.ID, quotaKey(c), up.Name, c.label()
 			s := QuotaStatus{Quota: q, Source: src.Kind}
@@ -181,10 +183,10 @@ type QuotaOptions struct {
 	// Timeout bounds one read. Zero means 30s.
 	Timeout time.Duration
 	// Save records a read for every instance; nil keeps it here.
-	Save func(ctx context.Context, q core.Quota) error
+	Save func(ctx context.Context, q upstream.Quota) error
 	// Read, when set, is called after each read with the source and the
 	// quota before and after it, such as to alert.
-	Read func(ctx context.Context, src core.QuotaSource, prev, cur core.Quota)
+	Read func(ctx context.Context, src upstream.QuotaSource, prev, cur upstream.Quota)
 	// Lease and Release hold the lease that lets one instance at a time
 	// poll; nil polls in every instance.
 	Lease   func(ctx context.Context, ttl time.Duration) (bool, error)
@@ -259,19 +261,19 @@ func (p *QuotaPoller) lead(ctx context.Context) bool {
 
 // Round reads the credentials that are due, or with all every one, and
 // returns what it read.
-func (p *QuotaPoller) Round(ctx context.Context, all bool) []core.Quota {
+func (p *QuotaPoller) Round(ctx context.Context, all bool) []upstream.Quota {
 	return p.read(ctx, "", all)
 }
 
 // ReadProvider reads every credential of a provider now.
-func (p *QuotaPoller) ReadProvider(ctx context.Context, name string) []core.Quota {
+func (p *QuotaPoller) ReadProvider(ctx context.Context, name string) []upstream.Quota {
 	return p.read(ctx, name, true)
 }
 
-func (p *QuotaPoller) read(ctx context.Context, name string, all bool) []core.Quota {
+func (p *QuotaPoller) read(ctx context.Context, name string, all bool) []upstream.Quota {
 	st := p.g.State()
 	now := p.g.o.now()
-	var out []core.Quota
+	var out []upstream.Quota
 	for _, up := range st.sortedUpstreams() {
 		if name != "" && !strings.EqualFold(up.Name, name) {
 			continue
@@ -284,7 +286,7 @@ func (p *QuotaPoller) read(ctx context.Context, name string, all bool) []core.Qu
 		if d, err := time.ParseDuration(src.Interval); err == nil && d > 0 {
 			every = d
 		}
-		for _, c := range credentials(up, core.Target{}, provider.Endpoint{}) {
+		for _, c := range credentials(up, routing.Target{}, provider.Endpoint{}) {
 			if c.cred != nil && c.cred.Disabled && name == "" {
 				continue
 			}
@@ -310,7 +312,7 @@ func (p *QuotaPoller) read(ctx context.Context, name string, all bool) []core.Qu
 
 // due reports whether a credential last read as prev should be read at
 // now: never read, read every long ago, or a window of it renewed since.
-func due(prev core.Quota, every time.Duration, now time.Time) bool {
+func due(prev upstream.Quota, every time.Duration, now time.Time) bool {
 	last := prev.ReadAt
 	if prev.ErrorAt != nil && (last == nil || prev.ErrorAt.After(*last)) {
 		last = prev.ErrorAt
@@ -328,7 +330,7 @@ func due(prev core.Quota, every time.Duration, now time.Time) bool {
 
 // readOne reads one credential; a failed read keeps the last windows
 // and records the error.
-func (p *QuotaPoller) readOne(ctx context.Context, src core.QuotaSource, u string, c candidate, prev core.Quota, now time.Time) core.Quota {
+func (p *QuotaPoller) readOne(ctx context.Context, src upstream.QuotaSource, u string, c candidate, prev upstream.Quota, now time.Time) upstream.Quota {
 	ctx, cancel := context.WithTimeout(ctx, p.o.Timeout)
 	defer cancel()
 	q, err := quota.Read(ctx, c.up.Client, src, u, c.secret(), now)

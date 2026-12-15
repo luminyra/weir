@@ -1,4 +1,4 @@
-package core
+package upstream
 
 import (
 	"fmt"
@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"uuid"
+
+	"github.com/luminyra/weir/internal/domain"
 )
 
 // The quota readers: the vendors' documented balance and allowance
@@ -74,40 +76,40 @@ type QuotaPaths struct {
 // Validate checks the source.
 func (q *QuotaSource) Validate() error {
 	if !slices.Contains(QuotaKinds, q.Kind) {
-		return Invalid("quota.kind", "must be one of "+strings.Join(QuotaKinds, ", "))
+		return domain.Invalid("quota.kind", "must be one of "+strings.Join(QuotaKinds, ", "))
 	}
 	if q.URL != "" && !strings.HasPrefix(q.URL, "http://") && !strings.HasPrefix(q.URL, "https://") {
-		return Invalid("quota.url", "must be an http or https URL")
+		return domain.Invalid("quota.url", "must be an http or https URL")
 	}
 	switch q.Auth {
 	case "", "bearer", "x-api-key", "none":
 	default:
-		return Invalid("quota.auth", `must be "bearer", "x-api-key" or "none"`)
+		return domain.Invalid("quota.auth", `must be "bearer", "x-api-key" or "none"`)
 	}
 	if q.Interval != "" {
 		if d, err := time.ParseDuration(q.Interval); err != nil || d < time.Minute {
-			return Invalid("quota.interval", "must be a duration of at least 1m")
+			return domain.Invalid("quota.interval", "must be a duration of at least 1m")
 		}
 	}
 	if q.LowBalance < 0 {
-		return Invalid("quota.low_balance", "must not be negative")
+		return domain.Invalid("quota.low_balance", "must not be negative")
 	}
 	if q.Kind != QuotaJSON {
 		if len(q.Windows) > 0 || q.Balance != "" {
-			return Invalid("quota.windows", "only the json reader takes paths")
+			return domain.Invalid("quota.windows", "only the json reader takes paths")
 		}
 		return nil
 	}
 	if q.URL == "" {
-		return Invalid("quota.url", "the json reader needs a URL")
+		return domain.Invalid("quota.url", "the json reader needs a URL")
 	}
 	if len(q.Windows) == 0 && q.Balance == "" {
-		return Invalid("quota.windows", "the json reader needs windows or a balance path")
+		return domain.Invalid("quota.windows", "the json reader needs windows or a balance path")
 	}
 	for i, w := range q.Windows {
 		field := "quota.windows[" + strconv.Itoa(i) + "]"
 		if w.Name == "" || w.Limit == "" || (w.Used == "" && w.Remaining == "") {
-			return Invalid(field, "needs a name, a limit path and a used or remaining path")
+			return domain.Invalid(field, "needs a name, a limit path and a used or remaining path")
 		}
 	}
 	return nil

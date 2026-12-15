@@ -13,9 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/sl"
-	"github.com/luminyra/weir/internal/domain/core"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -55,7 +57,7 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-func newTraced(t *testing.T, providers []core.Provider, routes []core.Route) *traced {
+func newTraced(t *testing.T, providers []upstream.Provider, routes []routing.Route) *traced {
 	t.Helper()
 	spans := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
@@ -112,10 +114,10 @@ func TestTraceFollowsFailover(t *testing.T) {
 		writeBody(w, 529, `{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`)
 	})
 	good := newFake(t, openAIUpstream)
-	tr := newTraced(t, []core.Provider{
+	tr := newTraced(t, []upstream.Provider{
 		newProvider("a", "anthropic", map[string]string{"anthropic": bad.srv.URL}),
 		newProvider("b", "openai-compatible", map[string]string{"openai": good.srv.URL + "/v1"}),
-	}, []core.Route{newRoute("m", core.StrategyPriority, target("a", "up-model", 10, 0), target("b", "up-model", 1, 0))})
+	}, []routing.Route{newRoute("m", routing.StrategyPriority, target("a", "up-model", 10, 0), target("b", "up-model", 1, 0))})
 
 	if r := tr.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); r.status != 200 {
 		t.Fatalf("status %d: %s", r.status, r.body)
@@ -195,8 +197,8 @@ func TestTraceFollowsFailover(t *testing.T) {
 
 func TestTraceStreamEndsWithTheStream(t *testing.T) {
 	up := newFake(t, anthropicUpstream)
-	tr := newTraced(t, []core.Provider{newProvider("an", "anthropic", map[string]string{"anthropic": up.srv.URL})},
-		[]core.Route{newRoute("m", core.StrategyPriority, target("an", "up-model", 0, 0))})
+	tr := newTraced(t, []upstream.Provider{newProvider("an", "anthropic", map[string]string{"anthropic": up.srv.URL})},
+		[]routing.Route{newRoute("m", routing.StrategyPriority, target("an", "up-model", 0, 0))})
 	if r := tr.post("/v1/messages", fmt.Sprintf(messagesSSE, "m")); r.status != 200 || !strings.Contains(r.body, "hello stream") {
 		t.Fatalf("status %d: %s", r.status, r.body)
 	}
@@ -228,8 +230,8 @@ func TestTraceRecordsFailures(t *testing.T) {
 	bad := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 		writeBody(w, 500, `{"error":{"message":"boom","type":"server_error"}}`)
 	})
-	tr := newTraced(t, []core.Provider{newProvider("a", "deepseek", map[string]string{"openai": bad.srv.URL})},
-		[]core.Route{newRoute("m", core.StrategyPriority, target("a", "up-model", 0, 0))})
+	tr := newTraced(t, []upstream.Provider{newProvider("a", "deepseek", map[string]string{"openai": bad.srv.URL})},
+		[]routing.Route{newRoute("m", routing.StrategyPriority, target("a", "up-model", 0, 0))})
 	if r := tr.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); r.status != 500 {
 		t.Fatalf("status %d: %s", r.status, r.body)
 	}
@@ -256,9 +258,9 @@ func TestProviderName(t *testing.T) {
 	for _, c := range []struct{ preset, platform, dialect, want string }{
 		{"anthropic", "", "anthropic", "anthropic"},
 		{"gemini", "", "gemini", "gcp.gemini"},
-		{"vertex", core.PlatformVertex, "anthropic", "gcp.vertex_ai"},
-		{"bedrock", core.PlatformBedrock, "anthropic", "aws.bedrock"},
-		{"azure-openai", core.PlatformAzure, "openai", "azure.ai.openai"},
+		{"vertex", upstream.PlatformVertex, "anthropic", "gcp.vertex_ai"},
+		{"bedrock", upstream.PlatformBedrock, "anthropic", "aws.bedrock"},
+		{"azure-openai", upstream.PlatformAzure, "openai", "azure.ai.openai"},
 		{"moonshot", "", "openai", "moonshot_ai"},
 		{"xai", "", "openai", "x_ai"},
 		{"zhipu", "", "openai", "zhipu"},
@@ -293,8 +295,8 @@ func TestTraceRecordsUsageAndBreaks(t *testing.T) {
 			writeBody(w, 200, `{"id":"msg_1","type":"message","role":"assistant","model":"up-model","content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"cache_read_input_tokens":20,"cache_creation_input_tokens":30,"output_tokens":5}}`)
 		}
 	})
-	tr := newTraced(t, []core.Provider{newProvider("an", "anthropic", map[string]string{"anthropic": up.srv.URL})},
-		[]core.Route{newRoute("m", core.StrategyPriority, target("an", "up-model", 0, 0))})
+	tr := newTraced(t, []upstream.Provider{newProvider("an", "anthropic", map[string]string{"anthropic": up.srv.URL})},
+		[]routing.Route{newRoute("m", routing.StrategyPriority, target("an", "up-model", 0, 0))})
 	if r := tr.post("/v1/messages", fmt.Sprintf(messagesBody, "m")); r.status != 200 {
 		t.Fatalf("status %d: %s", r.status, r.body)
 	}

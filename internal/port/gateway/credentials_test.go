@@ -11,16 +11,17 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 // pooled returns a provider with credentials of the labels, whose secrets
 // are "sk-" and the label.
-func pooled(name, url string, labels ...string) core.Provider {
+func pooled(name, url string, labels ...string) upstream.Provider {
 	p := newProvider(name, "openai-compatible", map[string]string{"openai": url + "/v1"})
 	p.Credential = ""
 	for _, l := range labels {
-		p.Credentials = append(p.Credentials, core.Credential{ID: uuid.NewV7(), ProviderID: p.ID, Label: l, Secret: "sk-" + l})
+		p.Credentials = append(p.Credentials, upstream.Credential{ID: uuid.NewV7(), ProviderID: p.ID, Label: l, Secret: "sk-" + l})
 	}
 	return p
 }
@@ -70,7 +71,7 @@ func TestCredentialRateLimitFailsOverWithinProvider(t *testing.T) {
 	up := newFake(t, keys.handle)
 	p := pooled("pool", up.srv.URL, "k1", "k2")
 	store := &cooldownStore{ch: make(chan struct{}, 4)}
-	e := newEnv(t, []core.Provider{p}, []core.Route{newRoute("m", core.StrategyPriority, target("pool", "up-model", 0, 0))},
+	e := newEnv(t, []upstream.Provider{p}, []routing.Route{newRoute("m", routing.StrategyPriority, target("pool", "up-model", 0, 0))},
 		func(o *Options) { o.Cooldowns = store })
 	keys.set("k1", 429)
 	r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
@@ -104,8 +105,8 @@ func TestOverloadCoolsEveryCredential(t *testing.T) {
 	keys := newByKey()
 	up := newFake(t, keys.handle)
 	other := newFake(t, openAIUpstream)
-	e := newEnv(t, []core.Provider{pooled("pool", up.srv.URL, "k1", "k2"), newProvider("b", "openai-compatible", map[string]string{"openai": other.srv.URL + "/v1"})},
-		[]core.Route{newRoute("m", core.StrategyPriority, target("pool", "up-model", 10, 0), target("b", "up-model", 0, 0))})
+	e := newEnv(t, []upstream.Provider{pooled("pool", up.srv.URL, "k1", "k2"), newProvider("b", "openai-compatible", map[string]string{"openai": other.srv.URL + "/v1"})},
+		[]routing.Route{newRoute("m", routing.StrategyPriority, target("pool", "up-model", 10, 0), target("b", "up-model", 0, 0))})
 	keys.set("k1", 529)
 	keys.set("k2", 529)
 	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); r.status != 200 || e.rec.last(t).Provider != "b" {
@@ -121,9 +122,9 @@ func TestStickySessionsKeepTheirCredential(t *testing.T) {
 	keys := newByKey()
 	up := newFake(t, keys.handle)
 	p := pooled("pool", up.srv.URL, "k1", "k2", "k3")
-	rt := newRoute("m", core.StrategyPriority, target("pool", "up-model", 0, 0))
-	rt.Sticky, rt.Stickiness = true, core.StickySession
-	e := newEnv(t, []core.Provider{p}, []core.Route{rt})
+	rt := newRoute("m", routing.StrategyPriority, target("pool", "up-model", 0, 0))
+	rt.Sticky, rt.Stickiness = true, routing.StickySession
+	e := newEnv(t, []upstream.Provider{p}, []routing.Route{rt})
 	session := func(i int) string {
 		r := e.do(http.MethodPost, "/v1/chat/completions", fmt.Sprintf(chatBody, "m"),
 			map[string]string{"Authorization": "Bearer " + e.key, "X-Session-Id": "s" + strconv.Itoa(i)})
@@ -158,11 +159,11 @@ func TestProberRecoversCredential(t *testing.T) {
 	keys := newByKey()
 	up := newFake(t, keys.handle)
 	p := pooled("pool", up.srv.URL, "k1", "k2", "k3")
-	p.Credentials[1].Disabled, p.Credentials[1].DisabledBy = true, core.DisabledAuto
-	p.Credentials[2].Disabled, p.Credentials[2].DisabledBy = true, core.DisabledAdmin
-	e := newEnv(t, []core.Provider{p}, []core.Route{newRoute("m", core.StrategyPriority, target("pool", "up-model", 0, 0))})
+	p.Credentials[1].Disabled, p.Credentials[1].DisabledBy = true, upstream.DisabledAuto
+	p.Credentials[2].Disabled, p.Credentials[2].DisabledBy = true, upstream.DisabledAdmin
+	e := newEnv(t, []upstream.Provider{p}, []routing.Route{newRoute("m", routing.StrategyPriority, target("pool", "up-model", 0, 0))})
 	var got []string
-	prober := e.gw.NewProber(ProberOptions{MinBackoff: time.Second, RecoverCredential: func(_ context.Context, _ core.Provider, c core.Credential) (bool, error) {
+	prober := e.gw.NewProber(ProberOptions{MinBackoff: time.Second, RecoverCredential: func(_ context.Context, _ upstream.Provider, c upstream.Credential) (bool, error) {
 		got = append(got, c.Label)
 		return true, nil
 	}})
@@ -208,7 +209,7 @@ func TestSplitID(t *testing.T) {
 }
 
 func TestChooseCredential(t *testing.T) {
-	off := []core.Credential{{Label: "a", Disabled: true}, {Label: "b", Disabled: true}}
+	off := []upstream.Credential{{Label: "a", Disabled: true}, {Label: "b", Disabled: true}}
 	if c, err := chooseCredential(off, ""); err != nil || c.Label != "a" {
 		t.Errorf("all off: %+v %v", c, err)
 	}

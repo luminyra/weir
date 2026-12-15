@@ -5,7 +5,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 func TestPresets(t *testing.T) {
@@ -39,7 +40,7 @@ func TestPresets(t *testing.T) {
 }
 
 func TestEndpoints(t *testing.T) {
-	eps, err := Endpoints(&core.Provider{Name: "a", Preset: "anthropic"})
+	eps, err := Endpoints(&upstream.Provider{Name: "a", Preset: "anthropic"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,25 +48,25 @@ func TestEndpoints(t *testing.T) {
 	if a.Base != "https://api.anthropic.com" || a.Auth != AuthXAPIKey || a.Compat {
 		t.Errorf("anthropic %+v", a)
 	}
-	eps, _ = Endpoints(&core.Provider{Name: "o", Preset: "openai"})
+	eps, _ = Endpoints(&upstream.Provider{Name: "o", Preset: "openai"})
 	if eps["openai"].Compat || eps["responses"].Base == "" {
 		t.Errorf("openai %+v", eps)
 	}
-	eps, _ = Endpoints(&core.Provider{Name: "d", Preset: "deepseek", Endpoints: map[string]string{"openai": "https://proxy.example.com/v1/"}})
+	eps, _ = Endpoints(&upstream.Provider{Name: "d", Preset: "deepseek", Endpoints: map[string]string{"openai": "https://proxy.example.com/v1/"}})
 	if e := eps["openai"]; !e.Compat || e.Base != "https://proxy.example.com/v1" {
 		t.Errorf("override %+v", e)
 	}
 	if eps["anthropic"].Auth != AuthBoth {
 		t.Errorf("deepseek anthropic auth %q", eps["anthropic"].Auth)
 	}
-	eps, _ = Endpoints(&core.Provider{Name: "c", Endpoints: map[string]string{"anthropic": "http://x"}})
+	eps, _ = Endpoints(&upstream.Provider{Name: "c", Endpoints: map[string]string{"anthropic": "http://x"}})
 	if eps["anthropic"].Auth != AuthBoth {
 		t.Errorf("custom anthropic auth %q", eps["anthropic"].Auth)
 	}
-	if _, err := Endpoints(&core.Provider{Name: "x", Preset: "nope"}); !errors.Is(err, core.ErrInvalid) {
+	if _, err := Endpoints(&upstream.Provider{Name: "x", Preset: "nope"}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("unknown preset: %v", err)
 	}
-	if _, err := Endpoints(&core.Provider{Name: "x", Preset: "openai-compatible"}); !errors.Is(err, core.ErrInvalid) {
+	if _, err := Endpoints(&upstream.Provider{Name: "x", Preset: "openai-compatible"}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("no endpoint: %v", err)
 	}
 }
@@ -146,41 +147,41 @@ func TestChoose(t *testing.T) {
 
 func TestPlatformEndpoints(t *testing.T) {
 	sa := `{"type":"service_account","project_id":"keyproj","client_email":"a@b","private_key":"x"}`
-	eps, err := Endpoints(&core.Provider{Name: "v", Preset: "vertex", Credential: sa})
+	eps, err := Endpoints(&upstream.Provider{Name: "v", Preset: "vertex", Credential: sa})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if e := eps["anthropic"]; e.Platform != "vertex" || e.Base != "https://aiplatform.googleapis.com/v1/projects/keyproj/locations/global/publishers/anthropic" {
 		t.Errorf("vertex global %+v", e)
 	}
-	eps, _ = Endpoints(&core.Provider{Name: "v", Preset: "vertex", Options: map[string]string{"region": "europe-west1", "project": "p"}})
+	eps, _ = Endpoints(&upstream.Provider{Name: "v", Preset: "vertex", Options: map[string]string{"region": "europe-west1", "project": "p"}})
 	if e := eps["gemini"]; e.Base != "https://europe-west1-aiplatform.googleapis.com/v1/projects/p/locations/europe-west1/publishers/google" {
 		t.Errorf("vertex regional %+v", e)
 	}
-	if _, err := Endpoints(&core.Provider{Name: "v", Preset: "vertex", Credential: "token"}); !errors.Is(err, core.ErrInvalid) {
+	if _, err := Endpoints(&upstream.Provider{Name: "v", Preset: "vertex", Credential: "token"}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("vertex without a project: %v", err)
 	}
-	eps, _ = Endpoints(&core.Provider{Name: "b", Preset: "bedrock", Options: map[string]string{"region": "us-east-1"}})
+	eps, _ = Endpoints(&upstream.Provider{Name: "b", Preset: "bedrock", Options: map[string]string{"region": "us-east-1"}})
 	if e := eps["anthropic"]; e.Base != "https://bedrock-runtime.us-east-1.amazonaws.com" || e.Region != "us-east-1" {
 		t.Errorf("bedrock %+v", e)
 	}
-	if _, err := Endpoints(&core.Provider{Name: "b", Preset: "bedrock", Endpoints: map[string]string{"anthropic": "http://x"}}); !errors.Is(err, core.ErrInvalid) {
+	if _, err := Endpoints(&upstream.Provider{Name: "b", Preset: "bedrock", Endpoints: map[string]string{"anthropic": "http://x"}}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("bedrock without a region: %v", err)
 	}
-	eps, _ = Endpoints(&core.Provider{Name: "a", Preset: "azure-openai", Options: map[string]string{"resource": "res", "api_version": "2024-10-21"}})
+	eps, _ = Endpoints(&upstream.Provider{Name: "a", Preset: "azure-openai", Options: map[string]string{"resource": "res", "api_version": "2024-10-21"}})
 	if e := eps["openai"]; e.Base != "https://res.openai.azure.com/openai" || e.APIVersion != "2024-10-21" || e.Compat {
 		t.Errorf("azure %+v", e)
 	}
 	// A custom provider names its platform.
-	eps, err = Endpoints(&core.Provider{Name: "c", Endpoints: map[string]string{"anthropic": "https://gw.example.com/{region}"},
+	eps, err = Endpoints(&upstream.Provider{Name: "c", Endpoints: map[string]string{"anthropic": "https://gw.example.com/{region}"},
 		Options: map[string]string{"platform": "bedrock", "region": "us-east-2"}})
 	if err != nil || eps["anthropic"].Platform != "bedrock" || eps["anthropic"].Base != "https://gw.example.com/us-east-2" {
 		t.Errorf("custom bedrock %+v %v", eps, err)
 	}
-	if _, err := Endpoints(&core.Provider{Name: "c", Endpoints: map[string]string{"openai": "https://x"}, Options: map[string]string{"platform": "bedrock", "region": "r"}}); !errors.Is(err, core.ErrInvalid) {
+	if _, err := Endpoints(&upstream.Provider{Name: "c", Endpoints: map[string]string{"openai": "https://x"}, Options: map[string]string{"platform": "bedrock", "region": "r"}}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("bedrock openai: %v", err)
 	}
-	if _, err := Endpoints(&core.Provider{Name: "c", Endpoints: map[string]string{"openai": "https://x/{oops"}}); !errors.Is(err, core.ErrInvalid) {
+	if _, err := Endpoints(&upstream.Provider{Name: "c", Endpoints: map[string]string{"openai": "https://x/{oops"}}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("unclosed placeholder: %v", err)
 	}
 }

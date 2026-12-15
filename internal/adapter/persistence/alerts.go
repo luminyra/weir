@@ -5,8 +5,10 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/alert"
+
 	"github.com/luminyra/cask"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 type alertEndpointPO struct {
@@ -21,23 +23,23 @@ type alertEndpointPO struct {
 	UpdatedAt time.Time           `db:"updated_at"`
 }
 
-func (s *Store) alertDomain(po alertEndpointPO) (core.AlertEndpoint, error) {
+func (s *Store) alertDomain(po alertEndpointPO) (alert.Endpoint, error) {
 	owner := po.ID.String()
 	u, err := s.keys.OpenString(po.URL, owner)
 	if err != nil {
-		return core.AlertEndpoint{}, err
+		return alert.Endpoint{}, err
 	}
 	secret, err := s.keys.OpenString(po.Secret, owner)
 	if err != nil {
-		return core.AlertEndpoint{}, err
+		return alert.Endpoint{}, err
 	}
-	return core.AlertEndpoint{
-		ID: po.ID, Name: po.Name, URL: u, Format: core.AlertFormat(po.Format), Secret: secret, Events: po.Events.V,
+	return alert.Endpoint{
+		ID: po.ID, Name: po.Name, URL: u, Format: alert.Format(po.Format), Secret: secret, Events: po.Events.V,
 		Disabled: po.Disabled, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
 	}, nil
 }
 
-func (s *Store) alertRow(e *core.AlertEndpoint) alertEndpointPO {
+func (s *Store) alertRow(e *alert.Endpoint) alertEndpointPO {
 	owner := e.ID.String()
 	events := e.Events
 	if events == nil {
@@ -51,12 +53,12 @@ func (s *Store) alertRow(e *core.AlertEndpoint) alertEndpointPO {
 
 // AlertEndpoints lists every alert endpoint by name, with its URL and
 // secret.
-func (s *Store) AlertEndpoints(ctx context.Context) ([]core.AlertEndpoint, error) {
+func (s *Store) AlertEndpoints(ctx context.Context) ([]alert.Endpoint, error) {
 	rows, err := s.db.List[alertEndpointPO](ctx, "SELECT * FROM alert_endpoints ORDER BY lower(name)")
 	if err != nil {
 		return nil, err
 	}
-	out := make([]core.AlertEndpoint, 0, len(rows))
+	out := make([]alert.Endpoint, 0, len(rows))
 	for _, po := range rows {
 		e, err := s.alertDomain(po)
 		if err != nil {
@@ -68,30 +70,30 @@ func (s *Store) AlertEndpoints(ctx context.Context) ([]core.AlertEndpoint, error
 }
 
 // AlertEndpointsPage lists alert endpoints by name.
-func (s *Store) AlertEndpointsPage(ctx context.Context, q PageQuery) (Page[core.AlertEndpoint], error) {
+func (s *Store) AlertEndpointsPage(ctx context.Context, q PageQuery) (Page[alert.Endpoint], error) {
 	return page(ctx, s.alerts, nil, "name", q, s.alertDomain)
 }
 
 // AlertEndpoint returns an alert endpoint by ID.
-func (s *Store) AlertEndpoint(ctx context.Context, id uuid.UUID) (core.AlertEndpoint, error) {
+func (s *Store) AlertEndpoint(ctx context.Context, id uuid.UUID) (alert.Endpoint, error) {
 	po, err := s.alerts.Get(ctx, id)
 	if err != nil {
-		return core.AlertEndpoint{}, mapErr(err)
+		return alert.Endpoint{}, mapErr(err)
 	}
 	return s.alertDomain(po)
 }
 
 // AlertEndpointByName returns an alert endpoint by name, ignoring case.
-func (s *Store) AlertEndpointByName(ctx context.Context, name string) (core.AlertEndpoint, error) {
+func (s *Store) AlertEndpointByName(ctx context.Context, name string) (alert.Endpoint, error) {
 	po, err := s.db.Get[alertEndpointPO](ctx, "SELECT * FROM alert_endpoints WHERE lower(name) = lower(@name)", cask.Args{"name": name})
 	if err != nil {
-		return core.AlertEndpoint{}, mapErr(err)
+		return alert.Endpoint{}, mapErr(err)
 	}
 	return s.alertDomain(po)
 }
 
 // CreateAlertEndpoint inserts e, setting its ID and times.
-func (s *Store) CreateAlertEndpoint(ctx context.Context, e *core.AlertEndpoint) error {
+func (s *Store) CreateAlertEndpoint(ctx context.Context, e *alert.Endpoint) error {
 	if err := e.Validate(); err != nil {
 		return err
 	}
@@ -103,7 +105,7 @@ func (s *Store) CreateAlertEndpoint(ctx context.Context, e *core.AlertEndpoint) 
 }
 
 // UpdateAlertEndpoint writes e.
-func (s *Store) UpdateAlertEndpoint(ctx context.Context, e *core.AlertEndpoint) error {
+func (s *Store) UpdateAlertEndpoint(ctx context.Context, e *alert.Endpoint) error {
 	if err := e.Validate(); err != nil {
 		return err
 	}
@@ -139,7 +141,7 @@ func (s *Store) SweepAlertClaims(ctx context.Context, before time.Time) (int64, 
 
 // KeysExpiring lists the keys, not revoked, that expire after now and no
 // later than before.
-func (s *Store) KeysExpiring(ctx context.Context, now, before time.Time) ([]core.Key, error) {
+func (s *Store) KeysExpiring(ctx context.Context, now, before time.Time) ([]access.Key, error) {
 	rows, err := s.db.List[keyPO](ctx, `SELECT * FROM keys WHERE revoked_at IS NULL AND expires_at > @now AND expires_at <= @before ORDER BY expires_at`,
 		cask.Args{"now": now.UTC(), "before": before.UTC()})
 	return mapRows(rows, keyPO.domain), err

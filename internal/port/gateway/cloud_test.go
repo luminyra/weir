@@ -17,7 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 // serviceAccount returns a service account key whose token URI is a fake
@@ -81,9 +82,9 @@ func TestVertex(t *testing.T) {
 	p := newProvider("vx", "vertex", map[string]string{"anthropic": base + "anthropic", "gemini": base + "google"})
 	p.Credential = sa
 	p.Options = map[string]string{"region": "us-east5"}
-	e := newEnv(t, []core.Provider{p}, []core.Route{
-		newRoute("claude", core.StrategyPriority, target("vx", "claude-x@20250101", 0, 0)),
-		newRoute("gem", core.StrategyPriority, target("vx", "gemini-x", 0, 0)),
+	e := newEnv(t, []upstream.Provider{p}, []routing.Route{
+		newRoute("claude", routing.StrategyPriority, target("vx", "claude-x@20250101", 0, 0)),
+		newRoute("gem", routing.StrategyPriority, target("vx", "gemini-x", 0, 0)),
 	})
 	anthropic := map[string]string{"X-Api-Key": e.key, "Anthropic-Version": "2023-06-01", "Anthropic-Beta": "a-1, b-2"}
 
@@ -143,7 +144,7 @@ func TestVertexAccessToken(t *testing.T) {
 	p := newProvider("vx", "vertex", map[string]string{"anthropic": base + "anthropic", "gemini": base + "google"})
 	p.Credential = "ya29.token"
 	p.Options = map[string]string{"project": "other"}
-	e := newEnv(t, []core.Provider{p}, []core.Route{newRoute("claude", core.StrategyPriority, target("vx", "claude-c", 0, 0))})
+	e := newEnv(t, []upstream.Provider{p}, []routing.Route{newRoute("claude", routing.StrategyPriority, target("vx", "claude-c", 0, 0))})
 	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "claude")); r.status != 200 {
 		t.Fatalf("status %d: %s", r.status, r.body)
 	}
@@ -158,7 +159,7 @@ func TestVertexRefusedKeyDisables(t *testing.T) {
 	base := up.srv.URL + "/v1/projects/{project}/locations/{region}/publishers/"
 	p := newProvider("vx", "vertex", map[string]string{"anthropic": base + "anthropic", "gemini": base + "google"})
 	p.Credential = sa
-	e := newEnv(t, []core.Provider{p}, []core.Route{newRoute("claude", core.StrategyPriority, target("vx", "claude-c", 0, 0))})
+	e := newEnv(t, []upstream.Provider{p}, []routing.Route{newRoute("claude", routing.StrategyPriority, target("vx", "claude-c", 0, 0))})
 	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "claude")); r.status != 503 {
 		t.Errorf("status %d: %s", r.status, r.body)
 	}
@@ -225,7 +226,7 @@ func TestBedrock(t *testing.T) {
 	p := newProvider("br", "bedrock", map[string]string{"anthropic": up.srv.URL})
 	p.Credential = "AKIDEXAMPLE:secret"
 	p.Options = map[string]string{"region": "us-west-2"}
-	e := newEnv(t, []core.Provider{p}, []core.Route{newRoute("claude", core.StrategyPriority, target("br", "anthropic.claude-x-v1:0", 0, 0))})
+	e := newEnv(t, []upstream.Provider{p}, []routing.Route{newRoute("claude", routing.StrategyPriority, target("br", "anthropic.claude-x-v1:0", 0, 0))})
 
 	r := e.do(http.MethodPost, "/v1/messages", fmt.Sprintf(messagesBody, "claude"), map[string]string{"X-Api-Key": e.key})
 	if r.status != 200 || dig(r.json, "content", 0, "text") != "hello from bedrock" {
@@ -265,7 +266,7 @@ func TestBedrockAPIKey(t *testing.T) {
 	p := newProvider("br", "bedrock", map[string]string{"anthropic": up.srv.URL})
 	p.Credential = "ABSKexample"
 	p.Options = map[string]string{"region": "eu-central-1"}
-	e := newEnv(t, []core.Provider{p}, []core.Route{newRoute("claude", core.StrategyPriority, target("br", "anthropic.claude-x-v1:0", 0, 0))})
+	e := newEnv(t, []upstream.Provider{p}, []routing.Route{newRoute("claude", routing.StrategyPriority, target("br", "anthropic.claude-x-v1:0", 0, 0))})
 	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "claude")); r.status != 200 {
 		t.Fatalf("status %d: %s", r.status, r.body)
 	}
@@ -292,9 +293,9 @@ func TestAzureOpenAI(t *testing.T) {
 	v1, dated := newProvider("az", "azure-openai", eps), newProvider("azd", "azure-openai", eps)
 	dated.Options = map[string]string{"api_version": "2024-10-21"}
 	v1.Credential, dated.Credential = "sk-az", "sk-az"
-	e := newEnv(t, []core.Provider{v1, dated}, []core.Route{
-		newRoute("a", core.StrategyPriority, target("az", "dep-1", 0, 0)),
-		newRoute("b", core.StrategyPriority, target("azd", "dep-1", 0, 0)),
+	e := newEnv(t, []upstream.Provider{v1, dated}, []routing.Route{
+		newRoute("a", routing.StrategyPriority, target("az", "dep-1", 0, 0)),
+		newRoute("b", routing.StrategyPriority, target("azd", "dep-1", 0, 0)),
 	})
 	for _, route := range []string{"a", "b"} {
 		r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, route))

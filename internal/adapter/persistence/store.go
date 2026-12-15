@@ -9,12 +9,17 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/spend"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/cask"
 	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/weir/internal/adapter/persistence/migrations"
 	"github.com/luminyra/weir/internal/domain/app"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 // Channel is the PostgreSQL notification channel that tells every weir
@@ -86,9 +91,9 @@ func mapErr(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, cask.ErrNotFound):
-		return core.ErrNotFound
+		return domain.ErrNotFound
 	case errors.Is(err, cask.ErrConflict):
-		return core.ErrConflict
+		return domain.ErrConflict
 	}
 	return err
 }
@@ -105,34 +110,34 @@ type memberPO struct {
 	UpdatedAt time.Time `db:"updated_at"`
 }
 
-func (po memberPO) domain() core.Member {
-	return core.Member{ID: po.ID, Name: po.Name, Email: po.Email, Role: core.Role(po.Role), Disabled: po.Disabled, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
+func (po memberPO) domain() access.Member {
+	return access.Member{ID: po.ID, Name: po.Name, Email: po.Email, Role: access.Role(po.Role), Disabled: po.Disabled, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
 }
 
-func memberRow(m *core.Member) memberPO {
+func memberRow(m *access.Member) memberPO {
 	return memberPO{ID: m.ID, Name: m.Name, Email: m.Email, Role: string(m.Role), Disabled: m.Disabled, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt}
 }
 
 // Members lists the members by name.
-func (s *Store) Members(ctx context.Context) ([]core.Member, error) {
+func (s *Store) Members(ctx context.Context) ([]access.Member, error) {
 	rows, err := s.db.List[memberPO](ctx, "SELECT * FROM members ORDER BY lower(name)")
 	return mapRows(rows, memberPO.domain), err
 }
 
 // Member returns a member by ID.
-func (s *Store) Member(ctx context.Context, id uuid.UUID) (core.Member, error) {
+func (s *Store) Member(ctx context.Context, id uuid.UUID) (access.Member, error) {
 	po, err := s.members.Get(ctx, id)
 	return po.domain(), mapErr(err)
 }
 
 // MemberByName returns a member by name, ignoring case.
-func (s *Store) MemberByName(ctx context.Context, name string) (core.Member, error) {
+func (s *Store) MemberByName(ctx context.Context, name string) (access.Member, error) {
 	po, err := s.db.Get[memberPO](ctx, "SELECT * FROM members WHERE lower(name) = lower(@name)", cask.Args{"name": name})
 	return po.domain(), mapErr(err)
 }
 
 // CreateMember inserts m, setting its ID and times.
-func (s *Store) CreateMember(ctx context.Context, m *core.Member) error {
+func (s *Store) CreateMember(ctx context.Context, m *access.Member) error {
 	if err := m.Validate(); err != nil {
 		return err
 	}
@@ -144,7 +149,7 @@ func (s *Store) CreateMember(ctx context.Context, m *core.Member) error {
 }
 
 // UpdateMember writes m.
-func (s *Store) UpdateMember(ctx context.Context, m *core.Member) error {
+func (s *Store) UpdateMember(ctx context.Context, m *access.Member) error {
 	if err := m.Validate(); err != nil {
 		return err
 	}
@@ -160,7 +165,7 @@ func (s *Store) DeleteMember(ctx context.Context, id uuid.UUID) error {
 
 // CountAdmins counts the enabled admin members.
 func (s *Store) CountAdmins(ctx context.Context) (int64, error) {
-	return s.members.Count(ctx, cask.Args{"role": string(core.RoleAdmin), "disabled": false})
+	return s.members.Count(ctx, cask.Args{"role": string(access.RoleAdmin), "disabled": false})
 }
 
 // --- projects ---
@@ -173,24 +178,24 @@ type projectPO struct {
 	UpdatedAt   time.Time `db:"updated_at"`
 }
 
-func (po projectPO) domain() core.Project {
-	return core.Project{ID: po.ID, Name: po.Name, Description: po.Description, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
+func (po projectPO) domain() access.Project {
+	return access.Project{ID: po.ID, Name: po.Name, Description: po.Description, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
 }
 
 // Projects lists the projects by name.
-func (s *Store) Projects(ctx context.Context) ([]core.Project, error) {
+func (s *Store) Projects(ctx context.Context) ([]access.Project, error) {
 	rows, err := s.db.List[projectPO](ctx, "SELECT * FROM projects ORDER BY lower(name)")
 	return mapRows(rows, projectPO.domain), err
 }
 
 // Project returns a project by ID.
-func (s *Store) Project(ctx context.Context, id uuid.UUID) (core.Project, error) {
+func (s *Store) Project(ctx context.Context, id uuid.UUID) (access.Project, error) {
 	po, err := s.projects.Get(ctx, id)
 	return po.domain(), mapErr(err)
 }
 
 // CreateProject inserts p, setting its ID and times.
-func (s *Store) CreateProject(ctx context.Context, p *core.Project) error {
+func (s *Store) CreateProject(ctx context.Context, p *access.Project) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
@@ -202,7 +207,7 @@ func (s *Store) CreateProject(ctx context.Context, p *core.Project) error {
 }
 
 // UpdateProject writes p.
-func (s *Store) UpdateProject(ctx context.Context, p *core.Project) error {
+func (s *Store) UpdateProject(ctx context.Context, p *access.Project) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
@@ -235,8 +240,8 @@ type keyPO struct {
 	CreatedAt     time.Time           `db:"created_at"`
 }
 
-func (po keyPO) domain() core.Key {
-	k := core.Key{
+func (po keyPO) domain() access.Key {
+	k := access.Key{
 		ID: po.ID, Name: po.Name, MemberID: po.MemberID, ProjectID: po.ProjectID, Admin: po.Admin, ApplicationID: po.ApplicationID, DenyAll: po.DenyAll,
 		Allowed: po.Allowed.V, RPM: po.RPM, ExpiresAt: po.ExpiresAt, RevokedAt: po.RevokedAt,
 		LastUsedAt: po.LastUsedAt, CreatedAt: po.CreatedAt,
@@ -245,7 +250,7 @@ func (po keyPO) domain() core.Key {
 	return k
 }
 
-func keyRow(k *core.Key) keyPO {
+func keyRow(k *access.Key) keyPO {
 	allowed := k.Allowed
 	if allowed == nil {
 		allowed = []string{}
@@ -258,13 +263,13 @@ func keyRow(k *core.Key) keyPO {
 }
 
 // Key returns a key by ID.
-func (s *Store) Key(ctx context.Context, id string) (core.Key, error) {
+func (s *Store) Key(ctx context.Context, id string) (access.Key, error) {
 	po, err := s.apiKeys.Get(ctx, id)
 	return po.domain(), mapErr(err)
 }
 
 // CreateKey inserts k, whose ID and hash the caller set.
-func (s *Store) CreateKey(ctx context.Context, k *core.Key) error {
+func (s *Store) CreateKey(ctx context.Context, k *access.Key) error {
 	if err := k.Validate(); err != nil {
 		return err
 	}
@@ -275,21 +280,21 @@ func (s *Store) CreateKey(ctx context.Context, k *core.Key) error {
 	po := keyRow(k)
 	err := s.apiKeys.Insert(ctx, &po)
 	if err != nil && isForeignKey(err) {
-		return core.Invalid("member_id", "unknown member, application or project")
+		return domain.Invalid("member_id", "unknown member, application or project")
 	}
 	return mapErr(err)
 }
 
 // UpdateKey writes the settable fields of k: name, project, admin,
 // allowed, rpm, expiry and revocation.
-func (s *Store) UpdateKey(ctx context.Context, k *core.Key) error {
+func (s *Store) UpdateKey(ctx context.Context, k *access.Key) error {
 	if err := k.Validate(); err != nil {
 		return err
 	}
 	po := keyRow(k)
 	err := s.apiKeys.Update(ctx, &po, &po.Name, &po.ProjectID, &po.Admin, &po.DenyAll, &po.Allowed, &po.RPM, &po.ExpiresAt, &po.RevokedAt)
 	if err != nil && isForeignKey(err) {
-		return core.Invalid("project_id", "names no project")
+		return domain.Invalid("project_id", "names no project")
 	}
 	return mapErr(err)
 }
@@ -312,24 +317,24 @@ func (s *Store) TouchKeys(ctx context.Context, ids []string, t time.Time) error 
 // --- providers ---
 
 type providerPO struct {
-	ID             uuid.UUID                    `db:"id,pk"`
-	Name           string                       `db:"name"`
-	Preset         string                       `db:"preset"`
-	Endpoints      cask.JSON[map[string]string] `db:"endpoints"`
-	Headers        cask.JSON[map[string]string] `db:"headers"`
-	Options        cask.JSON[map[string]string] `db:"options"`
-	Proxy          string                       `db:"proxy"`
-	Disabled       bool                         `db:"disabled"`
-	DisabledReason string                       `db:"disabled_reason"`
-	DisabledBy     string                       `db:"disabled_by"`
-	NoProbe        bool                         `db:"no_probe"`
-	Quota          *cask.JSON[core.QuotaSource] `db:"quota"`
-	CreatedAt      time.Time                    `db:"created_at"`
-	UpdatedAt      time.Time                    `db:"updated_at"`
+	ID             uuid.UUID                        `db:"id,pk"`
+	Name           string                           `db:"name"`
+	Preset         string                           `db:"preset"`
+	Endpoints      cask.JSON[map[string]string]     `db:"endpoints"`
+	Headers        cask.JSON[map[string]string]     `db:"headers"`
+	Options        cask.JSON[map[string]string]     `db:"options"`
+	Proxy          string                           `db:"proxy"`
+	Disabled       bool                             `db:"disabled"`
+	DisabledReason string                           `db:"disabled_reason"`
+	DisabledBy     string                           `db:"disabled_by"`
+	NoProbe        bool                             `db:"no_probe"`
+	Quota          *cask.JSON[upstream.QuotaSource] `db:"quota"`
+	CreatedAt      time.Time                        `db:"created_at"`
+	UpdatedAt      time.Time                        `db:"updated_at"`
 }
 
-func (po providerPO) domain() core.Provider {
-	return core.Provider{
+func (po providerPO) domain() upstream.Provider {
+	return upstream.Provider{
 		ID: po.ID, Name: po.Name, Preset: po.Preset, Endpoints: po.Endpoints.V,
 		Headers: po.Headers.V, Options: po.Options.V, Proxy: po.Proxy, Disabled: po.Disabled, DisabledReason: po.DisabledReason,
 		DisabledBy: po.DisabledBy, NoProbe: po.NoProbe, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
@@ -337,7 +342,7 @@ func (po providerPO) domain() core.Provider {
 	}
 }
 
-func providerRow(p *core.Provider) providerPO {
+func providerRow(p *upstream.Provider) providerPO {
 	endpoints, headers, options := p.Endpoints, p.Headers, p.Options
 	if endpoints == nil {
 		endpoints = map[string]string{}
@@ -374,7 +379,7 @@ func toJSONPtr[T any](v *T) *cask.JSON[T] {
 }
 
 // withCredentials adds their credentials, decrypted, to providers.
-func (s *Store) withCredentials(ctx context.Context, list []core.Provider) ([]core.Provider, error) {
+func (s *Store) withCredentials(ctx context.Context, list []upstream.Provider) ([]upstream.Provider, error) {
 	if len(list) == 0 {
 		return list, nil
 	}
@@ -387,7 +392,7 @@ func (s *Store) withCredentials(ctx context.Context, list []core.Provider) ([]co
 	if err != nil {
 		return nil, err
 	}
-	byProvider := map[uuid.UUID][]core.Credential{}
+	byProvider := map[uuid.UUID][]upstream.Credential{}
 	for _, po := range rows {
 		c, err := s.credentialDomain(po)
 		if err != nil {
@@ -402,7 +407,7 @@ func (s *Store) withCredentials(ctx context.Context, list []core.Provider) ([]co
 }
 
 // Providers lists the providers by name, with decrypted credentials.
-func (s *Store) Providers(ctx context.Context) ([]core.Provider, error) {
+func (s *Store) Providers(ctx context.Context) ([]upstream.Provider, error) {
 	rows, err := s.db.List[providerPO](ctx, "SELECT * FROM providers ORDER BY lower(name)")
 	if err != nil {
 		return nil, err
@@ -411,14 +416,14 @@ func (s *Store) Providers(ctx context.Context) ([]core.Provider, error) {
 }
 
 // Provider returns a provider by ID, with its decrypted credentials.
-func (s *Store) Provider(ctx context.Context, id uuid.UUID) (core.Provider, error) {
+func (s *Store) Provider(ctx context.Context, id uuid.UUID) (upstream.Provider, error) {
 	po, err := s.providers.Get(ctx, id)
 	if err != nil {
-		return core.Provider{}, mapErr(err)
+		return upstream.Provider{}, mapErr(err)
 	}
-	list, err := s.withCredentials(ctx, []core.Provider{po.domain()})
+	list, err := s.withCredentials(ctx, []upstream.Provider{po.domain()})
 	if err != nil {
-		return core.Provider{}, err
+		return upstream.Provider{}, err
 	}
 	return list[0], nil
 }
@@ -426,19 +431,19 @@ func (s *Store) Provider(ctx context.Context, id uuid.UUID) (core.Provider, erro
 // CreateProvider inserts p and its credentials, setting their IDs and
 // times. p.Credential, when set, becomes a credential labelled "default".
 // The caller validated p against the presets.
-func (s *Store) CreateProvider(ctx context.Context, p *core.Provider) error {
+func (s *Store) CreateProvider(ctx context.Context, p *upstream.Provider) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
 	if p.Credential != "" && len(p.Credentials) > 0 {
-		return core.Invalid("credential", "give credential or credentials, not both")
+		return domain.Invalid("credential", "give credential or credentials, not both")
 	}
 	p.ID = uuid.NewV7()
 	p.CreatedAt = s.stamp()
 	p.UpdatedAt = p.CreatedAt
 	creds := p.Credentials
 	if p.Credential != "" {
-		creds = []core.Credential{{Label: core.DefaultCredential, Secret: p.Credential}}
+		creds = []upstream.Credential{{Label: upstream.DefaultCredential, Secret: p.Credential}}
 	}
 	for i := range creds {
 		if err := creds[i].Validate(); err != nil {
@@ -463,7 +468,7 @@ func (s *Store) CreateProvider(ctx context.Context, p *core.Provider) error {
 
 // UpdateProvider writes p's own fields; its credentials change with
 // [Store.UpdateCredential] and the like.
-func (s *Store) UpdateProvider(ctx context.Context, p *core.Provider) error {
+func (s *Store) UpdateProvider(ctx context.Context, p *upstream.Provider) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
@@ -477,7 +482,7 @@ func (s *Store) UpdateProvider(ctx context.Context, p *core.Provider) error {
 // It reports whether it changed the provider.
 func (s *Store) DisableProvider(ctx context.Context, id uuid.UUID, reason string) (bool, error) {
 	n, err := s.providers.UpdateWhere(ctx, cask.Args{"id": id, "disabled": false},
-		cask.Args{"disabled": true, "disabled_reason": reason, "disabled_by": core.DisabledAuto, "updated_at": s.stamp()})
+		cask.Args{"disabled": true, "disabled_reason": reason, "disabled_by": upstream.DisabledAuto, "updated_at": s.stamp()})
 	return n > 0, err
 }
 
@@ -485,7 +490,7 @@ func (s *Store) DisableProvider(ctx context.Context, id uuid.UUID, reason string
 // succeeded; one an admin turned off stays off. It reports whether it
 // changed the provider.
 func (s *Store) EnableProvider(ctx context.Context, id uuid.UUID) (bool, error) {
-	n, err := s.providers.UpdateWhere(ctx, cask.Args{"id": id, "disabled": true, "disabled_by": core.DisabledAuto},
+	n, err := s.providers.UpdateWhere(ctx, cask.Args{"id": id, "disabled": true, "disabled_by": upstream.DisabledAuto},
 		cask.Args{"disabled": false, "disabled_reason": "", "disabled_by": "", "updated_at": s.stamp()})
 	return n > 0, err
 }
@@ -510,19 +515,19 @@ type credentialPO struct {
 	UpdatedAt      time.Time `db:"updated_at"`
 }
 
-func (s *Store) credentialDomain(po credentialPO) (core.Credential, error) {
+func (s *Store) credentialDomain(po credentialPO) (upstream.Credential, error) {
 	secret, err := s.keys.OpenString(po.Secret, po.ID.String())
 	if err != nil {
-		return core.Credential{}, errors.Join(errors.New("credential "+po.Label+" of provider "+po.ProviderID.String()+" does not decrypt; check secrets.key"), err)
+		return upstream.Credential{}, errors.Join(errors.New("credential "+po.Label+" of provider "+po.ProviderID.String()+" does not decrypt; check secrets.key"), err)
 	}
-	return core.Credential{
+	return upstream.Credential{
 		ID: po.ID, ProviderID: po.ProviderID, Label: po.Label, Secret: secret, Weight: po.Weight,
 		Disabled: po.Disabled, DisabledReason: po.DisabledReason, DisabledBy: po.DisabledBy,
 		CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
 	}, nil
 }
 
-func (s *Store) credentialRow(c *core.Credential) credentialPO {
+func (s *Store) credentialRow(c *upstream.Credential) credentialPO {
 	return credentialPO{
 		ID: c.ID, ProviderID: c.ProviderID, Label: c.Label, Secret: s.keys.SealString(c.Secret, c.ID.String()), Weight: c.Weight,
 		Disabled: c.Disabled, DisabledReason: c.DisabledReason, DisabledBy: c.DisabledBy,
@@ -531,13 +536,13 @@ func (s *Store) credentialRow(c *core.Credential) credentialPO {
 }
 
 // Credentials lists a provider's credentials, oldest first.
-func (s *Store) Credentials(ctx context.Context, provider uuid.UUID) ([]core.Credential, error) {
+func (s *Store) Credentials(ctx context.Context, provider uuid.UUID) ([]upstream.Credential, error) {
 	rows, err := s.db.List[credentialPO](ctx, "SELECT * FROM provider_credentials WHERE provider_id = @id ORDER BY created_at, id",
 		cask.Args{"id": provider})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]core.Credential, 0, len(rows))
+	out := make([]upstream.Credential, 0, len(rows))
 	for _, po := range rows {
 		c, err := s.credentialDomain(po)
 		if err != nil {
@@ -549,17 +554,17 @@ func (s *Store) Credentials(ctx context.Context, provider uuid.UUID) ([]core.Cre
 }
 
 // Credential returns a credential by ID.
-func (s *Store) Credential(ctx context.Context, id uuid.UUID) (core.Credential, error) {
+func (s *Store) Credential(ctx context.Context, id uuid.UUID) (upstream.Credential, error) {
 	po, err := s.credentials.Get(ctx, id)
 	if err != nil {
-		return core.Credential{}, mapErr(err)
+		return upstream.Credential{}, mapErr(err)
 	}
 	return s.credentialDomain(po)
 }
 
 // CreateCredential inserts c into its provider's pool, setting its ID and
 // times.
-func (s *Store) CreateCredential(ctx context.Context, c *core.Credential) error {
+func (s *Store) CreateCredential(ctx context.Context, c *upstream.Credential) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
@@ -569,13 +574,13 @@ func (s *Store) CreateCredential(ctx context.Context, c *core.Credential) error 
 	po := s.credentialRow(c)
 	err := s.credentials.Insert(ctx, &po)
 	if err != nil && isForeignKey(err) {
-		return core.ErrNotFound
+		return domain.ErrNotFound
 	}
 	return mapErr(err)
 }
 
 // UpdateCredential writes c, sealing its secret again.
-func (s *Store) UpdateCredential(ctx context.Context, c *core.Credential) error {
+func (s *Store) UpdateCredential(ctx context.Context, c *upstream.Credential) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
@@ -595,7 +600,7 @@ func (s *Store) DeleteCredential(ctx context.Context, id uuid.UUID) error {
 // the credential.
 func (s *Store) DisableCredential(ctx context.Context, id uuid.UUID, reason string) (bool, error) {
 	n, err := s.credentials.UpdateWhere(ctx, cask.Args{"id": id, "disabled": false},
-		cask.Args{"disabled": true, "disabled_reason": reason, "disabled_by": core.DisabledAuto, "updated_at": s.stamp()})
+		cask.Args{"disabled": true, "disabled_reason": reason, "disabled_by": upstream.DisabledAuto, "updated_at": s.stamp()})
 	return n > 0, err
 }
 
@@ -603,7 +608,7 @@ func (s *Store) DisableCredential(ctx context.Context, id uuid.UUID, reason stri
 // probe succeeded; one an admin turned off stays off. It reports whether
 // it changed the credential.
 func (s *Store) EnableCredential(ctx context.Context, id uuid.UUID) (bool, error) {
-	n, err := s.credentials.UpdateWhere(ctx, cask.Args{"id": id, "disabled": true, "disabled_by": core.DisabledAuto},
+	n, err := s.credentials.UpdateWhere(ctx, cask.Args{"id": id, "disabled": true, "disabled_by": upstream.DisabledAuto},
 		cask.Args{"disabled": false, "disabled_reason": "", "disabled_by": "", "updated_at": s.stamp()})
 	return n > 0, err
 }
@@ -654,42 +659,42 @@ func (s *Store) ResealCredentials(ctx context.Context) (int, error) {
 // --- routes ---
 
 type routePO struct {
-	ID          uuid.UUID                `db:"id,pk"`
-	Name        string                   `db:"name"`
-	Description string                   `db:"description"`
-	Kind        string                   `db:"kind"`
-	Strategy    string                   `db:"strategy"`
-	Sticky      bool                     `db:"sticky"`
-	Stickiness  string                   `db:"stickiness"`
-	Targets     cask.JSON[[]core.Target] `db:"targets"`
-	CreatedAt   time.Time                `db:"created_at"`
-	UpdatedAt   time.Time                `db:"updated_at"`
+	ID          uuid.UUID                   `db:"id,pk"`
+	Name        string                      `db:"name"`
+	Description string                      `db:"description"`
+	Kind        string                      `db:"kind"`
+	Strategy    string                      `db:"strategy"`
+	Sticky      bool                        `db:"sticky"`
+	Stickiness  string                      `db:"stickiness"`
+	Targets     cask.JSON[[]routing.Target] `db:"targets"`
+	CreatedAt   time.Time                   `db:"created_at"`
+	UpdatedAt   time.Time                   `db:"updated_at"`
 }
 
-func (po routePO) domain() core.Route {
-	return core.Route{ID: po.ID, Name: po.Name, Description: po.Description, Kind: po.Kind, Strategy: core.Strategy(po.Strategy),
-		Sticky: po.Sticky, Stickiness: core.Stickiness(po.Stickiness), Targets: po.Targets.V, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
+func (po routePO) domain() routing.Route {
+	return routing.Route{ID: po.ID, Name: po.Name, Description: po.Description, Kind: po.Kind, Strategy: routing.Strategy(po.Strategy),
+		Sticky: po.Sticky, Stickiness: routing.Stickiness(po.Stickiness), Targets: po.Targets.V, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
 }
 
-func routeRow(r *core.Route) routePO {
+func routeRow(r *routing.Route) routePO {
 	return routePO{ID: r.ID, Name: r.Name, Description: r.Description, Kind: r.Kind, Strategy: string(r.Strategy), Sticky: r.Sticky,
-		Stickiness: string(r.Stickiness), Targets: cask.JSON[[]core.Target]{V: r.Targets}, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+		Stickiness: string(r.Stickiness), Targets: cask.JSON[[]routing.Target]{V: r.Targets}, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
 // Routes lists the routes by name.
-func (s *Store) Routes(ctx context.Context) ([]core.Route, error) {
+func (s *Store) Routes(ctx context.Context) ([]routing.Route, error) {
 	rows, err := s.db.List[routePO](ctx, "SELECT * FROM routes ORDER BY lower(name)")
 	return mapRows(rows, routePO.domain), err
 }
 
 // Route returns a route by ID.
-func (s *Store) Route(ctx context.Context, id uuid.UUID) (core.Route, error) {
+func (s *Store) Route(ctx context.Context, id uuid.UUID) (routing.Route, error) {
 	po, err := s.routes.Get(ctx, id)
 	return po.domain(), mapErr(err)
 }
 
 // CreateRoute inserts r, setting its ID and times.
-func (s *Store) CreateRoute(ctx context.Context, r *core.Route) error {
+func (s *Store) CreateRoute(ctx context.Context, r *routing.Route) error {
 	if err := r.Validate(); err != nil {
 		return err
 	}
@@ -701,7 +706,7 @@ func (s *Store) CreateRoute(ctx context.Context, r *core.Route) error {
 }
 
 // UpdateRoute writes r, replacing its targets.
-func (s *Store) UpdateRoute(ctx context.Context, r *core.Route) error {
+func (s *Store) UpdateRoute(ctx context.Context, r *routing.Route) error {
 	if err := r.Validate(); err != nil {
 		return err
 	}
@@ -725,8 +730,8 @@ type modelPO struct {
 	UpdatedAt     time.Time              `db:"updated_at"`
 }
 
-func (po modelPO) domain() core.Model {
-	m := core.Model{Name: po.Name, ContextWindow: po.ContextWindow, MaxOutputTokens: po.MaxOutput, UpdatedAt: po.UpdatedAt}
+func (po modelPO) domain() routing.Model {
+	m := routing.Model{Name: po.Name, ContextWindow: po.ContextWindow, MaxOutputTokens: po.MaxOutput, UpdatedAt: po.UpdatedAt}
 	if po.Price != nil {
 		price := po.Price.V
 		m.Price = &price
@@ -735,13 +740,13 @@ func (po modelPO) domain() core.Model {
 }
 
 // Models lists the models by name.
-func (s *Store) Models(ctx context.Context) ([]core.Model, error) {
+func (s *Store) Models(ctx context.Context) ([]routing.Model, error) {
 	rows, err := s.db.List[modelPO](ctx, "SELECT * FROM models ORDER BY name")
 	return mapRows(rows, modelPO.domain), err
 }
 
 // PutModel inserts or replaces m.
-func (s *Store) PutModel(ctx context.Context, m *core.Model) error {
+func (s *Store) PutModel(ctx context.Context, m *routing.Model) error {
 	if err := m.Validate(); err != nil {
 		return err
 	}
@@ -754,7 +759,7 @@ func (s *Store) PutModel(ctx context.Context, m *core.Model) error {
 }
 
 // Model returns a model's settings by name.
-func (s *Store) Model(ctx context.Context, name string) (core.Model, error) {
+func (s *Store) Model(ctx context.Context, name string) (routing.Model, error) {
 	po, err := s.models.Get(ctx, name)
 	return po.domain(), mapErr(err)
 }
@@ -767,34 +772,34 @@ func (s *Store) DeleteModel(ctx context.Context, name string) error {
 // --- budgets ---
 
 type budgetPO struct {
-	Subject   string                  `db:"subject,pk"`
-	Limits    cask.JSON[[]core.Limit] `db:"limits"`
-	UpdatedAt time.Time               `db:"updated_at"`
+	Subject   string                   `db:"subject,pk"`
+	Limits    cask.JSON[[]spend.Limit] `db:"limits"`
+	UpdatedAt time.Time                `db:"updated_at"`
 }
 
-func (po budgetPO) domain() core.Budget {
-	return core.Budget{Subject: po.Subject, Limits: po.Limits.V, UpdatedAt: po.UpdatedAt}
+func (po budgetPO) domain() spend.Budget {
+	return spend.Budget{Subject: po.Subject, Limits: po.Limits.V, UpdatedAt: po.UpdatedAt}
 }
 
 // Budgets lists the budgets by subject.
-func (s *Store) Budgets(ctx context.Context) ([]core.Budget, error) {
+func (s *Store) Budgets(ctx context.Context) ([]spend.Budget, error) {
 	rows, err := s.db.List[budgetPO](ctx, "SELECT * FROM budgets ORDER BY subject")
 	return mapRows(rows, budgetPO.domain), err
 }
 
 // Budget returns the budget of a subject.
-func (s *Store) Budget(ctx context.Context, subject string) (core.Budget, error) {
+func (s *Store) Budget(ctx context.Context, subject string) (spend.Budget, error) {
 	po, err := s.budgets.Get(ctx, subject)
 	return po.domain(), mapErr(err)
 }
 
 // PutBudget inserts or replaces b.
-func (s *Store) PutBudget(ctx context.Context, b *core.Budget) error {
+func (s *Store) PutBudget(ctx context.Context, b *spend.Budget) error {
 	if err := b.Validate(); err != nil {
 		return err
 	}
 	b.UpdatedAt = s.stamp()
-	po := budgetPO{Subject: b.Subject, Limits: cask.JSON[[]core.Limit]{V: b.Limits}, UpdatedAt: b.UpdatedAt}
+	po := budgetPO{Subject: b.Subject, Limits: cask.JSON[[]spend.Limit]{V: b.Limits}, UpdatedAt: b.UpdatedAt}
 	return mapErr(s.budgets.Upsert(ctx, &po))
 }
 

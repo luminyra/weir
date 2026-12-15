@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/resil"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 // usages answers sub2api's /v1/usage for each key, and chat otherwise.
@@ -50,19 +52,19 @@ func TestQuotaStrategyAndRest(t *testing.T) {
 	u := &usages{body: map[string]string{}, keys: newByKey()}
 	up := newFake(t, u.handle)
 	p := pooled("pool", up.srv.URL, "k1", "k2", "k3")
-	p.Quota = &core.QuotaSource{Kind: core.QuotaSub2API}
+	p.Quota = &upstream.QuotaSource{Kind: upstream.QuotaSub2API}
 	other := newProvider("plain", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})
-	e := newEnv(t, []core.Provider{p, other}, []core.Route{newRoute("m", core.StrategyQuota, target("pool", "up-model", 0, 0))})
+	e := newEnv(t, []upstream.Provider{p, other}, []routing.Route{newRoute("m", routing.StrategyQuota, target("pool", "up-model", 0, 0))})
 	now := e.clock.now()
 	u.set("k1", window("5h", 10, 10, now.Add(time.Hour)))
 	u.set("k2", window("7d", 10, 100, now.Add(48*time.Hour)), window("5h", 1, 10, now.Add(2*time.Hour)))
 	u.set("k3", window("7d", 10, 100, now.Add(120*time.Hour)))
 
-	var saved []core.Quota
+	var saved []upstream.Quota
 	var reads int
 	poller := e.gw.NewQuotaPoller(QuotaOptions{
-		Save: func(_ context.Context, q core.Quota) error { saved = append(saved, q); return nil },
-		Read: func(context.Context, core.QuotaSource, core.Quota, core.Quota) { reads++ },
+		Save: func(_ context.Context, q upstream.Quota) error { saved = append(saved, q); return nil },
+		Read: func(context.Context, upstream.QuotaSource, upstream.Quota, upstream.Quota) { reads++ },
 	})
 	if got := poller.Round(t.Context(), false); len(got) != 3 || len(saved) != 3 || reads != 3 {
 		t.Fatalf("read %d, saved %d", len(got), len(saved))
@@ -83,7 +85,7 @@ func TestQuotaStrategyAndRest(t *testing.T) {
 		t.Errorf("chose %s", c)
 	}
 	list := e.gw.Quotas("pool")
-	if len(list) != 3 || !list[0].Exhausted || list[0].RestsUntil == nil || list[1].Exhausted || list[0].Source != core.QuotaSub2API {
+	if len(list) != 3 || !list[0].Exhausted || list[0].RestsUntil == nil || list[1].Exhausted || list[0].Source != upstream.QuotaSub2API {
 		t.Errorf("quotas %+v", list)
 	}
 	if len(e.gw.Quotas("")) != 3 || len(e.gw.Quotas("plain")) != 0 {
@@ -120,7 +122,7 @@ func TestQuotaStrategyAndRest(t *testing.T) {
 	u.mu.Unlock()
 	e.clock.advance(10 * time.Minute)
 	got := poller.Round(t.Context(), false)
-	var k3 core.Quota
+	var k3 upstream.Quota
 	for _, q := range got {
 		if q.Credential == "k3" {
 			k3 = q
@@ -139,10 +141,10 @@ func TestQuotaStrategyAndRest(t *testing.T) {
 func TestQuotaDue(t *testing.T) {
 	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	at := func(d time.Duration) *time.Time { t := now.Add(d); return &t }
-	if !due(core.Quota{}, time.Hour, now) {
+	if !due(upstream.Quota{}, time.Hour, now) {
 		t.Error("never read")
 	}
-	q := core.Quota{ReadAt: at(-time.Minute)}
+	q := upstream.Quota{ReadAt: at(-time.Minute)}
 	if due(q, time.Hour, now) || !due(q, time.Minute, now) {
 		t.Error("by interval")
 	}
@@ -150,7 +152,7 @@ func TestQuotaDue(t *testing.T) {
 	if due(q, time.Minute, now) {
 		t.Error("a recent failure counts as a read")
 	}
-	q.Windows = []core.QuotaWindow{{Name: "5h", ResetsAt: at(-10 * time.Second)}}
+	q.Windows = []upstream.QuotaWindow{{Name: "5h", ResetsAt: at(-10 * time.Second)}}
 	if !due(q, time.Hour, now) {
 		t.Error("a window renewed since")
 	}
@@ -162,7 +164,7 @@ func TestQuotaRankBreaksTiesByWeight(t *testing.T) {
 		t.Fatal(err)
 	}
 	up := &Upstream{}
-	cands := []candidate{{up: up, target: core.Target{Model: "a"}}, {up: up, target: core.Target{Model: "b"}}}
+	cands := []candidate{{up: up, target: routing.Target{Model: "a"}}, {up: up, target: routing.Target{Model: "b"}}}
 	group := func(i int) []candidate { return cands[i : i+1] }
 	if got := h.byQuota(2, group, func(i int) int { return []int{1, 3}[i] }, time.Now(), func(n int) int { return n - 1 }); got != 1 {
 		t.Errorf("tie by weight: %d", got)

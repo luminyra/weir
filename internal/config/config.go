@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/alert"
+
 	"github.com/luminyra/cask"
 	"github.com/luminyra/codec/yaml"
 	"github.com/luminyra/hail"
@@ -21,7 +23,6 @@ import (
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 // Config is the whole configuration file. Sections tagged reload:"restart"
@@ -146,12 +147,12 @@ type AlertEndpoint struct {
 }
 
 // Endpoint returns e as the core type.
-func (e AlertEndpoint) Endpoint() core.AlertEndpoint {
-	f := core.AlertFormat(e.Format)
+func (e AlertEndpoint) Endpoint() alert.Endpoint {
+	f := alert.Format(e.Format)
 	if f == "" {
-		f = core.FormatStandard
+		f = alert.FormatStandard
 	}
-	return core.AlertEndpoint{Name: e.Name, URL: e.URL, Format: f, Secret: e.Secret, Events: e.Events}
+	return alert.Endpoint{Name: e.Name, URL: e.URL, Format: f, Secret: e.Secret, Events: e.Events}
 }
 
 // Levels returns the thresholds, 80 and 100 when none are set, highest
@@ -183,7 +184,7 @@ func (a Alerts) Validate() error {
 		if err := ep.Validate(); err != nil {
 			return fmt.Errorf("alerts.endpoints[%d]: %w", i, err)
 		}
-		if ep.Format == core.FormatStandard {
+		if ep.Format == alert.FormatStandard {
 			if _, err := hail.ParseSecret(ep.Secret); err != nil {
 				return fmt.Errorf("alerts.endpoints[%d]: a standard endpoint needs a secret (whsec_...): %w", i, err)
 			}

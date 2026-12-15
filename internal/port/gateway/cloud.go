@@ -9,8 +9,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/weir/internal/cloud"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/provider"
 )
 
@@ -61,7 +62,7 @@ func (e *credentialError) Unwrap() error { return e.err }
 // cred is the secret of one of the provider's credentials.
 func (g *Gateway) authorize(ctx context.Context, req *http.Request, up *Upstream, ep provider.Endpoint, cred string, body []byte) error {
 	switch ep.Platform {
-	case core.PlatformVertex:
+	case upstream.PlatformVertex:
 		if !strings.HasPrefix(strings.TrimSpace(cred), "{") {
 			// An access token minted elsewhere, such as by gcloud.
 			if cred != "" {
@@ -82,7 +83,7 @@ func (g *Gateway) authorize(ctx context.Context, req *http.Request, up *Upstream
 			return err
 		}
 		req.Header.Set("Authorization", "Bearer "+tok)
-	case core.PlatformBedrock:
+	case upstream.PlatformBedrock:
 		if creds, ok := cloud.ParseAWSCredentials(cred); ok {
 			return cloud.SignV4(req, body, creds, ep.Region, "bedrock", g.o.now())
 		}

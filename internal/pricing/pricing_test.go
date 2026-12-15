@@ -6,8 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/routing"
+
 	"github.com/luminyra/toll"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/translate"
 )
 
@@ -36,7 +37,7 @@ func TestLookupOrder(t *testing.T) {
 	if err := p.SetCatalog([]toll.Entry{{Model: "shared", Price: rates(2*toll.DollarPerMillion, 2*toll.DollarPerMillion)}}); err != nil {
 		t.Fatal(err)
 	}
-	p.SetModels([]core.Model{{Name: "Override", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: 7 * toll.DollarPerMillion}}}, {Name: "unpriced"}})
+	p.SetModels([]routing.Model{{Name: "Override", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: 7 * toll.DollarPerMillion}}}, {Name: "unpriced"}})
 
 	for model, want := range map[string]toll.Rate{
 		"override":  7 * toll.DollarPerMillion,

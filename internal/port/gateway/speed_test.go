@@ -6,7 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 func TestSpeedsRankAndExplore(t *testing.T) {
@@ -65,7 +66,7 @@ func TestSpeedsObserve(t *testing.T) {
 	s := newSpeeds()
 	up := &Upstream{}
 	up.Name = "p"
-	c := candidate{up: up, target: core.Target{Provider: "p", Model: "m"}}
+	c := candidate{up: up, target: routing.Target{Provider: "p", Model: "m"}}
 	at := time.Now()
 	s.observe(c, at, time.Second, 100, time.Second)
 	s.observe(c, at, 2*time.Second, 100, 50*time.Millisecond) // too short to rate
@@ -82,11 +83,11 @@ func TestFastestStrategy(t *testing.T) {
 		openAIUpstream(w, r, body)
 	})
 	quick := newFake(t, openAIUpstream)
-	rt := newRoute("m", core.StrategyFastest, target("slow", "up-model", 5, 0), target("quick", "up-model", 0, 0))
-	e := newEnv(t, []core.Provider{
+	rt := newRoute("m", routing.StrategyFastest, target("slow", "up-model", 5, 0), target("quick", "up-model", 0, 0))
+	e := newEnv(t, []upstream.Provider{
 		newProvider("slow", "openai-compatible", map[string]string{"openai": slow.srv.URL + "/v1"}),
 		newProvider("quick", "openai-compatible", map[string]string{"openai": quick.srv.URL + "/v1"}),
-	}, []core.Route{rt}, func(o *Options) { o.now = time.Now })
+	}, []routing.Route{rt}, func(o *Options) { o.now = time.Now })
 	for range 2 { // each is measured once, in order
 		if r := e.post("/v1/chat/completions", fmt.Sprintf(chatStream, "m")); r.status != 200 {
 			t.Fatalf("status %d", r.status)

@@ -5,20 +5,22 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
+
 	"github.com/luminyra/weir/internal/domain/pool"
 )
 
 type Repository interface {
 	Reader
-	BootstrapPrivate(context.Context, core.Key, State) (State, error)
+	BootstrapPrivate(context.Context, access.Key, State) (State, error)
 	ReplaceModels(context.Context, State) (int64, error)
 	ReplaceMembership(context.Context, State, string) (int64, error)
 }
 
 type Commands struct{ Store Repository }
 
-func (c Commands) Start(ctx context.Context, key core.Key, plan State) (State, error) {
+func (c Commands) Start(ctx context.Context, key access.Key, plan State) (State, error) {
 	if err := plan.Members.Validate(plan.Models); err != nil {
 		return State{}, err
 	}
@@ -46,8 +48,8 @@ func (c Commands) Change(ctx context.Context, st State, provider, name string, a
 }
 
 type Quotas interface {
-	LastReadings(context.Context, core.Member) ([]pool.Reading, error)
-	SaveReading(context.Context, core.Member, pool.Reading) error
+	LastReadings(context.Context, access.Member) ([]pool.Reading, error)
+	SaveReading(context.Context, access.Member, pool.Reading) error
 }
 
 // SetModels replaces aliases. Adding a provider starts with an empty pool.
@@ -69,7 +71,7 @@ func (c Commands) SetModels(ctx context.Context, st State, models []string) (Sta
 	}
 	for id, names := range st.Members {
 		if _, keep := proposed.Members[id]; !keep && len(names) > 0 {
-			return st, core.Invalid("models", "remove the accounts of "+id+" before removing its last model")
+			return st, domain.Invalid("models", "remove the accounts of "+id+" before removing its last model")
 		}
 	}
 	rev, err := c.Store.ReplaceModels(ctx, proposed)

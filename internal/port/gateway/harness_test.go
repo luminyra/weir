@@ -14,12 +14,17 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/spend"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/domain/app"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/pricing"
 )
 
@@ -149,19 +154,19 @@ type keyStore struct {
 	limits map[string][]budget.Limit
 	state  func() *State
 	mu     sync.Mutex
-	keys   map[string]core.Key
+	keys   map[string]access.Key
 	err    error
 }
 
-func (s *keyStore) Key(_ context.Context, id string) (core.Key, error) {
+func (s *keyStore) Key(_ context.Context, id string) (access.Key, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
-		return core.Key{}, s.err
+		return access.Key{}, s.err
 	}
 	k, ok := s.keys[id]
 	if !ok {
-		return core.Key{}, core.ErrNotFound
+		return access.Key{}, domain.ErrNotFound
 	}
 	return k, nil
 }
@@ -173,7 +178,7 @@ func (s *keyStore) Access(ctx context.Context, id string) (Principal, error) {
 	}
 	m, ok := s.state().Member(k.MemberID)
 	if !ok {
-		return Principal{}, core.ErrNotFound
+		return Principal{}, domain.ErrNotFound
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -232,9 +237,9 @@ type env struct {
 	rec     *recorder
 	dis     *disabled
 	data    Data
-	member  core.Member
+	member  access.Member
 	key     string // the member's key
-	keyRec  core.Key
+	keyRec  access.Key
 	admin   string
 	clock   *clock
 	budgets *budget.Tracker
@@ -259,28 +264,28 @@ func (c *clock) advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
-func newProvider(name, preset string, endpoints map[string]string) core.Provider {
-	return core.Provider{ID: uuid.NewV7(), Name: name, Preset: preset, Endpoints: endpoints, Credential: "sk-" + name}
+func newProvider(name, preset string, endpoints map[string]string) upstream.Provider {
+	return upstream.Provider{ID: uuid.NewV7(), Name: name, Preset: preset, Endpoints: endpoints, Credential: "sk-" + name}
 }
 
-func newRoute(name string, strategy core.Strategy, targets ...core.Target) core.Route {
-	return core.Route{ID: uuid.NewV7(), Name: name, Strategy: strategy, Targets: targets}
+func newRoute(name string, strategy routing.Strategy, targets ...routing.Target) routing.Route {
+	return routing.Route{ID: uuid.NewV7(), Name: name, Strategy: strategy, Targets: targets}
 }
 
 // newEnv builds a gateway serving providers and routes.
-func newEnv(t *testing.T, providers []core.Provider, routes []core.Route, configure ...func(*Options)) *env {
+func newEnv(t *testing.T, providers []upstream.Provider, routes []routing.Route, configure ...func(*Options)) *env {
 	t.Helper()
-	e := &env{t: t, keys: &keyStore{keys: map[string]core.Key{}}, rec: &recorder{},
+	e := &env{t: t, keys: &keyStore{keys: map[string]access.Key{}}, rec: &recorder{},
 		dis: &disabled{ch: make(chan struct{}, 10)}, clock: &clock{t: time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)}}
-	e.member = core.Member{ID: uuid.NewV7(), Name: "alice", Role: core.RoleMember}
-	adminMember := core.Member{ID: uuid.NewV7(), Name: "root", Role: core.RoleAdmin}
+	e.member = access.Member{ID: uuid.NewV7(), Name: "alice", Role: access.RoleMember}
+	adminMember := access.Member{ID: uuid.NewV7(), Name: "root", Role: access.RoleAdmin}
 	e.key, e.keyRec = e.newKey(e.member.ID, false)
 	e.admin, _ = e.newKey(adminMember.ID, true)
 	e.prices = pricing.New()
-	e.prices.SetModels([]core.Model{{Name: "up-model", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{
+	e.prices.SetModels([]routing.Model{{Name: "up-model", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{
 		toll.InputTokens: 3 * toll.DollarPerMillion, toll.OutputTokens: 15 * toll.DollarPerMillion,
 	}}}})
-	e.data = Data{Members: []core.Member{e.member, adminMember}, Providers: providers, Routes: routes}
+	e.data = Data{Members: []access.Member{e.member, adminMember}, Providers: providers, Routes: routes}
 	o := Options{Keys: e.keys, Recorder: e.rec, Disabler: e.dis, Prices: e.prices, Version: "test",
 		now: e.clock.now, rnd: func(int) int { return 0 }, Logger: slog.New(slog.DiscardHandler)}
 	for _, f := range configure {
@@ -297,12 +302,12 @@ func newEnv(t *testing.T, providers []core.Provider, routes []core.Route, config
 	return e
 }
 
-func (e *env) newKey(member uuid.UUID, admin bool) (string, core.Key) {
+func (e *env) newKey(member uuid.UUID, admin bool) (string, access.Key) {
 	raw, rec, err := seal.GenerateAPIKey(KeyPrefix)
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	k := core.Key{ID: rec.ID, Hash: rec.Hash, MemberID: member, Admin: admin}
+	k := access.Key{ID: rec.ID, Hash: rec.Hash, MemberID: member, Admin: admin}
 	e.keys.mu.Lock()
 	e.keys.keys[k.ID] = k
 	e.keys.mu.Unlock()
@@ -310,7 +315,7 @@ func (e *env) newKey(member uuid.UUID, admin bool) (string, core.Key) {
 }
 
 // setKey replaces a key record and forgets the cached copy.
-func (e *env) setKey(k core.Key) {
+func (e *env) setKey(k access.Key) {
 	e.keys.mu.Lock()
 	e.keys.keys[k.ID] = k
 	e.keys.mu.Unlock()
@@ -385,7 +390,7 @@ const (
 	geminiBody    = `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
 )
 
-func (e *env) setBudget(b core.Budget) {
+func (e *env) setBudget(b spend.Budget) {
 	e.keys.mu.Lock()
 	defer e.keys.mu.Unlock()
 	e.keys.limits = map[string][]budget.Limit{b.Subject: b.BudgetLimits()}

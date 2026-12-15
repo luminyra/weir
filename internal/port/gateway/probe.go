@@ -10,7 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/weir/internal/provider"
 	"github.com/luminyra/weir/internal/translate"
 )
@@ -38,7 +41,7 @@ const probeBody = `{"model":"probe","max_tokens":16,"messages":[{"role":"user","
 // label, or else the first enabled one. It neither counts usage nor
 // changes the provider's health. client nil uses the provider's client in
 // the current snapshot, or the default client.
-func (g *Gateway) Probe(ctx context.Context, p core.Provider, credential, dialect, model string, client *http.Client) ([]ProbeResult, error) {
+func (g *Gateway) Probe(ctx context.Context, p upstream.Provider, credential, dialect, model string, client *http.Client) ([]ProbeResult, error) {
 	eps, err := provider.Endpoints(&p)
 	if err != nil {
 		return nil, err
@@ -49,7 +52,7 @@ func (g *Gateway) Probe(ctx context.Context, p core.Provider, credential, dialec
 	}
 	if dialect != "" {
 		if _, ok := eps[dialect]; !ok {
-			return nil, core.Invalid("dialect", "the provider has no "+dialect+" endpoint")
+			return nil, domain.Invalid("dialect", "the provider has no "+dialect+" endpoint")
 		}
 	}
 	if client == nil {
@@ -61,7 +64,7 @@ func (g *Gateway) Probe(ctx context.Context, p core.Provider, credential, dialec
 	kind := g.State().kindOf(p.Name, model)
 	names := make([]string, 0, len(eps))
 	for d, ep := range eps {
-		serves := ep.Serves(model) && (d == core.EndpointRerank) == (kind == core.KindRerank) && ep.URL(probeOp(kind, ep), model, false) != ""
+		serves := ep.Serves(model) && (d == upstream.EndpointRerank) == (kind == routing.KindRerank) && ep.URL(probeOp(kind, ep), model, false) != ""
 		if d == dialect || dialect == "" && serves {
 			names = append(names, d)
 		}
@@ -76,7 +79,7 @@ func (g *Gateway) Probe(ctx context.Context, p core.Provider, credential, dialec
 
 // chooseCredential returns the credential of pool with an ID or label,
 // or with ref empty the first enabled one, or nil for an empty pool.
-func chooseCredential(pool []core.Credential, ref string) (*core.Credential, error) {
+func chooseCredential(pool []upstream.Credential, ref string) (*upstream.Credential, error) {
 	for i, c := range pool {
 		if ref == "" && !c.Disabled || ref != "" && (c.ID.String() == ref || strings.EqualFold(c.Label, ref)) {
 			return &pool[i], nil
@@ -84,7 +87,7 @@ func chooseCredential(pool []core.Credential, ref string) (*core.Credential, err
 	}
 	switch {
 	case ref != "":
-		return nil, core.Invalid("credential", "the provider has no credential "+ref)
+		return nil, domain.Invalid("credential", "the provider has no credential "+ref)
 	case len(pool) > 0:
 		return &pool[0], nil
 	}
@@ -95,23 +98,23 @@ func chooseCredential(pool []core.Credential, ref string) (*core.Credential, err
 // rerank endpoint only reranks.
 func probeOp(kind string, ep provider.Endpoint) provider.Op {
 	switch {
-	case ep.Dialect == core.EndpointRerank || kind == core.KindRerank:
+	case ep.Dialect == upstream.EndpointRerank || kind == routing.KindRerank:
 		return provider.OpRerank
-	case kind == core.KindEmbedding:
+	case kind == routing.KindEmbedding:
 		return provider.OpEmbed
 	}
 	return provider.OpGenerate
 }
 
 // probeEndpoint sends the test request for model to one endpoint.
-func (g *Gateway) probeEndpoint(ctx context.Context, client *http.Client, p *core.Provider, cred *core.Credential, ep provider.Endpoint, model, kind string) ProbeResult {
+func (g *Gateway) probeEndpoint(ctx context.Context, client *http.Client, p *upstream.Provider, cred *upstream.Credential, ep provider.Endpoint, model, kind string) ProbeResult {
 	op := probeOp(kind, ep)
 	res := ProbeResult{Dialect: ep.Dialect, URL: ep.URL(op, model, false)}
 	if res.URL == "" {
-		res.Error = "the endpoint cannot serve " + cmp.Or(kind, core.KindChat) + " requests"
+		res.Error = "the endpoint cannot serve " + cmp.Or(kind, routing.KindChat) + " requests"
 		return res
 	}
-	from := translate.For(core.DialectOpenAI, false)
+	from := translate.For(upstream.DialectOpenAI, false)
 	to := translate.For(ep.Dialect, ep.Compat)
 	var body []byte
 	var err error
@@ -136,12 +139,12 @@ func (g *Gateway) probeEndpoint(ctx context.Context, client *http.Client, p *cor
 	return res
 }
 
-func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *core.Provider, cred *core.Credential, ep provider.Endpoint,
+func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *upstream.Provider, cred *upstream.Credential, ep provider.Endpoint,
 	op provider.Op, body []byte, from, to translate.Dialect, model string) (int, string, string) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	up := &Upstream{Provider: *p, Endpoints: map[string]provider.Endpoint{ep.Dialect: ep}, Client: client}
-	c := candidate{up: up, target: core.Target{Provider: p.Name, Model: model}, endpoint: ep, cred: cred}
+	c := candidate{up: up, target: routing.Target{Provider: p.Name, Model: model}, endpoint: ep, cred: cred}
 	resp, err := g.call(ctx, &http.Request{Header: http.Header{}}, c, op, body)
 	if err != nil {
 		return 0, "", err.Error()

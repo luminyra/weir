@@ -1,0 +1,129 @@
+// Package access holds who may use weir: members with their roles,
+// projects that group spending, and the API keys members call with.
+package access
+
+import (
+	"fmt"
+	"path"
+	"strings"
+	"time"
+	"uuid"
+
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/spend"
+)
+
+// Role is a member's role.
+type Role string
+
+// The roles.
+const (
+	RoleAdmin  Role = "admin"
+	RoleMember Role = "member"
+)
+
+// Member is a person or service that uses the gateway.
+type Member struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	Email     string    `json:"email,omitempty"`
+	Role      Role      `json:"role"`
+	Disabled  bool      `json:"disabled,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// Validate checks the member's fields.
+func (m *Member) Validate() error {
+	if err := domain.ValidateName("name", m.Name); err != nil {
+		return err
+	}
+	if m.Role != RoleAdmin && m.Role != RoleMember {
+		return domain.Invalid("role", `must be "admin" or "member"`)
+	}
+	return nil
+}
+
+// Project groups spending, such as a team or a product.
+type Project struct {
+	ID          uuid.UUID `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// Validate checks the project's fields.
+func (p *Project) Validate() error { return domain.ValidateName("name", p.Name) }
+
+// Key is an API key of a member. Only its hash is stored.
+type Key struct {
+	ApplicationID uuid.UUID `json:"application_id"`
+	DenyAll       bool      `json:"deny_all,omitempty"`
+	// ID is the key's public identifier, the part of the key between its
+	// prefix and its secret.
+	ID        string     `json:"id"`
+	Hash      [32]byte   `json:"-"`
+	Name      string     `json:"name,omitempty"`
+	MemberID  uuid.UUID  `json:"member_id"`
+	ProjectID *uuid.UUID `json:"project_id,omitempty"`
+	// Admin lets the key use the admin API.
+	Admin bool `json:"admin,omitempty"`
+	// Allowed lists the routes the key may use, as names or patterns with
+	// *; empty inherits the application unless DenyAll is set.
+	Allowed []string `json:"allowed,omitempty"`
+	// RPM caps the requests per minute; zero uses the gateway's default.
+	RPM        int        `json:"rpm,omitempty"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
+// Validate checks the key's fields.
+func (k *Key) Validate() error {
+	for _, p := range k.Allowed {
+		if _, err := path.Match(p, ""); err != nil || p == "" {
+			return domain.Invalid("allowed", fmt.Sprintf("%q is not a valid pattern", p))
+		}
+	}
+	if k.RPM < 0 {
+		return domain.Invalid("rpm", "must not be negative")
+	}
+	return nil
+}
+
+// Allows reports whether the key may use the route or model name.
+func (k *Key) Allows(name string) bool {
+	if k.DenyAll {
+		return false
+	}
+	if len(k.Allowed) == 0 {
+		return true
+	}
+	name = strings.ToLower(name)
+	for _, p := range k.Allowed {
+		if ok, _ := path.Match(strings.ToLower(p), name); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// Usable reports whether the key works at t.
+func (k *Key) Usable(t time.Time) bool {
+	return k.RevokedAt == nil && (k.ExpiresAt == nil || t.Before(*k.ExpiresAt))
+}
+
+// Subjects returns each spending scope of a key once.
+func (k *Key) Subjects() []string {
+	subjects := []string{spend.Subject(spend.SubjectKey, k.ID), spend.Subject(spend.SubjectMember, k.MemberID.String())}
+	if k.ApplicationID != (uuid.UUID{}) {
+		subjects = append(subjects, spend.Subject(spend.SubjectApplication, k.ApplicationID.String()))
+	}
+	if k.ProjectID != nil {
+		subjects = append(subjects, spend.Subject(spend.SubjectProject, k.ProjectID.String()))
+	}
+
+	return subjects
+}

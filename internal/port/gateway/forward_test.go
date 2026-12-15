@@ -7,7 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 // A response that breaks off before anything reaches the client leaves
@@ -22,10 +23,10 @@ func TestRelayFailsBeforeFirstByte(t *testing.T) {
 		panic(http.ErrAbortHandler) // cut the connection
 	})
 	good := newFake(t, openAIUpstream)
-	e := newEnv(t, []core.Provider{
+	e := newEnv(t, []upstream.Provider{
 		newProvider("bad", "openai-compatible", map[string]string{"openai": broken.srv.URL + "/v1"}),
 		newProvider("good", "openai-compatible", map[string]string{"openai": good.srv.URL + "/v1"}),
-	}, []core.Route{newRoute("m", core.StrategyPriority, target("bad", "x", 2, 0), target("good", "y", 1, 0))})
+	}, []routing.Route{newRoute("m", routing.StrategyPriority, target("bad", "x", 2, 0), target("good", "y", 1, 0))})
 
 	good.setHandler(func(w http.ResponseWriter, _ *http.Request, _ []byte) { writeBody(w, http.StatusOK, "{") })
 	r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))

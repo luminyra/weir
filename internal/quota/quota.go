@@ -16,7 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/weir/internal/provider"
 )
 
@@ -26,7 +27,7 @@ const maxBody = 1 << 20
 // Source resolves the quota source of a provider: its own, else the one
 // its preset declares, with the URL to read. ok is false when it has none
 // or it is turned off.
-func Source(p *core.Provider, eps map[string]provider.Endpoint) (src core.QuotaSource, u string, ok bool) {
+func Source(p *upstream.Provider, eps map[string]provider.Endpoint) (src upstream.QuotaSource, u string, ok bool) {
 	switch {
 	case p.Quota != nil:
 		src = *p.Quota
@@ -35,9 +36,9 @@ func Source(p *core.Provider, eps map[string]provider.Endpoint) (src core.QuotaS
 		if !found || pre.Quota == "" {
 			return src, "", false
 		}
-		src = core.QuotaSource{Kind: pre.Quota}
+		src = upstream.QuotaSource{Kind: pre.Quota}
 	}
-	if src.Kind == core.QuotaOff || src.Kind == "" {
+	if src.Kind == upstream.QuotaOff || src.Kind == "" {
 		return src, "", false
 	}
 	if src.URL != "" {
@@ -51,23 +52,23 @@ func Source(p *core.Provider, eps map[string]provider.Endpoint) (src core.QuotaS
 // its OpenAI endpoint (Anthropic's for a relay without one).
 func defaultURL(kind string, eps map[string]provider.Endpoint) string {
 	base := ""
-	if e, ok := eps[core.DialectOpenAI]; ok {
+	if e, ok := eps[upstream.DialectOpenAI]; ok {
 		base = e.Base
 	}
 	switch kind {
-	case core.QuotaDeepSeek:
+	case upstream.QuotaDeepSeek:
 		if base == "" {
 			return ""
 		}
 		// The balance is at the API's root, beside /v1.
 		return strings.TrimSuffix(base, "/v1") + "/user/balance"
-	case core.QuotaMoonshot:
+	case upstream.QuotaMoonshot:
 		return suffix(base, "/users/me/balance")
-	case core.QuotaOpenRouter:
+	case upstream.QuotaOpenRouter:
 		return suffix(base, "/key")
-	case core.QuotaSiliconFlow:
+	case upstream.QuotaSiliconFlow:
 		return suffix(base, "/user/info")
-	case core.QuotaMiniMax:
+	case upstream.QuotaMiniMax:
 		host := "api.minimax.cn"
 		for _, e := range eps {
 			if u, err := url.Parse(e.Base); err == nil && strings.HasSuffix(u.Hostname(), "minimax.io") {
@@ -75,11 +76,11 @@ func defaultURL(kind string, eps map[string]provider.Endpoint) string {
 			}
 		}
 		return "https://" + host + "/backend/account/token_plan/remains_percent"
-	case core.QuotaSub2API:
+	case upstream.QuotaSub2API:
 		if base != "" {
 			return base + "/usage"
 		}
-		if e, ok := eps[core.DialectAnthropic]; ok {
+		if e, ok := eps[upstream.DialectAnthropic]; ok {
 			return e.Base + "/v1/usage"
 		}
 	}
@@ -95,32 +96,32 @@ func suffix(base, path string) string {
 
 // Read reads one credential's quota at u with its secret, at now. The
 // result's ReadAt is set; its IDs and names are the caller's to set.
-func Read(ctx context.Context, client *http.Client, src core.QuotaSource, u, secret string, now time.Time) (core.Quota, error) {
+func Read(ctx context.Context, client *http.Client, src upstream.QuotaSource, u, secret string, now time.Time) (upstream.Quota, error) {
 	data, err := fetch(ctx, client, src, u, secret)
 	if err != nil {
-		return core.Quota{}, err
+		return upstream.Quota{}, err
 	}
-	var q core.Quota
+	var q upstream.Quota
 	switch src.Kind {
-	case core.QuotaDeepSeek:
+	case upstream.QuotaDeepSeek:
 		err = deepSeek(data, &q)
-	case core.QuotaMoonshot:
+	case upstream.QuotaMoonshot:
 		err = moonshot(data, u, &q)
-	case core.QuotaOpenRouter:
+	case upstream.QuotaOpenRouter:
 		err = openRouter(data, now, &q)
-	case core.QuotaSiliconFlow:
+	case upstream.QuotaSiliconFlow:
 		err = siliconFlow(data, &q)
-	case core.QuotaMiniMax:
+	case upstream.QuotaMiniMax:
 		err = miniMax(data, &q)
-	case core.QuotaSub2API:
+	case upstream.QuotaSub2API:
 		err = sub2api(data, &q)
-	case core.QuotaJSON:
+	case upstream.QuotaJSON:
 		err = generic(data, src, &q)
 	default:
 		err = fmt.Errorf("unknown quota reader %q", src.Kind)
 	}
 	if err != nil {
-		return core.Quota{}, err
+		return upstream.Quota{}, err
 	}
 	if q.Currency == "" {
 		q.Currency = src.Currency
@@ -130,7 +131,7 @@ func Read(ctx context.Context, client *http.Client, src core.QuotaSource, u, sec
 	return q, nil
 }
 
-func fetch(ctx context.Context, client *http.Client, src core.QuotaSource, u, secret string) ([]byte, error) {
+func fetch(ctx context.Context, client *http.Client, src upstream.QuotaSource, u, secret string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -203,7 +204,7 @@ func ptr[T any](v T) *T { return new(v) }
 
 // deepSeek reads GET /user/balance:
 // https://api-docs.deepseek.com/api/get-user-balance
-func deepSeek(data []byte, q *core.Quota) error {
+func deepSeek(data []byte, q *upstream.Quota) error {
 	var a struct {
 		IsAvailable  *bool `json:"is_available"`
 		BalanceInfos []struct {
@@ -229,7 +230,7 @@ func deepSeek(data []byte, q *core.Quota) error {
 
 // moonshot reads GET /v1/users/me/balance, in yuan on api.moonshot.cn and
 // dollars on api.moonshot.ai: https://platform.moonshot.cn/docs/api/balance
-func moonshot(data []byte, u string, q *core.Quota) error {
+func moonshot(data []byte, u string, q *upstream.Quota) error {
 	var a struct {
 		Code *int `json:"code"`
 		Data *struct {
@@ -252,7 +253,7 @@ func moonshot(data []byte, u string, q *core.Quota) error {
 // openRouter reads GET /api/v1/key, the key's own credit limit and the
 // budgets that apply to it:
 // https://openrouter.ai/docs/api-reference/api-keys/get-current-key
-func openRouter(data []byte, now time.Time, q *core.Quota) error {
+func openRouter(data []byte, now time.Time, q *upstream.Quota) error {
 	var a struct {
 		Data *struct {
 			Limit          *float64 `json:"limit"`
@@ -275,7 +276,7 @@ func openRouter(data []byte, now time.Time, q *core.Quota) error {
 	}
 	d := a.Data
 	if d.Limit != nil && *d.Limit > 0 {
-		w := core.QuotaWindow{Name: "total", Limit: *d.Limit, Unit: "USD"}
+		w := upstream.QuotaWindow{Name: "total", Limit: *d.Limit, Unit: "USD"}
 		if d.LimitRemaining != nil {
 			w.Used = max(*d.Limit-*d.LimitRemaining, 0)
 		}
@@ -284,7 +285,7 @@ func openRouter(data []byte, now time.Time, q *core.Quota) error {
 			if t, ok := calendarReset(*d.LimitReset, now); ok {
 				w.ResetsAt = &t
 			}
-			w.Span = int64(core.SpanOf(w.Name) / time.Second)
+			w.Span = int64(upstream.SpanOf(w.Name) / time.Second)
 		}
 		q.Windows = append(q.Windows, w)
 	}
@@ -292,14 +293,14 @@ func openRouter(data []byte, now time.Time, q *core.Quota) error {
 		if b.LimitUSD == nil || *b.LimitUSD <= 0 {
 			continue
 		}
-		w := core.QuotaWindow{Name: "budget " + b.Scope, Used: b.SpendUSD, Limit: *b.LimitUSD, Unit: "USD"}
+		w := upstream.QuotaWindow{Name: "budget " + b.Scope, Used: b.SpendUSD, Limit: *b.LimitUSD, Unit: "USD"}
 		if b.ResetsAt != nil {
 			if t, ok := instant(*b.ResetsAt); ok {
 				w.ResetsAt = &t
 			}
 		}
 		if b.ResetInterval != nil {
-			w.Span = int64(core.SpanOf(*b.ResetInterval) / time.Second)
+			w.Span = int64(upstream.SpanOf(*b.ResetInterval) / time.Second)
 		}
 		q.Windows = append(q.Windows, w)
 	}
@@ -326,7 +327,7 @@ func calendarReset(period string, now time.Time) (time.Time, bool) {
 
 // siliconFlow reads GET /v1/user/info:
 // https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info
-func siliconFlow(data []byte, q *core.Quota) error {
+func siliconFlow(data []byte, q *upstream.Quota) error {
 	var a struct {
 		Data *struct {
 			TotalBalance any `json:"totalBalance"`
@@ -348,7 +349,7 @@ func siliconFlow(data []byte, q *core.Quota) error {
 
 // miniMax reads the Token Plan's five-hour and weekly windows, as shares:
 // https://platform.minimax.io/docs/m-plan/usage-rules
-func miniMax(data []byte, q *core.Quota) error {
+func miniMax(data []byte, q *upstream.Quota) error {
 	var a struct {
 		ModelRemains []struct {
 			ModelName      string `json:"model_name"`
@@ -388,7 +389,7 @@ func miniMax(data []byte, q *core.Quota) error {
 		if status == 2 {
 			u = max(u, l)
 		}
-		w := core.QuotaWindow{Name: name, Used: u, Limit: l, Unit: "%", Span: int64(span / time.Second)}
+		w := upstream.QuotaWindow{Name: name, Used: u, Limit: l, Unit: "%", Span: int64(span / time.Second)}
 		if end > 0 {
 			t := time.UnixMilli(end).UTC()
 			w.ResetsAt = &t
@@ -404,7 +405,7 @@ func miniMax(data []byte, q *core.Quota) error {
 // 5-hour, daily and weekly limits, a subscription's limits, or a wallet
 // balance (github.com/Wei-Shaw/sub2api, backend/internal/handler/
 // gateway_handler.go).
-func sub2api(data []byte, q *core.Quota) error {
+func sub2api(data []byte, q *upstream.Quota) error {
 	var a struct {
 		Mode    string   `json:"mode"`
 		IsValid *bool    `json:"isValid"`
@@ -446,10 +447,10 @@ func sub2api(data []byte, q *core.Quota) error {
 		q.Available = new(false)
 	}
 	if a.Quota != nil && a.Quota.Limit > 0 {
-		q.Windows = append(q.Windows, core.QuotaWindow{Name: "total", Used: a.Quota.Used, Limit: a.Quota.Limit, Unit: unit})
+		q.Windows = append(q.Windows, upstream.QuotaWindow{Name: "total", Used: a.Quota.Used, Limit: a.Quota.Limit, Unit: unit})
 	}
 	for _, r := range a.RateLimits {
-		w := core.QuotaWindow{Name: r.Window, Used: r.Used, Limit: r.Limit, Unit: unit, Span: int64(core.SpanOf(r.Window) / time.Second)}
+		w := upstream.QuotaWindow{Name: r.Window, Used: r.Used, Limit: r.Limit, Unit: unit, Span: int64(upstream.SpanOf(r.Window) / time.Second)}
 		if r.ResetAt != nil {
 			if t, ok := instant(*r.ResetAt); ok {
 				w.ResetsAt = &t
@@ -460,8 +461,8 @@ func sub2api(data []byte, q *core.Quota) error {
 	if s := a.Subscription; s != nil {
 		add := func(name string, used float64, limit *float64, reset *time.Time) {
 			if limit != nil && *limit > 0 {
-				q.Windows = append(q.Windows, core.QuotaWindow{Name: name, Used: used, Limit: *limit, Unit: unit,
-					ResetsAt: reset, Span: int64(core.SpanOf(name) / time.Second)})
+				q.Windows = append(q.Windows, upstream.QuotaWindow{Name: name, Used: used, Limit: *limit, Unit: unit,
+					ResetsAt: reset, Span: int64(upstream.SpanOf(name) / time.Second)})
 			}
 		}
 		var weekly *time.Time
@@ -481,7 +482,7 @@ func sub2api(data []byte, q *core.Quota) error {
 }
 
 // generic reads the windows and balance a source's paths locate.
-func generic(data []byte, src core.QuotaSource, q *core.Quota) error {
+func generic(data []byte, src upstream.QuotaSource, q *upstream.Quota) error {
 	var doc any
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return err
@@ -491,7 +492,7 @@ func generic(data []byte, src core.QuotaSource, q *core.Quota) error {
 		if !ok {
 			return fmt.Errorf("window %s: no number at %s", p.Name, p.Limit)
 		}
-		w := core.QuotaWindow{Name: p.Name, Limit: limit, Unit: p.Unit, Span: int64(core.SpanOf(p.Name) / time.Second)}
+		w := upstream.QuotaWindow{Name: p.Name, Limit: limit, Unit: p.Unit, Span: int64(upstream.SpanOf(p.Name) / time.Second)}
 		if p.Used != "" {
 			if w.Used, ok = number(Lookup(doc, p.Used)); !ok {
 				return fmt.Errorf("window %s: no number at %s", p.Name, p.Used)

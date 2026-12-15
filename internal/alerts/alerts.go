@@ -14,11 +14,13 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/alert"
+
 	"github.com/luminyra/hail"
 	"github.com/luminyra/hail/bot"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/trans"
-	"github.com/luminyra/weir/internal/domain/core"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -66,8 +68,8 @@ type Event struct {
 
 // Store reads the alert endpoints and records the alerts sent once.
 type Store interface {
-	AlertEndpoints(ctx context.Context) ([]core.AlertEndpoint, error)
-	AlertEndpoint(ctx context.Context, id uuid.UUID) (core.AlertEndpoint, error)
+	AlertEndpoints(ctx context.Context) ([]alert.Endpoint, error)
+	AlertEndpoint(ctx context.Context, id uuid.UUID) (alert.Endpoint, error)
 	ClaimAlert(ctx context.Context, key string) (bool, error)
 	Tx(ctx context.Context, fn func(context.Context) error) error
 }
@@ -76,7 +78,7 @@ type Store interface {
 type Config struct {
 	// Static are endpoints from the configuration file, in addition to
 	// those in the database.
-	Static []core.AlertEndpoint
+	Static []alert.Endpoint
 	// AllowPrivateNetworks lets endpoints resolve to private, loopback and
 	// link-local addresses, which are refused by default against
 	// server-side request forgery.
@@ -172,7 +174,7 @@ func (n *Notifier) Dispatcher() *hail.Dispatcher { return n.dispatcher }
 // staticPrefix marks the tenants of configured endpoints.
 const staticPrefix = "config:"
 
-func tenant(e core.AlertEndpoint) string {
+func tenant(e alert.Endpoint) string {
 	if e.ID == (uuid.UUID{}) {
 		return staticPrefix + strings.ToLower(e.Name)
 	}
@@ -214,7 +216,7 @@ func (n *Notifier) Emit(ctx context.Context, e Event) error {
 
 // SendTest delivers a test alert to one endpoint at once and returns what
 // came of it.
-func (n *Notifier) SendTest(ctx context.Context, ep core.AlertEndpoint) error {
+func (n *Notifier) SendTest(ctx context.Context, ep alert.Endpoint) error {
 	e := Event{Type: Test, Text: "weir test alert to " + ep.Name, Severity: bot.Info, Data: map[string]any{"endpoint": ep.Name}}
 	ev, err := bot.Event(tenant(ep), bot.Format(ep.Format), e.alert(n.cfg.now().UTC()))
 	if err != nil {
@@ -234,7 +236,7 @@ func accepts(patterns []string, t string) bool {
 
 // resolve finds a tenant's endpoint for the dispatcher.
 func (n *Notifier) resolve(ctx context.Context, t string) (hail.Endpoint, error) {
-	var ep core.AlertEndpoint
+	var ep alert.Endpoint
 	if name, ok := strings.CutPrefix(t, staticPrefix); ok {
 		found := false
 		for _, s := range n.cfg.Static {
@@ -251,7 +253,7 @@ func (n *Notifier) resolve(ctx context.Context, t string) (hail.Endpoint, error)
 			return hail.Endpoint{}, hail.ErrNoEndpoint
 		}
 		ep, err = n.store.AlertEndpoint(ctx, id)
-		if errors.Is(err, core.ErrNotFound) {
+		if errors.Is(err, domain.ErrNotFound) {
 			return hail.Endpoint{}, hail.ErrNoEndpoint
 		}
 		if err != nil {
@@ -267,7 +269,7 @@ func (n *Notifier) resolve(ctx context.Context, t string) (hail.Endpoint, error)
 // endpoint is where an endpoint's alerts go, with the secret that signs
 // them. An endpoint whose URL or secret is unusable, which validation keeps
 // out, has its alerts dropped.
-func (n *Notifier) endpoint(ep core.AlertEndpoint) (hail.Endpoint, error) {
+func (n *Notifier) endpoint(ep alert.Endpoint) (hail.Endpoint, error) {
 	out, err := bot.Endpoint(ep.URL, bot.Format(ep.Format), ep.Secret)
 	if err != nil {
 		n.cfg.Logger.Warn("unusable alert endpoint", slog.String("endpoint", ep.Name), slog.String("url", bot.Redact(ep.URL)), slog.Any("error", err))

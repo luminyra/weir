@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/obs/telemetry"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/domain/usage"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -92,11 +94,11 @@ func route(pattern string, h http.HandlerFunc) http.HandlerFunc {
 // operation is the GenAI operation of a client API.
 func operation(clientAPI string) string {
 	switch clientAPI {
-	case core.DialectGemini:
+	case upstream.DialectGemini:
 		return "generate_content"
-	case core.KindEmbedding:
+	case routing.KindEmbedding:
 		return "embeddings"
-	case core.KindRerank:
+	case routing.KindRerank:
 		return "rerank"
 	}
 	return "chat"
@@ -256,11 +258,11 @@ func cooldownAttrs(reason string, d time.Duration) []attribute.KeyValue {
 // preset's ID, else the dialect an endpoint speaks.
 func providerName(preset, platform, dialect string) string {
 	switch platform {
-	case core.PlatformVertex:
+	case upstream.PlatformVertex:
 		return "gcp.vertex_ai"
-	case core.PlatformBedrock:
+	case upstream.PlatformBedrock:
 		return "aws.bedrock"
-	case core.PlatformAzure:
+	case upstream.PlatformAzure:
 		return "azure.ai.openai"
 	}
 	switch preset {
@@ -271,8 +273,8 @@ func providerName(preset, platform, dialect string) string {
 	case "xai":
 		return "x_ai"
 	case "", "openai-compatible", "anthropic-compatible":
-		if dialect == core.DialectResponses {
-			return core.DialectOpenAI
+		if dialect == upstream.DialectResponses {
+			return upstream.DialectOpenAI
 		}
 		return dialect
 	}

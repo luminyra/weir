@@ -13,9 +13,11 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/conc"
 	poolapp "github.com/luminyra/weir/internal/application/pools"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/domain/pool"
 	"github.com/luminyra/weir/internal/port/cli"
 	"github.com/luminyra/weir/internal/port/gateway"
@@ -92,8 +94,8 @@ type subscription struct {
 	report  allowance
 }
 
-func (a *allowance) quota(id uuid.UUID, model string) core.Quota {
-	q := core.Quota{CredentialID: id, ReadAt: a.ReadAt, Error: a.Error}
+func (a *allowance) quota(id uuid.UUID, model string) upstream.Quota {
+	q := upstream.Quota{CredentialID: id, ReadAt: a.ReadAt, Error: a.Error}
 	for _, w := range a.Windows {
 		if w.Model == "" || strings.Contains(strings.ToLower(model), strings.ToLower(w.Model)) {
 			q.Windows = append(q.Windows, w.QuotaWindow)
@@ -107,7 +109,7 @@ type server struct {
 	quotas      poolapp.Quotas
 	reports     sync.Map
 	*gateway.Gateway
-	member     core.Member
+	member     access.Member
 	accounts   []*subscription
 	refreshing sync.Mutex
 	mu         sync.RWMutex

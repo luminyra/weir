@@ -18,6 +18,11 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/alert"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/errs"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/seal"
@@ -28,7 +33,6 @@ import (
 	"github.com/luminyra/weir/internal/application/apps"
 	"github.com/luminyra/weir/internal/catalog"
 	"github.com/luminyra/weir/internal/domain/app"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/port/gateway"
 	"github.com/luminyra/weir/internal/pricing"
 )
@@ -55,21 +59,21 @@ type API struct {
 	catalog     *catalog.Catalog
 	// syncCatalogFn syncs the catalogs at once; nil when there is none.
 	syncCatalogFn func(context.Context) ([]catalog.Report, error)
-	readQuota     func(ctx context.Context, provider string) []core.Quota
+	readQuota     func(ctx context.Context, provider string) []upstream.Quota
 }
 
 // Alerts queues alerts and tests alert endpoints. *alerts.Notifier
 // implements it.
 type Alerts interface {
 	Emit(ctx context.Context, e alerts.Event) error
-	SendTest(ctx context.Context, ep core.AlertEndpoint) error
+	SendTest(ctx context.Context, ep alert.Endpoint) error
 }
 
 // PrivateControl authorizes only the local operator and limits the available
 // management resources to the capabilities of a private workspace.
 type PrivateControl struct {
 	Authorize    func(*http.Request) bool
-	Owner        core.Member
+	Owner        access.Member
 	BootstrapKey string
 }
 
@@ -97,7 +101,7 @@ type Options struct {
 	// SyncCatalog syncs the model catalogs at once.
 	SyncCatalog func(context.Context) ([]catalog.Report, error)
 	// ReadQuota reads a provider's quotas at once; nil refuses.
-	ReadQuota func(ctx context.Context, provider string) []core.Quota
+	ReadQuota func(ctx context.Context, provider string) []upstream.Quota
 }
 
 // New returns the API.
@@ -216,7 +220,7 @@ func (a *API) wrap(h handler, adminOnly bool) http.Handler {
 			if !a.private.Authorize(r) {
 				return errs.New("invalid control key", trans.Status(trans.Unauthenticated), errs.Public.Attr("invalid control key"))
 			}
-			return h(w, r, &gateway.Principal{Member: a.private.Owner, Key: &core.Key{ID: "personal-control", MemberID: a.private.Owner.ID, ApplicationID: app.DefaultID}})
+			return h(w, r, &gateway.Principal{Member: a.private.Owner, Key: &access.Key{ID: "personal-control", MemberID: a.private.Owner.ID, ApplicationID: app.DefaultID}})
 		}
 		p, err := a.gw.Authenticate(r)
 		switch {
@@ -234,17 +238,17 @@ func (a *API) wrap(h handler, adminOnly bool) http.Handler {
 
 // fail maps domain errors to API errors.
 func fail(err error) error {
-	var fe *core.FieldError
+	var fe *domain.FieldError
 	switch {
 	case err == nil:
 		return nil
 	case errors.As(err, &fe):
 		return errs.Wrap(err, "invalid", trans.Status(trans.InvalidArgument), errs.Public.Attr(fe.Error()))
-	case errors.Is(err, core.ErrNotFound):
+	case errors.Is(err, domain.ErrNotFound):
 		return errs.Wrap(err, "not found", trans.Status(trans.NotFound), errs.Public.Attr("not found"))
-	case errors.Is(err, core.ErrConflict):
+	case errors.Is(err, domain.ErrConflict):
 		return errs.Wrap(err, "conflict", trans.Status(trans.AlreadyExists), errs.Public.Attr("a record with that name already exists"))
-	case errors.Is(err, core.ErrInvalid):
+	case errors.Is(err, domain.ErrInvalid):
 		return errs.Wrap(err, "invalid", trans.Status(trans.InvalidArgument), errs.Public.Attr(err.Error()))
 	}
 	return err

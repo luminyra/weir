@@ -9,18 +9,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/resil"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/provider"
 )
 
 type cooldownStore struct {
 	mu  sync.Mutex
-	got []core.Cooldown
+	got []upstream.Cooldown
 	ch  chan struct{}
 }
 
-func (s *cooldownStore) SetCooldown(_ context.Context, c core.Cooldown) error {
+func (s *cooldownStore) SetCooldown(_ context.Context, c upstream.Cooldown) error {
 	s.mu.Lock()
 	s.got = append(s.got, c)
 	s.mu.Unlock()
@@ -43,11 +45,11 @@ func TestCooldownShared(t *testing.T) {
 		writeBody(w, 529, `{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`)
 	})
 	good := newFake(t, openAIUpstream)
-	providers := []core.Provider{
+	providers := []upstream.Provider{
 		newProvider("A", "anthropic", map[string]string{"anthropic": bad.srv.URL}),
 		newProvider("b", "openai-compatible", map[string]string{"openai": good.srv.URL + "/v1"}),
 	}
-	routes := []core.Route{newRoute("m", core.StrategyPriority, target("A", "up-model", 10, 0), target("b", "up-model", 1, 0))}
+	routes := []routing.Route{newRoute("m", routing.StrategyPriority, target("A", "up-model", 10, 0), target("b", "up-model", 1, 0))}
 	store := &cooldownStore{ch: make(chan struct{}, 4)}
 	e := newEnv(t, providers, routes, func(o *Options) { o.Cooldowns = store })
 	e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
@@ -63,13 +65,13 @@ func TestCooldownShared(t *testing.T) {
 
 	// Another instance that hears of it skips the target at once.
 	other := newEnv(t, providers, routes)
-	other.gw.ApplyCooldowns(c, core.Cooldown{Target: "b|up-model", Until: other.clock.now().Add(-time.Second)})
+	other.gw.ApplyCooldowns(c, upstream.Cooldown{Target: "b|up-model", Until: other.clock.now().Add(-time.Second)})
 	other.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
 	if bad.calls.Load() != 1 || other.rec.last(t).Attempts != 1 {
 		t.Errorf("cooled target called %d times, %d attempts", bad.calls.Load(), other.rec.last(t).Attempts)
 	}
 	// A shorter cooldown does not cut a longer one short.
-	other.gw.ApplyCooldowns(core.Cooldown{Target: "a|up-model", Until: other.clock.now().Add(time.Second)})
+	other.gw.ApplyCooldowns(upstream.Cooldown{Target: "a|up-model", Until: other.clock.now().Add(time.Second)})
 	other.clock.advance(5 * time.Second)
 	other.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
 	if bad.calls.Load() != 1 {
@@ -89,8 +91,8 @@ func (s *fullStore) Load(context.Context, string) (int64, error) { return 1 << 2
 
 func TestSharedKeyRateLimit(t *testing.T) {
 	up := newFake(t, openAIUpstream)
-	providers := []core.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})}
-	routes := []core.Route{newRoute("m", core.StrategyPriority, target("a", "up-model", 0, 0))}
+	providers := []upstream.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})}
+	routes := []routing.Route{newRoute("m", routing.StrategyPriority, target("a", "up-model", 0, 0))}
 
 	// Two instances on one store hold the key to its limit together.
 	counters := resil.NewMemoryCounterStore()
@@ -120,7 +122,7 @@ func TestSharedKeyRateLimit(t *testing.T) {
 func TestRendezvous(t *testing.T) {
 	cands := make([]candidate, 4)
 	for i := range cands {
-		cands[i] = candidate{up: &Upstream{Name: "p" + strconv.Itoa(i)}, target: core.Target{Model: "m", Weight: 1}, endpoint: provider.Endpoint{}}
+		cands[i] = candidate{up: &Upstream{Name: "p" + strconv.Itoa(i)}, target: routing.Target{Model: "m", Weight: 1}, endpoint: provider.Endpoint{}}
 	}
 	cands[3].target.Weight = 3
 	rendezvous := func(cs []candidate, seed string) candidate {

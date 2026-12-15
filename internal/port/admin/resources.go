@@ -13,18 +13,22 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/toll"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/alerts"
 	"github.com/luminyra/weir/internal/application/apps"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/port/gateway"
 	"github.com/luminyra/weir/internal/provider"
 )
 
 // --- members ---
 
-func (a *API) member(r *http.Request, ref string) (core.Member, error) {
+func (a *API) member(r *http.Request, ref string) (access.Member, error) {
 	if id, ok := parseID(ref); ok {
 		return a.store.Member(r.Context(), id)
 	}
@@ -44,7 +48,7 @@ func (a *API) listMembers(w http.ResponseWriter, r *http.Request, _ *gateway.Pri
 }
 
 func (a *API) createMember(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	m := core.Member{Role: core.RoleMember}
+	m := access.Member{Role: access.RoleMember}
 	if err := decode(r, &m); err != nil {
 		return err
 	}
@@ -73,7 +77,7 @@ func (a *API) updateMember(w http.ResponseWriter, r *http.Request, p *gateway.Pr
 		return err
 	}
 	m.ID, m.CreatedAt = id, created
-	if m.ID == p.Member.ID && (m.Disabled || m.Role != core.RoleAdmin) {
+	if m.ID == p.Member.ID && (m.Disabled || m.Role != access.RoleAdmin) {
 		return badRequest("you cannot disable or demote yourself")
 	}
 	if err := a.store.UpdateMember(r.Context(), &m); err != nil {
@@ -103,20 +107,20 @@ func (a *API) deleteMember(w http.ResponseWriter, r *http.Request, p *gateway.Pr
 
 // --- projects ---
 
-func (a *API) project(r *http.Request, ref string) (core.Project, error) {
+func (a *API) project(r *http.Request, ref string) (access.Project, error) {
 	if id, ok := parseID(ref); ok {
 		return a.store.Project(r.Context(), id)
 	}
 	list, err := a.store.Projects(r.Context())
 	if err != nil {
-		return core.Project{}, err
+		return access.Project{}, err
 	}
 	for _, p := range list {
 		if strings.EqualFold(p.Name, ref) {
 			return p, nil
 		}
 	}
-	return core.Project{}, core.ErrNotFound
+	return access.Project{}, domain.ErrNotFound
 }
 
 func (a *API) listProjects(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
@@ -132,7 +136,7 @@ func (a *API) listProjects(w http.ResponseWriter, r *http.Request, _ *gateway.Pr
 }
 
 func (a *API) createProject(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	var proj core.Project
+	var proj access.Project
 	if err := decode(r, &proj); err != nil {
 		return err
 	}
@@ -250,13 +254,13 @@ func (a *API) createKey(w http.ResponseWriter, r *http.Request, p *gateway.Princ
 	}
 	m, err := a.member(r, req.Member)
 	if err != nil {
-		return fail(core.Invalid("member", "names no member"))
+		return fail(domain.Invalid("member", "names no member"))
 	}
 	in := apps.Issue{Member: m.ID, Application: req.Application, Name: req.Name, Admin: req.Admin, Allowed: req.Allowed, RPM: req.RPM, ExpiresAt: req.ExpiresAt}
 	if req.Project != "" {
 		proj, err := a.project(r, req.Project)
 		if err != nil {
-			return fail(core.Invalid("project", "names no project"))
+			return fail(domain.Invalid("project", "names no project"))
 		}
 		in.Project = &proj.ID
 	}
@@ -289,7 +293,7 @@ func (a *API) updateKey(w http.ResponseWriter, r *http.Request, p *gateway.Princ
 	if patch.Project != nil && *patch.Project != "" {
 		proj, err := a.project(r, *patch.Project)
 		if err != nil {
-			return fail(core.Invalid("project", "names no project"))
+			return fail(domain.Invalid("project", "names no project"))
 		}
 		in.Project = &proj.ID
 	}
@@ -325,12 +329,12 @@ func (a *API) deleteKey(w http.ResponseWriter, r *http.Request, p *gateway.Princ
 
 // providerView is a provider as the API shows it: without its secrets.
 type providerView struct {
-	core.Provider
+	upstream.Provider
 	HasCredential     bool              `json:"has_credential"`
 	ResolvedEndpoints map[string]string `json:"resolved_endpoints,omitempty"`
 }
 
-func viewProvider(p core.Provider) providerView {
+func viewProvider(p upstream.Provider) providerView {
 	v := providerView{Provider: p, HasCredential: len(p.Pool()) > 0}
 	v.Credential = ""
 	v.Credentials = viewCredentials(p.Credentials)
@@ -344,7 +348,7 @@ func viewProvider(p core.Provider) providerView {
 }
 
 // viewCredentials copies credentials without their secrets.
-func viewCredentials(list []core.Credential) []core.Credential {
+func viewCredentials(list []upstream.Credential) []upstream.Credential {
 	if list == nil {
 		return nil
 	}
@@ -355,20 +359,20 @@ func viewCredentials(list []core.Credential) []core.Credential {
 	return out
 }
 
-func (a *API) providerRef(r *http.Request, ref string) (core.Provider, error) {
+func (a *API) providerRef(r *http.Request, ref string) (upstream.Provider, error) {
 	if id, ok := parseID(ref); ok {
 		return a.store.Provider(r.Context(), id)
 	}
 	list, err := a.store.Providers(r.Context())
 	if err != nil {
-		return core.Provider{}, err
+		return upstream.Provider{}, err
 	}
 	for _, p := range list {
 		if strings.EqualFold(p.Name, ref) {
 			return p, nil
 		}
 	}
-	return core.Provider{}, core.ErrNotFound
+	return upstream.Provider{}, domain.ErrNotFound
 }
 
 func (a *API) listProviders(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
@@ -388,19 +392,19 @@ func (a *API) listProviders(w http.ResponseWriter, r *http.Request, _ *gateway.P
 }
 
 func (a *API) createProvider(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	var prov core.Provider
+	var prov upstream.Provider
 	if err := decode(r, &prov); err != nil {
 		return err
 	}
 	prov.DisabledBy = ""
 	if prov.Disabled {
-		prov.DisabledBy = core.DisabledAdmin
+		prov.DisabledBy = upstream.DisabledAdmin
 	}
 	for i := range prov.Credentials {
 		c := &prov.Credentials[i]
 		c.DisabledBy = ""
 		if c.Disabled {
-			c.DisabledBy = core.DisabledAdmin
+			c.DisabledBy = upstream.DisabledAdmin
 		}
 	}
 	if err := prov.Validate(); err != nil {
@@ -471,7 +475,7 @@ func (a *API) updateProvider(w http.ResponseWriter, r *http.Request, p *gateway.
 		prov.DisabledReason, prov.DisabledBy = "", ""
 	case !wasDisabled && prov.Disabled:
 		// The prober leaves a provider an admin turned off alone.
-		prov.DisabledBy = core.DisabledAdmin
+		prov.DisabledBy = upstream.DisabledAdmin
 	default:
 		prov.DisabledBy = disabledBy
 	}
@@ -514,18 +518,18 @@ func (a *API) updateProvider(w http.ResponseWriter, r *http.Request, p *gateway.
 // replaceCredential applies a provider update's credential: the secret
 // of its only credential, or its first one when it has none; an empty
 // secret removes the only credential.
-func (a *API) replaceCredential(ctx context.Context, prov *core.Provider) error {
+func (a *API) replaceCredential(ctx context.Context, prov *upstream.Provider) error {
 	secret := prov.Credential
 	prov.Credential = ""
 	switch {
 	case len(prov.Credentials) > 1:
-		return core.Invalid("credential", fmt.Sprintf("the provider has %d credentials; change one with weir admin providers credentials", len(prov.Credentials)))
+		return domain.Invalid("credential", fmt.Sprintf("the provider has %d credentials; change one with weir admin providers credentials", len(prov.Credentials)))
 	case len(prov.Credentials) == 0 && secret != "":
-		c := core.Credential{ProviderID: prov.ID, Label: core.DefaultCredential, Secret: secret}
+		c := upstream.Credential{ProviderID: prov.ID, Label: upstream.DefaultCredential, Secret: secret}
 		if err := a.store.CreateCredential(ctx, &c); err != nil {
 			return err
 		}
-		prov.Credentials = []core.Credential{c}
+		prov.Credentials = []upstream.Credential{c}
 	case len(prov.Credentials) == 1 && secret == "":
 		if err := a.store.DeleteCredential(ctx, prov.Credentials[0].ID); err != nil {
 			return err
@@ -534,7 +538,7 @@ func (a *API) replaceCredential(ctx context.Context, prov *core.Provider) error 
 	case len(prov.Credentials) == 1:
 		c := &prov.Credentials[0]
 		c.Secret = secret
-		if c.Disabled && c.DisabledBy == core.DisabledAuto {
+		if c.Disabled && c.DisabledBy == upstream.DisabledAuto {
 			// A new secret is worth trying.
 			c.Disabled, c.DisabledReason, c.DisabledBy = false, "", ""
 		}
@@ -612,10 +616,10 @@ func (a *API) refreshQuota(w http.ResponseWriter, r *http.Request, _ *gateway.Pr
 
 // --- credentials ---
 
-func (a *API) credentialRef(r *http.Request) (core.Provider, core.Credential, error) {
+func (a *API) credentialRef(r *http.Request) (upstream.Provider, upstream.Credential, error) {
 	prov, err := a.providerRef(r, r.PathValue("id"))
 	if err != nil {
-		return prov, core.Credential{}, err
+		return prov, upstream.Credential{}, err
 	}
 	ref := r.PathValue("cred")
 	for _, c := range prov.Credentials {
@@ -623,10 +627,10 @@ func (a *API) credentialRef(r *http.Request) (core.Provider, core.Credential, er
 			return prov, c, nil
 		}
 	}
-	return prov, core.Credential{}, core.ErrNotFound
+	return prov, upstream.Credential{}, domain.ErrNotFound
 }
 
-func viewCredential(c core.Credential) core.Credential {
+func viewCredential(c upstream.Credential) upstream.Credential {
 	c.Secret = ""
 	return c
 }
@@ -638,7 +642,7 @@ func (a *API) listCredentials(w http.ResponseWriter, r *http.Request, _ *gateway
 	}
 	list := viewCredentials(prov.Credentials)
 	if list == nil {
-		list = []core.Credential{}
+		list = []upstream.Credential{}
 	}
 	return reply(w, http.StatusOK, map[string]any{"credentials": list})
 }
@@ -660,7 +664,7 @@ func (a *API) createCredential(w http.ResponseWriter, r *http.Request, p *gatewa
 	if err := decode(r, &req); err != nil {
 		return err
 	}
-	c := core.Credential{ProviderID: prov.ID}
+	c := upstream.Credential{ProviderID: prov.ID}
 	if req.Label == nil {
 		c.Label = fmt.Sprintf("key-%d", len(prov.Credentials)+1)
 	}
@@ -673,13 +677,13 @@ func (a *API) createCredential(w http.ResponseWriter, r *http.Request, p *gatewa
 }
 
 // apply sets the fields of a request on c, noting who turned it off.
-func (req *credentialRequest) apply(c *core.Credential, p *gateway.Principal) {
+func (req *credentialRequest) apply(c *upstream.Credential, p *gateway.Principal) {
 	if req.Label != nil {
 		c.Label = *req.Label
 	}
 	if req.Secret != nil {
 		c.Secret = *req.Secret
-		if c.Disabled && c.DisabledBy == core.DisabledAuto && req.Disabled == nil {
+		if c.Disabled && c.DisabledBy == upstream.DisabledAuto && req.Disabled == nil {
 			// A new secret is worth trying.
 			c.Disabled, c.DisabledReason, c.DisabledBy = false, "", ""
 		}
@@ -690,7 +694,7 @@ func (req *credentialRequest) apply(c *core.Credential, p *gateway.Principal) {
 	if req.Disabled != nil {
 		switch {
 		case *req.Disabled && !c.Disabled:
-			c.Disabled, c.DisabledBy, c.DisabledReason = true, core.DisabledAdmin, "disabled by "+p.Member.Name
+			c.Disabled, c.DisabledBy, c.DisabledReason = true, upstream.DisabledAdmin, "disabled by "+p.Member.Name
 		case !*req.Disabled:
 			c.Disabled, c.DisabledBy, c.DisabledReason = false, "", ""
 		}
@@ -752,25 +756,25 @@ func (a *API) presets(w http.ResponseWriter, _ *http.Request, _ *gateway.Princip
 
 // --- routes ---
 
-func (a *API) routeRef(r *http.Request, ref string) (core.Route, error) {
+func (a *API) routeRef(r *http.Request, ref string) (routing.Route, error) {
 	if id, ok := parseID(ref); ok {
 		return a.store.Route(r.Context(), id)
 	}
 	list, err := a.store.Routes(r.Context())
 	if err != nil {
-		return core.Route{}, err
+		return routing.Route{}, err
 	}
 	for _, rt := range list {
 		if strings.EqualFold(rt.Name, ref) {
 			return rt, nil
 		}
 	}
-	return core.Route{}, core.ErrNotFound
+	return routing.Route{}, domain.ErrNotFound
 }
 
 // checkTargets rejects targets that name no provider, and those of an
 // embedding or rerank route whose provider has no endpoint for it.
-func (a *API) checkTargets(r *http.Request, rt *core.Route) error {
+func (a *API) checkTargets(r *http.Request, rt *routing.Route) error {
 	list, err := a.store.Providers(r.Context())
 	if err != nil {
 		return err
@@ -779,16 +783,16 @@ func (a *API) checkTargets(r *http.Request, rt *core.Route) error {
 		if t.Route != "" {
 			continue // checkNesting looks at it
 		}
-		i := slices.IndexFunc(list, func(p core.Provider) bool { return strings.EqualFold(p.Name, t.Provider) })
+		i := slices.IndexFunc(list, func(p upstream.Provider) bool { return strings.EqualFold(p.Name, t.Provider) })
 		if i < 0 {
-			return core.Invalid("targets", "provider "+t.Provider+" does not exist")
+			return domain.Invalid("targets", "provider "+t.Provider+" does not exist")
 		}
 		need := ""
 		switch rt.Kind {
-		case core.KindEmbedding:
-			need = core.DialectOpenAI
-		case core.KindRerank:
-			need = core.EndpointRerank
+		case routing.KindEmbedding:
+			need = upstream.DialectOpenAI
+		case routing.KindRerank:
+			need = upstream.EndpointRerank
 		}
 		if need == "" {
 			continue
@@ -798,7 +802,7 @@ func (a *API) checkTargets(r *http.Request, rt *core.Route) error {
 			return err
 		}
 		if _, ok := eps[need]; !ok {
-			return core.Invalid("targets", "provider "+t.Provider+" has no "+need+" endpoint for "+rt.Kind+" requests")
+			return domain.Invalid("targets", "provider "+t.Provider+" has no "+need+" endpoint for "+rt.Kind+" requests")
 		}
 	}
 	return nil
@@ -808,12 +812,12 @@ func (a *API) checkTargets(r *http.Request, rt *core.Route) error {
 // another kind, lead back to it or nest too deep, and a change to a route
 // that breaks one of the routes that target it. was is the route's name
 // before the change, empty for a new one.
-func (a *API) checkNesting(r *http.Request, rt *core.Route, was string) error {
+func (a *API) checkNesting(r *http.Request, rt *routing.Route, was string) error {
 	list, err := a.store.Routes(r.Context())
 	if err != nil {
 		return err
 	}
-	all := make(map[string]*core.Route, len(list)+1)
+	all := make(map[string]*routing.Route, len(list)+1)
 	for i := range list {
 		if list[i].ID != rt.ID {
 			all[strings.ToLower(list[i].Name)] = &list[i]
@@ -822,11 +826,11 @@ func (a *API) checkNesting(r *http.Request, rt *core.Route, was string) error {
 	all[strings.ToLower(rt.Name)] = rt
 	if was != "" && !strings.EqualFold(was, rt.Name) {
 		if by := targetedBy(list, was); by != "" {
-			return core.Invalid("name", "route "+by+" targets route "+was+"; change that target first")
+			return domain.Invalid("name", "route "+by+" targets route "+was+"; change that target first")
 		}
 	}
 	for _, other := range all {
-		if err := core.Nesting(other, all); err != nil {
+		if err := routing.Nesting(other, all); err != nil {
 			return err
 		}
 	}
@@ -835,9 +839,9 @@ func (a *API) checkNesting(r *http.Request, rt *core.Route, was string) error {
 
 // targetedBy names a route among list with a target that is route name,
 // empty when none has.
-func targetedBy(list []core.Route, name string) string {
+func targetedBy(list []routing.Route, name string) string {
 	for _, rt := range list {
-		if slices.ContainsFunc(rt.Targets, func(t core.Target) bool { return strings.EqualFold(t.Route, name) }) {
+		if slices.ContainsFunc(rt.Targets, func(t routing.Target) bool { return strings.EqualFold(t.Route, name) }) {
 			return rt.Name
 		}
 	}
@@ -857,7 +861,7 @@ func (a *API) listRoutes(w http.ResponseWriter, r *http.Request, _ *gateway.Prin
 }
 
 func (a *API) createRoute(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	rt := core.Route{Sticky: true, Strategy: core.StrategyPriority}
+	rt := routing.Route{Sticky: true, Strategy: routing.StrategyPriority}
 	if err := decode(r, &rt); err != nil {
 		return err
 	}
@@ -894,7 +898,7 @@ func (a *API) routeStatus(w http.ResponseWriter, r *http.Request, _ *gateway.Pri
 	}
 	list, ok := a.gw.RouteStatus(rt.Name)
 	if !ok {
-		return fail(core.ErrNotFound)
+		return fail(domain.ErrNotFound)
 	}
 	return reply(w, http.StatusOK, map[string]any{"route": rt.Name, "strategy": rt.Strategy, "status": list})
 }
@@ -946,7 +950,7 @@ func (a *API) deleteRoute(w http.ResponseWriter, r *http.Request, p *gateway.Pri
 		return fail(err)
 	}
 	if by := targetedBy(list, rt.Name); by != "" {
-		return fail(core.Invalid("route", "route "+by+" targets route "+rt.Name+"; change that target first"))
+		return fail(domain.Invalid("route", "route "+by+" targets route "+rt.Name+"; change that target first"))
 	}
 	if err := a.store.DeleteRoute(r.Context(), rt.ID); err != nil {
 		return fail(err)
@@ -990,7 +994,7 @@ func (a *API) putModel(w http.ResponseWriter, r *http.Request, p *gateway.Princi
 	if err := decode(r, &body); err != nil {
 		return err
 	}
-	m := core.Model{Name: r.PathValue("name"), Price: body.Price, ContextWindow: body.ContextWindow, MaxOutputTokens: body.MaxOutputTokens}
+	m := routing.Model{Name: r.PathValue("name"), Price: body.Price, ContextWindow: body.ContextWindow, MaxOutputTokens: body.MaxOutputTokens}
 	return a.saveModel(w, r, p, "put", &m)
 }
 
@@ -998,7 +1002,7 @@ func (a *API) putModel(w http.ResponseWriter, r *http.Request, p *gateway.Princi
 // model without settings starts empty.
 func (a *API) patchModel(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
 	m, err := a.store.Model(r.Context(), r.PathValue("name"))
-	if err != nil && !errors.Is(err, core.ErrNotFound) {
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return fail(err)
 	}
 	m.Name = r.PathValue("name")
@@ -1017,7 +1021,7 @@ func (a *API) patchModel(w http.ResponseWriter, r *http.Request, p *gateway.Prin
 	return a.saveModel(w, r, p, "update", &m)
 }
 
-func (a *API) saveModel(w http.ResponseWriter, r *http.Request, p *gateway.Principal, action string, m *core.Model) error {
+func (a *API) saveModel(w http.ResponseWriter, r *http.Request, p *gateway.Principal, action string, m *routing.Model) error {
 	if err := a.store.PutModel(r.Context(), m); err != nil {
 		return fail(err)
 	}

@@ -8,24 +8,25 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/access"
+
 	"github.com/luminyra/weir/internal/domain/pool"
 )
 
 type State struct {
-	Owner    core.Member
+	Owner    access.Member
 	Models   []string
 	Members  pool.Selection
 	Revision int64
 }
 
 type Reader interface {
-	PrivatePools(context.Context, core.Key) (State, error)
+	PrivatePools(context.Context, access.Key) (State, error)
 }
 
 // Plan returns the stored selection or a validated seed for an empty workspace.
 // Only explicitly supplied inputs are compared on subsequent starts.
-func Plan(ctx context.Context, r Reader, key core.Key, models []string, seed pool.Selection) (State, error) {
+func Plan(ctx context.Context, r Reader, key access.Key, models []string, seed pool.Selection) (State, error) {
 	current, err := r.PrivatePools(ctx, key)
 	if err != nil {
 		return State{}, err

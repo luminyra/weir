@@ -6,12 +6,15 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/spend"
+
 	"github.com/luminyra/cask"
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/weir/internal/application/apps"
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/app"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 type applicationPO struct {
@@ -82,7 +85,7 @@ func (s *Store) Commit(ctx context.Context, actor apps.Actor, action string, a *
 				return mapErr(err)
 			}
 			if old.Revision != a.Revision {
-				return core.ErrConflict
+				return domain.ErrConflict
 			}
 		}
 		a.Revision = rev
@@ -96,18 +99,18 @@ func (s *Store) Commit(ctx context.Context, actor apps.Actor, action string, a *
 		case "update":
 			err = s.applications.Update(ctx, &po, &po.Name, &po.Disabled, &po.Allowed, &po.WardIssuer, &po.WardAppID, &po.Revision, &po.UpdatedAt)
 		case "delete":
-			if _, e := s.Budget(ctx, core.Subject(core.SubjectApplication, a.ID.String())); !errors.Is(e, core.ErrNotFound) {
+			if _, e := s.Budget(ctx, spend.Subject(spend.SubjectApplication, a.ID.String())); !errors.Is(e, domain.ErrNotFound) {
 				if e != nil {
 					return e
 				}
-				return core.Invalid("application", "remove the application budget first")
+				return domain.Invalid("application", "remove the application budget first")
 			}
 			err = s.applications.Delete(ctx, a.ID)
 			if isForeignKey(err) {
-				return core.Invalid("application", "remove its keys first")
+				return domain.Invalid("application", "remove its keys first")
 			}
 		default:
-			return core.Invalid("action", "unknown application command")
+			return domain.Invalid("action", "unknown application command")
 		}
 		if err != nil {
 			return mapErr(err)
@@ -120,15 +123,15 @@ func (s *Store) Commit(ctx context.Context, actor apps.Actor, action string, a *
 func (s *Store) Access(ctx context.Context, id string) (inference.Principal, error) {
 	type row struct {
 		keyPO
-		Limits      cask.JSON[map[string][]core.Limit] `db:"limits"`
-		MemberName  string                             `db:"member_name"`
-		MemberEmail string                             `db:"member_email"`
-		Role        string                             `db:"role"`
-		Joined      time.Time                          `db:"joined"`
-		Modified    time.Time                          `db:"modified"`
-		AppName     string                             `db:"app_name"`
-		Grants      cask.JSON[[]string]                `db:"grants"`
-		Revision    int64                              `db:"revision"`
+		Limits      cask.JSON[map[string][]spend.Limit] `db:"limits"`
+		MemberName  string                              `db:"member_name"`
+		MemberEmail string                              `db:"member_email"`
+		Role        string                              `db:"role"`
+		Joined      time.Time                           `db:"joined"`
+		Modified    time.Time                           `db:"modified"`
+		AppName     string                              `db:"app_name"`
+		Grants      cask.JSON[[]string]                 `db:"grants"`
+		Revision    int64                               `db:"revision"`
 	}
 	r, err := s.db.Get[row](ctx, `SELECT k.*, m.name AS member_name, m.email AS member_email, m.role,
     m.created_at AS joined, m.updated_at AS modified, a.name AS app_name,
@@ -145,7 +148,7 @@ func (s *Store) Access(ctx context.Context, id string) (inference.Principal, err
 	k := r.domain()
 	limits := make(map[string][]budget.Limit, len(r.Limits.V))
 	for subject, items := range r.Limits.V {
-		b := core.Budget{Subject: subject, Limits: items}
+		b := spend.Budget{Subject: subject, Limits: items}
 		if err := b.Validate(); err != nil {
 			return inference.Principal{}, err
 		}
@@ -153,15 +156,15 @@ func (s *Store) Access(ctx context.Context, id string) (inference.Principal, err
 	}
 	return inference.Principal{
 		Key: &k, Limits: limits,
-		Member:      core.Member{ID: k.MemberID, Name: r.MemberName, Role: core.Role(r.Role), Email: r.MemberEmail, CreatedAt: r.Joined, UpdatedAt: r.Modified},
+		Member:      access.Member{ID: k.MemberID, Name: r.MemberName, Role: access.Role(r.Role), Email: r.MemberEmail, CreatedAt: r.Joined, UpdatedAt: r.Modified},
 		Application: app.Application{ID: k.ApplicationID, Name: r.AppName, Allowed: r.Grants.V, Revision: r.Revision},
 	}, nil
 }
 
 // WriteKey serializes policy changes with their audit and revision. A partial
 // update always applies to the latest committed key, including revocation.
-func (s *Store) WriteKey(ctx context.Context, actor apps.Actor, action, id string, apply func(context.Context, *core.Key) error) (core.Key, error) {
-	var key core.Key
+func (s *Store) WriteKey(ctx context.Context, actor apps.Actor, action, id string, apply func(context.Context, *access.Key) error) (access.Key, error) {
+	var key access.Key
 	err := s.Tx(ctx, func(ctx context.Context) error {
 		revision, err := s.revise(ctx)
 		if err != nil {
@@ -187,7 +190,7 @@ func (s *Store) WriteKey(ctx context.Context, actor apps.Actor, action, id strin
 		case "delete":
 			err = s.DeleteKey(ctx, id)
 		default:
-			return core.Invalid("action", "unknown key command")
+			return domain.Invalid("action", "unknown key command")
 		}
 		if err != nil {
 			return err

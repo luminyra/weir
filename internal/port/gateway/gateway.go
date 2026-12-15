@@ -18,6 +18,10 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/lane"
 	"github.com/luminyra/memo"
 	"github.com/luminyra/resil"
@@ -25,7 +29,6 @@ import (
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/catalog"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/pricing"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -36,7 +39,7 @@ const KeyPrefix = "weir"
 // KeyStore reads keys by ID.
 type KeyStore interface {
 	inference.Reader
-	Key(ctx context.Context, id string) (core.Key, error)
+	Key(ctx context.Context, id string) (access.Key, error)
 }
 
 // Recorder takes usage records; it must not block.
@@ -134,7 +137,7 @@ type Options struct {
 type Gateway struct {
 	o        Options
 	state    atomic.Pointer[State]
-	keys     *memo.Cache[string, *core.Key]
+	keys     *memo.Cache[string, *access.Key]
 	verifier *seal.APIKeyVerifier
 	health   *health
 	affinity *affinity
@@ -150,7 +153,7 @@ type Gateway struct {
 
 // CooldownStore records a target's cooldown for every instance.
 type CooldownStore interface {
-	SetCooldown(ctx context.Context, c core.Cooldown) error
+	SetCooldown(ctx context.Context, c upstream.Cooldown) error
 }
 
 // keyLimiter caps the keys of one requests-per-minute value: a local
@@ -206,13 +209,13 @@ func New(st *State, o Options) (*Gateway, error) {
 		tracer: tracerOf(o.TracerProvider)}
 	g.state.Store(st)
 	var err error
-	g.keys, err = memo.New(memo.Config[string, *core.Key]{
+	g.keys, err = memo.New(memo.Config[string, *access.Key]{
 		Capacity: 10000, TTL: o.KeyCacheTTL, CacheMissing: true,
-		Loader: func(ctx context.Context, ids []string) (map[string]*core.Key, error) {
-			out := make(map[string]*core.Key, len(ids))
+		Loader: func(ctx context.Context, ids []string) (map[string]*access.Key, error) {
+			out := make(map[string]*access.Key, len(ids))
 			for _, id := range ids {
 				k, err := o.Keys.Key(ctx, id)
-				if errors.Is(err, core.ErrNotFound) {
+				if errors.Is(err, domain.ErrNotFound) {
 					continue
 				}
 				if err != nil {
@@ -284,7 +287,7 @@ func (g *Gateway) ForgetKeys() { g.keys.Purge() }
 // sealStore serves seal's key lookups from the gateway's key cache, so a
 // key is read from the database once per KeyCacheTTL for both.
 type sealStore struct {
-	keys *memo.Cache[string, *core.Key]
+	keys *memo.Cache[string, *access.Key]
 }
 
 func (s sealStore) APIKey(ctx context.Context, id string) (*seal.APIKey, error) {
@@ -337,7 +340,7 @@ func (g *Gateway) Authenticate(r *http.Request) (*Principal, error) {
 		return nil, seal.ErrUnauthenticated
 	}
 	p, err := inference.Admit(ctx, g.o.Keys, k, g.o.now())
-	if errors.Is(err, core.ErrNotFound) {
+	if errors.Is(err, domain.ErrNotFound) {
 		return nil, seal.ErrUnauthenticated
 	}
 	if err != nil {
@@ -358,7 +361,7 @@ func requestKey(r *http.Request) string {
 }
 
 // limit admits a request of the key under its requests-per-minute cap.
-func (g *Gateway) limit(ctx context.Context, k *core.Key) bool {
+func (g *Gateway) limit(ctx context.Context, k *access.Key) bool {
 	rpm := k.RPM
 	if rpm == 0 {
 		rpm = g.o.DefaultRPM
@@ -405,7 +408,7 @@ func (g *Gateway) limiter(rpm int) (*keyLimiter, error) {
 
 // ApplyCooldowns takes cooldowns other instances recorded. A cooldown that
 // ends sooner than the one in place changes nothing.
-func (g *Gateway) ApplyCooldowns(cs ...core.Cooldown) {
+func (g *Gateway) ApplyCooldowns(cs ...upstream.Cooldown) {
 	for _, c := range cs {
 		if c.Clear {
 			g.health.clear(c.Target)

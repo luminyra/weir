@@ -7,9 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/spend"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/provider"
 )
 
@@ -25,8 +28,8 @@ func passUpstream(w http.ResponseWriter, r *http.Request, body []byte) {
 	}
 }
 
-func kindRoute(name, kind string, targets ...core.Target) core.Route {
-	rt := newRoute(name, core.StrategyPriority, targets...)
+func kindRoute(name, kind string, targets ...routing.Target) routing.Route {
+	rt := newRoute(name, routing.StrategyPriority, targets...)
 	rt.Kind = kind
 	return rt
 }
@@ -34,14 +37,14 @@ func kindRoute(name, kind string, targets ...core.Target) core.Route {
 func TestEmbeddings(t *testing.T) {
 	up := newFake(t, passUpstream)
 	chat := newFake(t, openAIUpstream)
-	e := newEnv(t, []core.Provider{
+	e := newEnv(t, []upstream.Provider{
 		newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"}),
 		newProvider("c", "openai-compatible", map[string]string{"openai": chat.srv.URL + "/v1"}),
-	}, []core.Route{
-		kindRoute("emb", core.KindEmbedding, target("a", "emb-up", 0, 0)),
-		newRoute("m", core.StrategyPriority, target("c", "up-model", 0, 0)),
+	}, []routing.Route{
+		kindRoute("emb", routing.KindEmbedding, target("a", "emb-up", 0, 0)),
+		newRoute("m", routing.StrategyPriority, target("c", "up-model", 0, 0)),
 	})
-	e.prices.SetModels([]core.Model{{Name: "emb-up", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: toll.DollarPerMillion}}}})
+	e.prices.SetModels([]routing.Model{{Name: "emb-up", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: toll.DollarPerMillion}}}})
 
 	r := e.post("/v1/embeddings", `{"model":"emb","input":["hello","world"],"dimensions":2}`)
 	if r.status != 200 || dig(r.json, "model") != "emb-up" || dig(r.json, "data", 0, "embedding", 1) != 0.2 {
@@ -94,14 +97,14 @@ func TestEmbeddingsFailoverAndErrors(t *testing.T) {
 		writeBody(w, 503, `{"error":{"message":"busy"}}`)
 	})
 	up := newFake(t, passUpstream)
-	e := newEnv(t, []core.Provider{
+	e := newEnv(t, []upstream.Provider{
 		newProvider("a", "openai-compatible", map[string]string{"openai": bad.srv.URL + "/v1"}),
 		newProvider("b", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"}),
 		newProvider("g", "gemini", nil),
-	}, []core.Route{
-		kindRoute("emb", core.KindEmbedding, target("a", "e1", 1, 0), target("b", "e2", 0, 0)),
-		kindRoute("only-bad", core.KindEmbedding, target("a", "e3", 0, 0)),
-		kindRoute("gem", core.KindEmbedding, target("g", "text-embedding-004", 0, 0)),
+	}, []routing.Route{
+		kindRoute("emb", routing.KindEmbedding, target("a", "e1", 1, 0), target("b", "e2", 0, 0)),
+		kindRoute("only-bad", routing.KindEmbedding, target("a", "e3", 0, 0)),
+		kindRoute("gem", routing.KindEmbedding, target("g", "text-embedding-004", 0, 0)),
 	})
 	r := e.post("/v1/embeddings", `{"model":"emb","input":"x"}`)
 	if r.status != 200 || e.rec.last(t).Provider != "b" || e.rec.last(t).Attempts != 2 {
@@ -131,10 +134,10 @@ func TestRerank(t *testing.T) {
 	voyage := newProvider("v", "voyage", map[string]string{"rerank": up.srv.URL + "/v1"})
 	jina := newProvider("j", "jina", map[string]string{"rerank": up.srv.URL + "/v1"})
 	chatOnly := newProvider("c", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})
-	e := newEnv(t, []core.Provider{voyage, jina, chatOnly}, []core.Route{
-		kindRoute("rv", core.KindRerank, target("v", "rerank-2", 0, 0)),
-		kindRoute("rj", core.KindRerank, target("j", "jina-reranker-v2", 0, 0)),
-		kindRoute("rc", core.KindRerank, target("c", "x", 0, 0)),
+	e := newEnv(t, []upstream.Provider{voyage, jina, chatOnly}, []routing.Route{
+		kindRoute("rv", routing.KindRerank, target("v", "rerank-2", 0, 0)),
+		kindRoute("rj", routing.KindRerank, target("j", "jina-reranker-v2", 0, 0)),
+		kindRoute("rc", routing.KindRerank, target("c", "x", 0, 0)),
 	})
 	body := `{"model":"rv","query":"q","documents":["a","b"],"top_n":1,"return_documents":true}`
 	r := e.post("/v1/rerank", body)
@@ -166,12 +169,12 @@ func TestPassthroughBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tracker.Close() })
-	e := newEnv(t, []core.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})},
-		[]core.Route{kindRoute("emb", core.KindEmbedding, target("a", "emb-up", 0, 0)), kindRoute("free", core.KindEmbedding, target("a", "unpriced", 0, 0))},
+	e := newEnv(t, []upstream.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})},
+		[]routing.Route{kindRoute("emb", routing.KindEmbedding, target("a", "emb-up", 0, 0)), kindRoute("free", routing.KindEmbedding, target("a", "unpriced", 0, 0))},
 		func(o *Options) { o.Budget = tracker })
-	e.prices.SetModels([]core.Model{{Name: "emb-up", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: 1000 * toll.DollarPerMillion}}}})
-	subject := core.Subject(core.SubjectMember, e.member.ID.String())
-	e.setBudget(core.Budget{Subject: subject, Limits: []core.Limit{{Window: "day", Max: toll.Cent}}})
+	e.prices.SetModels([]routing.Model{{Name: "emb-up", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: 1000 * toll.DollarPerMillion}}}})
+	subject := spend.Subject(spend.SubjectMember, e.member.ID.String())
+	e.setBudget(spend.Budget{Subject: subject, Limits: []spend.Limit{{Window: "day", Max: toll.Cent}}})
 	e.apply()
 	if r := e.post("/v1/embeddings", `{"model":"emb","input":"x"}`); r.status != 200 {
 		t.Fatalf("first: %d %s", r.status, r.body)
@@ -213,9 +216,9 @@ func TestPassBodyAndTokens(t *testing.T) {
 func TestProbeKinds(t *testing.T) {
 	up := newFake(t, passUpstream)
 	p := newProvider("v", "voyage", map[string]string{"openai": up.srv.URL + "/v1", "rerank": up.srv.URL + "/v1"})
-	e := newEnv(t, []core.Provider{p}, []core.Route{
-		kindRoute("emb", core.KindEmbedding, target("v", "voyage-3", 0, 0)),
-		kindRoute("rr", core.KindRerank, target("v", "rerank-2", 0, 0)),
+	e := newEnv(t, []upstream.Provider{p}, []routing.Route{
+		kindRoute("emb", routing.KindEmbedding, target("v", "voyage-3", 0, 0)),
+		kindRoute("rr", routing.KindRerank, target("v", "rerank-2", 0, 0)),
 	})
 	res, err := e.gw.Probe(t.Context(), p, "", "", "voyage-3", nil)
 	if err != nil || len(res) != 1 || !res[0].OK || !strings.HasSuffix(res[0].URL, "/embeddings") {
@@ -233,16 +236,16 @@ func TestProbeKinds(t *testing.T) {
 	if len(res) != 1 || res[0].OK || !strings.Contains(res[0].Error, "rerank requests") {
 		t.Errorf("forced rerank: %+v", res)
 	}
-	if probeOp(core.KindChat, provider.Endpoint{Dialect: "openai"}) != provider.OpGenerate {
+	if probeOp(routing.KindChat, provider.Endpoint{Dialect: "openai"}) != provider.OpGenerate {
 		t.Error("chat op")
 	}
 	// The prober tests a target with a request of its route's kind.
 	pr := e.gw.NewProber(ProberOptions{})
 	up2 := e.gw.State().upstreams["v"]
-	if err := pr.probeTarget(t.Context(), up2, "voyage-3", core.KindEmbedding, nil); err != nil {
+	if err := pr.probeTarget(t.Context(), up2, "voyage-3", routing.KindEmbedding, nil); err != nil {
 		t.Errorf("probe embedding target: %v", err)
 	}
-	if err := pr.probeTarget(t.Context(), up2, "rerank-2", core.KindRerank, nil); err != nil {
+	if err := pr.probeTarget(t.Context(), up2, "rerank-2", routing.KindRerank, nil); err != nil {
 		t.Errorf("probe rerank target: %v", err)
 	}
 }

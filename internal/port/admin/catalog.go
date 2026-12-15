@@ -4,11 +4,13 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/routing"
+
 	"github.com/luminyra/errs"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/trans"
 	"github.com/luminyra/weir/internal/catalog"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
 
@@ -47,12 +49,12 @@ func (a *API) syncCatalog(w http.ResponseWriter, r *http.Request, p *gateway.Pri
 func (a *API) catalogModel(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
 	name := r.PathValue("name")
 	out := struct {
-		Name            string        `json:"name"`
-		Info            *catalog.Info `json:"info,omitempty"`
-		Override        *core.Model   `json:"override,omitempty"`
-		Price           *toll.Price   `json:"price,omitempty"`
-		ContextWindow   int           `json:"context_window,omitempty"`
-		MaxOutputTokens int           `json:"max_output_tokens,omitempty"`
+		Name            string         `json:"name"`
+		Info            *catalog.Info  `json:"info,omitempty"`
+		Override        *routing.Model `json:"override,omitempty"`
+		Price           *toll.Price    `json:"price,omitempty"`
+		ContextWindow   int            `json:"context_window,omitempty"`
+		MaxOutputTokens int            `json:"max_output_tokens,omitempty"`
 	}{Name: name}
 	if a.catalog != nil {
 		if info, ok := a.catalog.Lookup(name); ok {
@@ -85,7 +87,7 @@ func (a *API) catalogModel(w http.ResponseWriter, r *http.Request, _ *gateway.Pr
 		}
 	}
 	if out.Info == nil && out.Override == nil && out.Price == nil {
-		return fail(core.ErrNotFound)
+		return fail(domain.ErrNotFound)
 	}
 	return reply(w, http.StatusOK, out)
 }

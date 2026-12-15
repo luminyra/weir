@@ -12,9 +12,11 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/lane"
 	"github.com/luminyra/resil"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/provider"
 )
 
@@ -22,10 +24,10 @@ import (
 // can take a request.
 type candidate struct {
 	up       *Upstream
-	target   core.Target
+	target   routing.Target
 	endpoint provider.Endpoint
 	// cred is nil for a provider without credentials.
-	cred *core.Credential
+	cred *upstream.Credential
 	// window and output are the model's context window and output limit
 	// in tokens, zero when unknown.
 	window, output int
@@ -41,7 +43,7 @@ type candidate struct {
 type hop struct {
 	key              string
 	priority, weight int
-	strategy         core.Strategy
+	strategy         routing.Strategy
 	// route names a nested route, empty for a target.
 	route string
 }
@@ -92,7 +94,7 @@ func splitID(id string) (prov, model string, cred uuid.UUID, ok bool) {
 
 // credentials returns the candidates of a target, one per credential of
 // its provider, or one without a credential when the provider has none.
-func credentials(up *Upstream, t core.Target, e provider.Endpoint) []candidate {
+func credentials(up *Upstream, t routing.Target, e provider.Endpoint) []candidate {
 	if len(up.Pool) == 0 {
 		return []candidate{{up: up, target: t, endpoint: e}}
 	}
@@ -105,17 +107,17 @@ func credentials(up *Upstream, t core.Target, e provider.Endpoint) []candidate {
 
 // expand lists the candidates of a route, in its order, each target with
 // every credential of its provider, nested routes expanded in their
-// place down to core.MaxNesting levels. endpoint chooses a target's
+// place down to routing.MaxNesting levels. endpoint chooses a target's
 // endpoint, or leaves the target out.
-func expand(st *State, rt *core.Route, endpoint func(up *Upstream, t core.Target) (provider.Endpoint, bool)) []candidate {
+func expand(st *State, rt *routing.Route, endpoint func(up *Upstream, t routing.Target) (provider.Endpoint, bool)) []candidate {
 	var out []candidate
-	var walk func(rt *core.Route, prefix []hop, depth int)
-	walk = func(rt *core.Route, prefix []hop, depth int) {
+	var walk func(rt *routing.Route, prefix []hop, depth int)
+	walk = func(rt *routing.Route, prefix []hop, depth int) {
 		for _, t := range rt.Targets {
 			h := hop{priority: t.Priority, weight: t.Weight, strategy: rt.Strategy}
 			if t.Route != "" {
 				inner, ok := st.routes[strings.ToLower(t.Route)]
-				if !ok || depth >= core.MaxNesting || !inner.Is(kindOr(rt)) {
+				if !ok || depth >= routing.MaxNesting || !inner.Is(kindOr(rt)) {
 					continue
 				}
 				h.key, h.route = routeKey(inner.Name), inner.Name
@@ -142,9 +144,9 @@ func expand(st *State, rt *core.Route, endpoint func(up *Upstream, t core.Target
 	return out
 }
 
-func kindOr(rt *core.Route) string {
+func kindOr(rt *routing.Route) string {
 	if rt.Kind == "" {
-		return core.KindChat
+		return routing.KindChat
 	}
 	return rt.Kind
 }
@@ -152,8 +154,8 @@ func kindOr(rt *core.Route) string {
 // candidates lists the targets of a route that speak a dialect the
 // request can be sent in, in the route's order, each with every
 // credential of its provider.
-func candidates(st *State, rt *core.Route, client string, stateful bool) []candidate {
-	return expand(st, rt, func(up *Upstream, t core.Target) (provider.Endpoint, bool) {
+func candidates(st *State, rt *routing.Route, client string, stateful bool) []candidate {
+	return expand(st, rt, func(up *Upstream, t routing.Target) (provider.Endpoint, bool) {
 		return provider.Choose(up.Endpoints, client, t.Model, stateful)
 	})
 }
@@ -182,7 +184,7 @@ func newHealth(cfg resil.OutlierConfig[string], now func() time.Time) (*health, 
 	if err != nil {
 		return nil, err
 	}
-	return &health{cools: map[string]cooling{}, off: map[string]bool{}, offCreds: map[uuid.UUID]bool{}, outlier: d, speeds: newSpeeds(), quotas: &quotas{m: map[uuid.UUID]core.Quota{}}, now: now}, nil
+	return &health{cools: map[string]cooling{}, off: map[string]bool{}, offCreds: map[uuid.UUID]bool{}, outlier: d, speeds: newSpeeds(), quotas: &quotas{m: map[uuid.UUID]upstream.Quota{}}, now: now}, nil
 }
 
 // available reports whether c may take a request, and when not because it
@@ -369,7 +371,7 @@ type unavailable struct {
 // credential, and only the sessions of one that leaves move. A usable
 // candidate whose id is prefer, the one whose prompt cache is warm for
 // the session, goes before any choice.
-func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[string]bool, seed, prefer string, rnd func(int) int) (candidate, bool, unavailable) {
+func (h *health) pick(cands []candidate, strategy routing.Strategy, tried map[string]bool, seed, prefer string, rnd func(int) int) (candidate, bool, unavailable) {
 	var why unavailable
 	why.rateLimit = true
 	usable := make([]candidate, 0, len(cands))
@@ -403,7 +405,7 @@ func (h *health) pick(cands []candidate, strategy core.Strategy, tried map[strin
 }
 
 // member is c's member of the route at a level of its path.
-func (c candidate) member(level int, strategy core.Strategy) hop {
+func (c candidate) member(level int, strategy routing.Strategy) hop {
 	if level < len(c.path) {
 		return c.path[level]
 	}
@@ -414,9 +416,9 @@ func (c candidate) member(level int, strategy core.Strategy) hop {
 func (c candidate) leaf(level int) bool { return level >= len(c.path)-1 }
 
 // choose picks among usable candidates at a level of their paths.
-func (h *health) choose(usable []candidate, strategy core.Strategy, level int, seed string, rnd func(int) int) candidate {
-	strategy = cmp.Or(usable[0].member(level, strategy).strategy, core.StrategyPriority)
-	if strategy == core.StrategyPriority {
+func (h *health) choose(usable []candidate, strategy routing.Strategy, level int, seed string, rnd func(int) int) candidate {
+	strategy = cmp.Or(usable[0].member(level, strategy).strategy, routing.StrategyPriority)
+	if strategy == routing.StrategyPriority {
 		top := usable[0].member(level, strategy).priority
 		for _, c := range usable[1:] {
 			top = max(top, c.member(level, strategy).priority)
@@ -439,9 +441,9 @@ func (h *health) choose(usable []candidate, strategy core.Strategy, level int, s
 	switch {
 	case seed != "":
 		group = byKey[keys[rendezvous(len(keys), seed, func(i int) string { return keys[i] }, weight)]]
-	case strategy == core.StrategyFastest:
+	case strategy == routing.StrategyFastest:
 		group = byKey[keys[h.speeds.fastest(len(keys), func(i int) (speed, bool) { return h.speeds.best(byKey[keys[i]], now) }, now, rnd)]]
-	case strategy == core.StrategyQuota:
+	case strategy == routing.StrategyQuota:
 		group = byKey[keys[h.byQuota(len(keys), func(i int) []candidate { return byKey[keys[i]] }, weight, now, rnd)]]
 	default:
 		group = byKey[keys[weighted(len(keys), weight, rnd)]]
@@ -456,9 +458,9 @@ func (h *health) choose(usable []candidate, strategy core.Strategy, level int, s
 	switch {
 	case seed != "":
 		return group[rendezvous(len(group), seed, func(i int) string { return group[i].cred.ID.String() }, credWeight)]
-	case strategy == core.StrategyFastest:
+	case strategy == routing.StrategyFastest:
 		return group[h.speeds.fastest(len(group), func(i int) (speed, bool) { return h.speeds.get(group[i].id()) }, now, rnd)]
-	case strategy == core.StrategyQuota:
+	case strategy == routing.StrategyQuota:
 		return group[h.byQuota(len(group), func(i int) []candidate { return group[i : i+1] }, credWeight, now, rnd)]
 	}
 	return group[weighted(len(group), credWeight, rnd)]

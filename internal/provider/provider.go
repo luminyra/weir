@@ -14,9 +14,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/codec/yaml"
 	"github.com/luminyra/weir/internal/cloud"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 //go:embed presets.yaml
@@ -117,24 +119,24 @@ const (
 // it; stream selects their streaming method.
 func (e Endpoint) URL(op Op, model string, stream bool) string {
 	switch {
-	case e.Dialect == core.EndpointRerank:
+	case e.Dialect == upstream.EndpointRerank:
 		if op == OpRerank {
 			return e.Base + "/rerank"
 		}
 		return ""
-	case op == OpRerank, op == OpEmbed && e.Dialect != core.DialectOpenAI:
+	case op == OpRerank, op == OpEmbed && e.Dialect != upstream.DialectOpenAI:
 		return ""
 	}
 	switch e.Platform {
-	case core.PlatformVertex:
+	case upstream.PlatformVertex:
 		return e.vertexURL(op, model, stream)
-	case core.PlatformBedrock:
+	case upstream.PlatformBedrock:
 		return e.bedrockURL(op, model, stream)
-	case core.PlatformAzure:
+	case upstream.PlatformAzure:
 		return e.azureURL(op, model)
 	}
 	switch e.Dialect {
-	case core.DialectOpenAI:
+	case upstream.DialectOpenAI:
 		switch op {
 		case OpModels:
 			return e.Base + "/models"
@@ -142,7 +144,7 @@ func (e Endpoint) URL(op Op, model string, stream bool) string {
 			return e.Base + "/embeddings"
 		}
 		return e.Base + "/chat/completions"
-	case core.DialectResponses:
+	case upstream.DialectResponses:
 		switch op {
 		case OpModels:
 			return e.Base + "/models"
@@ -150,7 +152,7 @@ func (e Endpoint) URL(op Op, model string, stream bool) string {
 			return e.Base + "/responses/input_tokens"
 		}
 		return e.Base + "/responses"
-	case core.DialectAnthropic:
+	case upstream.DialectAnthropic:
 		switch op {
 		case OpModels:
 			return e.Base + "/v1/models"
@@ -158,7 +160,7 @@ func (e Endpoint) URL(op Op, model string, stream bool) string {
 			return e.Base + "/v1/messages/count_tokens"
 		}
 		return e.Base + "/v1/messages"
-	case core.DialectGemini:
+	case upstream.DialectGemini:
 		switch {
 		case op == OpModels:
 			return e.Base + "/models"
@@ -180,7 +182,7 @@ func (e Endpoint) vertexURL(op Op, model string, stream bool) string {
 	}
 	m := e.Base + "/models/" + url.PathEscape(model)
 	switch e.Dialect {
-	case core.DialectAnthropic:
+	case upstream.DialectAnthropic:
 		switch {
 		case op == OpModels:
 			return ""
@@ -190,7 +192,7 @@ func (e Endpoint) vertexURL(op Op, model string, stream bool) string {
 			return m + ":streamRawPredict"
 		}
 		return m + ":rawPredict"
-	case core.DialectGemini:
+	case upstream.DialectGemini:
 		switch {
 		case op == OpModels:
 			return ""
@@ -207,7 +209,7 @@ func (e Endpoint) vertexURL(op Op, model string, stream bool) string {
 // bedrockURL serves Bedrock's InvokeModel API, which speaks the Anthropic
 // Messages body.
 func (e Endpoint) bedrockURL(op Op, model string, stream bool) string {
-	if e.Dialect != core.DialectAnthropic || op != OpGenerate {
+	if e.Dialect != upstream.DialectAnthropic || op != OpGenerate {
 		return ""
 	}
 	// The AWS SDKs escape the colon of a model version too.
@@ -227,9 +229,9 @@ func (e Endpoint) azureURL(op Op, model string) string {
 			return e.Base + "/v1/models"
 		case op == OpEmbed:
 			return e.Base + "/v1/embeddings"
-		case e.Dialect == core.DialectResponses && op == OpCountTokens:
+		case e.Dialect == upstream.DialectResponses && op == OpCountTokens:
 			return ""
-		case e.Dialect == core.DialectResponses:
+		case e.Dialect == upstream.DialectResponses:
 			return e.Base + "/v1/responses"
 		case op == OpCountTokens:
 			return ""
@@ -244,7 +246,7 @@ func (e Endpoint) azureURL(op Op, model string) string {
 		return ""
 	case op == OpEmbed:
 		return e.Base + "/deployments/" + url.PathEscape(model) + "/embeddings" + q
-	case e.Dialect == core.DialectResponses:
+	case e.Dialect == upstream.DialectResponses:
 		return e.Base + "/responses" + q
 	}
 	return e.Base + "/deployments/" + url.PathEscape(model) + "/chat/completions" + q
@@ -255,10 +257,10 @@ func (e Endpoint) azureURL(op Op, model string) string {
 // the model in the URL; Vertex AI counts Gemini tokens from a bare
 // request. beta is the client's Anthropic-Beta header.
 func (e Endpoint) Shape(op Op, body []byte, beta []string) ([]byte, error) {
-	if e.Platform != core.PlatformVertex && e.Platform != core.PlatformBedrock {
+	if e.Platform != upstream.PlatformVertex && e.Platform != upstream.PlatformBedrock {
 		return body, nil
 	}
-	if e.Dialect != core.DialectAnthropic {
+	if e.Dialect != upstream.DialectAnthropic {
 		return body, nil
 	}
 	var m map[string]jsontext.Value
@@ -268,7 +270,7 @@ func (e Endpoint) Shape(op Op, body []byte, beta []string) ([]byte, error) {
 	if op == OpGenerate {
 		delete(m, "model")
 		version := VertexAnthropicVersion
-		if e.Platform == core.PlatformBedrock {
+		if e.Platform == upstream.PlatformBedrock {
 			version = BedrockAnthropicVersion
 			delete(m, "stream") // the URL says it
 		}
@@ -294,17 +296,17 @@ func (e Endpoint) Authorize(h http.Header, credential string) {
 	if credential == "" {
 		return
 	}
-	if e.Platform == core.PlatformAzure {
+	if e.Platform == upstream.PlatformAzure {
 		h.Set("Api-Key", credential)
 		return
 	}
 	switch e.Dialect {
-	case core.DialectAnthropic:
+	case upstream.DialectAnthropic:
 		h.Set("X-Api-Key", credential)
 		if e.Auth == AuthBoth {
 			h.Set("Authorization", "Bearer "+credential)
 		}
-	case core.DialectGemini:
+	case upstream.DialectGemini:
 		h.Set("X-Goog-Api-Key", credential)
 	default:
 		h.Set("Authorization", "Bearer "+credential)
@@ -313,12 +315,12 @@ func (e Endpoint) Authorize(h http.Header, credential string) {
 
 // Endpoints resolves the endpoints of p: its preset's, overridden by its
 // own. It fails for an unknown preset or a provider with no endpoint.
-func Endpoints(p *core.Provider) (map[string]Endpoint, error) {
+func Endpoints(p *upstream.Provider) (map[string]Endpoint, error) {
 	var preset Preset
 	if p.Preset != "" {
 		var ok bool
 		if preset, ok = LookupPreset(p.Preset); !ok {
-			return nil, core.Invalid("preset", fmt.Sprintf("unknown preset %q", p.Preset))
+			return nil, domain.Invalid("preset", fmt.Sprintf("unknown preset %q", p.Preset))
 		}
 	}
 	auth := preset.Auth
@@ -344,7 +346,7 @@ func Endpoints(p *core.Provider) (map[string]Endpoint, error) {
 		out[dialect] = Endpoint{
 			Dialect: dialect, Base: base, Auth: auth, Platform: platform,
 			Region: opts["region"], APIVersion: opts["api_version"],
-			Compat: dialect == core.DialectOpenAI && p.Preset != "openai" && platform != core.PlatformAzure,
+			Compat: dialect == upstream.DialectOpenAI && p.Preset != "openai" && platform != upstream.PlatformAzure,
 		}
 	}
 	for d, base := range preset.Endpoints {
@@ -359,23 +361,23 @@ func Endpoints(p *core.Provider) (map[string]Endpoint, error) {
 		return nil, problem
 	}
 	if len(out) == 0 {
-		return nil, core.Invalid("endpoints", "the provider has no endpoint; set one, such as endpoints.openai")
+		return nil, domain.Invalid("endpoints", "the provider has no endpoint; set one, such as endpoints.openai")
 	}
 	if err := supported(platform, out); err != nil {
 		return nil, err
 	}
-	if platform == core.PlatformBedrock && opts["region"] == "" {
-		return nil, core.Invalid("options.region", "Bedrock needs options.region, such as us-east-1")
+	if platform == upstream.PlatformBedrock && opts["region"] == "" {
+		return nil, domain.Invalid("options.region", "Bedrock needs options.region, such as us-east-1")
 	}
 	return out, nil
 }
 
 // options returns p's options with the platform's defaults: Vertex AI's
 // global region and the project of its first service account key.
-func options(p *core.Provider, platform string) map[string]string {
+func options(p *upstream.Provider, platform string) map[string]string {
 	opts := map[string]string{}
 	maps.Copy(opts, p.Options)
-	if platform == core.PlatformVertex {
+	if platform == upstream.PlatformVertex {
 		if opts["region"] == "" {
 			opts["region"] = "global"
 		}
@@ -401,12 +403,12 @@ func fill(base string, opts map[string]string) (string, error) {
 		}
 		j := strings.IndexByte(base[i:], '}')
 		if j < 0 {
-			return "", core.Invalid("endpoints", "unclosed { in "+base)
+			return "", domain.Invalid("endpoints", "unclosed { in "+base)
 		}
 		key := base[i+1 : i+j]
 		v := opts[key]
 		if v == "" {
-			return "", core.Invalid("options."+key, "the provider needs options."+key)
+			return "", domain.Invalid("options."+key, "the provider needs options."+key)
 		}
 		base = base[:i] + v + base[i+j+1:]
 	}
@@ -414,9 +416,9 @@ func fill(base string, opts map[string]string) (string, error) {
 
 // platformDialects are the dialects each platform serves.
 var platformDialects = map[string][]string{
-	core.PlatformVertex:  {core.DialectAnthropic, core.DialectGemini},
-	core.PlatformBedrock: {core.DialectAnthropic},
-	core.PlatformAzure:   {core.DialectOpenAI, core.DialectResponses},
+	upstream.PlatformVertex:  {upstream.DialectAnthropic, upstream.DialectGemini},
+	upstream.PlatformBedrock: {upstream.DialectAnthropic},
+	upstream.PlatformAzure:   {upstream.DialectOpenAI, upstream.DialectResponses},
 }
 
 func supported(platform string, eps map[string]Endpoint) error {
@@ -425,7 +427,7 @@ func supported(platform string, eps map[string]Endpoint) error {
 	}
 	for d := range eps {
 		if !slices.Contains(platformDialects[platform], d) {
-			return core.Invalid("endpoints."+d, platform+" serves only the "+strings.Join(platformDialects[platform], " and ")+" dialects")
+			return domain.Invalid("endpoints."+d, platform+" serves only the "+strings.Join(platformDialects[platform], " and ")+" dialects")
 		}
 	}
 	return nil
@@ -434,10 +436,10 @@ func supported(platform string, eps map[string]Endpoint) error {
 // preference orders the upstream dialects to try for a client dialect:
 // its own first, then the ones that lose least in translation.
 var preference = map[string][]string{
-	core.DialectOpenAI:    {core.DialectOpenAI, core.DialectResponses, core.DialectAnthropic, core.DialectGemini},
-	core.DialectResponses: {core.DialectResponses, core.DialectOpenAI, core.DialectAnthropic, core.DialectGemini},
-	core.DialectAnthropic: {core.DialectAnthropic, core.DialectResponses, core.DialectOpenAI, core.DialectGemini},
-	core.DialectGemini:    {core.DialectGemini, core.DialectOpenAI, core.DialectResponses, core.DialectAnthropic},
+	upstream.DialectOpenAI:    {upstream.DialectOpenAI, upstream.DialectResponses, upstream.DialectAnthropic, upstream.DialectGemini},
+	upstream.DialectResponses: {upstream.DialectResponses, upstream.DialectOpenAI, upstream.DialectAnthropic, upstream.DialectGemini},
+	upstream.DialectAnthropic: {upstream.DialectAnthropic, upstream.DialectResponses, upstream.DialectOpenAI, upstream.DialectGemini},
+	upstream.DialectGemini:    {upstream.DialectGemini, upstream.DialectOpenAI, upstream.DialectResponses, upstream.DialectAnthropic},
 }
 
 // Choose picks the endpoint to send a client dialect's request to. A
@@ -460,9 +462,9 @@ func Choose(endpoints map[string]Endpoint, client, model string, stateful bool) 
 // each publisher's models from its own endpoint: Claude from Anthropic's,
 // the rest from Google's.
 func (e Endpoint) Serves(model string) bool {
-	if e.Platform != core.PlatformVertex {
+	if e.Platform != upstream.PlatformVertex {
 		return true
 	}
 	claude := strings.HasPrefix(strings.ToLower(model), "claude")
-	return claude == (e.Dialect == core.DialectAnthropic)
+	return claude == (e.Dialect == upstream.DialectAnthropic)
 }

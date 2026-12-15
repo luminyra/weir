@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 func TestLongCache(t *testing.T) {
@@ -30,12 +31,12 @@ func TestLongCache(t *testing.T) {
 
 func TestStickinessMode(t *testing.T) {
 	for _, c := range []struct {
-		rt   core.Route
-		want core.Stickiness
+		rt   routing.Route
+		want routing.Stickiness
 	}{
-		{core.Route{}, core.StickyOff},
-		{core.Route{Sticky: true}, core.StickyAuto},
-		{core.Route{Sticky: true, Stickiness: core.StickySession}, core.StickySession},
+		{routing.Route{}, routing.StickyOff},
+		{routing.Route{Sticky: true}, routing.StickyAuto},
+		{routing.Route{Sticky: true, Stickiness: routing.StickySession}, routing.StickySession},
 	} {
 		if got := stickiness(&c.rt); got != c.want {
 			t.Errorf("%+v: %s", c.rt, got)
@@ -71,14 +72,14 @@ func (s *sharedSessions) Affinity(_ context.Context, key string) (string, time.T
 
 func TestAutoStickiness(t *testing.T) {
 	a, b := newFake(t, openAIUpstream), newFake(t, openAIUpstream)
-	rt := newRoute("m", core.StrategyWeighted, target("a", "up-model", 0, 1), target("b", "up-model", 0, 1))
+	rt := newRoute("m", routing.StrategyWeighted, target("a", "up-model", 0, 1), target("b", "up-model", 0, 1))
 	rt.Sticky = true
 	n := 0
 	shared := &sharedSessions{m: map[string]warm{}, saved: make(chan struct{}, 10)}
-	e := newEnv(t, []core.Provider{
+	e := newEnv(t, []upstream.Provider{
 		newProvider("a", "openai-compatible", map[string]string{"openai": a.srv.URL + "/v1"}),
 		newProvider("b", "openai-compatible", map[string]string{"openai": b.srv.URL + "/v1"}),
-	}, []core.Route{rt}, func(o *Options) {
+	}, []routing.Route{rt}, func(o *Options) {
 		o.rnd = func(k int) int { n++; return n % k }
 		o.Sessions = shared
 	})
@@ -102,7 +103,7 @@ func TestAutoStickiness(t *testing.T) {
 		}
 	}
 	// Another instance learns it from the shared store.
-	other := newEnv(t, e.data.Providers, []core.Route{rt}, func(o *Options) { o.Sessions = shared })
+	other := newEnv(t, e.data.Providers, []routing.Route{rt}, func(o *Options) { o.Sessions = shared })
 	other.adopt(e)
 	other.clock.t = e.clock.now()
 	if got := send(other, "s1", plain); got != first {
@@ -148,13 +149,13 @@ func TestAutoStickiness(t *testing.T) {
 
 func TestStickinessOff(t *testing.T) {
 	a, b := newFake(t, openAIUpstream), newFake(t, openAIUpstream)
-	rt := newRoute("m", core.StrategyWeighted, target("a", "up-model", 0, 1), target("b", "up-model", 0, 1))
-	rt.Sticky, rt.Stickiness = false, core.StickyOff
+	rt := newRoute("m", routing.StrategyWeighted, target("a", "up-model", 0, 1), target("b", "up-model", 0, 1))
+	rt.Sticky, rt.Stickiness = false, routing.StickyOff
 	n := 0
-	e := newEnv(t, []core.Provider{
+	e := newEnv(t, []upstream.Provider{
 		newProvider("a", "openai-compatible", map[string]string{"openai": a.srv.URL + "/v1"}),
 		newProvider("b", "openai-compatible", map[string]string{"openai": b.srv.URL + "/v1"}),
-	}, []core.Route{rt}, func(o *Options) { o.rnd = func(k int) int { n++; return n % k } })
+	}, []routing.Route{rt}, func(o *Options) { o.rnd = func(k int) int { n++; return n % k } })
 	for range 4 {
 		e.do(http.MethodPost, "/v1/chat/completions", fmt.Sprintf(chatBody, "m"), map[string]string{"Authorization": "Bearer " + e.key, "X-Session-Id": "s1"})
 	}

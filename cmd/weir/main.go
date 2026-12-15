@@ -22,10 +22,11 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/luminyra/weir/internal/domain/access"
+
 	"github.com/luminyra/seal"
 	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/srv"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/personal"
 	"github.com/luminyra/weir/internal/port/cli"
 	"github.com/luminyra/weir/internal/port/gateway"
@@ -159,8 +160,8 @@ func bootstrap(ctx context.Context, args []string, env cli.Env) error {
 	if err != nil {
 		return err
 	}
-	m := core.Member{Name: *name, Email: *email, Role: core.RoleAdmin}
-	k := core.Key{ID: rec.ID, Hash: rec.Hash, Name: "bootstrap", Admin: true}
+	m := access.Member{Name: *name, Email: *email, Role: access.RoleAdmin}
+	k := access.Key{ID: rec.ID, Hash: rec.Hash, Name: "bootstrap", Admin: true}
 	err = st.Tx(ctx, func(ctx context.Context) error {
 		if err := st.CreateMember(ctx, &m); err != nil {
 			return err

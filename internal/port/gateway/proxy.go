@@ -14,12 +14,15 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/spend"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/lane"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/cloud"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/domain/usage"
 	"github.com/luminyra/weir/internal/pricing"
 	"github.com/luminyra/weir/internal/provider"
@@ -42,10 +45,10 @@ type clientAPI struct {
 }
 
 var (
-	clientOpenAI    = clientAPI{core.DialectOpenAI, translate.For(core.DialectOpenAI, false)}
-	clientResponses = clientAPI{core.DialectResponses, translate.For(core.DialectResponses, false)}
-	clientAnthropic = clientAPI{core.DialectAnthropic, translate.For(core.DialectAnthropic, false)}
-	clientGemini    = clientAPI{core.DialectGemini, translate.For(core.DialectGemini, false)}
+	clientOpenAI    = clientAPI{upstream.DialectOpenAI, translate.For(upstream.DialectOpenAI, false)}
+	clientResponses = clientAPI{upstream.DialectResponses, translate.For(upstream.DialectResponses, false)}
+	clientAnthropic = clientAPI{upstream.DialectAnthropic, translate.For(upstream.DialectAnthropic, false)}
+	clientGemini    = clientAPI{upstream.DialectGemini, translate.For(upstream.DialectGemini, false)}
 )
 
 func (g *Gateway) generate(c clientAPI) http.HandlerFunc {
@@ -153,7 +156,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		return
 	}
 	model, stream := info.Model, info.Stream
-	if c.name == core.DialectGemini {
+	if c.name == upstream.DialectGemini {
 		model, stream = pathModel, pathStream
 	}
 	rec.Route, rec.Stream = model, stream
@@ -166,7 +169,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		rec.Status = g.fail(w, c.dialect, translate.KindPermission, http.StatusForbidden, "this key may not use model "+strconvQuote(model), 0)
 		return
 	}
-	rt, ok := st.RouteFor(model, g.o.AllowDirect || p.IsAdmin(), core.KindChat)
+	rt, ok := st.RouteFor(model, g.o.AllowDirect || p.IsAdmin(), routing.KindChat)
 	if !ok {
 		rec.Status = g.fail(w, c.dialect, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
 		return
@@ -277,9 +280,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			writeJSON(w, http.StatusOK, out)
 			return nil
 		}
-		upstream := a.Response.Body
-		if s.cand.endpoint.Platform == core.PlatformBedrock {
-			upstream = cloud.BedrockSSE(upstream)
+		events := a.Response.Body
+		if s.cand.endpoint.Platform == upstream.PlatformBedrock {
+			events = cloud.BedrockSSE(events)
 		}
 		h := w.Header()
 		h.Set("Content-Type", "text/event-stream")
@@ -287,7 +290,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		h.Set("X-Accel-Buffering", "no")
 		w.WriteHeader(http.StatusOK)
 		s.status = http.StatusOK
-		usage, err := translate.Stream(s.ctx, upstream, from, c.dialect, w, named(s.cand), info.IncludeUsage)
+		usage, err := translate.Stream(s.ctx, events, from, c.dialect, w, named(s.cand), info.IncludeUsage)
 		s.usage = usage
 		if err != nil {
 			s.broke = "upstream_read"
@@ -387,19 +390,19 @@ func budgetMessage(e *budget.Exceeded, st *State) string {
 	who := e.Subject
 	if kind, id, ok := strings.Cut(e.Subject, ":"); ok {
 		switch kind {
-		case core.SubjectMember:
+		case spend.SubjectMember:
 			if u, err := uuid.Parse(id); err == nil {
 				if m, ok := st.Member(u); ok {
 					who = "member " + m.Name
 				}
 			}
-		case core.SubjectProject:
+		case spend.SubjectProject:
 			if u, err := uuid.Parse(id); err == nil {
 				if p, ok := st.Project(u); ok {
 					who = "project " + p.Name
 				}
 			}
-		case core.SubjectKey:
+		case spend.SubjectKey:
 			who = "this key"
 		}
 	}
@@ -411,7 +414,7 @@ func (g *Gateway) headers(req, client *http.Request, c candidate, stream bool) {
 	h := req.Header
 	h.Set("Content-Type", "application/json")
 	switch {
-	case stream && c.endpoint.Platform == core.PlatformBedrock:
+	case stream && c.endpoint.Platform == upstream.PlatformBedrock:
 		h.Set("Accept", "application/vnd.amazon.eventstream")
 	case stream:
 		h.Set("Accept", "text/event-stream")
@@ -420,7 +423,7 @@ func (g *Gateway) headers(req, client *http.Request, c candidate, stream bool) {
 	}
 	h.Set("User-Agent", "weir/"+g.o.Version)
 	// Vertex AI and Bedrock take the version and beta flags in the body.
-	if c.endpoint.Dialect == core.DialectAnthropic && c.endpoint.Platform == "" {
+	if c.endpoint.Dialect == upstream.DialectAnthropic && c.endpoint.Platform == "" {
 		version := "2023-06-01"
 		if v := client.Header.Get("Anthropic-Version"); v != "" {
 			version = v
@@ -487,7 +490,7 @@ func (g *Gateway) cooldown(ctx context.Context, c candidate, d time.Duration, ra
 	if g.o.Cooldowns == nil {
 		return
 	}
-	cd := core.Cooldown{Target: id, Until: until, RateLimit: rateLimit}
+	cd := upstream.Cooldown{Target: id, Until: until, RateLimit: rateLimit}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()

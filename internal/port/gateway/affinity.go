@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/routing"
 )
 
 const (
@@ -155,14 +155,14 @@ func (a *affinity) len() int {
 
 // stickiness is how a route keeps sessions: an empty mode follows
 // Sticky.
-func stickiness(rt *core.Route) core.Stickiness {
+func stickiness(rt *routing.Route) routing.Stickiness {
 	switch {
 	case rt.Stickiness != "":
 		return rt.Stickiness
 	case rt.Sticky:
-		return core.StickyAuto
+		return routing.StickyAuto
 	}
-	return core.StickyOff
+	return routing.StickyOff
 }
 
 // stick is what a request's route does with its session.
@@ -174,12 +174,12 @@ type stick struct {
 
 // sticky works out how the request keeps its session on rt; cache says
 // whether the request can warm a prompt cache, which only chat can.
-func (g *Gateway) sticky(rt *core.Route, p *Principal, r *http.Request, body []byte, cache bool) stick {
+func (g *Gateway) sticky(rt *routing.Route, p *Principal, r *http.Request, body []byte, cache bool) stick {
 	seed := p.Key.ID + "|" + session(r)
 	switch stickiness(rt) {
-	case core.StickySession:
+	case routing.StickySession:
 		return stick{seed: seed}
-	case core.StickyAuto:
+	case routing.StickyAuto:
 		if !cache {
 			return stick{}
 		}

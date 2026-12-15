@@ -18,6 +18,10 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/alert"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll/budget"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
@@ -25,7 +29,6 @@ import (
 	"github.com/luminyra/weir/internal/alerts"
 	"github.com/luminyra/weir/internal/catalog"
 	"github.com/luminyra/weir/internal/domain/app"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/port/admin"
 	"github.com/luminyra/weir/internal/port/gateway"
 	"github.com/luminyra/weir/internal/pricing"
@@ -37,7 +40,7 @@ type harness struct {
 	gw     *gateway.Gateway
 	srv    *httptest.Server
 	admin  string // admin key
-	root   core.Member
+	root   access.Member
 	prices *pricing.Prices
 	alerts *fakeAlerts
 	cat    *catalog.Catalog
@@ -46,7 +49,7 @@ type harness struct {
 type fakeAlerts struct {
 	mu     sync.Mutex
 	events []alerts.Event
-	tested []core.AlertEndpoint
+	tested []alert.Endpoint
 	fail   error
 }
 
@@ -57,7 +60,7 @@ func (f *fakeAlerts) Emit(_ context.Context, e alerts.Event) error {
 	return f.fail
 }
 
-func (f *fakeAlerts) SendTest(_ context.Context, ep core.AlertEndpoint) error {
+func (f *fakeAlerts) SendTest(_ context.Context, ep alert.Endpoint) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.tested = append(f.tested, ep)
@@ -81,12 +84,12 @@ func newHarness(t *testing.T) *harness {
 	ctx := t.Context()
 	db, st := dbtest.Store(t)
 	h := &harness{t: t, st: st, prices: pricing.New(), alerts: &fakeAlerts{}}
-	h.root = core.Member{Name: "root", Role: core.RoleAdmin}
+	h.root = access.Member{Name: "root", Role: access.RoleAdmin}
 	if err := st.CreateMember(ctx, &h.root); err != nil {
 		t.Fatal(err)
 	}
 	raw, rec, _ := seal.GenerateAPIKey(gateway.KeyPrefix)
-	if err := st.CreateKey(ctx, &core.Key{ID: rec.ID, Hash: rec.Hash, MemberID: h.root.ID, Admin: true}); err != nil {
+	if err := st.CreateKey(ctx, &access.Key{ID: rec.ID, Hash: rec.Hash, MemberID: h.root.ID, Admin: true}); err != nil {
 		t.Fatal(err)
 	}
 	h.admin = raw
@@ -346,7 +349,7 @@ func TestMembersAndProjects(t *testing.T) {
 }
 
 // upstream is an OpenAI-compatible fake.
-func upstream(t *testing.T) *httptest.Server {
+func fakeUpstream(t *testing.T) *httptest.Server {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer sk-test" {
 			w.WriteHeader(401)
@@ -362,7 +365,7 @@ func upstream(t *testing.T) *httptest.Server {
 
 func TestProvidersRoutesAndTraffic(t *testing.T) {
 	h := newHarness(t)
-	up := upstream(t)
+	up := fakeUpstream(t)
 	body := fmt.Sprintf(`{"name":"compat","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-test","headers":{"X-Team":"a"}}`, up.URL+"/v1")
 	r := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers", body))
 	if strings.Contains(r.body, "sk-test") || r.v["has_credential"] != true {
@@ -631,7 +634,7 @@ func TestAlertEndpoints(t *testing.T) {
 	// Turning a provider off and on alerts.
 	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers", `{"name":"p","preset":"openai","credential":"sk"}`))
 	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/p", `{"disabled":true,"disabled_by":"auto","no_probe":true}`))
-	if str(r.v, "disabled_by") != core.DisabledAdmin || r.v["no_probe"] != true {
+	if str(r.v, "disabled_by") != upstream.DisabledAdmin || r.v["no_probe"] != true {
 		t.Errorf("disabled by hand: %s", r.body)
 	}
 	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/p", `{"disabled":false}`))
@@ -684,7 +687,7 @@ func TestCatalog(t *testing.T) {
 
 func TestCredentials(t *testing.T) {
 	h := newHarness(t)
-	up := upstream(t)
+	up := fakeUpstream(t)
 	body := fmt.Sprintf(`{"name":"pool","preset":"openai-compatible","endpoints":{"openai":%q},"credentials":[{"label":"wrong","secret":"sk-wrong"},{"label":"right","secret":"sk-test","weight":2}]}`, up.URL+"/v1")
 	r := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers", body))
 	if strings.Contains(r.body, "sk-") || r.v["has_credential"] != true || len(list(r.v, "credentials")) != 2 {
@@ -720,7 +723,7 @@ func TestCredentials(t *testing.T) {
 		t.Errorf("credentials: %s", r.body)
 	}
 	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/pool/credentials/wrong", `{"disabled":true}`))
-	if r.v["disabled"] != true || str(r.v, "disabled_by") != core.DisabledAdmin {
+	if r.v["disabled"] != true || str(r.v, "disabled_by") != upstream.DisabledAdmin {
 		t.Errorf("disabled credential: %s", r.body)
 	}
 	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/pool/credentials/wrong", `{"disabled":false,"label":"fixed","secret":"sk-test","weight":5}`))
@@ -748,7 +751,7 @@ func TestCredentials(t *testing.T) {
 		t.Errorf("after removing the secret: %s", r.body)
 	}
 	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/pool", `{"credential":"sk-test"}`))
-	if cs := list(r.v, "credentials"); len(cs) != 1 || str(cs[0], "label") != core.DefaultCredential {
+	if cs := list(r.v, "credentials"); len(cs) != 1 || str(cs[0], "label") != upstream.DefaultCredential {
 		t.Errorf("after adding a secret: %s", r.body)
 	}
 
@@ -811,7 +814,7 @@ func TestQuotaEndpoints(t *testing.T) {
 
 func TestNestedRoutes(t *testing.T) {
 	h := newHarness(t)
-	up := upstream(t)
+	up := fakeUpstream(t)
 	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers", fmt.Sprintf(`{"name":"compat","preset":"openai-compatible","endpoints":{"openai":%q},"credential":"sk-test"}`, up.URL+"/v1")))
 	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"top","targets":[{"route":"pool"}]}`))
 	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"pool","targets":[{"provider":"compat","model":"m"}]}`))

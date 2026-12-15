@@ -18,6 +18,9 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain/alert"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers pgx
 	"github.com/luminyra/cask"
@@ -33,7 +36,6 @@ import (
 	"github.com/luminyra/weir/internal/alerts"
 	"github.com/luminyra/weir/internal/catalog"
 	"github.com/luminyra/weir/internal/config"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/port/admin"
 	"github.com/luminyra/weir/internal/port/gateway"
 	"github.com/luminyra/weir/internal/pricing"
@@ -252,7 +254,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 		a.loc, _ = cfg.Budgets.Location() // validated
 	}
 	if !cfg.Alerts.Disabled {
-		static := make([]core.AlertEndpoint, len(cfg.Alerts.Endpoints))
+		static := make([]alert.Endpoint, len(cfg.Alerts.Endpoints))
 		for i, e := range cfg.Alerts.Endpoints {
 			static[i] = e.Endpoint()
 		}
@@ -622,7 +624,7 @@ func DSN(p cask.PoolConfig) (string, error) {
 
 // recoverProvider turns on a provider that weir turned off once a probe
 // succeeded, and makes every instance reload.
-func (a *app) recoverProvider(ctx context.Context, p core.Provider) (bool, error) {
+func (a *app) recoverProvider(ctx context.Context, p upstream.Provider) (bool, error) {
 	changed, err := a.store.EnableProvider(ctx, p.ID)
 	if err != nil || !changed {
 		return changed, err
@@ -672,7 +674,7 @@ func (d disabler) DisableCredential(ctx context.Context, provider, id uuid.UUID,
 
 // recoverCredential turns on a credential that weir turned off once a
 // probe succeeded, and makes every instance reload.
-func (a *app) recoverCredential(ctx context.Context, p core.Provider, c core.Credential) (bool, error) {
+func (a *app) recoverCredential(ctx context.Context, p upstream.Provider, c upstream.Credential) (bool, error) {
 	changed, err := a.store.EnableCredential(ctx, c.ID)
 	if err != nil || !changed {
 		return changed, err

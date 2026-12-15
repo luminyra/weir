@@ -6,9 +6,11 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/spend"
+
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/weir/internal/domain/app"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/domain/usage"
 )
 
@@ -22,8 +24,8 @@ func TestOneSettlementPerAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tracker.Close()
-	p := &Principal{Key: &core.Key{ID: "key"}, Application: app.Application{ID: uuid.NewV7()}}
-	sub := core.Subject(core.SubjectApplication, p.Application.ID.String())
+	p := &Principal{Key: &access.Key{ID: "key"}, Application: app.Application{ID: uuid.NewV7()}}
+	sub := spend.Subject(spend.SubjectApplication, p.Application.ID.String())
 	var sink records
 	for _, kind := range []string{"", "", "uncertain", "refused"} {
 		r := &usage.Record{ID: uuid.NewV7(), CreatedAt: time.Now(), RequestID: "same-client-id", ErrorKind: kind, Status: 502}

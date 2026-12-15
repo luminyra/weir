@@ -9,10 +9,12 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/lane"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/weir/internal/application/inference"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/domain/usage"
 	"github.com/luminyra/weir/internal/pricing"
 	"github.com/luminyra/weir/internal/provider"
@@ -30,18 +32,18 @@ type passAPI struct {
 }
 
 var (
-	embeddingsAPI = passAPI{core.KindEmbedding, core.DialectOpenAI, provider.OpEmbed}
-	rerankAPI     = passAPI{core.KindRerank, core.EndpointRerank, provider.OpRerank}
+	embeddingsAPI = passAPI{routing.KindEmbedding, upstream.DialectOpenAI, provider.OpEmbed}
+	rerankAPI     = passAPI{routing.KindRerank, upstream.EndpointRerank, provider.OpRerank}
 )
 
 // errorDialect is the dialect weir's own errors, and the upstream errors
 // it classifies, take on the passthrough APIs.
-var errorDialect = translate.For(core.DialectOpenAI, true)
+var errorDialect = translate.For(upstream.DialectOpenAI, true)
 
 // passCandidates lists the targets of a route whose provider has the
 // API's endpoint, each with every credential of its provider.
-func passCandidates(st *State, rt *core.Route, api passAPI) []candidate {
-	return expand(st, rt, func(up *Upstream, t core.Target) (provider.Endpoint, bool) {
+func passCandidates(st *State, rt *routing.Route, api passAPI) []candidate {
+	return expand(st, rt, func(up *Upstream, t routing.Target) (provider.Endpoint, bool) {
 		e, ok := up.Endpoints[api.endpoint]
 		return e, ok && e.URL(api.op, t.Model, false) != ""
 	})
@@ -132,7 +134,7 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 			errorDialect: func(candidate) translate.Dialect { return errorDialect },
 		}
 		x.body = func(cand candidate) ([]byte, error) {
-			upBody, err := passBody(fields, cand.target.Model, api.kind == core.KindRerank && cand.up.Preset == "voyage")
+			upBody, err := passBody(fields, cand.target.Model, api.kind == routing.KindRerank && cand.up.Preset == "voyage")
 			if err != nil {
 				rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest, "the request body cannot be sent: "+err.Error(), 0)
 				return nil, errAnswered

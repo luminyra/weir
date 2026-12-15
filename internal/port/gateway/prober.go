@@ -12,7 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/weir/internal/provider"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -33,11 +35,11 @@ type ProberOptions struct {
 	// Recover turns on a provider that weir turned off, for every
 	// instance, and reports whether it changed it; nil only forgets that
 	// this instance turned it off.
-	Recover func(ctx context.Context, p core.Provider) (bool, error)
+	Recover func(ctx context.Context, p upstream.Provider) (bool, error)
 	// RecoverCredential turns on a credential that weir turned off, for
 	// every instance, and reports whether it changed it; nil only forgets
 	// that this instance turned it off.
-	RecoverCredential func(ctx context.Context, p core.Provider, c core.Credential) (bool, error)
+	RecoverCredential func(ctx context.Context, p upstream.Provider, c upstream.Credential) (bool, error)
 	// Clear ends a target's cooldown for every instance; nil ends it in
 	// this instance only.
 	Clear func(ctx context.Context, target string) error
@@ -150,7 +152,7 @@ func (p *Prober) Round(ctx context.Context) {
 	slices.Sort(names)
 	for _, name := range names {
 		up := st.upstreams[name]
-		auto := up.Disabled && up.DisabledBy == core.DisabledAuto
+		auto := up.Disabled && up.DisabledBy == upstream.DisabledAuto
 		if up.NoProbe || !auto && (up.Disabled || !p.g.health.isOff(up.Name)) {
 			continue
 		}
@@ -183,7 +185,7 @@ func (p *Prober) Round(ctx context.Context) {
 		}
 		for i := range up.Pool {
 			cred := &up.Pool[i]
-			auto := cred.Disabled && cred.DisabledBy == core.DisabledAuto
+			auto := cred.Disabled && cred.DisabledBy == upstream.DisabledAuto
 			if !auto && (cred.Disabled || !p.g.health.isCredOff(cred.ID)) {
 				continue
 			}
@@ -264,7 +266,7 @@ func (p *Prober) Round(ctx context.Context) {
 	p.mu.Unlock()
 }
 
-func labelOf(c *core.Credential) string {
+func labelOf(c *upstream.Credential) string {
 	if c == nil {
 		return ""
 	}
@@ -303,7 +305,7 @@ func (p *Prober) forget(key string) {
 // when it has none: with its models list, which costs nothing, where an
 // endpoint has one, else with a minimal request for a model a route sends
 // it.
-func (p *Prober) probeProvider(ctx context.Context, st *State, up *Upstream, cred *core.Credential) error {
+func (p *Prober) probeProvider(ctx context.Context, st *State, up *Upstream, cred *upstream.Credential) error {
 	ctx, cancel := context.WithTimeout(ctx, p.o.Timeout)
 	defer cancel()
 	dialects := make([]string, 0, len(up.Endpoints))
@@ -335,18 +337,18 @@ func (p *Prober) probeProvider(ctx context.Context, st *State, up *Upstream, cre
 
 // probeTarget sends a minimal request of a route kind for model with a
 // credential.
-func (p *Prober) probeTarget(ctx context.Context, up *Upstream, model, kind string, cred *core.Credential) error {
+func (p *Prober) probeTarget(ctx context.Context, up *Upstream, model, kind string, cred *upstream.Credential) error {
 	ctx, cancel := context.WithTimeout(ctx, p.o.Timeout)
 	defer cancel()
 	var ep provider.Endpoint
 	ok := false
 	switch kind {
-	case core.KindEmbedding:
+	case routing.KindEmbedding:
 		ep, ok = up.Endpoints[embeddingsAPI.endpoint]
-	case core.KindRerank:
+	case routing.KindRerank:
 		ep, ok = up.Endpoints[rerankAPI.endpoint]
 	default:
-		ep, ok = provider.Choose(up.Endpoints, core.DialectOpenAI, model, false)
+		ep, ok = provider.Choose(up.Endpoints, upstream.DialectOpenAI, model, false)
 	}
 	if !ok {
 		return fmt.Errorf("no endpoint serves model %s", model)
@@ -370,7 +372,7 @@ func probeError(status int, err error) error {
 
 // listModels asks an endpoint for its models with a credential and
 // returns the status.
-func (g *Gateway) listModels(ctx context.Context, up *Upstream, ep provider.Endpoint, cred *core.Credential) (int, error) {
+func (g *Gateway) listModels(ctx context.Context, up *Upstream, ep provider.Endpoint, cred *upstream.Credential) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ep.URL(provider.OpModels, "", false), nil)
 	if err != nil {
 		return 0, err

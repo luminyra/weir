@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/weir/internal/provider"
 	"github.com/luminyra/weir/internal/translate"
 )
@@ -20,13 +22,13 @@ const CountHeader = "X-Weir-Token-Count"
 
 // counting are the dialects whose APIs count tokens, in the order weir
 // tries them after the client's own.
-var counting = []string{core.DialectAnthropic, core.DialectGemini, core.DialectResponses}
+var counting = []string{upstream.DialectAnthropic, upstream.DialectGemini, upstream.DialectResponses}
 
 // fieldsNotCounted are the generation settings a counting endpoint may
 // refuse, by dialect.
 var fieldsNotCounted = map[string][]string{
-	core.DialectAnthropic: {"max_tokens", "stream", "temperature", "top_p", "top_k", "stop_sequences", "metadata", "service_tier"},
-	core.DialectResponses: {"stream", "stream_options", "max_output_tokens", "temperature", "top_p", "store", "metadata", "service_tier", "include", "user", "background"},
+	upstream.DialectAnthropic: {"max_tokens", "stream", "temperature", "top_p", "top_k", "stop_sequences", "metadata", "service_tier"},
+	upstream.DialectResponses: {"stream", "stream_options", "max_output_tokens", "temperature", "top_p", "store", "metadata", "service_tier", "include", "user", "background"},
 }
 
 func (g *Gateway) counter(c clientAPI) http.HandlerFunc {
@@ -50,7 +52,7 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		return
 	}
 	model := pathModel
-	if c.name == core.DialectGemini {
+	if c.name == upstream.DialectGemini {
 		// countTokens takes the contents, or a whole generateContent
 		// request.
 		var wrapped struct {
@@ -68,7 +70,7 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		model = info.Model
 	}
 	st := g.State()
-	rt, ok := st.RouteFor(model, g.o.AllowDirect || p.IsAdmin(), core.KindChat)
+	rt, ok := st.RouteFor(model, g.o.AllowDirect || p.IsAdmin(), routing.KindChat)
 	if !ok || !p.Allows(model) {
 		g.fail(w, c.dialect, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
 		return
@@ -154,7 +156,7 @@ func countRequest(body []byte, ep provider.Endpoint, model string) ([]byte, erro
 	for _, f := range fieldsNotCounted[ep.Dialect] {
 		delete(m, f)
 	}
-	if ep.Dialect == core.DialectGemini && ep.Platform != core.PlatformVertex {
+	if ep.Dialect == upstream.DialectGemini && ep.Platform != upstream.PlatformVertex {
 		name, _ := json.Marshal("models/" + model)
 		m["model"] = name
 		inner, err := json.Marshal(m, json.Deterministic(true))
@@ -170,9 +172,9 @@ func countRequest(body []byte, ep provider.Endpoint, model string) ([]byte, erro
 func (g *Gateway) writeCount(w http.ResponseWriter, c clientAPI, n int, how string) {
 	var body []byte
 	switch c.name {
-	case core.DialectGemini:
+	case upstream.DialectGemini:
 		body = []byte(`{"totalTokens":` + strconv.Itoa(n) + `}`)
-	case core.DialectResponses:
+	case upstream.DialectResponses:
 		body = []byte(`{"object":"response.input_tokens","input_tokens":` + strconv.Itoa(n) + `}`)
 	default:
 		body = []byte(`{"input_tokens":` + strconv.Itoa(n) + `}`)

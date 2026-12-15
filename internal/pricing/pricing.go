@@ -10,8 +10,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/routing"
+
 	"github.com/luminyra/toll"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/translate"
 )
 
@@ -34,7 +35,7 @@ func New() *Prices {
 }
 
 // SetModels replaces the prices kept in the database.
-func (p *Prices) SetModels(models []core.Model) {
+func (p *Prices) SetModels(models []routing.Model) {
 	m := make(map[string]toll.Price, len(models))
 	for _, model := range models {
 		if model.Price != nil {

@@ -6,8 +6,13 @@ import (
 	"strings"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/spend"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/cask"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 // MaxPage caps the rows of one page.
@@ -30,7 +35,7 @@ type Page[T any] struct {
 // "-" for descending.
 func page[P, D any](ctx context.Context, t *cask.Table[P], filter any, order string, q PageQuery, conv func(P) (D, error)) (Page[D], error) {
 	if q.Limit < 0 || q.Limit > MaxPage {
-		return Page[D]{}, core.Invalid("limit", "must be between 1 and 500")
+		return Page[D]{}, domain.Invalid("limit", "must be between 1 and 500")
 	}
 	opts := []cask.FindOption{cask.Order(order, strings.TrimPrefix(order, "-")), cask.After(q.After)}
 	if q.Limit > 0 {
@@ -38,7 +43,7 @@ func page[P, D any](ctx context.Context, t *cask.Table[P], filter any, order str
 	}
 	p, err := t.Page(ctx, filter, opts...)
 	if errors.Is(err, cask.ErrBadCursor) {
-		return Page[D]{}, core.Invalid("after", "is not a cursor of this list")
+		return Page[D]{}, domain.Invalid("after", "is not a cursor of this list")
 	}
 	if err != nil {
 		return Page[D]{}, err
@@ -59,21 +64,21 @@ func plain[P, D any](f func(P) D) func(P) (D, error) {
 }
 
 // MembersPage lists members by name.
-func (s *Store) MembersPage(ctx context.Context, q PageQuery) (Page[core.Member], error) {
+func (s *Store) MembersPage(ctx context.Context, q PageQuery) (Page[access.Member], error) {
 	return page(ctx, s.members, nil, "name", q, plain(memberPO.domain))
 }
 
 // ProjectsPage lists projects by name.
-func (s *Store) ProjectsPage(ctx context.Context, q PageQuery) (Page[core.Project], error) {
+func (s *Store) ProjectsPage(ctx context.Context, q PageQuery) (Page[access.Project], error) {
 	return page(ctx, s.projects, nil, "name", q, plain(projectPO.domain))
 }
 
 // KeysPage lists keys, those of one member when member is not nil, newest
 // first.
-func (s *Store) KeysPage(ctx context.Context, member *uuid.UUID, q PageQuery) (Page[core.Key], error) {
+func (s *Store) KeysPage(ctx context.Context, member *uuid.UUID, q PageQuery) (Page[access.Key], error) {
 	return s.ApplicationKeys(ctx, member, nil, q)
 }
-func (s *Store) ApplicationKeys(ctx context.Context, member, application *uuid.UUID, q PageQuery) (Page[core.Key], error) {
+func (s *Store) ApplicationKeys(ctx context.Context, member, application *uuid.UUID, q PageQuery) (Page[access.Key], error) {
 	filter := struct {
 		MemberID      *uuid.UUID `db:"member_id"`
 		ApplicationID *uuid.UUID `db:"application_id"`
@@ -82,7 +87,7 @@ func (s *Store) ApplicationKeys(ctx context.Context, member, application *uuid.U
 }
 
 // ProvidersPage lists providers by name, with decrypted credentials.
-func (s *Store) ProvidersPage(ctx context.Context, q PageQuery) (Page[core.Provider], error) {
+func (s *Store) ProvidersPage(ctx context.Context, q PageQuery) (Page[upstream.Provider], error) {
 	p, err := page(ctx, s.providers, nil, "name", q, plain(providerPO.domain))
 	if err != nil {
 		return p, err
@@ -92,17 +97,17 @@ func (s *Store) ProvidersPage(ctx context.Context, q PageQuery) (Page[core.Provi
 }
 
 // RoutesPage lists routes by name.
-func (s *Store) RoutesPage(ctx context.Context, q PageQuery) (Page[core.Route], error) {
+func (s *Store) RoutesPage(ctx context.Context, q PageQuery) (Page[routing.Route], error) {
 	return page(ctx, s.routes, nil, "name", q, plain(routePO.domain))
 }
 
 // ModelsPage lists model settings by name.
-func (s *Store) ModelsPage(ctx context.Context, q PageQuery) (Page[core.Model], error) {
+func (s *Store) ModelsPage(ctx context.Context, q PageQuery) (Page[routing.Model], error) {
 	return page(ctx, s.models, nil, "name", q, plain(modelPO.domain))
 }
 
 // BudgetsPage lists budgets by subject.
-func (s *Store) BudgetsPage(ctx context.Context, q PageQuery) (Page[core.Budget], error) {
+func (s *Store) BudgetsPage(ctx context.Context, q PageQuery) (Page[spend.Budget], error) {
 	return page(ctx, s.budgets, nil, "subject", q, plain(budgetPO.domain))
 }
 

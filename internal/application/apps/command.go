@@ -5,8 +5,9 @@ import (
 	"slices"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain"
+
 	"github.com/luminyra/weir/internal/domain/app"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 type Actor struct {
@@ -64,10 +65,10 @@ func (c Commands) Save(ctx context.Context, actor Actor, ref string, change Chan
 		return app.Application{}, err
 	}
 	if a.Disabled && actor.Application == a.ID {
-		return app.Application{}, core.Invalid("disabled", "cannot disable your own application")
+		return app.Application{}, domain.Invalid("disabled", "cannot disable your own application")
 	}
 	if a.WardIssuer != "" && (change.WardIssuer != nil || change.WardAppID != nil) && (c.TrustedWard == nil || !c.TrustedWard(a.WardIssuer, a.WardAppID)) {
-		return app.Application{}, core.Invalid("ward_app_id", "unverified Ward association")
+		return app.Application{}, domain.Invalid("ward_app_id", "unverified Ward association")
 	}
 	err := c.Repository.Commit(ctx, actor, action, &a)
 	return a, err
@@ -79,7 +80,7 @@ func (c Commands) Delete(ctx context.Context, actor Actor, ref string) error {
 		return err
 	}
 	if a.ID == app.DefaultID || a.ID == actor.Application {
-		return core.Invalid("application", "cannot delete the default or calling application")
+		return domain.Invalid("application", "cannot delete the default or calling application")
 	}
 	return c.Repository.Commit(ctx, actor, "delete", &a)
 }

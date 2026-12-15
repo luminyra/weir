@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain"
 )
 
 const modelsPath = "/personal/models"
@@ -21,16 +21,16 @@ func (m *manager) setModels(ctx context.Context, models []string) error {
 		_, ref, _ := strings.Cut(spec, "=")
 		id, _, _ := strings.Cut(ref, "/")
 		if m.plugins[id] == nil {
-			return core.Invalid("models", "provider is not loaded")
+			return domain.Invalid("models", "provider is not loaded")
 		}
 		next[id] = m.mounted[id]
 	}
 	if len(next) == 0 {
-		return core.Invalid("models", "at least one alias is required")
+		return domain.Invalid("models", "at least one alias is required")
 	}
 	st, active, err := snapshot(m.member, models, next)
 	if err != nil {
-		return core.Invalid("models", err.Error())
+		return domain.Invalid("models", err.Error())
 	}
 	subs := subscriptions(st, active)
 	state, err := m.commands.SetModels(ctx, m.state, models)
@@ -63,9 +63,9 @@ func (m *manager) modelControl(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := m.setModels(r.Context(), models); err != nil {
 			switch {
-			case errors.Is(err, core.ErrInvalid):
+			case errors.Is(err, domain.ErrInvalid):
 				http.Error(w, err.Error(), http.StatusBadRequest)
-			case errors.Is(err, core.ErrConflict):
+			case errors.Is(err, domain.ErrConflict):
 				http.Error(w, "pool revision changed", http.StatusConflict)
 			default:
 				http.Error(w, "cannot update models", http.StatusServiceUnavailable)

@@ -19,13 +19,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/cask"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/seal/safe"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/config"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
 
@@ -189,12 +192,12 @@ func TestServe(t *testing.T) {
 	ring, _ := safe.NewKeyring(safe.Key{ID: "1", Secret: raw})
 	ring = ring.WithScheme(config.Scheme)
 	st := store.New(db, ring)
-	root := core.Member{Name: "root", Role: core.RoleAdmin}
+	root := access.Member{Name: "root", Role: access.RoleAdmin}
 	if err := st.CreateMember(t.Context(), &root); err != nil {
 		t.Fatal(err)
 	}
 	adminKey, rec, _ := seal.GenerateAPIKey(gateway.KeyPrefix)
-	if err := st.CreateKey(t.Context(), &core.Key{ID: rec.ID, Hash: rec.Hash, MemberID: root.ID, Admin: true}); err != nil {
+	if err := st.CreateKey(t.Context(), &access.Key{ID: rec.ID, Hash: rec.Hash, MemberID: root.ID, Admin: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Notify(t.Context()); err != nil {
@@ -257,14 +260,14 @@ func TestServe(t *testing.T) {
 	eventually(t, "the bare provider to be disabled", bareDisabled)
 
 	// The refused credential is turned off in the database.
-	refusedCred := func() core.Credential {
+	refusedCred := func() upstream.Credential {
 		ps, _ := st.Providers(t.Context())
 		for _, p := range ps {
 			if p.Name == "refused" && len(p.Credentials) == 1 {
 				return p.Credentials[0]
 			}
 		}
-		return core.Credential{}
+		return upstream.Credential{}
 	}
 	eventually(t, "the credential to be disabled", func() bool {
 		c := refusedCred()
@@ -316,7 +319,7 @@ func TestServe(t *testing.T) {
 	})
 
 	// A change made by another instance arrives by notification.
-	if err := st.CreateRoute(t.Context(), &core.Route{Name: "late", Strategy: core.StrategyPriority, Targets: []core.Target{{Provider: "good", Model: "up-model"}}}); err != nil {
+	if err := st.CreateRoute(t.Context(), &routing.Route{Name: "late", Strategy: routing.StrategyPriority, Targets: []routing.Target{{Provider: "good", Model: "up-model"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Notify(t.Context()); err != nil {

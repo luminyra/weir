@@ -17,10 +17,13 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/seal"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/tick"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/port/cli"
 	"github.com/luminyra/weir/internal/port/gateway"
 	auditusage "github.com/luminyra/weir/internal/usage"
@@ -70,10 +73,10 @@ func keyFile(path string) (seal.APIKey, error) {
 	return record, nil
 }
 
-func snapshot(member core.Member, models []string, plugins map[string][]*plugin) (*gateway.State, transport, error) {
+func snapshot(member access.Member, models []string, plugins map[string][]*plugin) (*gateway.State, transport, error) {
 	active := transport{}
 	modelIDs := map[string]int{}
-	d := gateway.Data{Accounts: map[string]string{}, Members: []core.Member{member}}
+	d := gateway.Data{Accounts: map[string]string{}, Members: []access.Member{member}}
 	seen := map[string]bool{}
 	routes := map[string]bool{}
 	for _, spec := range models {
@@ -87,7 +90,7 @@ func snapshot(member core.Member, models []string, plugins map[string][]*plugin)
 			return nil, nil, fmt.Errorf("duplicate alias %q", alias)
 		}
 		routes[strings.ToLower(alias)] = true
-		rt := core.Route{ID: uuid.NewV7(), Name: alias, CreatedAt: time.Now(), Strategy: core.StrategyQuota}
+		rt := routing.Route{ID: uuid.NewV7(), Name: alias, CreatedAt: time.Now(), Strategy: routing.StrategyQuota}
 
 		if modelIDs[ref] == 0 {
 			modelIDs[ref] = len(modelIDs) + 1
@@ -96,7 +99,7 @@ func snapshot(member core.Member, models []string, plugins map[string][]*plugin)
 			// Give each profile a distinct health, cooldown and quota record.
 			name := fmt.Sprintf("%s.%s.%d", id, p.profile, modelIDs[ref])
 			if active[name] == nil {
-				prov := core.Provider{ID: p.providerID(model), Name: name, Endpoints: map[string]string{p.dialect: "https://" + name + ".invalid"}}
+				prov := upstream.Provider{ID: p.providerID(model), Name: name, Endpoints: map[string]string{p.dialect: "https://" + name + ".invalid"}}
 				if err := prov.Validate(); err != nil {
 					return nil, nil, err
 				}
@@ -104,13 +107,13 @@ func snapshot(member core.Member, models []string, plugins map[string][]*plugin)
 				d.Accounts[name] = id + ":" + p.profile
 				d.Providers = append(d.Providers, prov)
 			}
-			rt.Targets = append(rt.Targets, core.Target{Provider: name, Model: model})
+			rt.Targets = append(rt.Targets, routing.Target{Provider: name, Model: model})
 		}
 		seen[id] = true
 		// Validate the alias even when its last profile has been removed.
 		// A route without real targets stays out of the published state.
 		if len(pool) == 0 {
-			rt.Targets = []core.Target{{Provider: id, Model: model}}
+			rt.Targets = []routing.Target{{Provider: id, Model: model}}
 		}
 		if err := rt.Validate(); err != nil {
 			return nil, nil, err
@@ -207,7 +210,7 @@ func Serve(ctx context.Context, args []string, env cli.Env) error {
 	path := filepath.Join(env.Home, ".weir", "personal.key")
 	if *preview {
 		boot.preview = env.Stdout
-		var key core.Key
+		var key access.Key
 		if _, err := os.Lstat(path); err == nil {
 			rec, err := keyFile(path)
 			if err != nil {

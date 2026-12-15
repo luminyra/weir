@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 // switchable answers like openAIUpstream, with a models list, while ok
@@ -39,7 +40,7 @@ type recovered struct {
 	targets []string
 }
 
-func (r *recovered) recover(_ context.Context, p core.Provider) (bool, error) {
+func (r *recovered) recover(_ context.Context, p upstream.Provider) (bool, error) {
 	r.mu.Lock()
 	r.names = append(r.names, p.Name)
 	r.mu.Unlock()
@@ -58,12 +59,12 @@ func TestProberRecoversDisabledProvider(t *testing.T) {
 	var models atomic.Int32
 	up := newFake(t, switchable(&ok, &models))
 	auto := newProvider("auto", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})
-	auto.Disabled, auto.DisabledBy = true, core.DisabledAuto
+	auto.Disabled, auto.DisabledBy = true, upstream.DisabledAuto
 	byHand := newProvider("hand", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})
-	byHand.Disabled, byHand.DisabledBy = true, core.DisabledAdmin
+	byHand.Disabled, byHand.DisabledBy = true, upstream.DisabledAdmin
 	optedOut := newProvider("quiet", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})
-	optedOut.Disabled, optedOut.DisabledBy, optedOut.NoProbe = true, core.DisabledAuto, true
-	e := newEnv(t, []core.Provider{auto, byHand, optedOut}, nil)
+	optedOut.Disabled, optedOut.DisabledBy, optedOut.NoProbe = true, upstream.DisabledAuto, true
+	e := newEnv(t, []upstream.Provider{auto, byHand, optedOut}, nil)
 	rec := &recovered{}
 	p := e.gw.NewProber(ProberOptions{MinBackoff: time.Minute, MaxBackoff: 3 * time.Minute, Recover: rec.recover})
 
@@ -97,7 +98,7 @@ func TestProberClearsLocalDisable(t *testing.T) {
 	var models atomic.Int32
 	up := newFake(t, switchable(&ok, &models))
 	pa := newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})
-	e := newEnv(t, []core.Provider{pa}, []core.Route{newRoute("m", core.StrategyPriority, target("a", "up-model", 0, 0))})
+	e := newEnv(t, []upstream.Provider{pa}, []routing.Route{newRoute("m", routing.StrategyPriority, target("a", "up-model", 0, 0))})
 	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); r.status != 401 {
 		t.Fatalf("status %d", r.status)
 	}
@@ -128,12 +129,12 @@ func TestProberEndsCooldown(t *testing.T) {
 	limited := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 		writeBody(w, 429, `{"error":{"message":"slow down","type":"rate_limit_error"}}`)
 	})
-	e := newEnv(t, []core.Provider{
+	e := newEnv(t, []upstream.Provider{
 		newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"}),
 		newProvider("b", "openai-compatible", map[string]string{"openai": limited.srv.URL + "/v1"}),
-	}, []core.Route{
-		newRoute("m", core.StrategyPriority, target("a", "up-model", 0, 0)),
-		newRoute("n", core.StrategyPriority, target("b", "up-model", 0, 0)),
+	}, []routing.Route{
+		newRoute("m", routing.StrategyPriority, target("a", "up-model", 0, 0)),
+		newRoute("n", routing.StrategyPriority, target("b", "up-model", 0, 0)),
 	})
 	e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
 	e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "n"))
@@ -153,7 +154,7 @@ func TestProberEndsCooldown(t *testing.T) {
 		t.Errorf("after the probe: %d", r.status)
 	}
 	// A cleared cooldown from another instance ends it here too.
-	e.gw.ApplyCooldowns(core.Cooldown{Target: "b|up-model|" + e.data.Providers[1].ID.String(), Clear: true})
+	e.gw.ApplyCooldowns(upstream.Cooldown{Target: "b|up-model|" + e.data.Providers[1].ID.String(), Clear: true})
 	if e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "n")); limited.calls.Load() != 2 {
 		t.Errorf("shared clear ignored: %d calls", limited.calls.Load())
 	}
@@ -176,10 +177,10 @@ func TestProberGeneratesWithoutModelsList(t *testing.T) {
 		}
 	})
 	pa := newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})
-	pa.Disabled, pa.DisabledBy = true, core.DisabledAuto
+	pa.Disabled, pa.DisabledBy = true, upstream.DisabledAuto
 	orphan := newProvider("o", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})
-	orphan.Disabled, orphan.DisabledBy = true, core.DisabledAuto
-	e := newEnv(t, []core.Provider{pa, orphan}, []core.Route{newRoute("m", core.StrategyPriority, target("a", "up-model", 0, 0))})
+	orphan.Disabled, orphan.DisabledBy = true, upstream.DisabledAuto
+	e := newEnv(t, []upstream.Provider{pa, orphan}, []routing.Route{newRoute("m", routing.StrategyPriority, target("a", "up-model", 0, 0))})
 	ok.Store(true)
 	rec := &recovered{}
 	p := e.gw.NewProber(ProberOptions{MinBackoff: time.Second, Recover: rec.recover})

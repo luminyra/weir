@@ -11,10 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/alert"
+
 	"github.com/luminyra/hail"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/alerts"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 func TestEmitAndDeliver(t *testing.T) {
@@ -31,10 +32,10 @@ func TestEmitAndDeliver(t *testing.T) {
 	defer srv.Close()
 
 	secret := hail.NewSecret().Encode()
-	endpoints := []core.AlertEndpoint{
-		{Name: "all", URL: srv.URL + "/all", Format: core.FormatStandard, Secret: secret},
-		{Name: "providers", URL: srv.URL + "/providers", Format: core.FormatSlack, Events: []string{"provider.*"}},
-		{Name: "off", URL: srv.URL + "/off", Format: core.FormatWeCom, Disabled: true},
+	endpoints := []alert.Endpoint{
+		{Name: "all", URL: srv.URL + "/all", Format: alert.FormatStandard, Secret: secret},
+		{Name: "providers", URL: srv.URL + "/providers", Format: alert.FormatSlack, Events: []string{"provider.*"}},
+		{Name: "off", URL: srv.URL + "/off", Format: alert.FormatWeCom, Disabled: true},
 	}
 	for i := range endpoints {
 		if err := st.CreateAlertEndpoint(ctx, &endpoints[i]); err != nil {
@@ -43,7 +44,7 @@ func TestEmitAndDeliver(t *testing.T) {
 	}
 	n, err := alerts.New(db.Pool(), st, alerts.Config{
 		Client: srv.Client(), TxOf: db.TxOf,
-		Static: []core.AlertEndpoint{{Name: "Static", URL: srv.URL + "/static", Format: core.FormatDingTalk}},
+		Static: []alert.Endpoint{{Name: "Static", URL: srv.URL + "/static", Format: alert.FormatDingTalk}},
 	})
 	if err != nil {
 		t.Fatal(err)

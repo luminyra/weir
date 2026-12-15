@@ -3,7 +3,8 @@ package gateway
 import (
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/routing"
+
 	"github.com/luminyra/weir/internal/provider"
 )
 
@@ -44,7 +45,7 @@ func (g *Gateway) RouteStatus(name string) ([]TargetStatus, bool) {
 		return nil, false
 	}
 	out := []TargetStatus{}
-	for _, c := range expand(st, rt, func(*Upstream, core.Target) (provider.Endpoint, bool) { return provider.Endpoint{}, true }) {
+	for _, c := range expand(st, rt, func(*Upstream, routing.Target) (provider.Endpoint, bool) { return provider.Endpoint{}, true }) {
 		s := g.targetStatus(c)
 		for _, h := range c.path {
 			if h.route != "" {

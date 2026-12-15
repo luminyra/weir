@@ -5,7 +5,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 // models serves GET /v1/models and GET /v1beta/models: the routes the
@@ -25,14 +26,14 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 	var names []string
 	var created []time.Time
 	for _, rt := range g.State().Routes() {
-		if rt.Is(core.KindChat) && p.Allows(rt.Name) {
+		if rt.Is(routing.KindChat) && p.Allows(rt.Name) {
 			names = append(names, rt.Name)
 			created = append(created, rt.CreatedAt)
 		}
 	}
 	var body any
 	switch client.name {
-	case core.DialectGemini:
+	case upstream.DialectGemini:
 		type model struct {
 			Name                       string   `json:"name"`
 			DisplayName                string   `json:"displayName"`
@@ -43,7 +44,7 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 			list[i] = model{"models/" + n, n, []string{"generateContent", "streamGenerateContent", "countTokens"}}
 		}
 		body = map[string]any{"models": list}
-	case core.DialectAnthropic:
+	case upstream.DialectAnthropic:
 		type model struct {
 			Type        string `json:"type"`
 			ID          string `json:"id"`

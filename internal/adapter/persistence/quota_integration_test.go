@@ -6,10 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/jackc/pgx/v5"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 func TestQuotas(t *testing.T) {
@@ -23,8 +24,8 @@ func TestQuotas(t *testing.T) {
 	if _, err := conn.Exec(ctx, "LISTEN "+store.QuotaChannel); err != nil {
 		t.Fatal(err)
 	}
-	p := core.Provider{Name: "ds", Preset: "deepseek", Credentials: []core.Credential{{Label: "a", Secret: "sk-a"}},
-		Quota: &core.QuotaSource{Kind: core.QuotaJSON, URL: "https://x/usage", Balance: "b", LowBalance: 3}}
+	p := upstream.Provider{Name: "ds", Preset: "deepseek", Credentials: []upstream.Credential{{Label: "a", Secret: "sk-a"}},
+		Quota: &upstream.QuotaSource{Kind: upstream.QuotaJSON, URL: "https://x/usage", Balance: "b", LowBalance: 3}}
 	if err := st.CreateProvider(ctx, &p); err != nil {
 		t.Fatal(err)
 	}
@@ -43,8 +44,8 @@ func TestQuotas(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	reset := now.Add(time.Hour)
 	bal := 12.5
-	q := core.Quota{ProviderID: p.ID, CredentialID: p.Credentials[0].ID, Provider: "ds", Credential: "a", Balance: &bal, Currency: "CNY",
-		Windows: []core.QuotaWindow{{Name: "5h", Used: 1, Limit: 10, ResetsAt: &reset, Span: 18000}}, ReadAt: &now}
+	q := upstream.Quota{ProviderID: p.ID, CredentialID: p.Credentials[0].ID, Provider: "ds", Credential: "a", Balance: &bal, Currency: "CNY",
+		Windows: []upstream.QuotaWindow{{Name: "5h", Used: 1, Limit: 10, ResetsAt: &reset, Span: 18000}}, ReadAt: &now}
 	if err := st.SaveQuota(ctx, q); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ func TestQuotas(t *testing.T) {
 	}
 	// A provider without credentials keeps its quota under its own ID;
 	// a deleted credential's goes.
-	if err := st.SaveQuota(ctx, core.Quota{ProviderID: p.ID, CredentialID: p.ID}); err != nil {
+	if err := st.SaveQuota(ctx, upstream.Quota{ProviderID: p.ID, CredentialID: p.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.DeleteCredential(ctx, p.Credentials[0].ID); err != nil {
@@ -82,7 +83,7 @@ func TestQuotas(t *testing.T) {
 		t.Errorf("left %+v", list)
 	}
 	// A quota of a provider deleted meanwhile is dropped.
-	if err := st.SaveQuota(ctx, core.Quota{ProviderID: p.ID, CredentialID: p.ID}); err != nil {
+	if err := st.SaveQuota(ctx, upstream.Quota{ProviderID: p.ID, CredentialID: p.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if list, _ := st.Quotas(ctx); len(list) != 0 {

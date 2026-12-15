@@ -5,16 +5,18 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
+
 	"github.com/luminyra/seal"
 	"github.com/luminyra/weir/internal/domain/app"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 type KeyRepository interface {
 	Application(context.Context, string) (app.Application, error)
-	Member(context.Context, uuid.UUID) (core.Member, error)
+	Member(context.Context, uuid.UUID) (access.Member, error)
 	// WriteKey locks the current record before applying a partial update.
-	WriteKey(context.Context, Actor, string, string, func(context.Context, *core.Key) error) (core.Key, error)
+	WriteKey(context.Context, Actor, string, string, func(context.Context, *access.Key) error) (access.Key, error)
 }
 
 type Keys struct {
@@ -46,12 +48,12 @@ type Patch struct {
 	Revoked    *bool
 }
 
-func (c Keys) Issue(ctx context.Context, actor Actor, in Issue) (string, core.Key, error) {
+func (c Keys) Issue(ctx context.Context, actor Actor, in Issue) (string, access.Key, error) {
 	raw, record, err := seal.GenerateAPIKey(c.Prefix)
 	if err != nil {
-		return "", core.Key{}, err
+		return "", access.Key{}, err
 	}
-	key, err := c.Repository.WriteKey(ctx, actor, "create", record.ID, func(ctx context.Context, k *core.Key) error {
+	key, err := c.Repository.WriteKey(ctx, actor, "create", record.ID, func(ctx context.Context, k *access.Key) error {
 		id := app.DefaultID
 		if in.Application != "" {
 			a, err := c.Repository.Application(ctx, in.Application)
@@ -60,21 +62,21 @@ func (c Keys) Issue(ctx context.Context, actor Actor, in Issue) (string, core.Ke
 			}
 			id = a.ID
 		}
-		*k = core.Key{ID: record.ID, Hash: record.Hash, ApplicationID: id, Name: in.Name, MemberID: in.Member, ProjectID: in.Project,
+		*k = access.Key{ID: record.ID, Hash: record.Hash, ApplicationID: id, Name: in.Name, MemberID: in.Member, ProjectID: in.Project,
 			Admin: in.Admin, Allowed: in.Allowed, DenyAll: in.Allowed != nil && len(in.Allowed) == 0, RPM: in.RPM, ExpiresAt: in.ExpiresAt}
 		return c.validate(ctx, k)
 	})
 	if err != nil {
-		return "", core.Key{}, err
+		return "", access.Key{}, err
 	}
 	return raw, key, nil
 }
 
-func (c Keys) Update(ctx context.Context, actor Actor, id string, p Patch, now time.Time) (core.Key, error) {
+func (c Keys) Update(ctx context.Context, actor Actor, id string, p Patch, now time.Time) (access.Key, error) {
 	if p.Inherit && p.Allowed != nil {
-		return core.Key{}, core.Invalid("allowed", "set either inherit or allowed")
+		return access.Key{}, domain.Invalid("allowed", "set either inherit or allowed")
 	}
-	return c.Repository.WriteKey(ctx, actor, "update", id, func(ctx context.Context, k *core.Key) error {
+	return c.Repository.WriteKey(ctx, actor, "update", id, func(ctx context.Context, k *access.Key) error {
 		if p.Name != nil {
 			k.Name = *p.Name
 		}
@@ -107,20 +109,20 @@ func (c Keys) Update(ctx context.Context, actor Actor, id string, p Patch, now t
 			}
 		}
 		if k.ID == actor.Key && (!k.Usable(now) || !k.Admin) {
-			return core.Invalid("key", "cannot revoke or demote the current key")
+			return domain.Invalid("key", "cannot revoke or demote the current key")
 		}
 		return c.validate(ctx, k)
 	})
 }
 
-func (c Keys) validate(ctx context.Context, k *core.Key) error {
+func (c Keys) validate(ctx context.Context, k *access.Key) error {
 	if k.Admin {
 		member, err := c.Repository.Member(ctx, k.MemberID)
 		if err != nil {
 			return err
 		}
-		if member.Role != core.RoleAdmin {
-			return core.Invalid("admin", "only an admin member can have an admin key")
+		if member.Role != access.RoleAdmin {
+			return domain.Invalid("admin", "only an admin member can have an admin key")
 		}
 	}
 	return k.Validate()
@@ -128,7 +130,7 @@ func (c Keys) validate(ctx context.Context, k *core.Key) error {
 
 func (c Keys) Delete(ctx context.Context, actor Actor, id string) error {
 	if id == actor.Key {
-		return core.Invalid("key", "cannot delete the current key")
+		return domain.Invalid("key", "cannot delete the current key")
 	}
 	_, err := c.Repository.WriteKey(ctx, actor, "delete", id, nil)
 	return err

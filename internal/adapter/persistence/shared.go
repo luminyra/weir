@@ -6,8 +6,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/cask"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 // HealthChannel is the PostgreSQL notification channel that carries a
@@ -19,7 +20,7 @@ const CounterTable = "rate_counters"
 
 // SetCooldown records a target's cooldown, unless one that ends later is in
 // place, and tells every instance.
-func (s *Store) SetCooldown(ctx context.Context, c core.Cooldown) error {
+func (s *Store) SetCooldown(ctx context.Context, c upstream.Cooldown) error {
 	payload, err := json.Marshal(c)
 	if err != nil {
 		return err
@@ -38,7 +39,7 @@ SELECT pg_notify('`+HealthChannel+`', @payload) FROM up`,
 
 // ClearCooldown ends a target's cooldown early and tells every instance.
 func (s *Store) ClearCooldown(ctx context.Context, target string) error {
-	payload, err := json.Marshal(core.Cooldown{Target: target, Clear: true})
+	payload, err := json.Marshal(upstream.Cooldown{Target: target, Clear: true})
 	if err != nil {
 		return err
 	}
@@ -49,7 +50,7 @@ SELECT pg_notify('`+HealthChannel+`', @payload)`, cask.Args{"target": target, "p
 }
 
 // Cooldowns lists the cooldowns that have not ended.
-func (s *Store) Cooldowns(ctx context.Context) ([]core.Cooldown, error) {
+func (s *Store) Cooldowns(ctx context.Context) ([]upstream.Cooldown, error) {
 	type row struct {
 		Target    string    `db:"target"`
 		Until     time.Time `db:"until"`
@@ -59,16 +60,16 @@ func (s *Store) Cooldowns(ctx context.Context) ([]core.Cooldown, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]core.Cooldown, len(rows))
+	out := make([]upstream.Cooldown, len(rows))
 	for i, r := range rows {
-		out[i] = core.Cooldown{Target: r.Target, Until: r.Until, RateLimit: r.RateLimit}
+		out[i] = upstream.Cooldown{Target: r.Target, Until: r.Until, RateLimit: r.RateLimit}
 	}
 	return out, nil
 }
 
 // ParseCooldown reads the payload of a HealthChannel notification.
-func ParseCooldown(payload string) (core.Cooldown, error) {
-	var c core.Cooldown
+func ParseCooldown(payload string) (upstream.Cooldown, error) {
+	var c upstream.Cooldown
 	err := json.Unmarshal([]byte(payload), &c)
 	return c, err
 }

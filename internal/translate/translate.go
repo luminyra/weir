@@ -8,12 +8,13 @@ import (
 	"errors"
 	"io"
 
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/loom"
 	"github.com/luminyra/loom/anthropic"
 	"github.com/luminyra/loom/gemini"
 	"github.com/luminyra/loom/openai"
 	"github.com/luminyra/loom/responses"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 // Dialect is a provider API format.
@@ -46,16 +47,16 @@ const (
 // OpenAI-compatible providers for the openai dialect.
 func For(name string, compat bool) Dialect {
 	switch name {
-	case core.DialectOpenAI:
+	case upstream.DialectOpenAI:
 		if compat {
 			return openai.Compat
 		}
 		return openai.Dialect
-	case core.DialectResponses:
+	case upstream.DialectResponses:
 		return responses.Dialect
-	case core.DialectAnthropic:
+	case upstream.DialectAnthropic:
 		return anthropic.Dialect
-	case core.DialectGemini:
+	case upstream.DialectGemini:
 		return gemini.Dialect
 	}
 	return nil
@@ -70,7 +71,7 @@ func Peek(body []byte) (Info, error) { return loom.Peek(body) }
 // client, which asks for a stream in its URL rather than its body.
 func Request(body []byte, from, to Dialect, model string, maxTokens int, stream bool) ([]byte, error) {
 	opts := loom.Options{Model: model, MaxTokens: maxTokens}
-	if from.Name() != core.DialectGemini || loom.Same(from, to) {
+	if from.Name() != upstream.DialectGemini || loom.Same(from, to) {
 		return loom.TranslateRequest(body, from, to, opts)
 	}
 	req, err := from.DecodeRequest(body)

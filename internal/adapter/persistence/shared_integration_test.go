@@ -9,12 +9,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/luminyra/resil"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/catalog"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 func TestCooldowns(t *testing.T) {
@@ -30,7 +32,7 @@ func TestCooldowns(t *testing.T) {
 	}
 
 	until := time.Now().Add(time.Minute).UTC().Truncate(time.Microsecond)
-	c := core.Cooldown{Target: "a|m", Until: until, RateLimit: true}
+	c := upstream.Cooldown{Target: "a|m", Until: until, RateLimit: true}
 	if err := st.SetCooldown(ctx, c); err != nil {
 		t.Fatal(err)
 	}
@@ -45,10 +47,10 @@ func TestCooldowns(t *testing.T) {
 		t.Errorf("notified %+v, %v", got, err)
 	}
 	// A shorter cooldown neither replaces it nor notifies.
-	if err := st.SetCooldown(ctx, core.Cooldown{Target: "a|m", Until: until.Add(-30 * time.Second)}); err != nil {
+	if err := st.SetCooldown(ctx, upstream.Cooldown{Target: "a|m", Until: until.Add(-30 * time.Second)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetCooldown(ctx, core.Cooldown{Target: "b|m", Until: time.Now().Add(-time.Second)}); err != nil {
+	if err := st.SetCooldown(ctx, upstream.Cooldown{Target: "b|m", Until: time.Now().Add(-time.Second)}); err != nil {
 		t.Fatal(err)
 	}
 	list, err := st.Cooldowns(ctx)
@@ -86,13 +88,13 @@ func TestCooldowns(t *testing.T) {
 	}
 
 	// Keys expiring within a week, not revoked.
-	m := core.Member{Name: "m", Role: core.RoleMember}
+	m := access.Member{Name: "m", Role: access.RoleMember}
 	if err := st.CreateMember(ctx, &m); err != nil {
 		t.Fatal(err)
 	}
 	soon, later := time.Now().Add(24*time.Hour), time.Now().Add(30*24*time.Hour)
 	for i, exp := range []*time.Time{&soon, &later, nil} {
-		k := core.Key{ID: fmt.Sprintf("k%d", i), MemberID: m.ID, ExpiresAt: exp}
+		k := access.Key{ID: fmt.Sprintf("k%d", i), MemberID: m.ID, ExpiresAt: exp}
 		if err := st.CreateKey(ctx, &k); err != nil {
 			t.Fatal(err)
 		}

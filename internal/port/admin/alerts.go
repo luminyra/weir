@@ -6,11 +6,13 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/alert"
+
 	"github.com/luminyra/hail"
 	"github.com/luminyra/hail/bot"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/alerts"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
 
@@ -18,12 +20,12 @@ import (
 // path and query, which often carry a bot's credential, and never the
 // secret.
 type alertView struct {
-	core.AlertEndpoint
+	alert.Endpoint
 	HasSecret bool `json:"has_secret"`
 }
 
-func viewAlert(e core.AlertEndpoint) alertView {
-	v := alertView{AlertEndpoint: e, HasSecret: e.Secret != ""}
+func viewAlert(e alert.Endpoint) alertView {
+	v := alertView{Endpoint: e, HasSecret: e.Secret != ""}
 	v.Secret = ""
 	v.URL = bot.Redact(e.URL)
 	return v
@@ -38,7 +40,7 @@ func (a *API) emit(ctx context.Context, e alerts.Event) {
 	}
 }
 
-func (a *API) alert(r *http.Request) (core.AlertEndpoint, error) {
+func (a *API) alert(r *http.Request) (alert.Endpoint, error) {
 	ref := r.PathValue("id")
 	if id, ok := parseID(ref); ok {
 		return a.store.AlertEndpoint(r.Context(), id)
@@ -64,8 +66,8 @@ func (a *API) listAlerts(w http.ResponseWriter, r *http.Request, _ *gateway.Prin
 
 // checkSecret generates the secret of a standard endpoint that has none,
 // and reports it so that it is shown once.
-func checkSecret(e *core.AlertEndpoint) (generated bool, err error) {
-	if e.Format != core.FormatStandard {
+func checkSecret(e *alert.Endpoint) (generated bool, err error) {
+	if e.Format != alert.FormatStandard {
 		return false, nil
 	}
 	if e.Secret == "" {
@@ -73,13 +75,13 @@ func checkSecret(e *core.AlertEndpoint) (generated bool, err error) {
 		return true, nil
 	}
 	if _, err := hail.ParseSecret(e.Secret); err != nil {
-		return false, core.Invalid("secret", "must be a Standard Webhooks secret, whsec_ and base64")
+		return false, domain.Invalid("secret", "must be a Standard Webhooks secret, whsec_ and base64")
 	}
 	return false, nil
 }
 
 func (a *API) createAlert(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	e := core.AlertEndpoint{Format: core.FormatStandard}
+	e := alert.Endpoint{Format: alert.FormatStandard}
 	if err := decode(r, &e); err != nil {
 		return err
 	}

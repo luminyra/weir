@@ -6,7 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/weir/internal/domain/usage"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -208,9 +209,9 @@ func (m *Metrics) observe(g *Gateway) error {
 			by := ""
 			switch {
 			case up.Disabled:
-				by = cmp.Or(up.DisabledBy, core.DisabledAdmin)
+				by = cmp.Or(up.DisabledBy, upstream.DisabledAdmin)
 			case g.health.isOff(up.Name):
-				by = core.DisabledAuto
+				by = upstream.DisabledAuto
 			default:
 				o.ObserveInt64(m.disabled, 0, metric.WithAttributes(attribute.String("provider", up.Name), attribute.String("by", "")))
 				continue
@@ -222,9 +223,9 @@ func (m *Metrics) observe(g *Gateway) error {
 				by, n := "", int64(1)
 				switch {
 				case c.Disabled:
-					by = cmp.Or(c.DisabledBy, core.DisabledAdmin)
+					by = cmp.Or(c.DisabledBy, upstream.DisabledAdmin)
 				case g.health.isCredOff(c.ID):
-					by = core.DisabledAuto
+					by = upstream.DisabledAuto
 				default:
 					n = 0
 				}

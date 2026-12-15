@@ -12,28 +12,29 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/alert"
+
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/luminyra/hail"
 	"github.com/luminyra/hail/bot"
 	"github.com/luminyra/toll"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 func TestRender(t *testing.T) {
 	at := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 	e := ProviderDisabledEvent("anthropic", "401")
-	for f, want := range map[core.AlertFormat]string{
-		core.FormatStandard: `{"data":{"provider":"anthropic","reason":"401"},"timestamp":"2026-12-14T10:00:00Z","type":"provider.disabled"}`,
-		core.FormatFeishu:   `"title":{"content":"[weir] Provider disabled","tag":"plain_text"}`,
-		core.FormatWeCom:    `"content":"**[weir] Provider disabled**`,
-		core.FormatDingTalk: `"title":"[weir] Provider disabled"`,
-		core.FormatSlack:    `"text":"[weir] Provider disabled: provider anthropic disabled: 401"`,
+	for f, want := range map[alert.Format]string{
+		alert.FormatStandard: `{"data":{"provider":"anthropic","reason":"401"},"timestamp":"2026-12-14T10:00:00Z","type":"provider.disabled"}`,
+		alert.FormatFeishu:   `"title":{"content":"[weir] Provider disabled","tag":"plain_text"}`,
+		alert.FormatWeCom:    `"content":"**[weir] Provider disabled**`,
+		alert.FormatDingTalk: `"title":"[weir] Provider disabled"`,
+		alert.FormatSlack:    `"text":"[weir] Provider disabled: provider anthropic disabled: 401"`,
 	} {
 		ev, err := bot.Event("t", bot.Format(f), e.alert(at))
 		if err != nil || !strings.Contains(string(ev.Payload), want) || ev.Type != ProviderDisabled {
 			t.Errorf("%s: %s %v", f, ev.Payload, err)
 		}
-		if f != core.FormatStandard && !strings.Contains(string(ev.Payload), "provider anthropic disabled: 401") {
+		if f != alert.FormatStandard && !strings.Contains(string(ev.Payload), "provider anthropic disabled: 401") {
 			t.Errorf("%s: no text: %s", f, ev.Payload)
 		}
 	}
@@ -119,22 +120,22 @@ func TestSendTest(t *testing.T) {
 		t.Fatal("no dispatcher")
 	}
 	secret := hail.NewSecret()
-	for _, ep := range []core.AlertEndpoint{
-		{Name: "std", URL: srv.URL + "/std", Format: core.FormatStandard, Secret: secret.Encode()},
-		{Name: "ding", URL: srv.URL + "/ding?access_token=t", Format: core.FormatDingTalk, Secret: "S"},
-		{Name: "fei", URL: srv.URL + "/fei", Format: core.FormatFeishu, Secret: "S"},
+	for _, ep := range []alert.Endpoint{
+		{Name: "std", URL: srv.URL + "/std", Format: alert.FormatStandard, Secret: secret.Encode()},
+		{Name: "ding", URL: srv.URL + "/ding?access_token=t", Format: alert.FormatDingTalk, Secret: "S"},
+		{Name: "fei", URL: srv.URL + "/fei", Format: alert.FormatFeishu, Secret: "S"},
 	} {
 		if err := n.SendTest(t.Context(), ep); err != nil {
 			t.Fatalf("%s: %v", ep.Name, err)
 		}
 	}
-	if err := n.SendTest(t.Context(), core.AlertEndpoint{Name: "x", URL: srv.URL + "/fail", Format: core.FormatSlack}); err == nil {
+	if err := n.SendTest(t.Context(), alert.Endpoint{Name: "x", URL: srv.URL + "/fail", Format: alert.FormatSlack}); err == nil {
 		t.Error("a 500 passed")
 	}
-	if err := n.SendTest(t.Context(), core.AlertEndpoint{Name: "w", URL: srv.URL + "/refuse", Format: core.FormatWeCom}); err == nil || !strings.Contains(err.Error(), "93000") {
+	if err := n.SendTest(t.Context(), alert.Endpoint{Name: "w", URL: srv.URL + "/refuse", Format: alert.FormatWeCom}); err == nil || !strings.Contains(err.Error(), "93000") {
 		t.Errorf("a WeCom refusal in a 200 passed: %v", err)
 	}
-	if err := n.SendTest(t.Context(), core.AlertEndpoint{Name: "s", URL: srv.URL + "/refuse", Format: core.FormatStandard, Secret: secret.Encode()}); err != nil {
+	if err := n.SendTest(t.Context(), alert.Endpoint{Name: "s", URL: srv.URL + "/refuse", Format: alert.FormatStandard, Secret: secret.Encode()}); err != nil {
 		t.Errorf("a standard receiver's 200 failed: %v", err)
 	}
 	if err := hail.Verify(got.reqs[0].Header, got.body[0], secret); err != nil {
@@ -152,7 +153,7 @@ func TestSendTest(t *testing.T) {
 	}
 	// An endpoint whose secret is unusable is refused before anything is
 	// sent.
-	if err := n.SendTest(t.Context(), core.AlertEndpoint{Name: "bad", URL: srv.URL + "/bad", Format: core.FormatStandard, Secret: "nope"}); !errors.Is(err, hail.ErrNoEndpoint) {
+	if err := n.SendTest(t.Context(), alert.Endpoint{Name: "bad", URL: srv.URL + "/bad", Format: alert.FormatStandard, Secret: "nope"}); !errors.Is(err, hail.ErrNoEndpoint) {
 		t.Errorf("bad secret: %v", err)
 	}
 	if _, err := New(nil, nil, Config{}); err == nil {

@@ -17,10 +17,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
+
 	"github.com/luminyra/seal"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	poolapp "github.com/luminyra/weir/internal/application/pools"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/port/admin"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
@@ -68,7 +70,7 @@ func replacePrivate(path string, data []byte) error {
 }
 
 func openManager(ctx context.Context, b startup, home string, port int, key seal.APIKey, models []string, plugins map[string]*plugin, poll bool) (*manager, error) {
-	k := core.Key{ID: key.ID, Hash: key.Hash, Name: "personal"}
+	k := access.Key{ID: key.ID, Hash: key.Hash, Name: "personal"}
 	plan, mounted, err := b.prepare(ctx, home, k, models, plugins)
 	if err != nil || b.preview != nil {
 		return nil, err
@@ -257,7 +259,7 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := m.change(r.Context(), ref, r.Method == http.MethodPut); err != nil {
-			if errors.Is(err, core.ErrConflict) {
+			if errors.Is(err, domain.ErrConflict) {
 				http.Error(w, "pool revision changed", http.StatusConflict)
 				return
 			}

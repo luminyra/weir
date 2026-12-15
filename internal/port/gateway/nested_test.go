@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 func TestNestedRouteFailover(t *testing.T) {
@@ -19,13 +20,13 @@ func TestNestedRouteFailover(t *testing.T) {
 	a := newFake(t, overloaded)
 	b := newFake(t, openAIUpstream)
 	c := newFake(t, openAIUpstream)
-	inner := newRoute("pool", core.StrategyPriority, target("a", "up-model", 10, 0), target("b", "up-model", 1, 0))
-	outer := newRoute("m", core.StrategyPriority, core.Target{Route: "pool", Priority: 10}, target("c", "up-model", 1, 0))
-	e := newEnv(t, []core.Provider{
+	inner := newRoute("pool", routing.StrategyPriority, target("a", "up-model", 10, 0), target("b", "up-model", 1, 0))
+	outer := newRoute("m", routing.StrategyPriority, routing.Target{Route: "pool", Priority: 10}, target("c", "up-model", 1, 0))
+	e := newEnv(t, []upstream.Provider{
 		newProvider("a", "anthropic", map[string]string{"anthropic": a.srv.URL}),
 		newProvider("b", "openai-compatible", map[string]string{"openai": b.srv.URL + "/v1"}),
 		newProvider("c", "openai-compatible", map[string]string{"openai": c.srv.URL + "/v1"}),
-	}, []core.Route{outer, inner})
+	}, []routing.Route{outer, inner})
 
 	// The inner route is the outer's first choice; within it a fails over
 	// to b before the outer route moves on to c.
@@ -61,13 +62,13 @@ func TestNestedRouteWeightedMembers(t *testing.T) {
 	a := newFake(t, openAIUpstream)
 	b := newFake(t, openAIUpstream)
 	c := newFake(t, openAIUpstream)
-	inner := newRoute("pool", core.StrategyWeighted, target("a", "up-model", 0, 1), target("b", "up-model", 0, 1))
-	outer := newRoute("m", core.StrategyWeighted, core.Target{Route: "pool", Weight: 1}, target("c", "up-model", 0, 1))
-	e := newEnv(t, []core.Provider{
+	inner := newRoute("pool", routing.StrategyWeighted, target("a", "up-model", 0, 1), target("b", "up-model", 0, 1))
+	outer := newRoute("m", routing.StrategyWeighted, routing.Target{Route: "pool", Weight: 1}, target("c", "up-model", 0, 1))
+	e := newEnv(t, []upstream.Provider{
 		newProvider("a", "openai-compatible", map[string]string{"openai": a.srv.URL + "/v1"}),
 		newProvider("b", "openai-compatible", map[string]string{"openai": b.srv.URL + "/v1"}),
 		newProvider("c", "openai-compatible", map[string]string{"openai": c.srv.URL + "/v1"}),
-	}, []core.Route{outer, inner}, func(o *Options) { o.rnd = rand.IntN })
+	}, []routing.Route{outer, inner}, func(o *Options) { o.rnd = rand.IntN })
 	for range 40 {
 		if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); r.status != 200 {
 			t.Fatalf("status %d", r.status)
@@ -82,12 +83,12 @@ func TestNestedRouteWeightedMembers(t *testing.T) {
 
 func TestNestedRouteProblems(t *testing.T) {
 	up := newFake(t, openAIUpstream)
-	x := newRoute("x", core.StrategyPriority, core.Target{Route: "y"}, target("p", "up-model", 0, 0))
-	y := newRoute("y", core.StrategyPriority, core.Target{Route: "x"})
-	emb := newRoute("e", core.StrategyPriority, core.Target{Route: "x"})
-	emb.Kind = core.KindEmbedding
-	e := newEnv(t, []core.Provider{newProvider("p", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})},
-		[]core.Route{x, y, emb})
+	x := newRoute("x", routing.StrategyPriority, routing.Target{Route: "y"}, target("p", "up-model", 0, 0))
+	y := newRoute("y", routing.StrategyPriority, routing.Target{Route: "x"})
+	emb := newRoute("e", routing.StrategyPriority, routing.Target{Route: "x"})
+	emb.Kind = routing.KindEmbedding
+	e := newEnv(t, []upstream.Provider{newProvider("p", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})},
+		[]routing.Route{x, y, emb})
 	problems := strings.Join(e.gw.State().Problems, "\n")
 	for _, want := range []string{"route x: ", "route y: ", "route e: "} {
 		if !strings.Contains(problems, want) {

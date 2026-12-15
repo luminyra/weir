@@ -11,6 +11,12 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/spend"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/cask"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/seal/safe"
@@ -18,20 +24,19 @@ import (
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/adapter/persistence/migrations"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 func TestMembersProjectsKeys(t *testing.T) {
 	ctx := t.Context()
 	_, st := dbtest.Store(t)
-	m := core.Member{Name: "Alice", Email: "a@example.com", Role: core.RoleAdmin}
+	m := access.Member{Name: "Alice", Email: "a@example.com", Role: access.RoleAdmin}
 	if err := st.CreateMember(ctx, &m); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreateMember(ctx, &core.Member{Name: "alice", Role: core.RoleMember}); !errors.Is(err, core.ErrConflict) {
+	if err := st.CreateMember(ctx, &access.Member{Name: "alice", Role: access.RoleMember}); !errors.Is(err, domain.ErrConflict) {
 		t.Errorf("duplicate name: %v", err)
 	}
-	if err := st.CreateMember(ctx, &core.Member{Name: "", Role: core.RoleMember}); !errors.Is(err, core.ErrInvalid) {
+	if err := st.CreateMember(ctx, &access.Member{Name: "", Role: access.RoleMember}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("empty name: %v", err)
 	}
 	got, err := st.MemberByName(ctx, "ALICE")
@@ -49,7 +54,7 @@ func TestMembersProjectsKeys(t *testing.T) {
 		t.Errorf("admins after disabling = %d", n)
 	}
 
-	p := core.Project{Name: "web"}
+	p := access.Project{Name: "web"}
 	if err := st.CreateProject(ctx, &p); err != nil {
 		t.Fatal(err)
 	}
@@ -62,12 +67,12 @@ func TestMembersProjectsKeys(t *testing.T) {
 	}
 
 	_, rec, _ := seal.GenerateAPIKey("weir")
-	k := core.Key{ID: rec.ID, Hash: rec.Hash, Name: "laptop", MemberID: m.ID, ProjectID: &p.ID, Allowed: []string{"claude-*"}, RPM: 60}
+	k := access.Key{ID: rec.ID, Hash: rec.Hash, Name: "laptop", MemberID: m.ID, ProjectID: &p.ID, Allowed: []string{"claude-*"}, RPM: 60}
 	if err := st.CreateKey(ctx, &k); err != nil {
 		t.Fatal(err)
 	}
-	bad := core.Key{ID: "x", MemberID: uuid.NewV7()}
-	if err := st.CreateKey(ctx, &bad); !errors.Is(err, core.ErrInvalid) {
+	bad := access.Key{ID: "x", MemberID: uuid.NewV7()}
+	if err := st.CreateKey(ctx, &bad); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("key of no member: %v", err)
 	}
 	got2, err := st.Key(ctx, k.ID)
@@ -99,10 +104,10 @@ func TestMembersProjectsKeys(t *testing.T) {
 	if err := st.DeleteMember(ctx, m.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Key(ctx, k.ID); !errors.Is(err, core.ErrNotFound) {
+	if _, err := st.Key(ctx, k.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("key after member delete: %v", err)
 	}
-	if err := st.DeleteMember(ctx, m.ID); !errors.Is(err, core.ErrNotFound) {
+	if err := st.DeleteMember(ctx, m.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("delete twice: %v", err)
 	}
 }
@@ -110,20 +115,20 @@ func TestMembersProjectsKeys(t *testing.T) {
 func TestCredentialPool(t *testing.T) {
 	ctx := t.Context()
 	_, st := dbtest.Store(t)
-	p := core.Provider{Name: "pool", Preset: "openai", Credentials: []core.Credential{{Label: "a", Secret: "sk-a"}, {Label: "b", Secret: "sk-b", Weight: 3}}}
+	p := upstream.Provider{Name: "pool", Preset: "openai", Credentials: []upstream.Credential{{Label: "a", Secret: "sk-a"}, {Label: "b", Secret: "sk-b", Weight: 3}}}
 	if err := st.CreateProvider(ctx, &p); err != nil {
 		t.Fatal(err)
 	}
-	bad := core.Provider{Name: "both", Preset: "openai", Credential: "x", Credentials: []core.Credential{{Label: "a", Secret: "y"}}}
-	if err := st.CreateProvider(ctx, &bad); !errors.Is(err, core.ErrInvalid) {
+	bad := upstream.Provider{Name: "both", Preset: "openai", Credential: "x", Credentials: []upstream.Credential{{Label: "a", Secret: "y"}}}
+	if err := st.CreateProvider(ctx, &bad); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("credential and credentials: %v", err)
 	}
-	dup := core.Credential{ProviderID: p.ID, Label: "A", Secret: "sk-c"}
-	if err := st.CreateCredential(ctx, &dup); !errors.Is(err, core.ErrConflict) {
+	dup := upstream.Credential{ProviderID: p.ID, Label: "A", Secret: "sk-c"}
+	if err := st.CreateCredential(ctx, &dup); !errors.Is(err, domain.ErrConflict) {
 		t.Errorf("duplicate label: %v", err)
 	}
-	orphan := core.Credential{ProviderID: uuid.NewV7(), Label: "x", Secret: "sk-x"}
-	if err := st.CreateCredential(ctx, &orphan); !errors.Is(err, core.ErrNotFound) {
+	orphan := upstream.Credential{ProviderID: uuid.NewV7(), Label: "x", Secret: "sk-x"}
+	if err := st.CreateCredential(ctx, &orphan); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("credential of no provider: %v", err)
 	}
 	list, err := st.Credentials(ctx, p.ID)
@@ -138,13 +143,13 @@ func TestCredentialPool(t *testing.T) {
 		t.Error("disabled twice")
 	}
 	got, _ := st.Credential(ctx, b.ID)
-	if !got.Disabled || got.DisabledBy != core.DisabledAuto || got.DisabledReason != "401" {
+	if !got.Disabled || got.DisabledBy != upstream.DisabledAuto || got.DisabledReason != "401" {
 		t.Errorf("disabled credential %+v", got)
 	}
 	if changed, err := st.EnableCredential(ctx, b.ID); err != nil || !changed {
 		t.Errorf("enable %v %v", changed, err)
 	}
-	got.Disabled, got.DisabledBy = true, core.DisabledAdmin
+	got.Disabled, got.DisabledBy = true, upstream.DisabledAdmin
 	if err := st.UpdateCredential(ctx, &got); err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +168,7 @@ func TestCredentialPool(t *testing.T) {
 func TestProvidersSealed(t *testing.T) {
 	ctx := t.Context()
 	db, st := dbtest.Store(t)
-	p := core.Provider{Name: "anthropic-main", Preset: "anthropic", Credential: "sk-ant-secret", Headers: map[string]string{"X-Team": "a"}}
+	p := upstream.Provider{Name: "anthropic-main", Preset: "anthropic", Credential: "sk-ant-secret", Headers: map[string]string{"X-Team": "a"}}
 	if err := st.CreateProvider(ctx, &p); err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +180,7 @@ func TestProvidersSealed(t *testing.T) {
 		t.Errorf("stored credential %q %v", r.Secret, err)
 	}
 	got, err := st.Provider(ctx, p.ID)
-	if err != nil || got.FirstSecret() != "sk-ant-secret" || got.Credentials[0].Label != core.DefaultCredential || got.Headers["X-Team"] != "a" {
+	if err != nil || got.FirstSecret() != "sk-ant-secret" || got.Credentials[0].Label != upstream.DefaultCredential || got.Headers["X-Team"] != "a" {
 		t.Errorf("provider %+v %v", got, err)
 	}
 	changed, err := st.DisableProvider(ctx, p.ID, "401")
@@ -186,7 +191,7 @@ func TestProvidersSealed(t *testing.T) {
 		t.Error("disabled twice")
 	}
 	got, _ = st.Provider(ctx, p.ID)
-	if !got.Disabled || got.DisabledReason != "401" || got.DisabledBy != core.DisabledAuto {
+	if !got.Disabled || got.DisabledReason != "401" || got.DisabledBy != upstream.DisabledAuto {
 		t.Errorf("disabled provider %+v", got)
 	}
 	// A probe turns on what weir turned off, not what an admin did.
@@ -197,7 +202,7 @@ func TestProvidersSealed(t *testing.T) {
 	if got.Disabled || got.DisabledReason != "" || got.DisabledBy != "" {
 		t.Errorf("enabled provider %+v", got)
 	}
-	got.Disabled, got.DisabledBy, got.NoProbe = true, core.DisabledAdmin, true
+	got.Disabled, got.DisabledBy, got.NoProbe = true, upstream.DisabledAdmin, true
 	if err := st.UpdateProvider(ctx, &got); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +210,7 @@ func TestProvidersSealed(t *testing.T) {
 		t.Error("enabled a provider an admin turned off")
 	}
 	got, _ = st.Provider(ctx, p.ID)
-	if !got.NoProbe || got.DisabledBy != core.DisabledAdmin {
+	if !got.NoProbe || got.DisabledBy != upstream.DisabledAdmin {
 		t.Errorf("admin-disabled provider %+v", got)
 	}
 	got.Disabled, got.DisabledReason = false, ""
@@ -248,10 +253,10 @@ func TestProvidersSealed(t *testing.T) {
 	if err := st2.DeleteProvider(ctx, p.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st2.Credential(ctx, cred.ID); !errors.Is(err, core.ErrNotFound) {
+	if _, err := st2.Credential(ctx, cred.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("credential of a deleted provider: %v", err)
 	}
-	if _, err := st2.Provider(ctx, p.ID); !errors.Is(err, core.ErrNotFound) {
+	if _, err := st2.Provider(ctx, p.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("deleted provider: %v", err)
 	}
 }
@@ -259,12 +264,12 @@ func TestProvidersSealed(t *testing.T) {
 func TestRoutesModelsBudgetsAudit(t *testing.T) {
 	ctx := t.Context()
 	_, st := dbtest.Store(t)
-	r := core.Route{Name: "claude", Strategy: core.StrategyPriority, Sticky: true,
-		Targets: []core.Target{{Provider: "a", Model: "m", Priority: 1}, {Provider: "b", Model: "m"}}}
+	r := routing.Route{Name: "claude", Strategy: routing.StrategyPriority, Sticky: true,
+		Targets: []routing.Target{{Provider: "a", Model: "m", Priority: 1}, {Provider: "b", Model: "m"}}}
 	if err := st.CreateRoute(ctx, &r); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreateRoute(ctx, &core.Route{Name: "CLAUDE", Strategy: core.StrategyPriority, Targets: r.Targets}); !errors.Is(err, core.ErrConflict) {
+	if err := st.CreateRoute(ctx, &routing.Route{Name: "CLAUDE", Strategy: routing.StrategyPriority, Targets: r.Targets}); !errors.Is(err, domain.ErrConflict) {
 		t.Errorf("duplicate route: %v", err)
 	}
 	r.Targets = r.Targets[:1]
@@ -280,10 +285,10 @@ func TestRoutesModelsBudgetsAudit(t *testing.T) {
 	}
 
 	price := &toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: toll.DollarPerMillion}}
-	if err := st.PutModel(ctx, &core.Model{Name: "m", Price: price, ContextWindow: 1000}); err != nil {
+	if err := st.PutModel(ctx, &routing.Model{Name: "m", Price: price, ContextWindow: 1000}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutModel(ctx, &core.Model{Name: "m", ContextWindow: 2000}); err != nil {
+	if err := st.PutModel(ctx, &routing.Model{Name: "m", ContextWindow: 2000}); err != nil {
 		t.Fatal(err)
 	}
 	models, err := st.Models(ctx)
@@ -294,7 +299,7 @@ func TestRoutesModelsBudgetsAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	b := core.Budget{Subject: "member:x", Limits: []core.Limit{{Window: "month", Max: 100 * toll.Dollar}, {Window: "5h", Max: 5 * toll.Dollar}}}
+	b := spend.Budget{Subject: "member:x", Limits: []spend.Limit{{Window: "month", Max: 100 * toll.Dollar}, {Window: "5h", Max: 5 * toll.Dollar}}}
 	if err := st.PutBudget(ctx, &b); err != nil {
 		t.Fatal(err)
 	}
@@ -302,13 +307,13 @@ func TestRoutesModelsBudgetsAudit(t *testing.T) {
 	if err != nil || len(gb.Limits) != 2 || gb.Limits[1].Window != "5h" || gb.Limits[0].Max != 100*toll.Dollar {
 		t.Errorf("budget %+v %v", gb, err)
 	}
-	if err := st.PutBudget(ctx, &core.Budget{Subject: "nobody", Limits: b.Limits}); !errors.Is(err, core.ErrInvalid) {
+	if err := st.PutBudget(ctx, &spend.Budget{Subject: "nobody", Limits: b.Limits}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("bad subject: %v", err)
 	}
 	if err := st.DeleteBudget(ctx, "member:x"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Budget(ctx, "member:x"); !errors.Is(err, core.ErrNotFound) {
+	if _, err := st.Budget(ctx, "member:x"); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("deleted budget: %v", err)
 	}
 
@@ -326,10 +331,10 @@ func TestRoutesModelsBudgetsAudit(t *testing.T) {
 	if err != nil || len(log.Items) != 1 || log.Items[0].Detail["name"] != "a" || log.Next != "" {
 		t.Errorf("audit page 2 %+v %v", log, err)
 	}
-	if _, err := st.AuditPage(ctx, store.PageQuery{After: "bogus"}); !errors.Is(err, core.ErrInvalid) {
+	if _, err := st.AuditPage(ctx, store.PageQuery{After: "bogus"}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("bad cursor: %v", err)
 	}
-	if _, err := st.AuditPage(ctx, store.PageQuery{Limit: 1000}); !errors.Is(err, core.ErrInvalid) {
+	if _, err := st.AuditPage(ctx, store.PageQuery{Limit: 1000}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("huge limit: %v", err)
 	}
 	if err := st.Notify(ctx); err != nil {
@@ -418,7 +423,7 @@ func TestCredentialMigration(t *testing.T) {
 	}{{refused, "refused", keys.SealString("sk-old", refused.String()), true}, {bare, "ollama", "", false}} {
 		by := ""
 		if p.disabled {
-			by = core.DisabledAuto
+			by = upstream.DisabledAuto
 		}
 		if _, err := db.Exec(ctx, `INSERT INTO providers (id, name, preset, credential, disabled, disabled_reason, disabled_by, created_at, updated_at)
 VALUES (@id, @name, 'openai', @cred, @disabled, 'upstream refused the credential with 401', @by, @now, @now)`,
@@ -435,7 +440,7 @@ VALUES (@id, @name, 'openai', @cred, @disabled, 'upstream refused the credential
 		t.Fatalf("migrated provider %+v %v", p, err)
 	}
 	c := p.Credentials[0]
-	if c.ID != refused || c.Label != core.DefaultCredential || c.Secret != "sk-old" || !c.Disabled || c.DisabledBy != core.DisabledAuto ||
+	if c.ID != refused || c.Label != upstream.DefaultCredential || c.Secret != "sk-old" || !c.Disabled || c.DisabledBy != upstream.DisabledAuto ||
 		!strings.Contains(c.DisabledReason, "401") {
 		t.Errorf("migrated credential %+v", c)
 	}
@@ -466,7 +471,7 @@ func TestApplicationMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := store.New(db, dbtest.Keyring(t))
-	m := core.Member{Name: "before", Role: core.RoleMember}
+	m := access.Member{Name: "before", Role: access.RoleMember}
 	if err = st.CreateMember(ctx, &m); err != nil {
 		t.Fatal(err)
 	}

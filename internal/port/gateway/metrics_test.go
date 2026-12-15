@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/obs/telemetry"
-	"github.com/luminyra/weir/internal/domain/core"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 )
 
@@ -24,10 +26,10 @@ func TestPrometheusNames(t *testing.T) {
 		writeBody(w, 429, `{"error":{"message":"slow down","type":"rate_limit_error"}}`)
 	})
 	good := newFake(t, openAIUpstream)
-	e := newEnv(t, []core.Provider{
+	e := newEnv(t, []upstream.Provider{
 		newProvider("lim", "openai-compatible", map[string]string{"openai": limited.srv.URL + "/v1"}),
 		newProvider("ok", "openai-compatible", map[string]string{"openai": good.srv.URL + "/v1"}),
-	}, []core.Route{newRoute("m", core.StrategyPriority, target("lim", "up-model", 30, 0), target("ok", "up-model", 10, 0))},
+	}, []routing.Route{newRoute("m", routing.StrategyPriority, target("lim", "up-model", 30, 0), target("ok", "up-model", 10, 0))},
 		func(o *Options) { o.Metrics = m })
 	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatStream, "m")); r.status != 200 {
 		t.Fatalf("status %d", r.status)

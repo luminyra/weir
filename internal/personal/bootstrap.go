@@ -11,9 +11,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/luminyra/weir/internal/domain/access"
+
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	poolapp "github.com/luminyra/weir/internal/application/pools"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/domain/pool"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
@@ -59,7 +60,7 @@ type startup struct {
 	preview     io.Writer
 }
 
-func (b startup) prepare(ctx context.Context, home string, key core.Key, models []string, plugins map[string]*plugin) (poolapp.State, map[string][]*plugin, error) {
+func (b startup) prepare(ctx context.Context, home string, key access.Key, models []string, plugins map[string]*plugin) (poolapp.State, map[string][]*plugin, error) {
 	plan, err := poolapp.Plan(ctx, b.st, key, models, b.seed)
 	if err != nil {
 		return plan, nil, err

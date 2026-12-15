@@ -6,9 +6,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/spend"
+
 	"github.com/luminyra/toll"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
 
@@ -21,7 +23,7 @@ type budgetView struct {
 }
 
 type limitView struct {
-	core.Limit
+	spend.Limit
 	// Spent and Reserved are present when budgets are on.
 	Spent    *toll.Amount `json:"spent,omitempty"`
 	Reserved *toll.Amount `json:"reserved,omitempty"`
@@ -31,35 +33,35 @@ type limitView struct {
 func (a *API) subject(r *http.Request, ref string) (string, string, error) {
 	kind, id, ok := strings.Cut(ref, ":")
 	if !ok || id == "" {
-		return "", "", core.Invalid("subject", `must be "key:<id>", "member:<id or name>" "application:<id or name>" or "project:<id or name>"`)
+		return "", "", domain.Invalid("subject", `must be "key:<id>", "member:<id or name>" "application:<id or name>" or "project:<id or name>"`)
 	}
 	switch kind {
-	case core.SubjectApplication:
+	case spend.SubjectApplication:
 		item, err := a.appQueries.Get(r.Context(), id)
 		if err != nil {
 			return "", "", err
 		}
-		return core.Subject(kind, item.ID.String()), item.Name, nil
-	case core.SubjectKey:
+		return spend.Subject(kind, item.ID.String()), item.Name, nil
+	case spend.SubjectKey:
 		k, err := a.store.Key(r.Context(), id)
 		if err != nil {
 			return "", "", err
 		}
-		return core.Subject(kind, k.ID), k.Name, nil
-	case core.SubjectMember:
+		return spend.Subject(kind, k.ID), k.Name, nil
+	case spend.SubjectMember:
 		m, err := a.member(r, id)
 		if err != nil {
 			return "", "", err
 		}
-		return core.Subject(kind, m.ID.String()), m.Name, nil
-	case core.SubjectProject:
+		return spend.Subject(kind, m.ID.String()), m.Name, nil
+	case spend.SubjectProject:
 		p, err := a.project(r, id)
 		if err != nil {
 			return "", "", err
 		}
-		return core.Subject(kind, p.ID.String()), p.Name, nil
+		return spend.Subject(kind, p.ID.String()), p.Name, nil
 	}
-	return "", "", core.Invalid("subject", "unknown kind "+kind)
+	return "", "", domain.Invalid("subject", "unknown kind "+kind)
 }
 
 // budgetView reads a subject's limits and spending; no budget gives no
@@ -68,7 +70,7 @@ func (a *API) budgetView(r *http.Request, subject string) (budgetView, error) {
 	v := budgetView{Subject: subject, Limits: []limitView{}}
 	b, err := a.store.Budget(r.Context(), subject)
 	switch {
-	case errors.Is(err, core.ErrNotFound):
+	case errors.Is(err, domain.ErrNotFound):
 		return v, nil
 	case err != nil:
 		return v, err
@@ -137,12 +139,12 @@ func (a *API) putBudget(w http.ResponseWriter, r *http.Request, p *gateway.Princ
 		return fail(err)
 	}
 	var body struct {
-		Limits []core.Limit `json:"limits"`
+		Limits []spend.Limit `json:"limits"`
 	}
 	if err := decode(r, &body); err != nil {
 		return err
 	}
-	b := core.Budget{Subject: subject, Limits: body.Limits}
+	b := spend.Budget{Subject: subject, Limits: body.Limits}
 	if err := b.Validate(); err != nil {
 		return fail(err)
 	}

@@ -8,8 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	store "github.com/luminyra/weir/internal/adapter/persistence"
-	"github.com/luminyra/weir/internal/domain/core"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -22,7 +25,7 @@ func TestProbe(t *testing.T) {
 		writeBody(w, 401, `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`)
 	})
 	p := newProvider("both", "", map[string]string{"openai": oa.srv.URL + "/v1", "anthropic": an.srv.URL})
-	e := newEnv(t, []core.Provider{p}, nil)
+	e := newEnv(t, []upstream.Provider{p}, nil)
 	res, err := e.gw.Probe(t.Context(), p, "", "", "up-model", nil)
 	if err != nil || len(res) != 2 {
 		t.Fatalf("%+v %v", res, err)
@@ -34,17 +37,17 @@ func TestProbe(t *testing.T) {
 		t.Errorf("openai %+v", res[1])
 	}
 	// The probe changes no health: the provider is not disabled.
-	if ok, _, _ := e.gw.health.available(candidate{up: &Upstream{Provider: p}, target: core.Target{Model: "up-model"}}); !ok {
+	if ok, _, _ := e.gw.health.available(candidate{up: &Upstream{Provider: p}, target: routing.Target{Model: "up-model"}}); !ok {
 		t.Error("probe changed health")
 	}
 	res, err = e.gw.Probe(t.Context(), p, "", "openai", "up-model", http.DefaultClient)
 	if err != nil || len(res) != 1 {
 		t.Errorf("one dialect %+v %v", res, err)
 	}
-	if _, err := e.gw.Probe(t.Context(), p, "", "gemini", "m", nil); !errors.Is(err, core.ErrInvalid) {
+	if _, err := e.gw.Probe(t.Context(), p, "", "gemini", "m", nil); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("missing dialect: %v", err)
 	}
-	if _, err := e.gw.Probe(t.Context(), core.Provider{Name: "x", Preset: "nope"}, "", "", "m", nil); err == nil {
+	if _, err := e.gw.Probe(t.Context(), upstream.Provider{Name: "x", Preset: "nope"}, "", "", "m", nil); err == nil {
 		t.Error("bad preset accepted")
 	}
 	oa.srv.Close()
@@ -66,8 +69,8 @@ func TestMetrics(t *testing.T) {
 
 func TestStatefulNeedsResponses(t *testing.T) {
 	oa := newFake(t, openAIUpstream)
-	e := newEnv(t, []core.Provider{newProvider("oa", "openai-compatible", map[string]string{"openai": oa.srv.URL + "/v1"})},
-		[]core.Route{newRoute("m", core.StrategyPriority, target("oa", "up-model", 0, 0))})
+	e := newEnv(t, []upstream.Provider{newProvider("oa", "openai-compatible", map[string]string{"openai": oa.srv.URL + "/v1"})},
+		[]routing.Route{newRoute("m", routing.StrategyPriority, target("oa", "up-model", 0, 0))})
 	r := e.post("/v1/responses", `{"model":"m","input":"again","previous_response_id":"resp_1"}`)
 	if r.status != 400 || !strings.Contains(r.body, "Responses API") {
 		t.Errorf("%d %s", r.status, r.body)
@@ -87,11 +90,11 @@ func TestMetricsRecorded(t *testing.T) {
 		writeBody(w, 401, `{"error":{"message":"bad key","type":"invalid_request_error"}}`)
 	})
 	good := newFake(t, openAIUpstream)
-	e := newEnv(t, []core.Provider{
+	e := newEnv(t, []upstream.Provider{
 		newProvider("lim", "openai-compatible", map[string]string{"openai": limited.srv.URL + "/v1"}),
 		newProvider("ref", "openai-compatible", map[string]string{"openai": refused.srv.URL + "/v1"}),
 		newProvider("ok", "openai-compatible", map[string]string{"openai": good.srv.URL + "/v1"}),
-	}, []core.Route{newRoute("m", core.StrategyPriority, target("lim", "up-model", 30, 0), target("ref", "up-model", 20, 0), target("ok", "up-model", 10, 0))},
+	}, []routing.Route{newRoute("m", routing.StrategyPriority, target("lim", "up-model", 30, 0), target("ref", "up-model", 20, 0), target("ok", "up-model", 10, 0))},
 		func(o *Options) { o.Metrics = m })
 	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); r.status != 200 {
 		t.Fatalf("status %d", r.status)

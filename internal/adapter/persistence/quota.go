@@ -6,8 +6,9 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/cask"
-	"github.com/luminyra/weir/internal/domain/core"
 )
 
 // QuotaChannel is the PostgreSQL notification channel that carries a
@@ -15,27 +16,27 @@ import (
 const QuotaChannel = "weir_quota"
 
 type quotaPO struct {
-	CredentialID uuid.UUID                     `db:"credential_id"`
-	ProviderID   uuid.UUID                     `db:"provider_id"`
-	Windows      cask.JSON[[]core.QuotaWindow] `db:"windows"`
-	Balance      *float64                      `db:"balance"`
-	Currency     string                        `db:"currency"`
-	Available    *bool                         `db:"available"`
-	ReadAt       *time.Time                    `db:"read_at"`
-	Error        string                        `db:"error"`
-	ErrorAt      *time.Time                    `db:"error_at"`
+	CredentialID uuid.UUID                         `db:"credential_id"`
+	ProviderID   uuid.UUID                         `db:"provider_id"`
+	Windows      cask.JSON[[]upstream.QuotaWindow] `db:"windows"`
+	Balance      *float64                          `db:"balance"`
+	Currency     string                            `db:"currency"`
+	Available    *bool                             `db:"available"`
+	ReadAt       *time.Time                        `db:"read_at"`
+	Error        string                            `db:"error"`
+	ErrorAt      *time.Time                        `db:"error_at"`
 }
 
 // SaveQuota records a credential's quota and tells every instance. A
 // quota of a provider deleted meanwhile is dropped.
-func (s *Store) SaveQuota(ctx context.Context, q core.Quota) error {
+func (s *Store) SaveQuota(ctx context.Context, q upstream.Quota) error {
 	payload, err := json.Marshal(q)
 	if err != nil {
 		return err
 	}
 	windows := q.Windows
 	if windows == nil {
-		windows = []core.QuotaWindow{}
+		windows = []upstream.QuotaWindow{}
 	}
 	utc := func(t *time.Time) *time.Time {
 		if t == nil {
@@ -55,29 +56,29 @@ WITH up AS (
     RETURNING 1
 )
 SELECT pg_notify('`+QuotaChannel+`', @payload) FROM up`,
-		cask.Args{"credential_id": q.CredentialID, "provider_id": q.ProviderID, "windows": cask.JSON[[]core.QuotaWindow]{V: windows},
+		cask.Args{"credential_id": q.CredentialID, "provider_id": q.ProviderID, "windows": cask.JSON[[]upstream.QuotaWindow]{V: windows},
 			"balance": q.Balance, "currency": q.Currency, "available": q.Available, "read_at": utc(q.ReadAt),
 			"error": q.Error, "error_at": utc(q.ErrorAt), "payload": string(payload)})
 	return err
 }
 
 // Quotas lists the quotas read.
-func (s *Store) Quotas(ctx context.Context) ([]core.Quota, error) {
+func (s *Store) Quotas(ctx context.Context) ([]upstream.Quota, error) {
 	rows, err := s.db.List[quotaPO](ctx, "SELECT * FROM provider_quotas ORDER BY provider_id, credential_id")
 	if err != nil {
 		return nil, err
 	}
-	out := make([]core.Quota, len(rows))
+	out := make([]upstream.Quota, len(rows))
 	for i, r := range rows {
-		out[i] = core.Quota{ProviderID: r.ProviderID, CredentialID: r.CredentialID, Windows: r.Windows.V, Balance: r.Balance,
+		out[i] = upstream.Quota{ProviderID: r.ProviderID, CredentialID: r.CredentialID, Windows: r.Windows.V, Balance: r.Balance,
 			Currency: r.Currency, Available: r.Available, ReadAt: r.ReadAt, Error: r.Error, ErrorAt: r.ErrorAt}
 	}
 	return out, nil
 }
 
 // ParseQuota reads the payload of a QuotaChannel notification.
-func ParseQuota(payload string) (core.Quota, error) {
-	var q core.Quota
+func ParseQuota(payload string) (upstream.Quota, error) {
+	var q upstream.Quota
 	err := json.Unmarshal([]byte(payload), &q)
 	return q, err
 }

@@ -16,9 +16,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/access"
+
 	"github.com/luminyra/seal"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/domain/pool"
 	"github.com/luminyra/weir/internal/port/cli"
 )
@@ -177,7 +178,7 @@ echo '{"type":"result","subtype":"success","result":"new-account"}'
 		t.Fatal(restored.names())
 	}
 	check(t, restored, raw, "/v1/quotas", "", 200, `"used":46`)
-	if _, err := st.PrivatePools(t.Context(), core.Key{ID: key.ID}); err == nil {
+	if _, err := st.PrivatePools(t.Context(), access.Key{ID: key.ID}); err == nil {
 		t.Fatal("accepted another owner")
 	}
 	if _, err := openManager(t.Context(), startup{st: st, seed: pool.Selection{"claude": {"default"}}}, home, port, key, nil, restored.plugins, false); err == nil {
@@ -249,7 +250,7 @@ func TestPrivateImportAndControl(t *testing.T) {
 	if _, err := openManager(t.Context(), b, home, 8787, key, nil, plugins, false); err != nil || !strings.Contains(out.String(), `"needs_login":["claude:missing"]`) {
 		t.Fatal(err, out.String())
 	}
-	if plan, err := st.PrivatePools(t.Context(), core.Key{}); err != nil || plan.Revision != 0 {
+	if plan, err := st.PrivatePools(t.Context(), access.Key{}); err != nil || plan.Revision != 0 {
 		t.Fatal("preview wrote a pool")
 	}
 	b.preview = nil
@@ -281,7 +282,7 @@ func TestPrivateImportAndControl(t *testing.T) {
 	if err := m.setModels(t.Context(), []string{"bad=codex/default"}); err == nil {
 		t.Fatal("removed mounted provider")
 	}
-	saved, err := st.PrivatePools(t.Context(), core.Key{ID: key.ID, Hash: key.Hash})
+	saved, err := st.PrivatePools(t.Context(), access.Key{ID: key.ID, Hash: key.Hash})
 	if err != nil || !slices.Equal(saved.Models, m.models) || len(saved.Members) != 1 {
 		t.Fatal("aliases not persisted", saved, err)
 	}

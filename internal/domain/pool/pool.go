@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 type Selection map[string][]string
@@ -62,7 +62,7 @@ func (s Selection) Validate(models []string) error {
 }
 
 type Window struct {
-	core.QuotaWindow
+	upstream.QuotaWindow
 	Model     string  `json:"model,omitempty"`
 	Remaining float64 `json:"remaining"`
 }

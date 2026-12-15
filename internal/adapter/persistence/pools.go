@@ -9,15 +9,17 @@ import (
 	"strings"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
+
 	"github.com/luminyra/cask"
 	"github.com/luminyra/weir/internal/application/pools"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/domain/pool"
 )
 
 var errOwner = errors.New("personal workspace belongs to another key or is unavailable")
 
-func (s *Store) PrivatePools(ctx context.Context, key core.Key) (pools.State, error) {
+func (s *Store) PrivatePools(ctx context.Context, key access.Key) (pools.State, error) {
 	var state pools.State
 	err := s.Tx(ctx, func(ctx context.Context) error {
 		type settings struct {
@@ -70,12 +72,12 @@ func (s *Store) PrivatePools(ctx context.Context, key core.Key) (pools.State, er
 	return state, err
 }
 
-func (s *Store) BootstrapPrivate(ctx context.Context, key core.Key, plan pools.State) (pools.State, error) {
+func (s *Store) BootstrapPrivate(ctx context.Context, key access.Key, plan pools.State) (pools.State, error) {
 	err := s.Tx(ctx, func(ctx context.Context) error {
 		if err := s.ClaimWorkspace(ctx, "personal"); err != nil {
 			return err
 		}
-		plan.Owner = core.Member{Name: "local", Role: core.RoleMember}
+		plan.Owner = access.Member{Name: "local", Role: access.RoleMember}
 		if err := s.CreateMember(ctx, &plan.Owner); err != nil {
 			return err
 		}
@@ -149,7 +151,7 @@ func (s *Store) updatePrivate(ctx context.Context, st pools.State, write func(co
 		if n, err := res.RowsAffected(); err != nil {
 			return err
 		} else if n != 1 {
-			return core.ErrConflict
+			return domain.ErrConflict
 		}
 		return write(ctx, rev)
 	})
@@ -185,13 +187,13 @@ func (s *Store) writePool(ctx context.Context, st pools.State, provider string) 
 	return nil
 }
 
-func (s *Store) SaveReading(ctx context.Context, owner core.Member, r pool.Reading) error {
+func (s *Store) SaveReading(ctx context.Context, owner access.Member, r pool.Reading) error {
 	id, profile, _ := strings.Cut(r.Account, ":")
 	_, err := s.db.Exec(ctx, `UPDATE subscription_accounts SET last_reading=@reading WHERE owner_id=@owner AND provider=@provider AND profile=@profile`,
 		cask.Args{"reading": cask.JSON[pool.Reading]{V: r}, "owner": owner.ID, "provider": id, "profile": profile})
 	return err
 }
-func (s *Store) LastReadings(ctx context.Context, owner core.Member) ([]pool.Reading, error) {
+func (s *Store) LastReadings(ctx context.Context, owner access.Member) ([]pool.Reading, error) {
 	type row struct {
 		Reading cask.JSON[pool.Reading] `db:"last_reading"`
 	}

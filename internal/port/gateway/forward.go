@@ -8,10 +8,11 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/routing"
+
 	"github.com/luminyra/lane"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/weir/internal/application/inference"
-	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/pricing"
 	"github.com/luminyra/weir/internal/provider"
 	"github.com/luminyra/weir/internal/translate"
@@ -47,7 +48,7 @@ type exchange struct {
 	stream bool
 
 	cands    []candidate
-	strategy core.Strategy
+	strategy routing.Strategy
 	seed     string
 	prefer   string
 	// estimate is what a request reserves on the budgets at a price.

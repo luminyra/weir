@@ -8,7 +8,11 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/spend"
+	"github.com/luminyra/weir/internal/domain/upstream"
+
 	"github.com/luminyra/weir/internal/provider"
 )
 
@@ -16,33 +20,33 @@ import (
 type Data struct {
 	// Accounts maps private upstream names to the owner’s account references.
 	Accounts  map[string]string
-	Members   []core.Member
-	Projects  []core.Project
-	Providers []core.Provider
-	Routes    []core.Route
-	Models    []core.Model
+	Members   []access.Member
+	Projects  []access.Project
+	Providers []upstream.Provider
+	Routes    []routing.Route
+	Models    []routing.Model
 }
 
 // Upstream is a provider ready to send to.
 type Upstream struct {
-	core.Provider
+	upstream.Provider
 	Endpoints map[string]provider.Endpoint
 	Client    *http.Client
 	// Pool holds the provider's credentials; it is empty for a provider
 	// that sends none.
-	Pool []core.Credential
+	Pool []upstream.Credential
 }
 
 // State is an immutable snapshot of the configuration the gateway serves.
 type State struct {
 	accounts  map[string]string
 	upstreams map[string]*Upstream // by lower-case name
-	routes    map[string]*core.Route
-	routeList []*core.Route
-	members   map[uuid.UUID]core.Member
-	projects  map[uuid.UUID]core.Project
+	routes    map[string]*routing.Route
+	routeList []*routing.Route
+	members   map[uuid.UUID]access.Member
+	projects  map[uuid.UUID]access.Project
 
-	models map[string]core.Model // the admin's model settings, by lower-case name
+	models map[string]routing.Model // the admin's model settings, by lower-case name
 	// Problems lists configuration that the gateway ignores, such as a
 	// route target that names no provider.
 	Problems []string
@@ -58,11 +62,11 @@ type Clients func(proxy string) (*http.Client, error)
 func Build(d Data, clients Clients) *State {
 	s := &State{accounts: d.Accounts,
 		upstreams: map[string]*Upstream{},
-		routes:    map[string]*core.Route{},
-		members:   map[uuid.UUID]core.Member{},
-		projects:  map[uuid.UUID]core.Project{},
+		routes:    map[string]*routing.Route{},
+		members:   map[uuid.UUID]access.Member{},
+		projects:  map[uuid.UUID]access.Project{},
 
-		models: map[string]core.Model{},
+		models: map[string]routing.Model{},
 	}
 	for _, m := range d.Models {
 		s.models[strings.ToLower(m.Name)] = m
@@ -87,17 +91,17 @@ func Build(d Data, clients Clients) *State {
 		}
 		s.upstreams[strings.ToLower(p.Name)] = &Upstream{Provider: p, Endpoints: endpoints, Client: client, Pool: p.Pool()}
 	}
-	all := map[string]*core.Route{}
+	all := map[string]*routing.Route{}
 	for i := range d.Routes {
 		all[strings.ToLower(d.Routes[i].Name)] = &d.Routes[i]
 	}
 	for i := range d.Routes {
 		r := d.Routes[i]
-		if err := core.Nesting(&r, all); err != nil {
+		if err := routing.Nesting(&r, all); err != nil {
 			// What the admin API refuses, a database changed by hand may
 			// still hold: such a route keeps only its provider targets.
 			s.Problems = append(s.Problems, fmt.Sprintf("route %s: %v; its route targets are left out", r.Name, err))
-			r.Targets = slices.DeleteFunc(slices.Clone(r.Targets), func(t core.Target) bool { return t.Route != "" })
+			r.Targets = slices.DeleteFunc(slices.Clone(r.Targets), func(t routing.Target) bool { return t.Route != "" })
 		}
 		for _, t := range r.Targets {
 			if t.Route != "" {
@@ -110,7 +114,9 @@ func Build(d Data, clients Clients) *State {
 		s.routes[strings.ToLower(r.Name)] = &r
 		s.routeList = append(s.routeList, &r)
 	}
-	slices.SortFunc(s.routeList, func(a, b *core.Route) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
+	slices.SortFunc(s.routeList, func(a, b *routing.Route) int {
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
 	return s
 }
 
@@ -122,7 +128,7 @@ func (s *State) Upstream(name string) (*Upstream, bool) {
 
 // Route returns a route by name, or a route to one provider model when
 // name is "<provider>/<model>" and direct is allowed.
-func (s *State) Route(name string, direct bool) (*core.Route, bool) {
+func (s *State) Route(name string, direct bool) (*routing.Route, bool) {
 	if r, ok := s.routes[strings.ToLower(name)]; ok {
 		return r, true
 	}
@@ -136,12 +142,12 @@ func (s *State) Route(name string, direct bool) (*core.Route, bool) {
 	if _, ok := s.upstreams[strings.ToLower(prov)]; !ok {
 		return nil, false
 	}
-	return &core.Route{Name: name, Strategy: core.StrategyPriority, Targets: []core.Target{{Provider: prov, Model: model}}}, true
+	return &routing.Route{Name: name, Strategy: routing.StrategyPriority, Targets: []routing.Target{{Provider: prov, Model: model}}}, true
 }
 
 // RouteFor returns a route of a kind by name, as Route does; a direct
 // route to a provider model takes the kind asked for.
-func (s *State) RouteFor(name string, direct bool, kind string) (*core.Route, bool) {
+func (s *State) RouteFor(name string, direct bool, kind string) (*routing.Route, bool) {
 	if r, ok := s.routes[strings.ToLower(name)]; ok {
 		return r, r.Is(kind)
 	}
@@ -157,20 +163,20 @@ func (s *State) RouteFor(name string, direct bool, kind string) (*core.Route, bo
 func (s *State) kindOf(provider, model string) string {
 	for _, rt := range s.Routes() {
 		for _, t := range rt.Targets {
-			if strings.EqualFold(t.Provider, provider) && t.Model == model && !rt.Is(core.KindChat) {
+			if strings.EqualFold(t.Provider, provider) && t.Model == model && !rt.Is(routing.KindChat) {
 				return rt.Kind
 			}
 		}
 	}
-	return core.KindChat
+	return routing.KindChat
 }
 
 // leaves returns the provider targets of a route in its order, those of
 // its nested routes in their place.
-func (s *State) leaves(rt *core.Route) []core.Target {
-	var out []core.Target
+func (s *State) leaves(rt *routing.Route) []routing.Target {
+	var out []routing.Target
 	seen := map[string]bool{}
-	for _, c := range expand(s, rt, func(up *Upstream, t core.Target) (provider.Endpoint, bool) { return provider.Endpoint{}, true }) {
+	for _, c := range expand(s, rt, func(up *Upstream, t routing.Target) (provider.Endpoint, bool) { return provider.Endpoint{}, true }) {
 		if id := c.targetID(); !seen[id] {
 			seen[id] = true
 			out = append(out, c.target)
@@ -180,16 +186,16 @@ func (s *State) leaves(rt *core.Route) []core.Target {
 }
 
 // Routes returns the routes by name.
-func (s *State) Routes() []*core.Route { return s.routeList }
+func (s *State) Routes() []*routing.Route { return s.routeList }
 
 // Member returns a member by ID.
-func (s *State) Member(id uuid.UUID) (core.Member, bool) {
+func (s *State) Member(id uuid.UUID) (access.Member, bool) {
 	m, ok := s.members[id]
 	return m, ok
 }
 
 // Project returns a project by ID.
-func (s *State) Project(id uuid.UUID) (core.Project, bool) {
+func (s *State) Project(id uuid.UUID) (access.Project, bool) {
 	p, ok := s.projects[id]
 	return p, ok
 }
@@ -242,9 +248,9 @@ func (s *State) SubjectName(subject string) string {
 		return ""
 	}
 	switch kind {
-	case core.SubjectMember:
+	case spend.SubjectMember:
 		return s.members[id].Name
-	case core.SubjectProject:
+	case spend.SubjectProject:
 		return s.projects[id].Name
 	}
 	return ""
@@ -252,7 +258,7 @@ func (s *State) SubjectName(subject string) string {
 
 // selectAccount narrows private routes before ranking or failover. Multi-account
 // routing requires an explicit choice by the caller for this request.
-func (s *State) selectAccount(rt *core.Route, choice string) (*core.Route, bool) {
+func (s *State) selectAccount(rt *routing.Route, choice string) (*routing.Route, bool) {
 	if s.accounts == nil || choice == "pool" || (choice == "" && len(rt.Targets) == 1) {
 		return rt, true
 	}
@@ -260,7 +266,7 @@ func (s *State) selectAccount(rt *core.Route, choice string) (*core.Route, bool)
 		for _, t := range rt.Targets {
 			if s.accounts[t.Provider] == choice {
 				single := *rt
-				single.Targets = []core.Target{t}
+				single.Targets = []routing.Target{t}
 				return &single, true
 			}
 		}
