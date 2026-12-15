@@ -226,13 +226,13 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `gateway.max_attempts` | `3` | most targets one request tries |
 | `gateway.default_max_tokens` | `8192` | output limit for an upstream that requires one when the request sets none and the model's output limit is unknown, and for budget estimates |
 | `gateway.max_output_tokens` | `32768` | the most output tokens weir asks for on a request's behalf, from the model's known output limit, when the request sets none and the upstream requires a limit |
-| `gateway.stream_idle_timeout` | `3m` | maximum idle interval between upstream body reads and deadline per downstream stream write or flush |
+| `gateway.stream_idle_timeout` | `3m` | maximum idle interval between upstream body reads for both streaming and non-streaming calls, and deadline per downstream stream write or flush |
 | `gateway.default_rpm` | `0` | requests per minute per key when the key sets none; `0` is no limit |
 | `gateway.overload_cooldown` | `10s` | how long a target that answered 503 or 529 is skipped |
 | `gateway.rate_limit_cooldown` | `30s` | how long a rate-limited target is skipped when the provider does not say |
 | `gateway.max_cooldown` | `10m` | the longest cooldown |
 | `gateway.allow_direct` | `false` | let every key call `provider/model` directly; admin keys always may |
-| `gateway.key_cache_ttl` | `30s` | secret lookup cache lifetime, including misses. Admission rechecks current policy on every request |
+| `gateway.key_cache_ttl` | `30s` | secret lookup cache lifetime including misses. PostgreSQL admission checks current key and member access on every request. NOTIFY refreshes only the local lookup cache |
 | `gateway.cache_ttl` | `5m` | how long an `auto` sticky route keeps a session on the target and credential that last served it (see [Sticky sessions](#sticky-sessions)) |
 | `gateway.max_sessions` | `100000` | most sessions of `auto` sticky routes each instance remembers |
 | `gateway.share_sessions` | `false` | share the sessions of `auto` sticky routes through PostgreSQL |
@@ -522,7 +522,7 @@ bin/weir me keys create name=laptop            # an inference key for yourself, 
 bin/weir me keys revoke <id>
 ```
 
-Ordinary members can issue keys only for `default`. Their RPM may inherit the default or be lower. When the default is unlimited, self-service keys must inherit it. Administrators can choose other applications and rates. An instance accepts at most 256 distinct positive RPM settings over its lifetime and refuses new rates beyond that limit.
+Ordinary members can issue keys only for `default`. Their RPM may inherit the default or be lower. When the default is unlimited, self-service keys must inherit it. Administrators can choose other applications and rates. Each key ID has its own bucket at its current RPM. Each instance keeps up to 100,000 buckets, evicting the least recently used at capacity and reclaiming buckets idle for five minutes on the next access. Store errors are logged at most once per minute. The shared counter namespace changes to weir_rpm, so allow a fresh rate window during rollout.
 
 Model calls keep using weir keys, which only the members of ward users get in this mode: a member makes and revokes their own keys under `/weir/v1/me/keys`, and an admin may issue them as before. Members are not made by hand, nor bootstrapped. A project with `ward_organization_id` stands for that ward organization: a key a member makes while their token acts for the organization goes to the project, and a member who is not an admin may name no other project.
 
@@ -715,12 +715,18 @@ make check         # formatting, tidiness, vet and coverage, integration tests i
 
 Set `WEIR_TEST_DATABASE_URL` to use an existing database instead of Docker; each test gets its own schema.
 
+## API key invalidation
+
+Every authenticated request reads current key and member access from PostgreSQL during admission. A committed revocation takes effect on the next request, even on a replica with a cached secret. Requests already admitted can finish.
+
+PostgreSQL LISTEN/NOTIFY refreshes local secret lookup caches. A notification, reconnect or periodic reload clears the cache even when configuration loading fails. The cache TTL bounds reuse of a secret lookup after a missed notification. No NATS or ward connection is required.
+
+## Upgrade notes
+
+Stream failures now emit a terminal error event. Chat Completions accepts a finish_reason without a final sentinel. Explicit provider errors retain their kind. Client errors and a missing terminator at clean EOF do not reduce upstream health. A reset or timeout does. A full background queue runs the task synchronously under its timeout, including credential disablement.
+
+Update dashboards to group by the configured route name, direct or unknown. Direct calls use direct for the upstream model label too. Usage history retains the requested model.
+
 ## License
 
 MIT
-
-## API key invalidation
-
-Key updates and revocations advance the workspace revision and issue PostgreSQL NOTIFY inside the write transaction. Rollback discards the notification. After commit the writer evicts the key and every listening instance reloads and purges its key cache. A reconnect triggers another reload. The periodic refresh and `gateway.key_cache_ttl` bound reuse of cached secret lookups if notifications or reloads fail. Delivery is asynchronous, so a request already in flight may still finish.
-
-This works without ward or a NATS connection. A second invalidation bus would duplicate the existing commit notification and would still need the PostgreSQL path for installations without NATS.

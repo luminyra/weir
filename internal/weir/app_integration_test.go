@@ -408,9 +408,9 @@ func TestDSN(t *testing.T) {
 	}
 }
 
-// A successful remote revocation must not depend on a periodic reload,
-// a local TTL expiring or a ward/NATS connection.
-func TestReplicaKeyRevocation(t *testing.T) {
+// Admission checks current access in PostgreSQL on every request, even
+// when this peer has already cached the key's secret.
+func TestReplicaRevocationChecksAccessOnEveryRequest(t *testing.T) {
 	dsn := dbtest.URL(t)
 	secret := safe.GenerateKey()
 	env := map[string]string{"WEIR_DATABASE_URL": dsn, "WEIR_SECRETS_KEY": secret, "WEIR_LISTEN": "127.0.0.1:0", "WEIR_INTERNAL_ADDRESS": "127.0.0.1:0", "WEIR_RELOAD_INTERVAL": "1h", "WEIR_GATEWAY_KEY_CACHE_TTL": "1m"}
@@ -469,11 +469,7 @@ func TestReplicaKeyRevocation(t *testing.T) {
 	if code, body := call(t, operator, "PATCH", a+"/weir/v1/admin/keys/"+id, `{"revoked":true}`); code != 200 {
 		t.Fatal(code, body)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for status() != 401 {
-		if time.Now().After(deadline) {
-			t.Fatal("peer still accepts revoked key")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if code := status(); code != 401 {
+		t.Fatalf("first request after revocation returned %d", code)
 	}
 }

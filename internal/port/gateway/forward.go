@@ -12,6 +12,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/routing"
 
 	"github.com/luminyra/lane"
+	"github.com/luminyra/loom"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/upstream"
@@ -89,7 +90,7 @@ type attemptState struct {
 	// relayed says that the response was accepted and relay began.
 	relayed bool
 	// status is what relay answered; broke names why it failed:
-	// upstream_read or upstream_response.
+	// stream, upstream_read, upstream_response or response_too_large.
 	status int
 	broke  string
 	usage  translate.Usage
@@ -283,8 +284,13 @@ func (x *exchange) done(a *lane.Attempt) {
 			if a.Kind == lane.Canceled {
 				rec.Status, rec.ErrorKind = 499, "canceled"
 			} else {
-				rec.ErrorKind = "stream"
-				g.o.Logger.WarnContext(s.ctx, "stream ended with an error", slog.Any("error", a.Err))
+				kind, failed := streamOutcome(a.Err, a.Kind)
+				rec.ErrorKind = kind
+				if failed {
+					g.health.Failure(s.cand)
+				}
+				g.o.Metrics.upstreamError(s.ctx, s.cand, rec.Status, kind)
+				g.o.Logger.WarnContext(s.ctx, "stream ended with an error", slog.String("kind", kind))
 			}
 		}
 		if x.stream {
@@ -297,9 +303,6 @@ func (x *exchange) done(a *lane.Attempt) {
 	}
 	if rec.ErrorKind == "" {
 		g.health.Success(s.cand)
-	} else if rec.ErrorKind == "stream" {
-		g.health.Failure(s.cand)
-		g.o.Metrics.upstreamError(s.ctx, s.cand, rec.Status, "stream")
 	}
 	s.at.succeed(rec)
 	g.measure(s.cand, rec, a, u.Output, x.stream)
@@ -331,6 +334,15 @@ func (g *Gateway) request(ctx context.Context, client *http.Request, c inference
 	return req, nil
 }
 
+// A missing terminal event at clean EOF is a protocol issue. Lane
+// distinguishes it from an upstream read failure or idle timeout.
+func streamOutcome(err error, transport lane.ErrorKind) (string, bool) {
+	if provider, ok := errors.AsType[*loom.Error](err); ok {
+		return kindName(provider.Kind), provider.Kind == loom.ErrorServer || provider.Kind == loom.ErrorTimeout || provider.Kind == loom.ErrorOverloaded
+	}
+	return "stream", transport == lane.Reset || transport == lane.Timeout || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
 // call sends one upstream request of an operation outside a client's
 // request, such as a token count or a probe.
 func (g *Gateway) call(ctx context.Context, client *http.Request, c inference.Candidate, op upstream.Op, body []byte) (*http.Response, error) {
@@ -351,6 +363,30 @@ func (s *attemptState) readResponse(body io.Reader) ([]byte, error) {
 		s.broke = "upstream_read"
 	}
 	return data, err
+}
+
+// Preserve failover when the transport breaks before a single complete
+// frame. Once a frame has reached the client, forward Loom's error event.
+type streamRelay struct {
+	streamWriter
+	src     io.Reader
+	attempt *lane.Attempt
+	broken  error
+}
+
+func (r *streamRelay) Read(p []byte) (int, error) {
+	n, err := r.src.Read(p)
+	if n == 0 && err != nil && err != io.EOF {
+		r.broken = err
+	}
+	return n, err
+}
+
+func (r *streamRelay) Write(p []byte) (int, error) {
+	if r.broken != nil && !r.attempt.Written() {
+		return 0, r.broken
+	}
+	return r.streamWriter.Write(p)
 }
 
 // streamWriter restores an unlimited deadline between chunks while the

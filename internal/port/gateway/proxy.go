@@ -289,10 +289,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		h.Set("X-Accel-Buffering", "no")
 		w.WriteHeader(http.StatusOK)
 		s.status = http.StatusOK
-		usage, err := translate.Stream(s.ctx, events, from, c.dialect, streamWriter{w, g.o.StreamIdleTimeout}, named(s.cand), info.IncludeUsage)
+		relay := &streamRelay{src: events, streamWriter: streamWriter{w, g.o.StreamIdleTimeout}, attempt: a}
+		usage, err := translate.Stream(s.ctx, relay, from, c.dialect, relay, named(s.cand), info.IncludeUsage)
 		s.usage = usage
 		if err != nil {
-			s.broke = "upstream_read"
+			s.broke = "stream"
 		}
 		return err
 	}

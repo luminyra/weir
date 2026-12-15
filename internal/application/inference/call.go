@@ -2,11 +2,10 @@ package inference
 
 import (
 	"context"
-	"github.com/luminyra/conc"
-	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/luminyra/conc"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/weir/internal/domain/usage"
@@ -88,11 +87,18 @@ var background = sync.OnceValue(func() *conc.Pool { return conc.NewPool(16, 512)
 
 // Background schedules bounded work independent of client cancellation.
 func Background(ctx context.Context, timeout time.Duration, fn func(context.Context)) {
-	if err := background().TrySubmit(func() {
+	submit(background(), ctx, timeout, fn)
+}
+
+// Backpressure is preferable to losing a credential disable or spend update.
+// TrySubmit only returns an error when it has not accepted the task.
+func submit(pool *conc.Pool, ctx context.Context, timeout time.Duration, fn func(context.Context)) {
+	task := func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer cancel()
 		fn(ctx)
-	}); err != nil {
-		slog.WarnContext(ctx, "gateway background work dropped", slog.Any("error", err))
+	}
+	if err := pool.TrySubmit(task); err != nil {
+		task()
 	}
 }

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- Classify provider stream errors and separate clean truncation from upstream disconnects. Preserve credential updates on queue saturation. The default three-minute upstream idle limit includes non-streaming calls.
+
+- Track RPM by key ID and reclaim idle buckets after five minutes. At 100,000 keys the oldest bucket is replaced. Shared counters use weir_rpm and start a new window on upgrade.
+
 - Limit self-service keys, token counts, responses and stream stalls. Sanitize upstream errors for members, reject truncated streams, back off usage retries, coalesce Vertex refreshes and bound background work and caches.
 
 - Use bounded route labels for model requests while retaining the requested model in usage history.
@@ -28,7 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- A two-server regression test verifies key revocation via PostgreSQL notifications before TTL or scheduled reload, without NATS.
+- Two servers verify committed revocations with per-request PostgreSQL admission. NOTIFY only refreshes local key caches, including after a failed configuration reload.
 
 - ward as the identity source (`ward.*` settings): the admin API and the CLI take ward access tokens (`-token`, `WEIR_TOKEN`), ward roles make admins, members are created on a user's first call, and ward's user events, by webhook or NATS JetStream, disable the members of users ward disables or deletes and revoke their keys.
 - `ward.jwks_url` reads ward's keys from another address than `<issuer>/.well-known/jwks.json`, such as ward inside the cluster (ward/sdk v0.4.2); a plain `http` URL off loopback needs `ward.jwks.allow_http`.

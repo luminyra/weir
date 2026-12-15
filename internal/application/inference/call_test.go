@@ -9,6 +9,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/spend"
 
+	"github.com/luminyra/conc"
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/weir/internal/domain/app"
 	"github.com/luminyra/weir/internal/domain/usage"
@@ -54,5 +55,25 @@ func TestOneSettlementPerAdmission(t *testing.T) {
 	spent, err := tracker.Spent(t.Context(), sub, budget.Day)
 	if err != nil || spent.Spent != 20 || spent.Reserved != 50 || len(sink) != 4 {
 		t.Fatalf("settlement %+v (%d records) %v", spent, len(sink), err)
+	}
+}
+
+func TestFullQueueRunsTaskSynchronously(t *testing.T) {
+	pool := conc.NewPool(1, 1)
+	defer pool.Close()
+	release := make(chan struct{})
+	defer close(release)
+	started := make(chan struct{})
+	if err := pool.TrySubmit(func() { close(started); <-release }); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if err := pool.TrySubmit(func() {}); err != nil {
+		t.Fatal(err)
+	}
+	ran := false
+	submit(pool, t.Context(), time.Second, func(ctx context.Context) { _, ran = ctx.Deadline() })
+	if !ran {
+		t.Fatal("lost task")
 	}
 }

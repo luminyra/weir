@@ -15,6 +15,8 @@ import (
 	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/upstream"
 
+	"github.com/luminyra/lane"
+	"github.com/luminyra/loom"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
 )
@@ -742,11 +744,21 @@ func TestGatewayBounds(t *testing.T) {
 			t.Errorf("count %d want %d", r.status, status)
 		}
 	}
-	for i := 1; i < 300; i++ {
-		_, _ = e.gw.limiter(i)
+	now := time.Now()
+	e.gw.o.now = func() time.Time { return now }
+	for i := 1; i <= 300; i++ {
+		k.ID = fmt.Sprintf("key-%d", i)
+		k.RPM = i
+		if !e.gw.limit(t.Context(), &k) {
+			t.Fatalf("rejected key %d", i)
+		}
+		if i == 1 && e.gw.limit(t.Context(), &k) {
+			t.Fatal("lost per-key burst limit")
+		}
 	}
-	if len(e.gw.limiters) > 256 {
-		t.Error("unbounded limiters")
+	now = now.Add(limiterIdle + time.Second)
+	if !e.gw.limit(t.Context(), &k) || len(e.gw.limiters) != 1 || e.gw.limitOrder.Len() != 1 {
+		t.Fatal("idle keys not reclaimed")
 	}
 }
 
@@ -757,7 +769,7 @@ func TestTruncatedStream(t *testing.T) {
 	})
 	e := newEnv(t, []upstream.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})}, []routing.Route{newRoute("m", routing.StrategyPriority, target("a", "up-model", 0, 0))})
 	r := e.post("/v1/chat/completions", fmt.Sprintf(chatStream, "m"))
-	if strings.Contains(r.body, "[DONE]") || !strings.Contains(r.body, "partial") || e.rec.last(t).ErrorKind != "stream" {
+	if strings.Contains(r.body, "[DONE]") || !strings.Contains(r.body, "partial") || !strings.Contains(r.body, "upstream stream failed") || e.rec.last(t).ErrorKind != "stream" {
 		t.Fatalf("truncated %s %+v", r.body, e.rec.last(t))
 	}
 }
@@ -806,5 +818,38 @@ func TestStreamingDeadlines(t *testing.T) {
 	e.gw.ServeHTTP(w, req)
 	if len(w.deadlines) < 4 || w.deadlines[0].IsZero() || !w.deadlines[len(w.deadlines)-1].IsZero() {
 		t.Fatalf("deadlines %v status %d", w.deadlines, w.Code)
+	}
+}
+
+func TestStreamHealthAndClassification(t *testing.T) {
+	for _, tc := range []struct {
+		err       error
+		transport lane.ErrorKind
+		kind      string
+		failure   bool
+	}{
+		{loom.ErrTruncated, lane.ProtocolError, "stream", false},
+		{loom.ErrTruncated, lane.Reset, "stream", true},
+		{loom.ErrTruncated, lane.Timeout, "stream", true},
+		{&loom.Error{Kind: loom.ErrorInvalidRequest}, lane.ProtocolError, "invalid_request", false},
+		{&loom.Error{Kind: loom.ErrorServer}, lane.ProtocolError, "server", true},
+	} {
+		if k, f := streamOutcome(tc.err, tc.transport); k != tc.kind || f != tc.failure {
+			t.Errorf("%v got %s %t", tc, k, f)
+		}
+	}
+	for _, tc := range []struct{ event, kind string }{
+		{"{\"choices\":[{\"finish_reason\":\"stop\"}]}", ""},
+		{"{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"bad\"}}", "invalid_request"},
+	} {
+		up := newFake(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, "data: %s\n\n", tc.event)
+		})
+		e := newEnv(t, []upstream.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})}, []routing.Route{newRoute("m", routing.StrategyPriority, target("a", "up-model", 0, 0))})
+		e.post("/v1/chat/completions", fmt.Sprintf(chatStream, "m"))
+		if got := e.rec.last(t).ErrorKind; got != tc.kind {
+			t.Errorf("%s got %s", tc.event, got)
+		}
 	}
 }

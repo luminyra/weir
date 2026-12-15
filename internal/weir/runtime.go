@@ -114,6 +114,7 @@ func (a *runtime) data(ctx context.Context) (inference.Data, error) {
 func (a *runtime) reload(ctx context.Context) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	defer a.gw.ForgetKeys()
 	d, err := a.data(ctx)
 	if err != nil {
 		a.lastError = err.Error()
@@ -132,7 +133,6 @@ func (a *runtime) reload(ctx context.Context) error {
 	a.router.Apply(st)
 	a.router.ApplyCooldowns(cools...)
 	a.router.ApplyQuotas(quotas...)
-	a.gw.ForgetKeys()
 	a.lastError = ""
 	a.report(ctx, st)
 	return nil

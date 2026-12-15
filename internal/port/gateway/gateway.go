@@ -7,11 +7,11 @@
 package gateway
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -135,8 +135,10 @@ type Gateway struct {
 	mux      *http.ServeMux
 	tracer   trace.Tracer
 
-	limitMu  sync.Mutex
-	limiters map[int]*keyLimiter
+	limitMu    sync.Mutex
+	limiters   map[string]*list.Element
+	limitOrder list.List
+	limitWarn  time.Time
 }
 
 // CooldownStore records a target's cooldown for every instance.
@@ -144,11 +146,14 @@ type CooldownStore interface {
 	SetCooldown(ctx context.Context, c upstream.Cooldown) error
 }
 
-// keyLimiter caps the keys of one requests-per-minute value: a local
-// limiter turns away what this instance alone sees too much of, and the
-// shared one counts across instances.
+const maxLimiterKeys = 100000
+const limiterIdle = 5 * time.Minute
+
 type keyLimiter struct {
-	local  *resil.KeyedLimiter
+	id     string
+	rpm    int
+	used   time.Time
+	local  *resil.Limiter
 	shared *resil.SharedLimiter
 }
 
@@ -193,7 +198,7 @@ func New(r *inference.Router, o Options) (*Gateway, error) {
 	if o.KeyCacheTTL == 0 {
 		o.KeyCacheTTL = 30 * time.Second
 	}
-	g := &Gateway{o: o, router: r, health: r.Health(), limiters: map[int]*keyLimiter{}, tracer: tracerOf(o.TracerProvider)}
+	g := &Gateway{o: o, router: r, health: r.Health(), limiters: map[string]*list.Element{}, tracer: tracerOf(o.TracerProvider)}
 	var err error
 	g.keys, err = memo.New(memo.Config[string, *access.Key]{
 		Capacity: 10000, TTL: o.KeyCacheTTL, CacheMissing: true,
@@ -377,43 +382,71 @@ func (g *Gateway) limit(ctx context.Context, k *access.Key) bool {
 	if rpm <= 0 {
 		return true
 	}
-	l, err := g.limiter(rpm)
+	l, err := g.limiter(k.ID, rpm)
 	if err != nil {
-		g.o.Logger.ErrorContext(ctx, "cannot build a rate limiter", slog.Int("rpm", rpm), slog.Any("error", err))
+		g.warnLimiter(err)
 		return false
 	}
-	if l.local.Do(ctx, k.ID, func(context.Context) error { return nil }) != nil {
+	if l.local.Do(ctx, func(context.Context) error { return nil }) != nil {
 		return false
 	}
 	return l.shared == nil || l.shared.Allow(ctx, k.ID)
 }
 
-func (g *Gateway) limiter(rpm int) (*keyLimiter, error) {
+func (g *Gateway) warnLimiter(err error) {
+	g.limitMu.Lock()
+	now := g.o.now()
+	warn := !now.Before(g.limitWarn)
+	if warn {
+		g.limitWarn = now.Add(time.Minute)
+	}
+	g.limitMu.Unlock()
+	if warn {
+		g.o.Logger.Warn("rate limiter error", slog.Any("error", err))
+	}
+}
+
+// limiter keeps one bucket per key. Rates are properties of the current policy.
+// Sweep from the idle end on access so no cleanup goroutine is needed.
+func (g *Gateway) limiter(id string, rpm int) (*keyLimiter, error) {
 	g.limitMu.Lock()
 	defer g.limitMu.Unlock()
-	if l, ok := g.limiters[rpm]; ok {
-		return l, nil
+	now := g.o.now()
+	remove := func(e *list.Element) {
+		delete(g.limiters, e.Value.(*keyLimiter).id)
+		g.limitOrder.Remove(e)
 	}
-	// Do not evict active buckets and reset their limits under churn.
-	if len(g.limiters) >= 256 {
-		return nil, errors.New("too many distinct RPM limits")
+	for e := g.limitOrder.Back(); e != nil && now.Sub(e.Value.(*keyLimiter).used) >= limiterIdle; e = g.limitOrder.Back() {
+		remove(e)
 	}
-	local, err := resil.NewKeyedLimiter(resil.LimiterConfig{Rate: float64(rpm), Per: time.Minute, Burst: max(rpm/6, 1)}, 100000)
+	if e := g.limiters[id]; e != nil {
+		l := e.Value.(*keyLimiter)
+		if l.rpm == rpm {
+			l.used = now
+			g.limitOrder.MoveToFront(e)
+			return l, nil
+		}
+		remove(e)
+	}
+	local, err := resil.NewLimiter(resil.LimiterConfig{Rate: float64(rpm), Per: time.Minute, Burst: max(rpm/6, 1)})
 	if err != nil {
 		return nil, err
 	}
-	l := &keyLimiter{local: local}
+	l := &keyLimiter{id: id, rpm: rpm, used: now, local: local}
 	if g.o.Counters != nil {
 		// A batch of a thirtieth of the limit saves round trips while
 		// keeping what instances hold back small.
-		l.shared, err = resil.NewSharedLimiter(g.o.Counters, "weir_rpm_"+strconv.Itoa(rpm), resil.SharedLimiterConfig{
-			Limit: rpm, Window: time.Minute, Batch: min(max(rpm/30, 1), 20),
-			OnStoreError: func(err error) { g.o.Logger.Warn("shared rate limit store failed", slog.Any("error", err)) },
+		l.shared, err = resil.NewSharedLimiter(g.o.Counters, "weir_rpm", resil.SharedLimiterConfig{
+			MaxKeys: 1, Limit: rpm, Window: time.Minute, Batch: min(max(rpm/30, 1), 20),
+			OnStoreError: g.warnLimiter,
 		})
 		if err != nil {
 			return nil, err
 		}
 	}
-	g.limiters[rpm] = l
+	if len(g.limiters) >= maxLimiterKeys {
+		remove(g.limitOrder.Back())
+	}
+	g.limiters[id] = g.limitOrder.PushFront(l)
 	return l, nil
 }
