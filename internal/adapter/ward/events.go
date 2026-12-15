@@ -13,7 +13,6 @@ import (
 	"github.com/luminyra/ward/event"
 	wardsdk "github.com/luminyra/ward/sdk"
 	"github.com/luminyra/weir/internal/domain/access"
-	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
@@ -67,29 +66,19 @@ type Consumer struct {
 	cfg             EventsConfig
 	sink            UserSink
 	logger          *slog.Logger
+	middleware      []dove.Middleware
 	retry, maxRetry time.Duration
 }
 
-// NewConsumer returns a consumer of ward's user events.
-func NewConsumer(cfg EventsConfig, sink UserSink, logger *slog.Logger) *Consumer {
-	return &Consumer{cfg: cfg, sink: sink, logger: logger, retry: time.Second, maxRetry: 30 * time.Second}
+// NewConsumer returns a consumer of ward's user events. The middleware wraps the handling of each event, outermost first.
+func NewConsumer(cfg EventsConfig, sink UserSink, logger *slog.Logger, middleware ...dove.Middleware) *Consumer {
+	return &Consumer{cfg: cfg, sink: sink, logger: logger, middleware: middleware, retry: time.Second, maxRetry: 30 * time.Second}
 }
 
 // Run connects to NATS, which it keeps trying while NATS is down, and
 // consumes until ctx ends.
 func (c *Consumer) Run(ctx context.Context) error {
-	opts := []nats.Option{
-		nats.Name("weir"), nats.MaxReconnects(-1), nats.RetryOnFailedConnect(true),
-		nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
-			if err != nil {
-				c.logger.Warn("disconnected from NATS", slog.Any("error", err))
-			}
-		}),
-	}
-	if c.cfg.CredsFile != "" {
-		opts = append(opts, nats.UserCredentials(c.cfg.CredsFile))
-	}
-	nc, err := nats.Connect(c.cfg.URL, opts...)
+	nc, err := dovenats.Connect(dovenats.Connection{URL: c.cfg.URL, CredsFile: c.cfg.CredsFile}, dovenats.ConnectOptions{Name: "weir", Logger: c.logger, Retry: true})
 	if err != nil {
 		return fmt.Errorf("nats: %w", err)
 	}
@@ -120,7 +109,7 @@ func (c *Consumer) consume(ctx context.Context, js jetstream.JetStream) error {
 		}
 		delay = min(2*delay, c.maxRetry)
 	}
-	consumer := wardsdk.NewConsumer(src, events(c.sink), dove.ConsumerConfig{Concurrency: 4, MaxAttempts: 10, Logger: c.logger})
+	consumer := wardsdk.NewConsumer(src, events(c.sink), dove.ConsumerConfig{Concurrency: 4, MaxAttempts: 10, Middleware: c.middleware, Logger: c.logger})
 	if err := consumer.Start(ctx); err != nil {
 		_ = src.Close()
 		return err

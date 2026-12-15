@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/luminyra/obs/otelresil"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/trans"
@@ -71,14 +72,14 @@ func loadPrices(prices *pricing.Prices, p config.Pricing, logger *slog.Logger) e
 
 // newSyncer returns the catalog syncer. Its client retries transient
 // failures, bounds each fetch and needs no guard: an admin chose the URLs.
-func newSyncer(cfg config.Catalog, st catalog.Store, ins *telemetry.Instruments) *catalog.Syncer {
+func newSyncer(cfg config.Catalog, st catalog.Store, ins *telemetry.Instruments, metrics *otelresil.Metrics) *catalog.Syncer {
 	var transport http.RoundTripper = http.DefaultTransport.(*http.Transport).Clone()
 	if ins != nil {
 		// Inside the retries, so that each try has a client span.
 		transport = ins.HTTPTransport(transport)
 	}
 	client := &http.Client{Transport: trans.ChainClient(transport,
-		trans.ClientRetry(resil.Retry{Attempts: 3, Delay: 2 * time.Second, Jitter: 0.2}),
+		trans.ClientRetry(metrics.Retry("catalog", resil.Retry{Attempts: 3, Delay: 2 * time.Second, Jitter: 0.2})),
 		trans.ClientTimeout(cfg.Timeout))}
 	return catalog.NewSyncer(catalog.Config{
 		ModelsDevURL: cfg.ModelsDevURL, LiteLLMURL: cfg.LiteLLMURL, Interval: cfg.Interval,

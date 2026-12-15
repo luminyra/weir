@@ -125,6 +125,10 @@ type Options struct {
 	CacheTTL time.Duration
 	// RetryBudget bounds failover attempts.
 	RetryBudget resil.RetryBudgetConfig
+	// LimiterConfig, when set, adjusts each shared rate limiter's
+	// configuration, such as otelresil's Metrics.SharedLimiterConfig
+	// counting store errors.
+	LimiterConfig func(name string, cfg resil.SharedLimiterConfig) resil.SharedLimiterConfig
 
 	now func() time.Time
 	rnd func(int) int
@@ -164,6 +168,9 @@ type keyLimiter struct {
 	local  *resil.Limiter
 	shared *resil.SharedLimiter
 }
+
+// KeyCache returns the cache of key records, for its statistics.
+func (g *Gateway) KeyCache() *memo.Cache[string, *access.Key] { return g.keys }
 
 // New returns a gateway that routes with r.
 func New(r *inference.Router, o Options) (*Gateway, error) {
@@ -448,10 +455,14 @@ func (g *Gateway) limiter(id string, rpm int) (*keyLimiter, error) {
 	if g.o.Counters != nil {
 		// A batch of a thirtieth of the limit saves round trips while
 		// keeping what instances hold back small.
-		l.shared, err = resil.NewSharedLimiter(g.o.Counters, "weir_rpm", resil.SharedLimiterConfig{
+		cfg := resil.SharedLimiterConfig{
 			MaxKeys: 1, Limit: rpm, Window: time.Minute, Batch: min(max(rpm/30, 1), 20),
 			OnStoreError: g.warnLimiter,
-		})
+		}
+		if g.o.LimiterConfig != nil {
+			cfg = g.o.LimiterConfig("weir_rpm", cfg)
+		}
+		l.shared, err = resil.NewSharedLimiter(g.o.Counters, "weir_rpm", cfg)
 		if err != nil {
 			return nil, err
 		}

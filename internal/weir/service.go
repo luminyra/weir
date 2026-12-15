@@ -11,6 +11,9 @@ import (
 	"github.com/luminyra/cask"
 	"github.com/luminyra/conf"
 	"github.com/luminyra/ioc"
+	"github.com/luminyra/obs/oteldove"
+	"github.com/luminyra/obs/otelmemo"
+	"github.com/luminyra/obs/otelresil"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/sl"
@@ -85,7 +88,7 @@ func registerService(c *ioc.Container) {
 			StreamIdleTimeout: g.StreamIdleTimeout, DefaultRPM: g.DefaultRPM, DefaultTPM: g.DefaultTPM, AutoCache: g.AutoCache, OverloadCooldown: g.OverloadCooldown, RateLimitCooldown: g.RateLimitCooldown,
 			MaxCooldown: g.MaxCooldown, AllowDirect: g.AllowDirect, KeyCacheTTL: g.KeyCacheTTL,
 			Cooldowns: st, CacheTTL: g.CacheTTL, Counters: a.counters,
-			Disabler: services.Providers,
+			Disabler: services.Providers, LimiterConfig: c.Need[*otelresil.Metrics]().SharedLimiterConfig,
 		}
 		if t := c.Need[tracker](); t.Tracker != nil {
 			opts.Budget = t.Tracker
@@ -94,6 +97,9 @@ func registerService(c *ioc.Container) {
 			}
 		}
 		if a.gw, err = gateway.New(a.router, opts); err != nil {
+			return nil, err
+		}
+		if _, err := otelmemo.Observe(ins, "api_keys", a.gw.KeyCache()); err != nil {
 			return nil, err
 		}
 		services.Bind(a.gw, a.poller)
@@ -256,7 +262,7 @@ func addWorkers(c *ioc.Container, lifecycle *srv.App, a *runtime) {
 	if id := c.Need[*identity.Service](); id != nil && cfg.Ward.Events.URL != "" {
 		e := cfg.Ward.Events
 		consumer := ward.NewConsumer(ward.EventsConfig{URL: e.URL, CredsFile: e.CredsFile, Stream: e.Stream, SubjectPrefix: e.SubjectPrefix, Group: e.Group},
-			id, c.Need[*slog.Logger]())
+			id, c.Need[*slog.Logger](), oteldove.Middleware(c.Need[*telemetry.Instruments]()))
 		lifecycle.Add(srv.Worker("ward-events", consumer.Run))
 	}
 }

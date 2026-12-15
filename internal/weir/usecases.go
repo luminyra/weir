@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/luminyra/ioc"
+	"github.com/luminyra/obs/otelresil"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
@@ -63,6 +64,7 @@ func registerUseCases(root *ioc.Container) {
 			MaxSessions: cfg.Gateway.MaxSessions, Logger: c.Need[*slog.Logger](),
 			Tracer: c.Need[*telemetry.Instruments]().TracerProvider().Tracer(gateway.Instrumentation),
 		}
+		o.Outlier = c.Need[*otelresil.Metrics]().OutlierConfig("upstream", o.Outlier)
 		if cfg.Gateway.ShareSessions {
 			o.Sessions = st
 		}

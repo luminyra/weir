@@ -10,6 +10,7 @@ import (
 	"github.com/luminyra/cask"
 	"github.com/luminyra/ioc"
 	"github.com/luminyra/obs/otelcask"
+	"github.com/luminyra/obs/otelresil"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/srv"
@@ -111,6 +112,9 @@ func registerAdapters(c *ioc.Container) {
 		})
 		return notifier{n}, err
 	})
+	c.Provide(func(c *ioc.Container) (*otelresil.Metrics, error) {
+		return otelresil.New(c.Need[*telemetry.Instruments]()), nil
+	})
 	c.Provide(func(c *ioc.Container) (*resil.SQLCounterStore, error) {
 		return resil.NewSQLCounterStore(c.Need[*cask.DB]().Pool(), store.CounterTable)
 	})
@@ -126,7 +130,7 @@ func registerAdapters(c *ioc.Container) {
 	c.Provide(func(*ioc.Container) (*catalog.Catalog, error) { return &catalog.Catalog{}, nil })
 	c.Provide(func(*ioc.Container) (*provider.Wire, error) { return provider.NewWire(), nil })
 	c.Provide(func(c *ioc.Container) (*catalog.Syncer, error) {
-		return newSyncer(c.Need[*config.Config]().Catalog, c.Need[*store.Store](), c.Need[*telemetry.Instruments]()), nil
+		return newSyncer(c.Need[*config.Config]().Catalog, c.Need[*store.Store](), c.Need[*telemetry.Instruments](), c.Need[*otelresil.Metrics]()), nil
 	})
 	c.Provide(func(c *ioc.Container) (*clients, error) {
 		return newClients(c.Need[*config.Config]().Gateway, c.Need[*telemetry.Instruments]()), nil
