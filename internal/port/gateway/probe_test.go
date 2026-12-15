@@ -11,8 +11,8 @@ import (
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
+	"github.com/luminyra/weir/internal/domain/usage"
 
-	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -62,9 +62,9 @@ func TestMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.request(t.Context(), &store.Usage{Status: 200, Route: "r", Provider: "p", InputTokens: 1, Cost: 5, TTFTMillis: 3}, "alice")
+	m.request(t.Context(), &usage.Record{Status: 200, Route: "r", Provider: "p", InputTokens: 1, Cost: 5, TTFTMillis: 3}, "alice")
 	var nilMetrics *Metrics
-	nilMetrics.request(t.Context(), &store.Usage{}, "")
+	nilMetrics.request(t.Context(), &usage.Record{}, "")
 }
 
 func TestStatefulNeedsResponses(t *testing.T) {

@@ -21,6 +21,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/alert"
 	"github.com/luminyra/weir/internal/domain/upstream"
+	"github.com/luminyra/weir/internal/weir"
 
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll/budget"
@@ -117,7 +118,7 @@ func newHarness(t *testing.T) *harness {
 	}))
 	t.Cleanup(docs.Close)
 	syncer := catalog.NewSyncer(catalog.Config{ModelsDevURL: docs.URL + "/api.json", LiteLLMURL: docs.URL + "/prices.json", Interval: time.Hour}, st)
-	syncCatalog := func(ctx context.Context) ([]catalog.Report, error) {
+	syncCatalog := syncFunc(func(ctx context.Context) ([]catalog.Report, error) {
 		reports, err := syncer.Sync(ctx, true)
 		if src, _ := st.CatalogSource(ctx, catalog.ModelsDev); src.Data != nil {
 			info, _ := catalog.DecodeInfo(src.Data)
@@ -128,9 +129,11 @@ func newHarness(t *testing.T) *harness {
 			_ = h.prices.SetSynced(entries)
 		}
 		return reports, err
-	}
-	api := admin.New(admin.Options{TrustedWard: func(issuer, id string) bool { return issuer == "https://ward.example" && id == "editor" }, Store: st, Gateway: h.gw, Tracker: tracker, Reload: reload, Logger: logger, Alerts: h.alerts,
-		Prices: h.prices, Catalog: h.cat, SyncCatalog: syncCatalog, ReadQuota: h.gw.NewQuotaPoller(gateway.QuotaOptions{}).ReadProvider})
+	})
+	services := weir.NewServices(weir.Deps{Store: st, TrustedWard: func(issuer, id string) bool { return issuer == "https://ward.example" && id == "editor" },
+		Reload: reload, Logger: logger, Tracker: tracker, Notifier: h.alerts, Prices: h.prices, Catalog: h.cat, Syncer: syncCatalog})
+	services.Bind(h.gw, h.gw.NewQuotaPoller(gateway.QuotaOptions{}))
+	api := admin.New(admin.Options{Services: services.Admin(), Auth: h.gw})
 	mux := http.NewServeMux()
 	mux.Handle(admin.Prefix, api)
 	mux.Handle("/", h.gw)
@@ -138,6 +141,11 @@ func newHarness(t *testing.T) *harness {
 	t.Cleanup(h.srv.Close)
 	return h
 }
+
+// syncFunc syncs the catalogs with a function.
+type syncFunc func(context.Context) ([]catalog.Report, error)
+
+func (f syncFunc) Sync(ctx context.Context, _ bool) ([]catalog.Report, error) { return f(ctx) }
 
 func (h *harness) data(ctx context.Context) gateway.Data {
 	var d gateway.Data

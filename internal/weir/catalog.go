@@ -76,7 +76,7 @@ func (a *app) syncLoop(ctx context.Context) error {
 	run := func(ctx context.Context) {
 		ctx, span := a.tracer.Start(ctx, "catalog.sync", trace.WithNewRoot())
 		defer span.End()
-		reports, err := a.routes.Sync(ctx, false)
+		reports, err := a.services.Routes.Sync(ctx, false)
 		for _, r := range reports {
 			if r.Error != "" && err == nil {
 				err = errors.New(r.Source + ": " + r.Error)

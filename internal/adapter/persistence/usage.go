@@ -11,6 +11,7 @@ import (
 
 	"github.com/luminyra/cask"
 	"github.com/luminyra/toll"
+	"github.com/luminyra/weir/internal/application/reports"
 	"github.com/luminyra/weir/internal/domain/usage"
 )
 
@@ -109,73 +110,24 @@ WHERE i.inhparent = 'usage_logs'::regclass ORDER BY c.relname`)
 	return dropped, err
 }
 
-// GroupBy is a dimension of a usage summary.
-type GroupBy string
-
-// The dimensions.
-const (
-	ByApplication GroupBy = "application"
-	ByMember      GroupBy = "member"
-	ByProject     GroupBy = "project"
-	ByKey         GroupBy = "key"
-	ByRoute       GroupBy = "route"
-	ByProvider    GroupBy = "provider"
-	// ByCredential groups by provider and credential label, as
-	// "provider/label".
-	ByCredential GroupBy = "credential"
-	ByModel      GroupBy = "model"
-	ByDay        GroupBy = "day"
-	// BySession groups by the client's session; requests without one
-	// form the group "".
-	BySession GroupBy = "session"
-)
-
-var groupColumns = map[GroupBy]string{
-	ByApplication: "COALESCE(application_id::text, '')",
-	ByMember:      "COALESCE(member_id::text, '')",
-	ByProject:     "COALESCE(project_id::text, '')",
-	ByKey:         "key_id",
-	ByRoute:       "route",
-	ByProvider:    "provider",
-	ByCredential:  "provider || '/' || credential",
-	ByModel:       "upstream_model",
-	ByDay:         "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')",
-	BySession:     "session",
+var groupColumns = map[reports.GroupBy]string{
+	reports.ByApplication: "COALESCE(application_id::text, '')",
+	reports.ByMember:      "COALESCE(member_id::text, '')",
+	reports.ByProject:     "COALESCE(project_id::text, '')",
+	reports.ByKey:         "key_id",
+	reports.ByRoute:       "route",
+	reports.ByProvider:    "provider",
+	reports.ByCredential:  "provider || '/' || credential",
+	reports.ByModel:       "upstream_model",
+	reports.ByDay:         "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')",
+	reports.BySession:     "session",
 }
-
-// UsageQuery selects requests for a summary.
-type UsageQuery struct {
-	Application *uuid.UUID
-	From, To    time.Time
-	By          GroupBy
-	// Member and Project, when set, keep only their requests.
-	Member  *uuid.UUID
-	Project *uuid.UUID
-	// Session, when set, keeps only the requests of a client session.
-	Session string
-}
-
-// UsageRow is one group of a summary.
-type UsageRow struct {
-	Group           string      `json:"group" db:"grp"`
-	Name            string      `json:"name,omitempty" db:"-"`
-	Requests        int64       `json:"requests" db:"requests"`
-	Errors          int64       `json:"errors" db:"errors"`
-	InputTokens     int64       `json:"input_tokens" db:"input_tokens"`
-	CacheReadTokens int64       `json:"cache_read_tokens" db:"cache_read_tokens"`
-	CacheWrite      int64       `json:"cache_write_tokens" db:"cache_write_tokens"`
-	OutputTokens    int64       `json:"output_tokens" db:"output_tokens"`
-	Cost            toll.Amount `json:"cost" db:"cost"`
-}
-
-// ErrBadGroup reports an unknown summary dimension.
-var ErrBadGroup = errors.New("unknown group_by")
 
 // SummarizeUsage totals requests by a dimension, most expensive first.
-func (s *Store) SummarizeUsage(ctx context.Context, q UsageQuery) ([]UsageRow, error) {
+func (s *Store) SummarizeUsage(ctx context.Context, q reports.UsageQuery) ([]reports.UsageRow, error) {
 	col, ok := groupColumns[q.By]
 	if !ok {
-		return nil, fmt.Errorf("%w %q", ErrBadGroup, q.By)
+		return nil, fmt.Errorf("%w %q", reports.ErrBadGroup, q.By)
 	}
 	query := "SELECT " + col + ` AS grp, count(*) AS requests,
 		count(*) FILTER (WHERE status >= 400) AS errors,
@@ -203,7 +155,7 @@ func (s *Store) SummarizeUsage(ctx context.Context, q UsageQuery) ([]UsageRow, e
 		args["session"] = q.Session
 	}
 	query += " GROUP BY 1 ORDER BY cost DESC, requests DESC, 1"
-	return s.db.List[UsageRow](ctx, query, args)
+	return s.db.List[reports.UsageRow](ctx, query, args)
 }
 
 // isForeignKey reports a PostgreSQL foreign key violation.

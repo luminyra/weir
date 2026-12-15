@@ -18,10 +18,6 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/luminyra/weir/internal/application/alerting"
-	"github.com/luminyra/weir/internal/application/changes"
-	"github.com/luminyra/weir/internal/application/providers"
-	"github.com/luminyra/weir/internal/application/routes"
 	"github.com/luminyra/weir/internal/domain/alert"
 
 	"github.com/jackc/pgx/v5"
@@ -39,7 +35,6 @@ import (
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
-	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/port/admin"
 	"github.com/luminyra/weir/internal/port/gateway"
@@ -111,19 +106,16 @@ func Migrate(ctx context.Context, db *cask.DB, st *store.Store) error {
 }
 
 type app struct {
-	cfg       *config.Config
-	store     *store.Store
-	gw        *gateway.Gateway
-	prices    *pricing.Prices
-	clients   *clients
-	logger    *slog.Logger
-	tracer    trace.Tracer
-	counters  *resil.SQLCounterStore
-	alerts    *alerts.Notifier // nil when alerts are off
-	changes   *changes.Service
-	providers *providers.Service
-	routes    *routes.Service
-	watch     *alerting.Watch
+	cfg      *config.Config
+	store    *store.Store
+	gw       *gateway.Gateway
+	prices   *pricing.Prices
+	clients  *clients
+	logger   *slog.Logger
+	tracer   trace.Tracer
+	counters *resil.SQLCounterStore
+	alerts   *alerts.Notifier // nil when alerts are off
+	services *Services
 
 	syncer    *catalog.Syncer
 	catalog   *catalog.Catalog
@@ -254,14 +246,13 @@ func Run(ctx context.Context, args []string, o Options) error {
 		return err
 	}
 	opts.Counters = a.counters
-	sender := &alerting.Sender{Logger: logger}
-	a.watch = &alerting.Watch{Repo: st, Sender: sender, Levels: cfg.Alerts.Levels(), KeyExpiryWarning: cfg.Alerts.KeyExpiryWarning,
-		QuotaThreshold: cfg.Alerts.QuotaThreshold, Logger: logger}
 	if tracker != nil {
 		opts.Budget = tracker
-		a.watch.Tracker = tracker
-		a.watch.Location, _ = cfg.Budgets.Location() // validated
 	}
+	deps := Deps{Store: st, TrustedWard: cfg.TrustedWard, Reload: a.reload, Logger: logger, Tracker: tracker,
+		Prices: a.prices, Catalog: a.catalog, Syncer: a.syncer, Alerts: AlertSettings{Catalog: cfg.Catalog.Alert,
+			Levels: cfg.Alerts.Levels(), KeyExpiryWarning: cfg.Alerts.KeyExpiryWarning, QuotaThreshold: cfg.Alerts.QuotaThreshold}}
+	deps.Alerts.Location, _ = cfg.Budgets.Location() // validated
 	if !cfg.Alerts.Disabled {
 		static := make([]alert.Endpoint, len(cfg.Alerts.Endpoints))
 		for i, e := range cfg.Alerts.Endpoints {
@@ -273,16 +264,13 @@ func Run(ctx context.Context, args []string, o Options) error {
 		if err != nil {
 			return err
 		}
-		sender.Notifier = a.alerts
-		if tracker != nil {
-			opts.OnSpend = a.watch.Spent
-		}
+		deps.Notifier = a.alerts
 	}
-	a.changes = &changes.Service{Store: st, Reload: a.reload, Logger: logger}
-	a.providers = &providers.Service{Repo: st, Endpoints: provider.Resolver{}, Alerts: sender, Changes: a.changes}
-	opts.Disabler = a.providers
-	a.routes = &routes.Service{Repo: st, Endpoints: provider.Resolver{}, Catalog: a.catalog, Prices: a.prices, Syncer: a.syncer,
-		Alerts: sender, Changes: a.changes, AlertCatalog: cfg.Catalog.Alert, Logger: logger}
+	a.services = NewServices(deps)
+	opts.Disabler = a.services.Providers
+	if a.alerts != nil && tracker != nil {
+		opts.OnSpend = a.services.Watch.Spent
+	}
 	data, err := a.data(ctx)
 	if err != nil {
 		return err
@@ -293,21 +281,14 @@ func Run(ctx context.Context, args []string, o Options) error {
 	a.report(ctx, a.gw.State())
 	poller := a.gw.NewQuotaPoller(gateway.QuotaOptions{
 		Interval: cfg.Quota.Interval, Refresh: cfg.Quota.Refresh, Timeout: cfg.Quota.Timeout,
-		Save: st.SaveQuota, Read: a.watch.QuotaRead,
+		Save: st.SaveQuota, Read: a.services.Watch.QuotaRead,
 		Lease: func(ctx context.Context, ttl time.Duration) (bool, error) {
 			return st.ClaimLease(ctx, quotaLease, a.instance, ttl)
 		},
 		Release: func(ctx context.Context) error { return st.ReleaseLease(ctx, quotaLease, a.instance) },
 	})
-	a.providers.Runtime, a.providers.Quota = a.gw, poller
-	a.routes.Runtime = a.gw
-	a.watch.Names = a.gw
-	adminOpts := admin.Options{TrustedWard: cfg.TrustedWard, Store: st, Gateway: a.gw, Tracker: tracker, Reload: a.reload, Logger: logger, ReadQuota: poller.ReadProvider,
-		Prices: a.prices, Catalog: a.catalog, Routes: a.routes}
-	if a.alerts != nil {
-		adminOpts.Alerts = a.alerts
-	}
-	api := admin.New(adminOpts)
+	a.services.Bind(a.gw, poller)
+	api := admin.New(admin.Options{Services: a.services.Admin(), Auth: a.gw})
 
 	life := cfg.Lifecycle
 	life.Logger = logger
@@ -364,7 +345,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 			return nil
 		}),
 		srv.Worker("key-expiry", func(ctx context.Context) error {
-			check := a.job("keys.expiry", a.watch.KeysExpiring)
+			check := a.job("keys.expiry", a.services.Watch.KeysExpiring)
 			check(ctx)
 			a.every(ctx, time.Hour, check)
 			return nil
@@ -379,7 +360,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 	if p := cfg.Probe; !p.Disabled {
 		prober := a.gw.NewProber(gateway.ProberOptions{
 			Interval: p.Interval, MinBackoff: p.MinBackoff, MaxBackoff: p.MaxBackoff, Timeout: p.Timeout,
-			Recover: a.providers.RecoverProvider, RecoverCredential: a.providers.RecoverCredential, Clear: st.ClearCooldown,
+			Recover: a.services.Providers.RecoverProvider, RecoverCredential: a.services.Providers.RecoverCredential, Clear: st.ClearCooldown,
 			Lease: func(ctx context.Context, ttl time.Duration) (bool, error) {
 				return st.ClaimLease(ctx, probeLease, a.instance, ttl)
 			},

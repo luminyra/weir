@@ -1,0 +1,122 @@
+package weir
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/weir/internal/adapter/catalog"
+	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/pricing"
+	"github.com/luminyra/weir/internal/adapter/provider"
+	"github.com/luminyra/weir/internal/application/alerting"
+	"github.com/luminyra/weir/internal/application/apps"
+	"github.com/luminyra/weir/internal/application/budgets"
+	"github.com/luminyra/weir/internal/application/changes"
+	"github.com/luminyra/weir/internal/application/members"
+	"github.com/luminyra/weir/internal/application/providers"
+	"github.com/luminyra/weir/internal/application/reports"
+	"github.com/luminyra/weir/internal/application/routes"
+	"github.com/luminyra/weir/internal/port/admin"
+	"github.com/luminyra/weir/internal/port/gateway"
+)
+
+// Deps are what the application services are built from. Only Store is
+// required.
+type Deps struct {
+	Store *store.Store
+	// TrustedWard checks an operator-verified Ward link of an
+	// application.
+	TrustedWard func(issuer, id string) bool
+	// Reload applies the database configuration in this process after a
+	// change; other processes reload on the notification.
+	Reload func(context.Context) error
+	Logger *slog.Logger
+	// Tracker enforces budgets; nil when budgets are off.
+	Tracker *budget.Tracker
+	// Notifier sends alerts; nil when alerts are off.
+	Notifier alerting.Notifier
+	// Prices, Catalog and Syncer show and sync what weir knows of
+	// models; each may be nil.
+	Prices  *pricing.Prices
+	Catalog *catalog.Catalog
+	Syncer  routes.Syncer
+	// Alerts configures the alert jobs and the catalog alert.
+	Alerts AlertSettings
+}
+
+// AlertSettings configure the alerts nobody asks for.
+type AlertSettings struct {
+	// Catalog alerts when a sync changes a catalog.
+	Catalog bool
+	// Levels are the budget thresholds in percent, highest first.
+	Levels []int
+	// Location is the budget time zone.
+	Location         *time.Location
+	KeyExpiryWarning time.Duration
+	QuotaThreshold   int
+}
+
+// Services are weir's application services.
+type Services struct {
+	Changes     *changes.Service
+	Members     *members.Service
+	AppCommands apps.Commands
+	AppQueries  apps.Queries
+	Keys        apps.Keys
+	Providers   *providers.Service
+	Routes      *routes.Service
+	Budgets     *budgets.Service
+	Alerts      *alerting.Endpoints
+	Watch       *alerting.Watch
+	Reports     *reports.Service
+}
+
+// NewServices builds the application services over the store. Call
+// [Services.Bind] once the gateway is built.
+func NewServices(d Deps) *Services {
+	st := d.Store
+	sender := &alerting.Sender{Notifier: d.Notifier, Logger: d.Logger}
+	s := &Services{Changes: &changes.Service{Store: st, Reload: d.Reload, Logger: d.Logger}}
+	s.Members = &members.Service{Repo: st, Changes: s.Changes, Prefix: gateway.KeyPrefix}
+	s.AppCommands = apps.Commands{Repository: st, TrustedWard: d.TrustedWard}
+	s.AppQueries = apps.Queries{Reader: st}
+	s.Keys = apps.Keys{Repository: st, Directory: s.Members, Prefix: gateway.KeyPrefix}
+	s.Providers = &providers.Service{Repo: st, Endpoints: provider.Resolver{}, Alerts: sender, Changes: s.Changes}
+	s.Routes = &routes.Service{Repo: st, Endpoints: provider.Resolver{}, Syncer: d.Syncer, Alerts: sender, Changes: s.Changes,
+		AlertCatalog: d.Alerts.Catalog, Logger: d.Logger}
+	if d.Prices != nil {
+		s.Routes.Prices = d.Prices
+	}
+	if d.Catalog != nil {
+		s.Routes.Catalog = d.Catalog
+	}
+	s.Budgets = &budgets.Service{Repo: st, Directory: s.Members, Changes: s.Changes}
+	s.Alerts = &alerting.Endpoints{Repo: st, Sender: sender, Changes: s.Changes}
+	s.Watch = &alerting.Watch{Repo: st, Sender: sender, Levels: d.Alerts.Levels, Location: d.Alerts.Location,
+		KeyExpiryWarning: d.Alerts.KeyExpiryWarning, QuotaThreshold: d.Alerts.QuotaThreshold, Logger: d.Logger}
+	s.Reports = &reports.Service{Repo: st, Directory: s.Members, Budgets: d.Tracker != nil}
+	if d.Tracker != nil {
+		s.Budgets.Tracker, s.Watch.Tracker = d.Tracker, d.Tracker
+	}
+	return s
+}
+
+// Bind connects the services to the serving gateway and to quota, which
+// reads quotas at once; quota may be nil.
+func (s *Services) Bind(gw *gateway.Gateway, quota providers.QuotaReader) *Services {
+	s.Members.Keys = gw
+	s.Keys.Cache = gw
+	s.Providers.Runtime, s.Providers.Quota = gw, quota
+	s.Routes.Runtime = gw
+	s.Watch.Names = gw
+	s.Reports.Runtime = gw
+	return s
+}
+
+// Admin returns the services the admin API calls.
+func (s *Services) Admin() admin.Services {
+	return admin.Services{AppCommands: s.AppCommands, AppQueries: s.AppQueries, Keys: s.Keys, Members: s.Members,
+		Providers: s.Providers, Routes: s.Routes, Budgets: s.Budgets, Alerts: s.Alerts, Reports: s.Reports}
+}

@@ -313,7 +313,7 @@ type Principal = inference.Principal
 
 // ErrUnavailable reports that keys cannot be checked because the database
 // does not answer.
-var ErrUnavailable = errors.New("key store unavailable")
+var ErrUnavailable = inference.ErrUnavailable
 
 // Authenticate checks the request's key: a Bearer token, an x-api-key or
 // x-goog-api-key header, or a key query parameter. It returns

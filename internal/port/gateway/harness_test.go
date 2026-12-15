@@ -19,11 +19,11 @@ import (
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/upstream"
+	"github.com/luminyra/weir/internal/domain/usage"
 
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/domain/app"
 )
@@ -187,16 +187,16 @@ func (s *keyStore) Access(ctx context.Context, id string) (Principal, error) {
 
 type recorder struct {
 	mu   sync.Mutex
-	recs []store.Usage
+	recs []usage.Record
 }
 
-func (r *recorder) Record(u store.Usage) {
+func (r *recorder) Record(u usage.Record) {
 	r.mu.Lock()
 	r.recs = append(r.recs, u)
 	r.mu.Unlock()
 }
 
-func (r *recorder) last(t *testing.T) store.Usage {
+func (r *recorder) last(t *testing.T) usage.Record {
 	t.Helper()
 	r.mu.Lock()
 	defer r.mu.Unlock()

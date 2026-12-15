@@ -6,20 +6,20 @@ import (
 
 	"github.com/luminyra/errs"
 	"github.com/luminyra/trans"
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/application/routes"
-	"github.com/luminyra/weir/internal/port/gateway"
 )
 
-func (a *API) catalogStatus(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	sources, models, err := a.routes.CatalogStatus(r.Context())
+func (a *API) catalogStatus(w http.ResponseWriter, r *http.Request, _ *inference.Principal) error {
+	sources, models, err := a.svc.Routes.CatalogStatus(r.Context())
 	if err != nil {
 		return fail(err)
 	}
 	return reply(w, http.StatusOK, map[string]any{"sources": sources, "models": models})
 }
 
-func (a *API) syncCatalog(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	reports, err := a.routes.SyncNow(r.Context(), actorOf(p))
+func (a *API) syncCatalog(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {
+	reports, err := a.svc.Routes.SyncNow(r.Context(), actorOf(p))
 	if errors.Is(err, routes.ErrSyncOff) {
 		return errs.New("catalog sync is off", trans.Status(trans.FailedPrecondition), errs.Public.Attr("catalog sync is not configured"))
 	}
@@ -31,8 +31,8 @@ func (a *API) syncCatalog(w http.ResponseWriter, r *http.Request, p *gateway.Pri
 
 // catalogModel shows what weir knows of a model: the synced metadata, the
 // admin's override and the price weir charges.
-func (a *API) catalogModel(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	m, err := a.routes.CatalogModel(r.Context(), r.PathValue("name"))
+func (a *API) catalogModel(w http.ResponseWriter, r *http.Request, _ *inference.Principal) error {
+	m, err := a.svc.Routes.CatalogModel(r.Context(), r.PathValue("name"))
 	if err != nil {
 		return fail(err)
 	}

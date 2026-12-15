@@ -3,6 +3,7 @@ package inference
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/luminyra/weir/internal/domain"
@@ -39,3 +40,7 @@ func Admit(ctx context.Context, r Reader, verified *access.Key, now time.Time) (
 	}
 	return &p, nil
 }
+
+// ErrUnavailable reports that keys cannot be checked because the key
+// store does not answer.
+var ErrUnavailable = errors.New("key store unavailable")

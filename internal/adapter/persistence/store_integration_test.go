@@ -12,6 +12,7 @@ import (
 	"uuid"
 
 	"github.com/luminyra/weir/internal/application/page"
+	"github.com/luminyra/weir/internal/application/reports"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/audit"
@@ -362,30 +363,30 @@ func TestUsage(t *testing.T) {
 	if err := st.InsertUsage(ctx, nil); err != nil {
 		t.Error(err)
 	}
-	q := store.UsageQuery{From: now.Add(-time.Hour), To: now.Add(time.Hour), By: store.ByMember}
+	q := reports.UsageQuery{From: now.Add(-time.Hour), To: now.Add(time.Hour), By: reports.ByMember}
 	rows, err := st.SummarizeUsage(ctx, q)
 	if err != nil || len(rows) != 2 || rows[0].Group != alice.String() || rows[0].Requests != 2 || rows[0].Errors != 1 || rows[0].Cost != 300 {
 		t.Errorf("by member %+v %v", rows, err)
 	}
-	q.By, q.Member = store.ByModel, &bob
+	q.By, q.Member = reports.ByModel, &bob
 	rows, err = st.SummarizeUsage(ctx, q)
 	if err != nil || len(rows) != 1 || rows[0].Group != "m2" || rows[0].CacheWrite != 5 {
 		t.Errorf("bob by model %+v %v", rows, err)
 	}
-	q.By, q.Member = store.ByDay, nil
+	q.By, q.Member = reports.ByDay, nil
 	pid := uuid.NewV7()
 	q.Project = &pid
 	if rows, err := st.SummarizeUsage(ctx, q); err != nil || len(rows) != 0 {
 		t.Errorf("by project filter %+v %v", rows, err)
 	}
-	if _, err := st.SummarizeUsage(ctx, store.UsageQuery{By: "nope"}); !errors.Is(err, store.ErrBadGroup) {
+	if _, err := st.SummarizeUsage(ctx, reports.UsageQuery{By: "nope"}); !errors.Is(err, reports.ErrBadGroup) {
 		t.Errorf("bad group: %v", err)
 	}
-	recent, err := st.UsagePage(ctx, store.UsageFilter{Member: &alice}, page.Query{})
+	recent, err := st.UsagePage(ctx, reports.UsageFilter{Member: &alice}, page.Query{})
 	if err != nil || len(recent.Items) != 2 {
 		t.Errorf("recent %d %v", len(recent.Items), err)
 	}
-	if all, _ := st.UsagePage(ctx, store.UsageFilter{}, page.Query{Limit: 2}); len(all.Items) != 2 || all.Next == "" {
+	if all, _ := st.UsagePage(ctx, reports.UsageFilter{}, page.Query{Limit: 2}); len(all.Items) != 2 || all.Next == "" {
 		t.Errorf("limit: %+v", all)
 	}
 	n, err := st.EnsurePartitions(ctx, 4)

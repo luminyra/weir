@@ -7,6 +7,7 @@ import (
 	"uuid"
 
 	"github.com/luminyra/weir/internal/application/page"
+	"github.com/luminyra/weir/internal/application/reports"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/audit"
@@ -102,19 +103,8 @@ func (s *Store) AuditPage(ctx context.Context, q page.Query) (page.Page[audit.En
 	return findPage(ctx, s.audit, nil, "-created_at", q, plain(auditPO.domain))
 }
 
-// UsageFilter selects usage records; its zero value selects all.
-type UsageFilter struct {
-	Application *uuid.UUID
-	// Member keeps one member's records.
-	Member *uuid.UUID
-	// Session keeps one client session's records.
-	Session string
-	// TraceID keeps the record of one trace.
-	TraceID string
-}
-
 // UsagePage lists the usage records f selects, newest first.
-func (s *Store) UsagePage(ctx context.Context, f UsageFilter, q page.Query) (page.Page[Usage], error) {
+func (s *Store) UsagePage(ctx context.Context, f reports.UsageFilter, q page.Query) (page.Page[Usage], error) {
 	filter := struct {
 		MemberID      *uuid.UUID `db:"member_id"`
 		ApplicationID *uuid.UUID `db:"application_id"`

@@ -1,47 +1,32 @@
 // Package admin serves weir's management API under /weir/v1: members,
 // projects, keys, providers, routes, model prices, budgets, usage and the
 // audit log for admin keys, and a member's own keys, usage and budgets for
-// every key. Each change is audited and makes every instance reload.
+// every key. Its handlers decode a request, call an application service
+// and reply; the services audit each change and make every instance
+// reload.
 package admin
 
 import (
-	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
-	"io"
-	"log/slog"
-	"mime"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
-	"uuid"
-
-	"github.com/luminyra/weir/internal/domain"
-	"github.com/luminyra/weir/internal/domain/access"
-	"github.com/luminyra/weir/internal/domain/alert"
-	"github.com/luminyra/weir/internal/domain/upstream"
 
 	"github.com/luminyra/errs"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/seal"
-	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/trans"
-	"github.com/luminyra/weir/internal/adapter/catalog"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
-	"github.com/luminyra/weir/internal/adapter/pricing"
-	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/application/alerting"
 	"github.com/luminyra/weir/internal/application/apps"
 	"github.com/luminyra/weir/internal/application/budgets"
-	"github.com/luminyra/weir/internal/application/changes"
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/application/members"
-	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/application/providers"
+	"github.com/luminyra/weir/internal/application/reports"
 	"github.com/luminyra/weir/internal/application/routes"
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/app"
-	"github.com/luminyra/weir/internal/port/gateway"
 )
 
 // Prefix is the path prefix of the API.
@@ -49,36 +34,32 @@ const Prefix = "/weir/v1/"
 
 // API serves the management API.
 type API struct {
-	private     *PrivateControl
-	appKeys     apps.Keys
-	appCommands apps.Commands
-	appQueries  apps.Queries
-	store       *store.Store
-	changes     *changes.Service
-	members     *members.Service
-	providers   *providers.Service
-	routes      *routes.Service
-	budgets     *budgets.Service
-	gw          *gateway.Gateway
-	tracker     *budget.Tracker
-	reload      func(context.Context) error
-	logger      *slog.Logger
-	now         func() time.Time
-	mux         *http.ServeMux
-	client      *http.Client
-	alerts      *alerting.Endpoints
-	prices      *pricing.Prices
-	catalog     *catalog.Catalog
-	// syncCatalogFn syncs the catalogs at once; nil when there is none.
-	syncCatalogFn func(context.Context) ([]catalog.Report, error)
-	readQuota     func(ctx context.Context, provider string) []upstream.Quota
+	svc     Services
+	private *PrivateControl
+	auth    Authenticator
+	now     func() time.Time
+	mux     *http.ServeMux
 }
 
-// Alerts queues alerts and tests alert endpoints. *alerts.Notifier
-// implements it.
-type Alerts interface {
-	Emit(ctx context.Context, e alert.Event) error
-	SendTest(ctx context.Context, ep alert.Endpoint) error
+// Authenticator checks the key a request carries. It returns
+// [inference.ErrUnavailable] when keys cannot be checked.
+// *gateway.Gateway implements it.
+type Authenticator interface {
+	Authenticate(r *http.Request) (*inference.Principal, error)
+}
+
+// Services are the application services the API calls. A private API
+// needs only the applications, keys and reports.
+type Services struct {
+	AppCommands apps.Commands
+	AppQueries  apps.Queries
+	Keys        apps.Keys
+	Members     *members.Service
+	Providers   *providers.Service
+	Routes      *routes.Service
+	Budgets     *budgets.Service
+	Alerts      *alerting.Endpoints
+	Reports     *reports.Service
 }
 
 // PrivateControl authorizes only the local operator and limits the available
@@ -91,63 +72,14 @@ type PrivateControl struct {
 
 // Options configure an [API].
 type Options struct {
-	Private     *PrivateControl
-	TrustedWard func(string, string) bool
-	Store       *store.Store
-	Gateway     *gateway.Gateway
-	// Tracker reads spending for budget endpoints; nil when budgets are
-	// off.
-	Tracker *budget.Tracker
-	// Reload applies the database configuration in this process after a
-	// change; other processes reload on the notification.
-	Reload func(context.Context) error
-	Logger *slog.Logger
-	// Client sends provider tests; nil uses each provider's client.
-	Client *http.Client
-	// Alerts sends alerts; nil when alerts are off.
-	Alerts Alerts
-	// Prices and Catalog show what weir knows of a model; either may be
-	// nil.
-	Prices  *pricing.Prices
-	Catalog *catalog.Catalog
-	// Routes runs the route, model and catalog use cases; nil builds one
-	// from the store, the gateway, Prices, Catalog and SyncCatalog.
-	Routes *routes.Service
-	// SyncCatalog syncs the model catalogs at once.
-	SyncCatalog func(context.Context) ([]catalog.Report, error)
-	// ReadQuota reads a provider's quotas at once; nil refuses.
-	ReadQuota func(ctx context.Context, provider string) []upstream.Quota
+	Services
+	Private *PrivateControl
+	Auth    Authenticator
 }
 
 // New returns the API.
 func New(o Options) *API {
-	a := &API{
-		private:     o.Private,
-		appCommands: apps.Commands{Repository: o.Store, TrustedWard: o.TrustedWard},
-		appQueries:  apps.Queries{Reader: o.Store},
-		changes:     &changes.Service{Store: o.Store, Reload: o.Reload, Logger: o.Logger},
-		store:       o.Store, gw: o.Gateway, tracker: o.Tracker, reload: o.Reload, logger: o.Logger, now: time.Now, client: o.Client,
-		prices: o.Prices, catalog: o.Catalog, syncCatalogFn: o.SyncCatalog, readQuota: o.ReadQuota}
-	if a.logger == nil {
-		a.logger = slog.Default()
-	}
-	a.members = &members.Service{Repo: o.Store, Keys: o.Gateway, Changes: a.changes}
-	sender := &alerting.Sender{Notifier: o.Alerts, Logger: a.logger}
-	a.alerts = &alerting.Endpoints{Repo: o.Store, Sender: sender, Changes: a.changes}
-	a.providers = &providers.Service{Repo: o.Store, Endpoints: provider.Resolver{}, Runtime: o.Gateway, Alerts: sender,
-		Changes: a.changes, Client: o.Client}
-	if o.ReadQuota != nil {
-		a.providers.Quota = quotaReader(o.ReadQuota)
-	}
-	a.routes = o.Routes
-	if a.routes == nil {
-		a.routes = a.newRoutes(o)
-	}
-	a.budgets = &budgets.Service{Repo: o.Store, Directory: a.members, Changes: a.changes}
-	if o.Tracker != nil {
-		a.budgets.Tracker = o.Tracker
-	}
-	a.appKeys = apps.Keys{Repository: o.Store, Directory: a.members, Cache: o.Gateway, Prefix: gateway.KeyPrefix}
+	a := &API{svc: o.Services, private: o.Private, auth: o.Auth, now: time.Now}
 	m := http.NewServeMux()
 	a.mux = m
 	admin := func(pattern string, h handler) { m.Handle(pattern, a.wrap(h, true)) }
@@ -238,36 +170,10 @@ func New(o Options) *API {
 	return a
 }
 
-// quotaReader reads quotas with a function.
-type quotaReader func(ctx context.Context, provider string) []upstream.Quota
-
-func (f quotaReader) ReadProvider(ctx context.Context, provider string) []upstream.Quota {
-	return f(ctx, provider)
-}
-
-func (a *API) newRoutes(o Options) *routes.Service {
-	r := &routes.Service{Repo: o.Store, Endpoints: provider.Resolver{}, Runtime: o.Gateway, Alerts: a.providers.Alerts, Changes: a.changes, Logger: a.logger}
-	if o.Catalog != nil {
-		r.Catalog = o.Catalog
-	}
-	if o.Prices != nil {
-		r.Prices = o.Prices
-	}
-	if o.SyncCatalog != nil {
-		r.Syncer = syncFunc(o.SyncCatalog)
-	}
-	return r
-}
-
-// syncFunc syncs the catalogs with a function.
-type syncFunc func(context.Context) ([]catalog.Report, error)
-
-func (f syncFunc) Sync(ctx context.Context, _ bool) ([]routes.SyncReport, error) { return f(ctx) }
-
 // ServeHTTP serves the API.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.mux.ServeHTTP(w, r) }
 
-type handler func(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error
+type handler func(w http.ResponseWriter, r *http.Request, p *inference.Principal) error
 
 func (a *API) wrap(h handler, adminOnly bool) http.Handler {
 	return trans.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
@@ -278,11 +184,11 @@ func (a *API) wrap(h handler, adminOnly bool) http.Handler {
 			if !a.private.Authorize(r) {
 				return errs.New("invalid control key", trans.Status(trans.Unauthenticated), errs.Public.Attr("invalid control key"))
 			}
-			return h(w, r, &gateway.Principal{Member: a.private.Owner, Key: &access.Key{ID: "personal-control", MemberID: a.private.Owner.ID, ApplicationID: app.DefaultID}})
+			return h(w, r, &inference.Principal{Member: a.private.Owner, Key: &access.Key{ID: "personal-control", MemberID: a.private.Owner.ID, ApplicationID: app.DefaultID}})
 		}
-		p, err := a.gw.Authenticate(r)
+		p, err := a.auth.Authenticate(r)
 		switch {
-		case errors.Is(err, gateway.ErrUnavailable):
+		case errors.Is(err, inference.ErrUnavailable):
 			return errs.Wrap(err, "authenticate", trans.Status(trans.Unavailable), errs.Public.Attr("keys cannot be checked right now"))
 		case err != nil:
 			w.Header().Set("WWW-Authenticate", "Bearer")
@@ -312,150 +218,7 @@ func fail(err error) error {
 	return err
 }
 
-func badRequest(msg string) error {
-	return errs.New(msg, trans.Status(trans.InvalidArgument), errs.Public.Attr(msg))
-}
-
-const maxBody = 1 << 20
-
-// readBody reads a JSON request body.
-func readBody(r *http.Request) ([]byte, error) {
-	if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/json" {
-		return nil, errs.New("not JSON", trans.Status(trans.InvalidArgument), errs.Public.Attr("send application/json"))
-	}
-	data, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
-	if err != nil {
-		return nil, badRequest("cannot read the request body")
-	}
-	if len(data) > maxBody {
-		return nil, badRequest("request body too large")
-	}
-	if !jsontext.Value(data).IsValid() {
-		return nil, badRequest("request body is not valid JSON")
-	}
-	return data, nil
-}
-
-// decode reads a JSON body into v; for PATCH, v holds the current record
-// and the body's members replace its fields.
-func decode(r *http.Request, v any) error {
-	data, err := readBody(r)
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(data, v, json.RejectUnknownMembers(true)); err != nil {
-		return badRequest("request body does not fit: " + err.Error())
-	}
-	return nil
-}
-
-// jsonMembers lists the top-level members of a JSON object body.
-func jsonMembers(data []byte) map[string]bool {
-	var m map[string]jsontext.Value
-	_ = json.Unmarshal(data, &m)
-	out := make(map[string]bool, len(m))
-	for k := range m {
-		out[k] = true
-	}
-	return out
-}
-
-// bodyPatch is a partial change in a JSON request body, read when it is
-// first needed.
-type bodyPatch struct {
-	r    *http.Request
-	data []byte
-	err  error
-	read bool
-}
-
-func (p *bodyPatch) body() ([]byte, error) {
-	if !p.read {
-		p.data, p.err = readBody(p.r)
-		p.read = true
-	}
-	return p.data, p.err
-}
-
-// Fields lists the top-level members of the body.
-func (p *bodyPatch) Fields() (map[string]bool, error) {
-	data, err := p.body()
-	if err != nil {
-		return nil, err
-	}
-	return jsonMembers(data), nil
-}
-
-// Apply sets the body's members on v.
-func (p *bodyPatch) Apply(v any) error {
-	data, err := p.body()
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(data, v, json.RejectUnknownMembers(true)); err != nil {
-		return badRequest("request body does not fit: " + err.Error())
-	}
-	return nil
-}
-
-func reply(w http.ResponseWriter, status int, v any) error { return trans.WriteJSON(w, status, v) }
-
-// changed audits a change and makes every instance reload.
-func (a *API) changed(ctx context.Context, p *gateway.Principal, action, resource, id string, detail map[string]any) {
-	a.changes.Record(ctx, actorOf(p), action, resource, id, detail)
-}
-
-func parseID(s string) (uuid.UUID, bool) {
-	id, err := uuid.Parse(s)
-	return id, err == nil
-}
-
-// pageQuery reads limit and after, the cursor of the previous page.
-func pageQuery(r *http.Request) (page.Query, error) {
-	q := page.Query{After: r.URL.Query().Get("after")}
-	if v := r.URL.Query().Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n <= 0 {
-			return q, badRequest("limit must be a positive number")
-		}
-		q.Limit = min(n, page.Max)
-	}
-	return q, nil
-}
-
-// replyPage writes a page as {name: items, "next": cursor}, without next
-// on the last page.
-func replyPage[T any](w http.ResponseWriter, name string, p page.Page[T]) error {
-	body := map[string]any{name: p.Items}
-	if p.Next != "" {
-		body["next"] = p.Next
-	}
-	return reply(w, http.StatusOK, body)
-}
-
-// timeRange reads from and to, RFC 3339 or YYYY-MM-DD; the default is the
-// last 30 days.
-func (a *API) timeRange(r *http.Request) (time.Time, time.Time, error) {
-	now := a.now()
-	from, to := now.AddDate(0, 0, -30), now.Add(time.Minute)
-	parse := func(name string, dst *time.Time) error {
-		v := r.URL.Query().Get(name)
-		if v == "" {
-			return nil
-		}
-		for _, layout := range []string{time.RFC3339, time.DateOnly} {
-			if t, err := time.Parse(layout, v); err == nil {
-				*dst = t
-				return nil
-			}
-		}
-		return badRequest(name + " must be RFC 3339 or YYYY-MM-DD")
-	}
-	if err := parse("from", &from); err != nil {
-		return from, to, err
-	}
-	if err := parse("to", &to); err != nil {
-		return from, to, err
-	}
-	return from, to, nil
+// actorOf returns who acts with a principal.
+func actorOf(p *inference.Principal) access.Actor {
+	return access.Actor{Member: p.Member.ID, Name: p.Member.Name, Key: p.Key.ID, Application: p.Key.ApplicationID, Admin: p.IsAdmin()}
 }

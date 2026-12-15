@@ -276,3 +276,10 @@ func (g *Gateway) MemberName(id uuid.UUID) string { return g.State().MemberName(
 // SubjectName names the member or project of a budget subject in the
 // served snapshot.
 func (g *Gateway) SubjectName(subject string) string { return g.State().SubjectName(subject) }
+
+// Served counts the routes the gateway serves and lists the problems of
+// the configuration it serves.
+func (g *Gateway) Served() (routes int, problems []string) {
+	st := g.State()
+	return len(st.Routes()), st.Problems
+}

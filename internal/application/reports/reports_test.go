@@ -1,0 +1,151 @@
+package reports
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+	"uuid"
+
+	"github.com/luminyra/weir/internal/application/page"
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/app"
+	"github.com/luminyra/weir/internal/domain/audit"
+	"github.com/luminyra/weir/internal/domain/usage"
+)
+
+// world fakes every port of the service in memory.
+type world struct {
+	member  access.Member
+	project access.Project
+	app     app.Application
+	rows    []UsageRow
+	query   UsageQuery
+	filter  UsageFilter
+	fail    error
+}
+
+func (w *world) SummarizeUsage(_ context.Context, q UsageQuery) ([]UsageRow, error) {
+	w.query = q
+	if q.By == "nope" {
+		return nil, fmt.Errorf("%w %q", ErrBadGroup, q.By)
+	}
+	return w.rows, w.fail
+}
+
+func (w *world) UsagePage(_ context.Context, f UsageFilter, _ page.Query) (page.Page[usage.Record], error) {
+	w.filter = f
+	return page.Page[usage.Record]{Items: []usage.Record{{Session: f.Session}}}, w.fail
+}
+
+func (w *world) AuditPage(context.Context, page.Query) (page.Page[audit.Entry], error) {
+	return page.Page[audit.Entry]{Items: []audit.Entry{{Action: "create"}}}, w.fail
+}
+
+func (w *world) Application(_ context.Context, ref string) (app.Application, error) {
+	if ref == w.app.Name {
+		return w.app, nil
+	}
+	return app.Application{}, domain.ErrNotFound
+}
+
+func (w *world) Member(_ context.Context, ref string) (access.Member, error) {
+	if ref == w.member.Name {
+		return w.member, nil
+	}
+	return access.Member{}, domain.ErrNotFound
+}
+
+func (w *world) Project(_ context.Context, ref string) (access.Project, error) {
+	if ref == w.project.Name {
+		return w.project, nil
+	}
+	return access.Project{}, domain.ErrNotFound
+}
+
+func (w *world) SubjectName(subject string) string {
+	switch subject {
+	case "member:" + w.member.ID.String():
+		return w.member.Name
+	case "project:" + w.project.ID.String():
+		return w.project.Name
+	}
+	return ""
+}
+
+func (w *world) Served() (int, []string) { return 2, []string{"problem"} }
+
+func newService() (*Service, *world) {
+	w := &world{member: access.Member{ID: uuid.NewV7(), Name: "alice"}, project: access.Project{ID: uuid.NewV7(), Name: "search"},
+		app: app.Application{ID: uuid.NewV7(), Name: "tool"}}
+	return &Service{Repo: w, Directory: w, Runtime: w, Budgets: true}, w
+}
+
+func TestSummary(t *testing.T) {
+	s, w := newService()
+	ctx := t.Context()
+	from, to := time.Now().Add(-time.Hour), time.Now()
+	w.rows = []UsageRow{{Group: w.member.ID.String(), Requests: 2, Cost: 5}, {Group: "", Requests: 1, Cost: 1}}
+	sum, err := s.Summary(ctx, SummaryRequest{From: from, To: to, Member: "alice", Application: "tool", Project: "search", Session: "s"})
+	if err != nil || sum.TotalCost != 6 || sum.TotalRequests != 3 || sum.Rows[0].Name != "alice" || sum.Rows[1].Name != "" || !sum.From.Equal(from) {
+		t.Fatalf("summary %+v %v", sum, err)
+	}
+	if q := w.query; q.By != ByMember || *q.Member != w.member.ID || *q.Application != w.app.ID || *q.Project != w.project.ID || q.Session != "s" {
+		t.Errorf("query %+v", q)
+	}
+	w.rows = []UsageRow{{Group: w.project.ID.String()}}
+	if sum, err := s.Summary(ctx, SummaryRequest{By: ByProject}); err != nil || sum.Rows[0].Name != "search" {
+		t.Errorf("by project %+v %v", sum, err)
+	}
+	for _, req := range []SummaryRequest{{Member: "bob"}, {Application: "x"}, {Project: "x"}} {
+		if _, err := s.Summary(ctx, req); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("%+v: %v", req, err)
+		}
+	}
+	if _, err := s.Summary(ctx, SummaryRequest{By: "nope"}); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("bad group %v", err)
+	}
+	w.fail = errors.New("down")
+	if _, err := s.Summary(ctx, SummaryRequest{}); err != w.fail {
+		t.Errorf("failing store %v", err)
+	}
+}
+
+func TestOwnSummary(t *testing.T) {
+	s, w := newService()
+	member, application := uuid.NewV7(), uuid.NewV7()
+	if _, err := s.OwnSummary(t.Context(), member, application, SummaryRequest{Member: "bob", Application: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if q := w.query; q.By != ByDay || *q.Member != member || *q.Application != application {
+		t.Errorf("query %+v", q)
+	}
+	s.Runtime = nil
+	w.rows = []UsageRow{{Group: member.String()}}
+	if sum, err := s.OwnSummary(t.Context(), member, application, SummaryRequest{By: ByMember}); err != nil || sum.Rows[0].Name != "" {
+		t.Errorf("without runtime %+v %v", sum, err)
+	}
+}
+
+func TestRecentAuditStatus(t *testing.T) {
+	s, w := newService()
+	ctx := t.Context()
+	list, err := s.Recent(ctx, RecentRequest{Member: "alice", Application: "tool", Session: "s", TraceID: "t"}, page.Query{})
+	if err != nil || len(list.Items) != 1 || *w.filter.Member != w.member.ID || *w.filter.Application != w.app.ID || w.filter.TraceID != "t" {
+		t.Errorf("recent %+v %+v %v", list, w.filter, err)
+	}
+	if _, err := s.Recent(ctx, RecentRequest{Member: "bob"}, page.Query{}); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("unknown member %v", err)
+	}
+	if _, err := s.Recent(ctx, RecentRequest{Application: "x"}, page.Query{}); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("unknown application %v", err)
+	}
+	if log, err := s.Audit(ctx, page.Query{}); err != nil || len(log.Items) != 1 {
+		t.Errorf("audit %+v %v", log, err)
+	}
+	if st := s.Status(); st.Routes != 2 || len(st.Problems) != 1 || !st.Budgets {
+		t.Errorf("status %+v", st)
+	}
+}
