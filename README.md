@@ -518,7 +518,7 @@ bin/weir me keys revoke <id>
 
 Model calls keep using weir keys, which only the members of ward users get in this mode: a member makes and revokes their own keys under `/weir/v1/me/keys`, and an admin may issue them as before. Members are not made by hand, nor bootstrapped. A project with `ward_organization_id` stands for that ward organization: a key a member makes while their token acts for the organization goes to the project, and a member who is not an admin may name no other project.
 
-ward tells weir of its users by webhook (`ward.webhook`) or over NATS JetStream (`ward.events`), or both: the same event is handled once. When ward disables or deletes a user, weir disables the member and revokes every key of theirs in one transaction, with an audit entry, and every instance stops accepting them at once. An admin turns the member back on with `weir admin members update NAME disabled=false`; the revoked keys stay revoked.
+ward tells weir of its users by webhook (`ward.webhook`) or over NATS JetStream (`ward.events`), or both: an event that arrives twice changes nothing the second time. When ward disables or deletes a user, weir disables the member and revokes every key of theirs in one transaction, with an audit entry, and every instance stops accepting them at once. An admin turns the member back on with `weir admin members update NAME disabled=false`; the revoked keys stay revoked.
 
 Members and keys that existed before ward was configured keep working, and admins manage them as before.
 
