@@ -267,7 +267,8 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `ward.apps` | | the ward apps whose access tokens weir takes, the `aud` of the tokens |
 | `ward.admin_roles` | `[weir.admin]` | ward app roles that make a user a weir admin |
 | `ward.member_roles` | | ward app roles a user needs at all; empty lets every user of `ward.apps` in as a member |
-| `ward.jwks`, `ward.leeway` | as in seal, `30s` | the cache of ward's keys, read from `<issuer>/.well-known/jwks.json`, and the clock skew allowed |
+| `ward.jwks_url` | `<issuer>/.well-known/jwks.json` | where ward's keys are read, such as ward's address inside the cluster when its public URL is not reachable from weir; a plain `http` URL whose host is not a loopback address needs `ward.jwks.allow_http` |
+| `ward.jwks`, `ward.leeway` | as in seal, `30s` | the cache of ward's keys (`ttl`, `min_refresh`, `max_stale`, `allow_http`), and the clock skew allowed |
 | `ward.address`, `ward.secret_keys`, `ward.insecure` | | ward's gRPC address and the `sk_` secret keys by app ID, with which weir checks the ward apps that applications link to; `insecure` calls ward without TLS |
 | `ward.webhook.path`, `ward.webhook.secrets`, `ward.webhook.app_secrets` | `/hooks/ward` | where ward posts its user events on the public listener, and their `whsec_` secrets, for every app or by app ID; no secret turns the webhook off |
 | `ward.events.url`, `creds_file`, `stream`, `subject_prefix`, `group` | , , `WARD_EVENTS`, `ward.events`, `weir` | the NATS JetStream that ward publishes its user events to; empty `url` reads none |

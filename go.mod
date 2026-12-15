@@ -27,7 +27,7 @@ require (
 	github.com/luminyra/trans v0.5.0
 	github.com/luminyra/ward/api v0.3.0
 	github.com/luminyra/ward/event v0.1.0
-	github.com/luminyra/ward/sdk v0.4.1
+	github.com/luminyra/ward/sdk v0.4.2
 	github.com/nats-io/nats.go v1.56.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0

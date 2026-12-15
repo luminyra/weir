@@ -137,7 +137,7 @@ func registerAdapters(c *ioc.Container) {
 		if !cfg.Enabled() {
 			return verifier{}, nil
 		}
-		v, err := ward.NewVerifier(wardsdk.VerifierConfig{Issuer: cfg.Issuer, Apps: cfg.Apps, JWKS: cfg.JWKS, Leeway: cfg.Leeway})
+		v, err := ward.NewVerifier(wardsdk.VerifierConfig{Issuer: cfg.Issuer, Apps: cfg.Apps, JWKSURL: cfg.JWKSURL, JWKS: cfg.JWKS, Leeway: cfg.Leeway})
 		if err != nil {
 			return verifier{}, srv.UsageError(fmt.Errorf("ward: %w", err))
 		}

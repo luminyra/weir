@@ -74,6 +74,39 @@ func TestVerifier(t *testing.T) {
 	}
 }
 
+func TestVerifierJWKSURL(t *testing.T) {
+	key, err := seal.GenerateKey("ES256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ring, err := seal.NewKeyRing(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ward's keys at an address of its own, such as inside the cluster,
+	// while the tokens name its public URL, which does not answer.
+	mux := http.NewServeMux()
+	mux.Handle("GET /internal/keys", ring.Handler(time.Minute))
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	const issuer = "https://ward.invalid"
+	signer, err := seal.NewSigner(seal.SignerConfig{Issuer: issuer, Keys: ring, Type: seal.AccessTokenType})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := signer.Sign(t.Context(), seal.Token{Subject: "u-1", Audience: []string{"tools"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := NewVerifier(wardsdk.VerifierConfig{Issuer: issuer, Apps: []string{"tools"}, JWKSURL: server.URL + "/internal/keys"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := v.Verify(t.Context(), token); err != nil || id.UserID != "u-1" || v.Issuer() != issuer {
+		t.Errorf("identity %+v, %v", id, err)
+	}
+}
+
 type users struct {
 	userv1.UnimplementedUserServiceServer
 }

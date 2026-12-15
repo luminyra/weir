@@ -221,8 +221,23 @@ func TestWard(t *testing.T) {
 	local.Address, local.SecretKeys = "127.0.0.1:9090", map[string]string{"tools": "sk_x"}
 	local.Events.URL = "nats://127.0.0.1:4222"
 	local.Webhook.AppSecrets = map[string][]string{"tools": {"whsec_x"}}
+	local.JWKSURL = "http://localhost:8080/.well-known/jwks.json"
 	if err := local.Validate(); err != nil || !local.Webhook.Configured() {
 		t.Fatal(err)
+	}
+	cluster := ok
+	cluster.JWKSURL = "http://ward.ward.svc:8080/.well-known/jwks.json"
+	cluster.JWKS.AllowHTTP = true
+	if err := cluster.Validate(); err != nil {
+		t.Errorf("plain http jwks_url with allow_http: %v", err)
+	}
+	cluster.JWKSURL = "https://ward.internal/keys"
+	cluster.JWKS.AllowHTTP = false
+	if err := cluster.Validate(); err != nil {
+		t.Errorf("https jwks_url: %v", err)
+	}
+	if err := (Ward{JWKSURL: "https://ward.internal/keys", Webhook: WardWebhook{Path: "/hooks/ward"}}).Validate(); err == nil {
+		t.Error("jwks_url without issuer accepted")
 	}
 	if err := (Ward{Webhook: WardWebhook{Path: "/hooks/ward"}}).Validate(); err != nil {
 		t.Errorf("standalone: %v", err)
@@ -231,6 +246,9 @@ func TestWard(t *testing.T) {
 		"no issuer":       func(w *Ward) { w.Issuer = "" },
 		"plain http":      func(w *Ward) { w.Issuer = "http://ward.example" },
 		"no apps":         func(w *Ward) { w.Apps = nil },
+		"jwks_url http":   func(w *Ward) { w.JWKSURL = "http://ward.internal/keys" },
+		"jwks_url scheme": func(w *Ward) { w.JWKSURL = "ftp://ward.internal/keys" },
+		"jwks_url host":   func(w *Ward) { w.JWKSURL = "https:///keys" },
 		"no admin roles":  func(w *Ward) { w.AdminRoles = nil },
 		"negative leeway": func(w *Ward) { w.Leeway = -1 },
 		"address alone":   func(w *Ward) { w.Address = "ward:9090" },

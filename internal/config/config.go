@@ -393,11 +393,15 @@ func (p Pricing) Catalog() ([]toll.Entry, error) {
 // disable the members whose users ward disables or deletes. Without an
 // issuer weir runs standalone.
 type Ward struct {
-	// Issuer is ward's issuer setting; its keys are read from
-	// <issuer>/.well-known/jwks.json.
-	Issuer string          `yaml:"issuer" env:"ISSUER" usage:"ward's issuer URL; empty runs weir standalone"`
-	JWKS   seal.JWKSConfig `yaml:"jwks" env:"JWKS"`
-	Leeway time.Duration   `yaml:"leeway" env:"LEEWAY" default:"30s" usage:"clock skew allowed on ward's tokens"`
+	// Issuer is ward's issuer setting, the iss of its tokens.
+	Issuer string `yaml:"issuer" env:"ISSUER" usage:"ward's issuer URL; empty runs weir standalone"`
+	// JWKSURL fetches ward's keys from another address than
+	// <issuer>/.well-known/jwks.json, such as ward's address inside the
+	// cluster. Empty uses the issuer's. A plain http URL whose host is not
+	// a loopback address needs JWKS.AllowHTTP.
+	JWKSURL string          `yaml:"jwks_url" env:"JWKS_URL" usage:"where ward's keys are fetched; default <issuer>/.well-known/jwks.json"`
+	JWKS    seal.JWKSConfig `yaml:"jwks" env:"JWKS"`
+	Leeway  time.Duration   `yaml:"leeway" env:"LEEWAY" default:"30s" usage:"clock skew allowed on ward's tokens"`
 	// Apps are the ward apps whose access tokens weir takes, the aud of
 	// the tokens.
 	Apps []string `yaml:"apps" env:"APPS" usage:"ward apps whose access tokens weir takes"`
@@ -454,7 +458,7 @@ type WardEvents struct {
 // Validate checks the settings.
 func (w Ward) Validate() error {
 	if !w.Enabled() {
-		if len(w.Apps) > 0 || w.Address != "" || w.Webhook.Configured() || w.Events.URL != "" {
+		if len(w.Apps) > 0 || w.JWKSURL != "" || w.Address != "" || w.Webhook.Configured() || w.Events.URL != "" {
 			return errors.New("ward: issuer is required with the other ward settings")
 		}
 		return nil
@@ -463,6 +467,14 @@ func (w Ward) Validate() error {
 	u, err := url.Parse(w.Issuer)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Hostname()))) {
 		errs = append(errs, errors.New("ward.issuer: expected an HTTPS URL, or HTTP on loopback"))
+	}
+	if w.JWKSURL != "" {
+		switch u, err := url.Parse(w.JWKSURL); {
+		case err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "":
+			errs = append(errs, errors.New("ward.jwks_url: expected an HTTP or HTTPS URL"))
+		case u.Scheme == "http" && !w.JWKS.AllowHTTP && !isLoopback(u.Hostname()):
+			errs = append(errs, errors.New("ward.jwks_url: must be HTTPS, HTTP on loopback, or set ward.jwks.allow_http"))
+		}
 	}
 	if len(w.Apps) == 0 {
 		errs = append(errs, errors.New("ward.apps: name the ward apps whose tokens weir takes"))
