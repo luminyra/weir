@@ -8,6 +8,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/application/routes"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/spend"
@@ -201,13 +202,7 @@ func (s *State) Project(id uuid.UUID) (access.Project, bool) {
 }
 
 // UnpricedTarget is a route target whose model has no price of its own.
-type UnpricedTarget struct {
-	Route    string `json:"route"`
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
-	// Fallback is true when pricing.fallback prices it.
-	Fallback bool `json:"fallback"`
-}
+type UnpricedTarget = routes.UnpricedTarget
 
 // Unpriced lists the targets of the served routes whose models no price
 // source prices, at t.

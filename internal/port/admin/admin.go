@@ -38,6 +38,7 @@ import (
 	"github.com/luminyra/weir/internal/application/members"
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/application/providers"
+	"github.com/luminyra/weir/internal/application/routes"
 	"github.com/luminyra/weir/internal/domain/app"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
@@ -55,6 +56,7 @@ type API struct {
 	changes     *changes.Service
 	members     *members.Service
 	providers   *providers.Service
+	routes      *routes.Service
 	gw          *gateway.Gateway
 	tracker     *budget.Tracker
 	reload      func(context.Context) error
@@ -106,6 +108,9 @@ type Options struct {
 	// nil.
 	Prices  *pricing.Prices
 	Catalog *catalog.Catalog
+	// Routes runs the route, model and catalog use cases; nil builds one
+	// from the store, the gateway, Prices, Catalog and SyncCatalog.
+	Routes *routes.Service
 	// SyncCatalog syncs the model catalogs at once.
 	SyncCatalog func(context.Context) ([]catalog.Report, error)
 	// ReadQuota reads a provider's quotas at once; nil refuses.
@@ -129,6 +134,10 @@ func New(o Options) *API {
 		Changes: a.changes, Client: o.Client}
 	if o.ReadQuota != nil {
 		a.providers.Quota = quotaReader(o.ReadQuota)
+	}
+	a.routes = o.Routes
+	if a.routes == nil {
+		a.routes = a.newRoutes(o)
 	}
 	a.appKeys = apps.Keys{Repository: o.Store, Directory: a.members, Cache: o.Gateway, Prefix: gateway.KeyPrefix}
 	m := http.NewServeMux()
@@ -227,6 +236,25 @@ type quotaReader func(ctx context.Context, provider string) []upstream.Quota
 func (f quotaReader) ReadProvider(ctx context.Context, provider string) []upstream.Quota {
 	return f(ctx, provider)
 }
+
+func (a *API) newRoutes(o Options) *routes.Service {
+	r := &routes.Service{Repo: o.Store, Endpoints: provider.Resolver{}, Runtime: o.Gateway, Alerts: a.providers.Alerts, Changes: a.changes, Logger: a.logger}
+	if o.Catalog != nil {
+		r.Catalog = o.Catalog
+	}
+	if o.Prices != nil {
+		r.Prices = o.Prices
+	}
+	if o.SyncCatalog != nil {
+		r.Syncer = syncFunc(o.SyncCatalog)
+	}
+	return r
+}
+
+// syncFunc syncs the catalogs with a function.
+type syncFunc func(context.Context) ([]catalog.Report, error)
+
+func (f syncFunc) Sync(ctx context.Context, _ bool) ([]routes.SyncReport, error) { return f(ctx) }
 
 // ServeHTTP serves the API.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.mux.ServeHTTP(w, r) }

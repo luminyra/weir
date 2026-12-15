@@ -1,24 +1,20 @@
 package admin
 
 import (
-	"encoding/json/v2"
-	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 	"uuid"
 
-	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 
 	"github.com/luminyra/toll"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
-	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/application/apps"
 	"github.com/luminyra/weir/internal/application/providers"
+	"github.com/luminyra/weir/internal/application/routes"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
 
@@ -364,104 +360,12 @@ func (a *API) presets(w http.ResponseWriter, _ *http.Request, _ *gateway.Princip
 
 // --- routes ---
 
-func (a *API) routeRef(r *http.Request, ref string) (routing.Route, error) {
-	if id, ok := parseID(ref); ok {
-		return a.store.Route(r.Context(), id)
-	}
-	list, err := a.store.Routes(r.Context())
-	if err != nil {
-		return routing.Route{}, err
-	}
-	for _, rt := range list {
-		if strings.EqualFold(rt.Name, ref) {
-			return rt, nil
-		}
-	}
-	return routing.Route{}, domain.ErrNotFound
-}
-
-// checkTargets rejects targets that name no provider, and those of an
-// embedding or rerank route whose provider has no endpoint for it.
-func (a *API) checkTargets(r *http.Request, rt *routing.Route) error {
-	list, err := a.store.Providers(r.Context())
-	if err != nil {
-		return err
-	}
-	for _, t := range rt.Targets {
-		if t.Route != "" {
-			continue // checkNesting looks at it
-		}
-		i := slices.IndexFunc(list, func(p upstream.Provider) bool { return strings.EqualFold(p.Name, t.Provider) })
-		if i < 0 {
-			return domain.Invalid("targets", "provider "+t.Provider+" does not exist")
-		}
-		need := ""
-		switch rt.Kind {
-		case routing.KindEmbedding:
-			need = upstream.DialectOpenAI
-		case routing.KindRerank:
-			need = upstream.EndpointRerank
-		}
-		if need == "" {
-			continue
-		}
-		eps, err := provider.Endpoints(&list[i])
-		if err != nil {
-			return err
-		}
-		if _, ok := eps[need]; !ok {
-			return domain.Invalid("targets", "provider "+t.Provider+" has no "+need+" endpoint for "+rt.Kind+" requests")
-		}
-	}
-	return nil
-}
-
-// checkNesting rejects a route whose route targets do not exist, are of
-// another kind, lead back to it or nest too deep, and a change to a route
-// that breaks one of the routes that target it. was is the route's name
-// before the change, empty for a new one.
-func (a *API) checkNesting(r *http.Request, rt *routing.Route, was string) error {
-	list, err := a.store.Routes(r.Context())
-	if err != nil {
-		return err
-	}
-	all := make(map[string]*routing.Route, len(list)+1)
-	for i := range list {
-		if list[i].ID != rt.ID {
-			all[strings.ToLower(list[i].Name)] = &list[i]
-		}
-	}
-	all[strings.ToLower(rt.Name)] = rt
-	if was != "" && !strings.EqualFold(was, rt.Name) {
-		if by := targetedBy(list, was); by != "" {
-			return domain.Invalid("name", "route "+by+" targets route "+was+"; change that target first")
-		}
-	}
-	for _, other := range all {
-		if err := routing.Nesting(other, all); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// targetedBy names a route among list with a target that is route name,
-// empty when none has.
-func targetedBy(list []routing.Route, name string) string {
-	for _, rt := range list {
-		if slices.ContainsFunc(rt.Targets, func(t routing.Target) bool { return strings.EqualFold(t.Route, name) }) {
-			return rt.Name
-		}
-	}
-	return ""
-}
-
 func (a *API) listRoutes(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
 	q, err := pageQuery(r)
 	if err != nil {
 		return err
 	}
-	list, err := a.store.RoutesPage(r.Context(), q)
+	list, err := a.routes.List(r.Context(), q)
 	if err != nil {
 		return fail(err)
 	}
@@ -473,24 +377,15 @@ func (a *API) createRoute(w http.ResponseWriter, r *http.Request, p *gateway.Pri
 	if err := decode(r, &rt); err != nil {
 		return err
 	}
-	if err := rt.Validate(); err != nil {
+	rt, err := a.routes.Create(r.Context(), actorOf(p), rt)
+	if err != nil {
 		return fail(err)
 	}
-	if err := a.checkTargets(r, &rt); err != nil {
-		return fail(err)
-	}
-	if err := a.checkNesting(r, &rt, ""); err != nil {
-		return fail(err)
-	}
-	if err := a.store.CreateRoute(r.Context(), &rt); err != nil {
-		return fail(err)
-	}
-	a.changed(r.Context(), p, "create", "route", rt.ID.String(), map[string]any{"name": rt.Name, "targets": len(rt.Targets)})
 	return reply(w, http.StatusCreated, rt)
 }
 
 func (a *API) getRoute(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	rt, err := a.routeRef(r, r.PathValue("id"))
+	rt, err := a.routes.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return fail(err)
 	}
@@ -500,70 +395,25 @@ func (a *API) getRoute(w http.ResponseWriter, r *http.Request, _ *gateway.Princi
 // routeStatus shows what this instance knows of each target and
 // credential of a route: whether it takes requests and how fast it was.
 func (a *API) routeStatus(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	rt, err := a.routeRef(r, r.PathValue("id"))
+	rt, list, err := a.routes.Status(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return fail(err)
-	}
-	list, ok := a.gw.RouteStatus(rt.Name)
-	if !ok {
-		return fail(domain.ErrNotFound)
 	}
 	return reply(w, http.StatusOK, map[string]any{"route": rt.Name, "strategy": rt.Strategy, "status": list})
 }
 
 func (a *API) updateRoute(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	rt, err := a.routeRef(r, r.PathValue("id"))
+	rt, err := a.routes.Update(r.Context(), actorOf(p), r.PathValue("id"), &bodyPatch{r: r})
 	if err != nil {
 		return fail(err)
 	}
-	id, created, was := rt.ID, rt.CreatedAt, rt.Name
-	data, err := readBody(r)
-	if err != nil {
-		return err
-	}
-	m := jsonMembers(data)
-	if m["targets"] {
-		rt.Targets = nil
-	}
-	if m["sticky"] && !m["stickiness"] {
-		rt.Stickiness = "" // taken from sticky
-	}
-	if err := json.Unmarshal(data, &rt, json.RejectUnknownMembers(true)); err != nil {
-		return badRequest("request body does not fit: " + err.Error())
-	}
-	rt.ID, rt.CreatedAt = id, created
-	if err := rt.Validate(); err != nil {
-		return fail(err)
-	}
-	if err := a.checkTargets(r, &rt); err != nil {
-		return fail(err)
-	}
-	if err := a.checkNesting(r, &rt, was); err != nil {
-		return fail(err)
-	}
-	if err := a.store.UpdateRoute(r.Context(), &rt); err != nil {
-		return fail(err)
-	}
-	a.changed(r.Context(), p, "update", "route", rt.ID.String(), map[string]any{"name": rt.Name, "targets": len(rt.Targets)})
 	return reply(w, http.StatusOK, rt)
 }
 
 func (a *API) deleteRoute(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	rt, err := a.routeRef(r, r.PathValue("id"))
-	if err != nil {
+	if err := a.routes.Delete(r.Context(), actorOf(p), r.PathValue("id")); err != nil {
 		return fail(err)
 	}
-	list, err := a.store.Routes(r.Context())
-	if err != nil {
-		return fail(err)
-	}
-	if by := targetedBy(list, rt.Name); by != "" {
-		return fail(domain.Invalid("route", "route "+by+" targets route "+rt.Name+"; change that target first"))
-	}
-	if err := a.store.DeleteRoute(r.Context(), rt.ID); err != nil {
-		return fail(err)
-	}
-	a.changed(r.Context(), p, "delete", "route", rt.ID.String(), map[string]any{"name": rt.Name})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -575,7 +425,7 @@ func (a *API) listModels(w http.ResponseWriter, r *http.Request, _ *gateway.Prin
 	if err != nil {
 		return err
 	}
-	list, err := a.store.ModelsPage(r.Context(), q)
+	list, err := a.routes.Models(r.Context(), q)
 	if err != nil {
 		return fail(err)
 	}
@@ -583,67 +433,35 @@ func (a *API) listModels(w http.ResponseWriter, r *http.Request, _ *gateway.Prin
 }
 
 func (a *API) unpricedModels(w http.ResponseWriter, _ *http.Request, _ *gateway.Principal) error {
-	list := a.gw.Unpriced(a.now())
-	if list == nil {
-		list = []gateway.UnpricedTarget{}
-	}
-	return reply(w, http.StatusOK, map[string]any{"targets": list})
-}
-
-// modelBody is a model's settings in a request.
-type modelBody struct {
-	Price           *toll.Price `json:"price"`
-	ContextWindow   int         `json:"context_window"`
-	MaxOutputTokens int         `json:"max_output_tokens"`
+	return reply(w, http.StatusOK, map[string]any{"targets": a.routes.Unpriced()})
 }
 
 func (a *API) putModel(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	var body modelBody
-	if err := decode(r, &body); err != nil {
+	var set routes.ModelSettings
+	if err := decode(r, &set); err != nil {
 		return err
 	}
-	m := routing.Model{Name: r.PathValue("name"), Price: body.Price, ContextWindow: body.ContextWindow, MaxOutputTokens: body.MaxOutputTokens}
-	return a.saveModel(w, r, p, "put", &m)
+	m, err := a.routes.PutModel(r.Context(), actorOf(p), r.PathValue("name"), set)
+	if err != nil {
+		return fail(err)
+	}
+	return reply(w, http.StatusOK, m)
 }
 
 // patchModel changes the settings a body names, keeping the others; a
 // model without settings starts empty.
 func (a *API) patchModel(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	m, err := a.store.Model(r.Context(), r.PathValue("name"))
-	if err != nil && !errors.Is(err, domain.ErrNotFound) {
-		return fail(err)
-	}
-	m.Name = r.PathValue("name")
-	data, err := readBody(r)
+	m, err := a.routes.PatchModel(r.Context(), actorOf(p), r.PathValue("name"), &bodyPatch{r: r})
 	if err != nil {
-		return err
-	}
-	body := modelBody{Price: m.Price, ContextWindow: m.ContextWindow, MaxOutputTokens: m.MaxOutputTokens}
-	if jsonMembers(data)["price"] {
-		body.Price = nil // replaced, not merged
-	}
-	if err := json.Unmarshal(data, &body, json.RejectUnknownMembers(true)); err != nil {
-		return badRequest("request body does not fit: " + err.Error())
-	}
-	m.Price, m.ContextWindow, m.MaxOutputTokens = body.Price, body.ContextWindow, body.MaxOutputTokens
-	return a.saveModel(w, r, p, "update", &m)
-}
-
-func (a *API) saveModel(w http.ResponseWriter, r *http.Request, p *gateway.Principal, action string, m *routing.Model) error {
-	if err := a.store.PutModel(r.Context(), m); err != nil {
 		return fail(err)
 	}
-	a.changed(r.Context(), p, action, "model", m.Name, map[string]any{"priced": m.Price != nil,
-		"context_window": m.ContextWindow, "max_output_tokens": m.MaxOutputTokens})
 	return reply(w, http.StatusOK, m)
 }
 
 func (a *API) deleteModel(w http.ResponseWriter, r *http.Request, p *gateway.Principal) error {
-	name := r.PathValue("name")
-	if err := a.store.DeleteModel(r.Context(), name); err != nil {
+	if err := a.routes.DeleteModel(r.Context(), actorOf(p), r.PathValue("name")); err != nil {
 		return fail(err)
 	}
-	a.changed(r.Context(), p, "delete", "model", name, nil)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

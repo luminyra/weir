@@ -12,7 +12,6 @@ import (
 	"github.com/luminyra/trans"
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	"github.com/luminyra/weir/internal/config"
-	"github.com/luminyra/weir/internal/domain/alert"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -32,48 +31,6 @@ func newSyncer(cfg config.Catalog, st catalog.Store, ins *telemetry.Instruments)
 		ModelsDevURL: cfg.ModelsDevURL, LiteLLMURL: cfg.LiteLLMURL, Interval: cfg.Interval,
 		MaxBytes: cfg.MaxBytes, Client: client,
 	}, st)
-}
-
-// syncCatalog syncs the catalogs, logs and alerts what changed, and makes
-// every instance load the new copy.
-func (a *app) syncCatalog(ctx context.Context, force bool) ([]catalog.Report, error) {
-	reports, err := a.syncer.Sync(ctx, force)
-	changed := false
-	for _, r := range reports {
-		switch {
-		case r.Skipped:
-			continue
-		case r.Error != "":
-			a.logger.WarnContext(ctx, "catalog sync failed; the last good copy stays", slog.String("source", r.Source), slog.String("error", r.Error))
-			continue
-		}
-		a.logger.InfoContext(ctx, "catalog synced", slog.String("source", r.Source), slog.Int("models", r.Models),
-			slog.Int("added", len(r.Added)), slog.Int("removed", len(r.Removed)), slog.Int("repriced", len(r.Repriced)))
-		changed = changed || r.Changed()
-	}
-	if err != nil {
-		a.logger.ErrorContext(ctx, "cannot store the catalog", slog.Any("error", err))
-		return reports, err
-	}
-	if !changed {
-		return reports, nil
-	}
-	if summary := catalog.Summary(reports); summary != "" {
-		a.logger.InfoContext(ctx, "catalog changed", slog.String("changes", summary))
-		if a.cfg.Catalog.Alert {
-			data := map[string]any{}
-			for _, r := range reports {
-				if r.Changed() && !r.First {
-					data[r.Source] = map[string]any{"added": r.Added, "removed": r.Removed, "repriced": r.Repriced}
-				}
-			}
-			a.emit(ctx, alert.CatalogChangedEvent(summary, data))
-		}
-	}
-	if err := a.store.Notify(ctx); err != nil {
-		a.logger.WarnContext(ctx, "cannot notify other instances", slog.Any("error", err))
-	}
-	return reports, a.reload(ctx)
 }
 
 // loadCatalog reads the synced catalogs when they changed since the last
@@ -119,7 +76,7 @@ func (a *app) syncLoop(ctx context.Context) error {
 	run := func(ctx context.Context) {
 		ctx, span := a.tracer.Start(ctx, "catalog.sync", trace.WithNewRoot())
 		defer span.End()
-		reports, err := a.syncCatalog(ctx, false)
+		reports, err := a.routes.Sync(ctx, false)
 		for _, r := range reports {
 			if r.Error != "" && err == nil {
 				err = errors.New(r.Source + ": " + r.Error)

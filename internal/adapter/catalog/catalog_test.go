@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/luminyra/toll"
+	"github.com/luminyra/weir/internal/application/routes"
 )
 
 const modelsDev = `{
@@ -148,8 +149,8 @@ func TestSync(t *testing.T) {
 			t.Errorf("first sync %+v", r)
 		}
 	}
-	if Summary(reports) != "" {
-		t.Errorf("first sync summarized: %q", Summary(reports))
+	if routes.Summary(reports) != "" {
+		t.Errorf("first sync summarized: %q", routes.Summary(reports))
 	}
 	info, err := DecodeInfo(st.sources[ModelsDev].Data)
 	if err != nil || info["claude-x"].Context != 100000 {
@@ -173,7 +174,7 @@ func TestSync(t *testing.T) {
 	if reports[0].Changed() {
 		t.Errorf("models.dev changed: %+v", reports[0])
 	}
-	if got := Summary(reports); got != "litellm: 1 new (gpt-z), 1 removed (gpt-y), 1 repriced (claude-x)" {
+	if got := routes.Summary(reports); got != "litellm: 1 new (gpt-z), 1 removed (gpt-y), 1 repriced (claude-x)" {
 		t.Errorf("summary %q", got)
 	}
 
@@ -224,7 +225,7 @@ func TestSyncLimits(t *testing.T) {
 
 func TestSummaryTruncates(t *testing.T) {
 	r := Report{Source: LiteLLM, Added: []string{"a", "b", "c", "d", "e", "f", "g"}}
-	if got := Summary([]Report{r}); got != "litellm: 7 new (a, b, c, d, e and 2 more)" {
+	if got := routes.Summary([]Report{r}); got != "litellm: 7 new (a, b, c, d, e and 2 more)" {
 		t.Errorf("%q", got)
 	}
 }

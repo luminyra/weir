@@ -21,6 +21,7 @@ import (
 	"github.com/luminyra/weir/internal/application/alerting"
 	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/application/providers"
+	"github.com/luminyra/weir/internal/application/routes"
 	"github.com/luminyra/weir/internal/domain/alert"
 
 	"github.com/jackc/pgx/v5"
@@ -121,6 +122,7 @@ type app struct {
 	alerts    *alerts.Notifier // nil when alerts are off
 	changes   *changes.Service
 	providers *providers.Service
+	routes    *routes.Service
 	tracker   *budget.Tracker
 	loc       *time.Location
 	spendMu   sync.Mutex
@@ -279,6 +281,8 @@ func Run(ctx context.Context, args []string, o Options) error {
 	a.changes = &changes.Service{Store: st, Reload: a.reload, Logger: logger}
 	a.providers = &providers.Service{Repo: st, Endpoints: provider.Resolver{}, Alerts: sender, Changes: a.changes}
 	opts.Disabler = a.providers
+	a.routes = &routes.Service{Repo: st, Endpoints: provider.Resolver{}, Catalog: a.catalog, Prices: a.prices, Syncer: a.syncer,
+		Alerts: sender, Changes: a.changes, AlertCatalog: cfg.Catalog.Alert, Logger: logger}
 	data, err := a.data(ctx)
 	if err != nil {
 		return err
@@ -296,8 +300,9 @@ func Run(ctx context.Context, args []string, o Options) error {
 		Release: func(ctx context.Context) error { return st.ReleaseLease(ctx, quotaLease, a.instance) },
 	})
 	a.providers.Runtime, a.providers.Quota = a.gw, poller
+	a.routes.Runtime = a.gw
 	adminOpts := admin.Options{TrustedWard: cfg.TrustedWard, Store: st, Gateway: a.gw, Tracker: tracker, Reload: a.reload, Logger: logger, ReadQuota: poller.ReadProvider,
-		Prices: a.prices, Catalog: a.catalog, SyncCatalog: func(ctx context.Context) ([]catalog.Report, error) { return a.syncCatalog(ctx, true) }}
+		Prices: a.prices, Catalog: a.catalog, Routes: a.routes}
 	if a.alerts != nil {
 		adminOpts.Alerts = a.alerts
 	}
