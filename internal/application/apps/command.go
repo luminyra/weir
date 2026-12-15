@@ -11,18 +11,14 @@ import (
 	"github.com/luminyra/weir/internal/domain/app"
 )
 
-type Repository interface {
-	Reader
-	// Commit checks the loaded revision and persists the change, audit and notification atomically.
-	Commit(context.Context, access.Actor, string, *app.Application) error
-}
-
+// Commands runs the application commands.
 type Commands struct {
 	Repository Repository
 	// TrustedWard checks an operator-verified mapping. A link never grants access.
 	TrustedWard func(issuer, id string) bool
 }
 
+// Change sets the fields of an application that are not nil.
 type Change struct {
 	Name       *string   `json:"name"`
 	Disabled   *bool     `json:"disabled"`
@@ -31,6 +27,8 @@ type Change struct {
 	WardAppID  *string   `json:"ward_app_id"`
 }
 
+// Save creates an application, when ref is empty, or changes the one ref
+// names. A Ward link must be one the operator trusts.
 func (c Commands) Save(ctx context.Context, actor access.Actor, ref string, change Change) (app.Application, error) {
 	a := app.Application{ID: uuid.NewV7(), Allowed: []string{}}
 	action := "create"
@@ -70,6 +68,7 @@ func (c Commands) Save(ctx context.Context, actor access.Actor, ref string, chan
 	return a, err
 }
 
+// Delete deletes an application other than the default and the caller's.
 func (c Commands) Delete(ctx context.Context, actor access.Actor, ref string) error {
 	a, err := c.Repository.Application(ctx, ref)
 	if err != nil {

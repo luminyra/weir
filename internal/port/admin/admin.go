@@ -112,7 +112,6 @@ type Options struct {
 func New(o Options) *API {
 	a := &API{
 		private:     o.Private,
-		appKeys:     apps.Keys{Repository: o.Store, Prefix: gateway.KeyPrefix},
 		appCommands: apps.Commands{Repository: o.Store, TrustedWard: o.TrustedWard},
 		appQueries:  apps.Queries{Reader: o.Store},
 		changes:     &changes.Service{Store: o.Store, Reload: o.Reload, Logger: o.Logger},
@@ -122,6 +121,7 @@ func New(o Options) *API {
 		a.logger = slog.Default()
 	}
 	a.members = &members.Service{Repo: o.Store, Keys: o.Gateway, Changes: a.changes}
+	a.appKeys = apps.Keys{Repository: o.Store, Directory: a.members, Cache: o.Gateway, Prefix: gateway.KeyPrefix}
 	m := http.NewServeMux()
 	a.mux = m
 	admin := func(pattern string, h handler) { m.Handle(pattern, a.wrap(h, true)) }

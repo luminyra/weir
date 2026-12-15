@@ -5,6 +5,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 
@@ -12,43 +13,93 @@ import (
 	"github.com/luminyra/weir/internal/domain/app"
 )
 
-type KeyRepository interface {
-	Application(context.Context, string) (app.Application, error)
-	Member(context.Context, uuid.UUID) (access.Member, error)
-	// WriteKey locks the current record before applying a partial update.
-	WriteKey(context.Context, access.Actor, string, string, func(context.Context, *access.Key) error) (access.Key, error)
-}
-
+// Keys runs the API key use cases of applications.
 type Keys struct {
 	Repository KeyRepository
-	Prefix     string
+	// Directory resolves the members and projects a request names.
+	Directory Directory
+	// Cache is the key cache to clear after a change; nil when there is
+	// none.
+	Cache KeyCache
+	// Prefix is the prefix of the keys Issue makes.
+	Prefix string
 }
 
+// Issue asks for a new key.
 type Issue struct {
+	// Application is the ID or name of the key's application; empty is
+	// the default application.
 	Application string
-	Member      uuid.UUID
-	Name        string
-	Admin       bool
-	Allowed     []string
-	Project     *uuid.UUID
-	RPM         int
-	ExpiresAt   *time.Time
+	// Member and Project are the IDs or names of the key's member and
+	// project; Project may be empty.
+	Member    string
+	Project   string
+	Name      string
+	Admin     bool
+	Allowed   []string
+	RPM       int
+	ExpiresAt *time.Time
 }
 
+// Patch changes the fields of a key that are set.
 type Patch struct {
-	Name       *string
-	Inherit    bool
-	Project    *uuid.UUID
-	SetProject bool
-	Admin      *bool
-	Allowed    *[]string
-	RPM        *int
-	ExpiresAt  *time.Time
-	SetExpiry  bool
-	Revoked    *bool
+	Name    *string
+	Inherit bool
+	// Project is the ID or name of the key's project; "" clears it.
+	Project *string
+	Admin   *bool
+	Allowed *[]string
+	RPM     *int
+	// ExpiresAt replaces the expiry when SetExpiry is true; nil clears it.
+	ExpiresAt *time.Time
+	SetExpiry bool
+	Revoked   *bool
 }
 
+// List lists keys newest first, those of the member and application refs
+// name when they are not empty.
+func (c Keys) List(ctx context.Context, memberRef, applicationRef string, q page.Query) (page.Page[access.Key], error) {
+	var member, application *uuid.UUID
+	if memberRef != "" {
+		m, err := c.Directory.Member(ctx, memberRef)
+		if err != nil {
+			return page.Page[access.Key]{}, err
+		}
+		member = &m.ID
+	}
+	if applicationRef != "" {
+		a, err := c.Repository.Application(ctx, applicationRef)
+		if err != nil {
+			return page.Page[access.Key]{}, err
+		}
+		application = &a.ID
+	}
+	return c.Repository.ApplicationKeys(ctx, member, application, q)
+}
+
+// Own lists a member's keys of one application, newest first.
+func (c Keys) Own(ctx context.Context, member, application uuid.UUID, q page.Query) (page.Page[access.Key], error) {
+	return c.Repository.ApplicationKeys(ctx, &member, &application, q)
+}
+
+// Get returns a key by ID.
+func (c Keys) Get(ctx context.Context, id string) (access.Key, error) {
+	return c.Repository.Key(ctx, id)
+}
+
+// Issue makes a key and returns it, which is shown once, with its record.
 func (c Keys) Issue(ctx context.Context, actor access.Actor, in Issue) (string, access.Key, error) {
+	if in.Member == "" {
+		return "", access.Key{}, domain.Violation("member is required")
+	}
+	m, err := c.Directory.Member(ctx, in.Member)
+	if err != nil {
+		return "", access.Key{}, domain.Invalid("member", "names no member")
+	}
+	project, err := c.project(ctx, in.Project)
+	if err != nil {
+		return "", access.Key{}, err
+	}
 	raw, record, err := seal.GenerateAPIKey(c.Prefix)
 	if err != nil {
 		return "", access.Key{}, err
@@ -62,26 +113,54 @@ func (c Keys) Issue(ctx context.Context, actor access.Actor, in Issue) (string, 
 			}
 			id = a.ID
 		}
-		*k = access.Key{ID: record.ID, Hash: record.Hash, ApplicationID: id, Name: in.Name, MemberID: in.Member, ProjectID: in.Project,
+		*k = access.Key{ID: record.ID, Hash: record.Hash, ApplicationID: id, Name: in.Name, MemberID: m.ID, ProjectID: project,
 			Admin: in.Admin, Allowed: in.Allowed, DenyAll: in.Allowed != nil && len(in.Allowed) == 0, RPM: in.RPM, ExpiresAt: in.ExpiresAt}
 		return c.validate(ctx, k)
 	})
 	if err != nil {
 		return "", access.Key{}, err
 	}
+	c.forget(key.ID)
 	return raw, key, nil
 }
 
+// project resolves the project ref names, nil for none.
+func (c Keys) project(ctx context.Context, ref string) (*uuid.UUID, error) {
+	if ref == "" {
+		return nil, nil
+	}
+	p, err := c.Directory.Project(ctx, ref)
+	if err != nil {
+		return nil, domain.Invalid("project", "names no project")
+	}
+	return &p.ID, nil
+}
+
+func (c Keys) forget(id string) {
+	if c.Cache != nil {
+		c.Cache.ForgetKey(id)
+	}
+}
+
+// Update changes a key as of now. A caller cannot revoke, expire or
+// demote their own key.
 func (c Keys) Update(ctx context.Context, actor access.Actor, id string, p Patch, now time.Time) (access.Key, error) {
+	var project *uuid.UUID
+	if p.Project != nil {
+		var err error
+		if project, err = c.project(ctx, *p.Project); err != nil {
+			return access.Key{}, err
+		}
+	}
 	if p.Inherit && p.Allowed != nil {
 		return access.Key{}, domain.Invalid("allowed", "set either inherit or allowed")
 	}
-	return c.Repository.WriteKey(ctx, actor, "update", id, func(ctx context.Context, k *access.Key) error {
+	k, err := c.Repository.WriteKey(ctx, actor, "update", id, func(ctx context.Context, k *access.Key) error {
 		if p.Name != nil {
 			k.Name = *p.Name
 		}
-		if p.SetProject {
-			k.ProjectID = p.Project
+		if p.Project != nil {
+			k.ProjectID = project
 		}
 		if p.Admin != nil {
 			k.Admin = *p.Admin
@@ -113,6 +192,11 @@ func (c Keys) Update(ctx context.Context, actor access.Actor, id string, p Patch
 		}
 		return c.validate(ctx, k)
 	})
+	if err != nil {
+		return access.Key{}, err
+	}
+	c.forget(k.ID)
+	return k, nil
 }
 
 func (c Keys) validate(ctx context.Context, k *access.Key) error {
@@ -128,10 +212,14 @@ func (c Keys) validate(ctx context.Context, k *access.Key) error {
 	return k.Validate()
 }
 
+// Delete deletes a key other than the caller's.
 func (c Keys) Delete(ctx context.Context, actor access.Actor, id string) error {
 	if id == actor.Key {
 		return domain.Invalid("key", "cannot delete the current key")
 	}
-	_, err := c.Repository.WriteKey(ctx, actor, "delete", id, nil)
-	return err
+	if _, err := c.Repository.WriteKey(ctx, actor, "delete", id, nil); err != nil {
+		return err
+	}
+	c.forget(id)
+	return nil
 }

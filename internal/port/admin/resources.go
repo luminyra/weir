@@ -152,27 +152,11 @@ type keyPatch struct {
 }
 
 func (a *API) listKeys(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	var member *uuid.UUID
-	if ref := r.URL.Query().Get("member"); ref != "" {
-		m, err := a.members.Member(r.Context(), ref)
-		if err != nil {
-			return fail(err)
-		}
-		member = &m.ID
-	}
 	q, err := pageQuery(r)
 	if err != nil {
 		return err
 	}
-	var application *uuid.UUID
-	if ref := r.URL.Query().Get("application"); ref != "" {
-		item, err := a.appQueries.Get(r.Context(), ref)
-		if err != nil {
-			return fail(err)
-		}
-		application = &item.ID
-	}
-	list, err := a.store.ApplicationKeys(r.Context(), member, application, q)
+	list, err := a.appKeys.List(r.Context(), r.URL.Query().Get("member"), r.URL.Query().Get("application"), q)
 	if err != nil {
 		return fail(err)
 	}
@@ -190,31 +174,16 @@ func (a *API) createKey(w http.ResponseWriter, r *http.Request, p *gateway.Princ
 		}
 		req.Member = a.private.Owner.Name
 	}
-	if req.Member == "" {
-		return badRequest("member is required")
-	}
-	m, err := a.members.Member(r.Context(), req.Member)
-	if err != nil {
-		return fail(domain.Invalid("member", "names no member"))
-	}
-	in := apps.Issue{Member: m.ID, Application: req.Application, Name: req.Name, Admin: req.Admin, Allowed: req.Allowed, RPM: req.RPM, ExpiresAt: req.ExpiresAt}
-	if req.Project != "" {
-		proj, err := a.members.Project(r.Context(), req.Project)
-		if err != nil {
-			return fail(domain.Invalid("project", "names no project"))
-		}
-		in.Project = &proj.ID
-	}
+	in := apps.Issue{Member: req.Member, Project: req.Project, Application: req.Application, Name: req.Name, Admin: req.Admin, Allowed: req.Allowed, RPM: req.RPM, ExpiresAt: req.ExpiresAt}
 	raw, k, err := a.appKeys.Issue(r.Context(), actorOf(p), in)
 	if err != nil {
 		return fail(err)
 	}
-	a.gw.ForgetKey(k.ID)
 	return reply(w, http.StatusCreated, map[string]any{"key": raw, "record": k})
 }
 
 func (a *API) getKey(w http.ResponseWriter, r *http.Request, _ *gateway.Principal) error {
-	k, err := a.store.Key(r.Context(), r.PathValue("id"))
+	k, err := a.appKeys.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return fail(err)
 	}
@@ -229,15 +198,8 @@ func (a *API) updateKey(w http.ResponseWriter, r *http.Request, p *gateway.Princ
 	if err := decode(r, &patch); err != nil {
 		return err
 	}
-	in := apps.Patch{Name: patch.Name, Admin: patch.Admin, RPM: patch.RPM, Allowed: patch.Allowed, Inherit: patch.Inherit,
-		Revoked: patch.Revoked, SetProject: patch.Project != nil, SetExpiry: patch.ExpiresAt != nil}
-	if patch.Project != nil && *patch.Project != "" {
-		proj, err := a.members.Project(r.Context(), *patch.Project)
-		if err != nil {
-			return fail(domain.Invalid("project", "names no project"))
-		}
-		in.Project = &proj.ID
-	}
+	in := apps.Patch{Name: patch.Name, Project: patch.Project, Admin: patch.Admin, RPM: patch.RPM, Allowed: patch.Allowed, Inherit: patch.Inherit,
+		Revoked: patch.Revoked, SetExpiry: patch.ExpiresAt != nil}
 	if patch.ExpiresAt != nil && *patch.ExpiresAt != "" {
 		t, err := time.Parse(time.RFC3339, *patch.ExpiresAt)
 		if err != nil {
@@ -249,7 +211,6 @@ func (a *API) updateKey(w http.ResponseWriter, r *http.Request, p *gateway.Princ
 	if err != nil {
 		return fail(err)
 	}
-	a.gw.ForgetKey(k.ID)
 	return reply(w, http.StatusOK, k)
 }
 
@@ -261,7 +222,6 @@ func (a *API) deleteKey(w http.ResponseWriter, r *http.Request, p *gateway.Princ
 	if err := a.appKeys.Delete(r.Context(), actorOf(p), id); err != nil {
 		return fail(err)
 	}
-	a.gw.ForgetKey(id)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -1119,7 +1079,7 @@ func (a *API) myKeys(w http.ResponseWriter, r *http.Request, p *gateway.Principa
 	if err != nil {
 		return err
 	}
-	list, err := a.store.ApplicationKeys(r.Context(), &p.Member.ID, &p.Key.ApplicationID, q)
+	list, err := a.appKeys.Own(r.Context(), p.Member.ID, p.Key.ApplicationID, q)
 	if err != nil {
 		return fail(err)
 	}

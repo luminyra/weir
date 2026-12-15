@@ -7,16 +7,15 @@ import (
 	"github.com/luminyra/weir/internal/domain/app"
 )
 
-type Reader interface {
-	Application(context.Context, string) (app.Application, error)
-	Applications(context.Context, int, string) ([]app.Application, string, error)
-}
-
+// Queries reads applications.
 type Queries struct{ Reader Reader }
 
+// Get returns an application by ID or name.
 func (q Queries) Get(ctx context.Context, ref string) (app.Application, error) {
 	return q.Reader.Application(ctx, ref)
 }
+
+// List lists applications by name.
 func (q Queries) List(ctx context.Context, limit int, after string) ([]app.Application, string, error) {
 	return q.Reader.Applications(ctx, limit, after)
 }
