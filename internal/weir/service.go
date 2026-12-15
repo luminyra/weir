@@ -210,7 +210,7 @@ func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 	mux.Handle("/", a.gw)
 	handler := http.Handler(mux)
 	if cfg.AccessLog {
-		handler = sl.HTTPMiddleware(logger, sl.HTTPConfig{RequestIDHeader: "X-Request-Id"})(handler)
+		handler = sl.HTTPMiddleware(logger, sl.HTTPConfig{SecretKeys: []string{"key"}, RequestIDHeader: "X-Request-Id"})(handler)
 	}
 	// Outermost, so that the access log records the server span, which
 	// continues a trace the client sent in traceparent.

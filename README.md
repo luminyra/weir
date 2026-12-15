@@ -272,7 +272,7 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `ward.address`, `ward.secret_keys`, `ward.insecure` | | ward's gRPC address and the `sk_` secret keys by app ID, with which weir checks the ward apps that applications link to; `insecure` calls ward without TLS |
 | `ward.webhook.path`, `ward.webhook.secrets`, `ward.webhook.app_secrets` | `/hooks/ward` | where ward posts its user events on the public listener, and their `whsec_` secrets, for every app or by app ID; no secret turns the webhook off |
 | `ward.events.url`, `creds_file`, `stream`, `subject_prefix`, `group` | , , `WARD_EVENTS`, `ward.events`, `weir` | the NATS JetStream that ward publishes its user events to; empty `url` reads none |
-| `access_log` | `true` | log every request |
+| `access_log` | `true` | log every request, masking query parameters named `key` on both model and administration APIs |
 | `log.level`, `log.format` | `info`, `json` | the lowest level logged, `debug`, `info`, `warn` or `error`, and `json` or `text` |
 | `telemetry.otlp_endpoint`, `otlp_insecure` | | an OTLP/gRPC collector to export traces and metrics to, and whether to send without TLS (see [Observability](#observability)) |
 | `telemetry.trace_sample_ratio`, `metric_interval` | `1`, `30s` | the share of new traces recorded, and how often metrics are exported |

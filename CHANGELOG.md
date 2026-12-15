@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- Mask query API keys in the public HTTP access log, including administration requests.
+
 ### Changed
 
 - **Breaking:** the top-level `ward_issuer` and `ward_apps` settings are removed. An application's ward link is checked with ward itself over its gRPC API, with `ward.address` and the app's key in `ward.secret_keys`; without them links are refused. Existing links stay.

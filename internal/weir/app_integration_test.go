@@ -208,6 +208,13 @@ func TestServe(t *testing.T) {
 		return status == 200
 	})
 
+	for _, path := range []string{"/weir/v1/me", "/v1/models"} {
+		call(t, "", "GET", public+path+"?key=weir_log_probe&probe=yes", "")
+	}
+	if got := log.String(); strings.Contains(got, "weir_log_probe") || strings.Count(got, "key=*******") < 2 {
+		t.Error("query key was not masked on both APIs")
+	}
+
 	// The endpoint comes first: the quota poller alerts once per window.
 	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/alerts",
 		fmt.Sprintf(`{"name":"ops","url":%q,"format":"slack"}`, hook.URL+"/hook")); status != 201 {
