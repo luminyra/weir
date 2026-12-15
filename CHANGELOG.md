@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
+Released as `v0.5.0`.
+
+- The API key cache is measured with obs/otelmemo (`api_keys`), shared rate limiters and upstream outlier ejections with obs/otelresil, catalog fetch retries count in `resil.retries` (`catalog`), and ward's NATS events are traced with obs/oteldove.
+- Alert deliveries are traced and measured with obs/otelhail: each attempt is a `deliver <type>` client span in the trace that raised the alert, replacing the `alert.deliver` root span, with `hail.events`, `hail.attempt.duration` and `hail.event.age`.
+- NATS is opened with dove/nats `Connect`; requires ward sdk v0.5.0, lane v0.5.0, seal v0.6.0, memo v0.7.0 and tick v0.3.0.
+
 ## [0.4.0] - 2026-12-15
 
 Released as `v0.4.0`.
