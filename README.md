@@ -12,7 +12,7 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 - balances and plan allowance windows read from the vendors' usage endpoints, or any relay's through JSON paths, so that a spent credential rests until its window renews and low balances alert;
 - spending limits per application, key, member and project, by day, week, month or a rolling window, reserved before a request and settled at its real cost ([toll](https://github.com/luminyra/toll));
 - a usage log of every request with tokens, cost and latency, and Prometheus metrics;
-- an admin HTTP/JSON API and a command line. There is no web console.
+- an admin HTTP/JSON API and a command line, with weir's own members and admin keys or with [ward](https://github.com/luminyra/ward) signing members in. There is no web console.
 
 Use `weir serve` for your team's API keys and enterprise endpoints. [Personal mode](#personal-mode) runs separately on loopback for your own Codex or Claude Code subscription and trusted OpenCode providers.
 
@@ -200,12 +200,13 @@ bin/weir connect claude-code -undo               # puts back what it changed
 | `weir admin bootstrap [-name ops] [-email ...]` | creates the first admin member and an admin key, straight in the database; refuses when an admin exists |
 | `weir admin <resource> <command>` | manages weir over the admin API; `weir admin help` lists the resources |
 | `weir usage [-by model] [-from 2026-12-01] [-session ID] [-all]` | shows spending: your own, or everyone's with an admin key; `-by session` totals each client session, `-session` keeps one |
+| `weir me [keys [create [data] \| revoke ID] \| budgets]` | shows who you are, your keys and budgets; with a ward token, makes and revokes your own keys |
 | `weir connect claude-code\|codex [-undo]` | points a coding tool at weir |
 | `weir version` | prints the version |
 
 `weir admin` lists come in pages: `-limit` sets the page size, `-after` continues from the cursor a page printed, and `-all` fetches every page. `-o table|json` picks the output of `weir admin` and `weir usage`: tables on a terminal, JSON otherwise.
 
-Commands that call the API read `WEIR_SERVER` (default `http://localhost:8080`) and `WEIR_KEY`, or `-server` and `-key`. Bodies are `-data JSON`, `-f file` (`-` for standard input) or `field=value` pairs whose values are parsed as JSON when they can be, so `rpm=60` is a number and `allowed=["claude-*"]` a list.
+Commands that call the API read `WEIR_SERVER` (default `http://localhost:8080`) and `WEIR_KEY`, or `-server` and `-key`. When ward signs members in, `WEIR_TOKEN` or `-token` passes a ward access token instead of a key. Bodies are `-data JSON`, `-f file` (`-` for standard input) or `field=value` pairs whose values are parsed as JSON when they can be, so `rpm=60` is a number and `allowed=["claude-*"]` a list.
 
 ## Configuration
 
@@ -262,6 +263,14 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `quota.refresh` | `10m` | how often a credential is read when its quota sets no `interval` |
 | `quota.timeout` | `30s` | time one read may take |
 | `quota.disabled` | `false` | read quotas only with `weir admin providers quota NAME refresh` |
+| `ward.issuer` | | ward's issuer URL; set, ward signs weir's members in (see [Members and ward](#members-and-ward)); empty runs weir standalone |
+| `ward.apps` | | the ward apps whose access tokens weir takes, the `aud` of the tokens |
+| `ward.admin_roles` | `[weir.admin]` | ward app roles that make a user a weir admin |
+| `ward.member_roles` | | ward app roles a user needs at all; empty lets every user of `ward.apps` in as a member |
+| `ward.jwks`, `ward.leeway` | as in seal, `30s` | the cache of ward's keys, read from `<issuer>/.well-known/jwks.json`, and the clock skew allowed |
+| `ward.address`, `ward.secret_keys`, `ward.insecure` | | ward's gRPC address and the `sk_` secret keys by app ID, with which weir checks the ward apps that applications link to; `insecure` calls ward without TLS |
+| `ward.webhook.path`, `ward.webhook.secrets`, `ward.webhook.app_secrets` | `/hooks/ward` | where ward posts its user events on the public listener, and their `whsec_` secrets, for every app or by app ID; no secret turns the webhook off |
+| `ward.events.url`, `creds_file`, `stream`, `subject_prefix`, `group` | , , `WARD_EVENTS`, `ward.events`, `weir` | the NATS JetStream that ward publishes its user events to; empty `url` reads none |
 | `access_log` | `true` | log every request |
 | `log.level`, `log.format` | `info`, `json` | the lowest level logged, `debug`, `info`, `warn` or `error`, and `json` or `text` |
 | `telemetry.otlp_endpoint`, `otlp_insecure` | | an OTLP/gRPC collector to export traces and metrics to, and whether to send without TLS (see [Observability](#observability)) |
@@ -477,7 +486,7 @@ bin/weir admin apps update editor 'allowed=["long"]'
 
 New applications start with no grants. Use exact public names or a single `"*"` for unrestricted model access. Keys inherit grants when `allowed` is omitted. On new keys and updates an explicit `allowed=[]` denies all models. Use `inherit=true` on a key update to restore inheritance. A key cannot move between applications. Existing keys migrate to `default` with their previous permissions and hashes. Issuance without `application` also uses the default. Earlier usage stays unattributed. Self-service key and usage queries are scoped to the caller's member and application.
 
-To associate a Ward application, an operator first verifies its ID and configures `ward_issuer` and `ward_apps` (a list of trusted IDs) for the deployment. Set both fields on the Weir application with `weir admin apps update editor ward_issuer=https://ward.example ward_app_id=editor`. Clear both fields to unlink it. This is a local association. Weir never sends credentials to the issuer, accepts Ward tokens for inference or grants model access through the link.
+An application may record the ward app it serves: `weir admin apps update editor ward_issuer=https://ward.example ward_app_id=editor`, and clearing both fields unlinks it. weir checks the link with ward before it saves it, over ward's gRPC API with the app's secret key from `ward.secret_keys`: ward must know the app and accept the key. Without `ward.address` weir refuses links. A link grants no model access and does not turn a ward token into an inference key; keys, grants and usage stay weir's, so unlinking changes no key ID or budget.
 
 For personal mode use the loopback control key to manage applications and keys, inspect status and read usage and audit records. The member defaults to `local`. Personal mode does not enforce monetary budgets.
 
@@ -491,6 +500,27 @@ For personal mode use the loopback control key to manage applications and keys, 
 ```
 
 Use the issued inference key in the client. Only the original personal key can query or refresh subscription quotas.
+
+## Members and ward
+
+weir runs in one of two ways.
+
+**Standalone**, without `ward.issuer`, weir keeps its own members. `weir admin bootstrap` makes the first admin and an admin key; admins add members with `weir admin members create` and issue keys to them. Admin keys call the admin API.
+
+**With ward**, ward is the identity source. The admin API and the CLI take ward access tokens of `ward.apps`, besides keys: a bearer token that is a JWT is checked against ward's public keys, without calling ward. The first call of a ward user makes their member, keyed by ward app and user ID; each later call brings the member's email and role up to date with the token. A user with one of `ward.admin_roles` is an admin; with `ward.member_roles` set, a user with none of them is refused.
+
+```sh
+export WEIR_TOKEN=eyJ...                       # a ward access token of one of ward.apps
+bin/weir me                                    # your member, made on this first call
+bin/weir me keys create name=laptop            # an inference key for yourself, shown once
+bin/weir me keys revoke <id>
+```
+
+Model calls keep using weir keys, which only the members of ward users get in this mode: a member makes and revokes their own keys under `/weir/v1/me/keys`, and an admin may issue them as before. Members are not made by hand, nor bootstrapped. A project with `ward_organization_id` stands for that ward organization: a key a member makes while their token acts for the organization goes to the project, and a member who is not an admin may name no other project.
+
+ward tells weir of its users by webhook (`ward.webhook`) or over NATS JetStream (`ward.events`), or both: the same event is handled once. When ward disables or deletes a user, weir disables the member and revokes every key of theirs in one transaction, with an audit entry, and every instance stops accepting them at once. An admin turns the member back on with `weir admin members update NAME disabled=false`; the revoked keys stay revoked.
+
+Members and keys that existed before ward was configured keep working, and admins manage them as before.
 
 ## Budgets
 
@@ -531,11 +561,13 @@ An endpoint's `format` is `standard` (Standard Webhooks JSON, `{"type", "timesta
 
 ## Admin API
 
-Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs. `/weir/v1/admin/...` needs an admin key: a key with `admin: true` of a member with role `admin`. Every change is written to the audit log and reaches every instance at once through PostgreSQL `LISTEN`/`NOTIFY`.
+Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs or, when ward signs members in, with a ward access token. `/weir/v1/admin/...` needs an admin key, a key with `admin: true` of a member with role `admin`, or the token of an admin. Every change is written to the audit log and reaches every instance at once through PostgreSQL `LISTEN`/`NOTIFY`.
 
 | Path | Methods |
 | --- | --- |
-| `/weir/v1/me`, `/me/keys`, `/me/usage`, `/me/budgets` | GET: the caller's member, keys, usage and budgets; `/me/usage` takes `by`, `from`, `to` and `session` like `/admin/usage` |
+| `/weir/v1/me`, `/me/keys`, `/me/usage`, `/me/budgets` | GET: the caller's member, keys, usage and budgets; `/me/usage` takes `by`, `from`, `to` and `session` like `/admin/usage`; with a ward token, `/me` shows the ward identity, and keys and usage span every application |
+| `/me/keys` POST | with a ward token: `{"name", "application", "project", "allowed", "rpm", "expires_at"}` makes a key for the caller, never an admin key, and returns it once |
+| `/me/keys/{id}` DELETE | revokes a key of the caller's and returns it |
 | `/admin/apps`, `/admin/members`, `/admin/projects`, `/admin/keys`, `/admin/providers`, `/admin/routes` | GET, POST; `/{id}` GET, PATCH, DELETE; `{id}` is an ID or a name |
 | `/admin/keys` POST | returns the key once, as `key` |
 | `/admin/keys/{id}` PATCH | `{"revoked": true}` revokes |
@@ -641,6 +673,28 @@ Logs are JSON or text on standard error (`log.level`, `log.format`), with creden
 [deploy/grafana/weir-dashboard.json](deploy/grafana/weir-dashboard.json) is a Grafana dashboard over them: traffic by route, provider, member and API, errors, latency and time to first byte percentiles, the speeds `fastest` measured, tokens, cost by provider, member, model and project, and provider health, with data source, provider, model and member variables. Import it in Grafana under Dashboards, New, Import. [deploy/prometheus/weir-alerts.yaml](deploy/prometheus/weir-alerts.yaml) holds alerting rules: an instance down, a high error ratio, a route with no provider, a provider or credential left off, a provider failing, long rate limits, a slow first byte, failing probes and an hourly spending threshold; add it to `rule_files` and tune the thresholds. `go test ./deploy` checks that both parse and query only metrics weir exports.
 
 The GenAI metrics of the OpenTelemetry conventions, such as `gen_ai.client.token.usage`, are not recorded: the token, cost and latency metrics above carry the same measurements with the route, member and credential labels the dashboard uses, and recording both would double the series.
+
+## Architecture
+
+weir is a modular Go monolith over one PostgreSQL schema, laid out in hexagonal layers:
+
+| Package | Holds |
+| --- | --- |
+| `internal/domain/...` | aggregates and their rules: `access` (members, projects, keys, ward identities), `app` (applications and grants), `upstream` (providers, credentials, quotas), `routing`, `pool`, `spend`, `alert`, `audit`, `usage` |
+| `internal/application/...` | use cases, one package per capability, with the ports they need: `members`, `apps`, `providers`, `routes`, `budgets`, `alerting`, `reports`, `pools`, `identity`, and `inference` for admitting a model call |
+| `internal/port/...` | inbound adapters: `gateway` (the model APIs, routing, failover on [lane](https://github.com/luminyra/lane)'s Forwarder, probing and quota reads), `admin` (the admin API, over the application services only) and `cli` |
+| `internal/adapter/...` | outbound adapters: `persistence` (cask over PostgreSQL), `provider`, `cloud`, `translate`, `quota`, `catalog`, `pricing`, `alerts` and `ward` (token verification, app checks and user events) |
+| `internal/compose` | the application services built over the adapters, shared by both composition roots |
+| `internal/weir` | the team server's composition root: an [ioc](https://github.com/luminyra/ioc) container of adapters, use cases and the process, run by [srv](https://github.com/luminyra/srv) |
+| `internal/personal` | personal mode's composition root and its commands |
+
+Dependencies point inward: ports and adapters depend on the application and the domain, never the reverse, and only the composition roots wire concrete types together.
+
+A model call goes through admission, routing, reservation, execution and settlement. Authorization reads the current key, member, application and budget policies together on each admission, so a revoked key or a disabled member stops at once on the instance that changed it and within `gateway.key_cache_ttl` elsewhere. Budget is reserved before dispatch and no database transaction is held open during an upstream call. weir tells apart a request refused before dispatch, a confirmed failure and an outcome it cannot know: it never replays a call the upstream may have accepted, and once response bytes reach the client, a failed stream ends on that upstream. A change made through the admin API is written with its audit entry and a workspace revision in one transaction, and PostgreSQL notifies every instance on commit; instances also reread on startup, on reconnect and every `reload_interval`.
+
+Provider protocols, authentication and quota readers are built in as Go adapters; there is no plugin SDK, apart from the [OpenCode compatibility layer](#opencode-provider-plugins) of personal mode.
+
+Not built yet: remote executors on users' machines bound to the accounts they hold, several workspaces in one schema, a management gRPC API, and explicit account selection and switching rules for personal subscriptions.
 
 ## Development
 

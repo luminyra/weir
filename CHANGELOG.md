@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Breaking:** the top-level `ward_issuer` and `ward_apps` settings are removed. An application's ward link is checked with ward itself over its gRPC API, with `ward.address` and the app's key in `ward.secret_keys`; without them links are refused. Existing links stay.
+- **Breaking:** with `ward.issuer` set, members are not created by hand or bootstrapped, and keys go only to the members of ward users.
+- The team server is assembled in an ioc container and run by srv (srv v0.5.0): the internal listener answers `/livez` while the database is migrated in a startup hook. The application services moved out of the admin API into one package per capability, and the domain into one package per aggregate.
+
 - Upstream attempts run on lane's `Forwarder` (lane v0.3.0). A 2xx response that breaks off, or cannot be translated, before its first byte reaches the client now fails over to the next target instead of ending the request; a stream that breaks before its first event no longer answers 200 with an empty body. A target whose request cannot be built, such as a Vertex AI key Google refuses, is skipped without counting an attempt.
 - Provider credentials are sealed by seal/safe (seal v0.4.0). Values stay `wenc1:<key ID>:...` and existing databases open unchanged.
 - Chat alerts are rendered by hail/bot (hail v0.5.0): Feishu interactive cards with a header colored by severity, WeCom and DingTalk markdown, and Slack Block Kit with a plain text fallback, each titled `[weir]` and the alert's kind, instead of plain text messages. Standard Webhooks payloads are unchanged. The admin API shows an endpoint URL that does not parse as `(invalid URL)`.
@@ -16,6 +20,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - An explicit empty key allowlist denies all models. Existing unrestricted keys keep their permissions. New keys inherit when the field is omitted.
 
 ### Added
+
+- ward as the identity source (`ward.*` settings): the admin API and the CLI take ward access tokens (`-token`, `WEIR_TOKEN`), ward roles make admins, members are created on a user's first call, and ward's user events, by webhook or NATS JetStream, disable the members of users ward disables or deletes and revoke their keys.
+- `weir me` and `POST`/`DELETE /weir/v1/me/keys`: members signed in with ward make and revoke their own keys; a project's `ward_organization_id` takes the keys made for that ward organization.
 
 - Application grants, optional operator-verified Ward links, application-scoped keys, usage and team spending limits.
 - Live personal model updates with `weir auth models` and persistent quota readings.
