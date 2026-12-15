@@ -142,7 +142,7 @@ func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *core.Pro
 	defer cancel()
 	up := &Upstream{Provider: *p, Endpoints: map[string]provider.Endpoint{ep.Dialect: ep}, Client: client}
 	c := candidate{up: up, target: core.Target{Provider: p.Name, Model: model}, endpoint: ep, cred: cred}
-	resp, err := g.call(ctx, &http.Request{Header: http.Header{}}, c, op, body, false)
+	resp, err := g.call(ctx, &http.Request{Header: http.Header{}}, c, op, body)
 	if err != nil {
 		return 0, "", err.Error()
 	}

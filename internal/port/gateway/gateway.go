@@ -18,6 +18,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/lane"
 	"github.com/luminyra/memo"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/seal"
@@ -139,6 +140,7 @@ type Gateway struct {
 	affinity *affinity
 	tokens   tokens
 	retries  *resil.RetryBudget
+	fwd      *lane.Forwarder
 	mux      *http.ServeMux
 	tracer   trace.Tracer
 
@@ -239,6 +241,9 @@ func New(st *State, o Options) (*Gateway, error) {
 	if g.retries, err = resil.NewRetryBudget(o.RetryBudget); err != nil {
 		return nil, err
 	}
+	// Each request fails over to other targets for as long as nothing has
+	// reached the client, within the attempts and the retry budget.
+	g.fwd = &lane.Forwarder{Attempts: o.MaxAttempts, Budget: g.retries, ErrorBodyBytes: maxErrorBody}
 	g.mux = http.NewServeMux()
 	for pattern, h := range map[string]http.HandlerFunc{
 		"POST /v1/chat/completions":       g.generate(clientOpenAI),

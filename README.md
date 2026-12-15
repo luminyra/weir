@@ -387,7 +387,7 @@ Routes nest at most 3 levels below a route. The admin API refuses a target route
 
 ### Failover
 
-weir moves to the next target only before anything has been sent to the client. What an upstream answer does:
+weir moves to the next target only before anything has been sent to the client; [lane](https://github.com/luminyra/lane)'s `Forwarder` runs the attempts, holding the response back until its first byte. What an upstream answer does:
 
 | Answer | Effect |
 | --- | --- |
@@ -396,7 +396,9 @@ weir moves to the next target only before anything has been sent to the client. 
 | 401, or 403 for the credential | the credential is turned off, in the database too, with the reason, or the provider when it has no credential; next credential or target |
 | other 403 | the credential cools down for that model for `max_cooldown`; next credential or target |
 | 404 | next target |
-| 408, 5xx, connection errors | counted for outlier ejection; next target |
+| 408, 5xx, a connection that was never made | counted for outlier ejection; next target |
+| a connection that broke after the request was sent | counted for outlier ejection; 502 `upstream outcome unknown`, since the upstream may have run it |
+| 2xx that breaks off, or cannot be translated, before its first byte reaches the client | counted for outlier ejection; next target |
 | 400 or 413 saying the prompt exceeds the context window | the next target with a larger known context window, if one is available; else returned to the client |
 | 400 and other 4xx | returned to the client; no failover |
 

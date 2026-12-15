@@ -117,7 +117,7 @@ func (g *Gateway) countUpstream(r *http.Request, cand candidate, c clientAPI, bo
 	if upBody, err = countRequest(upBody, cand.endpoint, cand.target.Model); err != nil {
 		return 0, false
 	}
-	resp, err := g.call(r.Context(), r, cand, provider.OpCountTokens, upBody, false)
+	resp, err := g.call(r.Context(), r, cand, provider.OpCountTokens, upBody)
 	if err != nil {
 		return 0, false
 	}

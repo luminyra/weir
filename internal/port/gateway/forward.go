@@ -1,0 +1,325 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/luminyra/lane"
+	"github.com/luminyra/toll"
+	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/domain/core"
+	"github.com/luminyra/weir/internal/pricing"
+	"github.com/luminyra/weir/internal/provider"
+	"github.com/luminyra/weir/internal/translate"
+	"go.opentelemetry.io/otel/trace"
+)
+
+// errAnswered ends a call whose client weir has already answered, such as
+// with a budget refusal, before any upstream answered it.
+var errAnswered = errors.New("answered")
+
+// exchange is what one request sends to its route's targets: lane runs the
+// attempts, and the exchange chooses each target, judges its answer and
+// relays it in the client's API.
+type exchange struct {
+	g    *Gateway
+	w    http.ResponseWriter
+	r    *http.Request
+	span trace.Span
+	call *inference.Call
+	st   *State
+
+	// start is when the request arrived by the gateway's clock, for the
+	// record; begin by the wall clock, for durations lane measures.
+	start, begin time.Time
+	// model is the name the client asked for.
+	model string
+	// dialect is the API the client speaks, which weir's own errors take.
+	dialect translate.Dialect
+	// raw sends the upstream's last error as it is, not translated.
+	raw    bool
+	op     provider.Op
+	opName string
+	stream bool
+
+	cands    []candidate
+	strategy core.Strategy
+	seed     string
+	prefer   string
+	// estimate is what a request reserves on the budgets at a price.
+	estimate func(price toll.Price, found bool) toll.Amount
+	// body is the request for a target, or an error: errAnswered when the
+	// client was answered, another when the target cannot take it.
+	body func(c candidate) ([]byte, error)
+	// errorDialect is the dialect of a target's errors.
+	errorDialect func(c candidate) translate.Dialect
+	// relay writes an accepted response to the client.
+	relay func(w http.ResponseWriter, a *lane.Attempt, s *attemptState) error
+	// larger finds the targets with a larger context window than c, for a
+	// request c found too long; nil when no window applies.
+	larger func(c candidate) []candidate
+	// onAttempt, when set, is called as each attempt starts.
+	onAttempt func(at *attempt)
+
+	tried map[string]bool
+	// answered is the target whose response reached the client.
+	answered  *candidate
+	last      *failure
+	why       unavailable
+	uncertain bool
+}
+
+// attemptState is weir's part of one attempt: the target it went to and
+// what came of it.
+type attemptState struct {
+	cand            candidate
+	ctx             context.Context // the attempt's, with its span
+	at              *attempt
+	errorDialect    translate.Dialect
+	price           toll.Price
+	found, fallback bool
+	// kind names the upstream error that failed the attempt.
+	kind string
+	// relayed says that the response was accepted and relay began.
+	relayed bool
+	// status is what relay answered; broke names why it failed:
+	// upstream_read or upstream_response.
+	status int
+	broke  string
+	usage  translate.Usage
+}
+
+// forward sends the request to the targets until one answers, and answers
+// the client when none does.
+func (x *exchange) forward() {
+	x.tried = map[string]bool{}
+	rec := x.call.Record
+	a, err := x.g.fwd.Forward(x.w, x.r, lane.Plan{Next: x.next, Judge: x.judge, Relay: x.relayAttempt, Done: x.done})
+	switch {
+	case errors.Is(err, errAnswered):
+	case x.r.Context().Err() != nil:
+		if a == nil || !a.Written() {
+			rec.Status, rec.ErrorKind = 499, "canceled"
+		}
+	case a != nil && a.Written():
+		// Done recorded how the answer ended.
+	case a != nil && a.Target.(*attemptState).relayed:
+		// The last target's response broke off before reaching the client.
+		rec.ErrorKind = a.Target.(*attemptState).broke
+		msg := "the provider's response broke off"
+		if rec.ErrorKind == "upstream_response" {
+			msg = "the provider's response cannot be read"
+		}
+		rec.Status = x.g.fail(x.w, x.dialect, translate.KindServer, http.StatusBadGateway, msg, 0)
+	case x.uncertain:
+		rec.ErrorKind = "uncertain"
+		rec.Status = x.g.fail(x.w, x.dialect, translate.KindServer, http.StatusBadGateway, "upstream outcome unknown", 0)
+	case errors.Is(err, lane.ErrUnanswered):
+		x.g.giveUp(x.w, x.dialect, rec, x.model, x.last, x.why, x.raw)
+	default:
+		x.g.o.Logger.ErrorContext(x.r.Context(), "request not forwarded", slog.Any("error", err))
+		rec.Status = x.g.fail(x.w, x.dialect, translate.KindServer, http.StatusBadGateway, "the request cannot be sent", 0)
+	}
+}
+
+// next chooses the target of attempt n and builds its request. A target
+// that cannot take the request is skipped for another.
+func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
+	g, rec := x.g, x.call.Record
+	for {
+		cand, ok, reason := g.health.pick(x.cands, x.strategy, x.tried, x.seed, x.prefer, g.o.rnd)
+		if !ok {
+			x.why = reason
+			return nil, nil
+		}
+		x.tried[cand.id()] = true
+		rec.Attempts = n
+		rec.Provider, rec.Credential, rec.UpstreamModel, rec.UpstreamDialect = cand.up.Name, cand.label(), cand.target.Model, cand.endpoint.Dialect
+		s := &attemptState{cand: cand, errorDialect: x.errorDialect(cand)}
+		s.price, s.found, s.fallback = g.o.Prices.Resolve(cand.target.Model, cand.up.Preset, x.start)
+		if !x.call.Reserved() && g.o.Budget != nil {
+			if !g.reserve(ctx, x.w, x.dialect, x.call, x.st, x.estimate(s.price, s.found)) {
+				return nil, errAnswered
+			}
+		}
+		body, err := x.body(cand)
+		if errors.Is(err, errAnswered) {
+			return nil, err
+		}
+		if err != nil {
+			// This target's API cannot take the request; another may.
+			x.last = &failure{status: http.StatusBadRequest, kind: translate.KindInvalidRequest}
+			skipped(x.span, cand, "untranslatable")
+			g.o.Logger.InfoContext(ctx, "request cannot be translated for a target", slog.String("target", cand.targetID()), slog.Any("error", err))
+			continue
+		}
+		s.ctx, s.at = g.startAttempt(ctx, x.opName, cand, n, x.stream)
+		if x.onAttempt != nil {
+			x.onAttempt(s.at)
+		}
+		req, err := g.request(s.ctx, x.r, cand, x.op, body, x.stream)
+		if err != nil {
+			if ce, ok := errors.AsType[*credentialError](err); ok {
+				g.disable(s.ctx, cand, "the credential cannot be used: "+truncate(ce.Error(), 200))
+			}
+			g.o.Logger.WarnContext(s.ctx, "upstream request not sent", slog.String("target", cand.targetID()),
+				slog.String("credential", cand.label()), slog.Any("error", err))
+			x.last = &failure{kind: translate.KindServer}
+			s.at.fail(outcomeFailover, "credential")
+			continue
+		}
+		return &lane.Attempt{Request: req, Transport: cand.up.Client.Transport, Target: s}, nil
+	}
+}
+
+// judge decides what an attempt's answer, or its failure, means for the
+// request and for the target.
+func (x *exchange) judge(a *lane.Attempt) lane.Verdict {
+	g, s := x.g, a.Target.(*attemptState)
+	c := s.cand
+	if a.Response == nil {
+		if a.Kind == lane.Canceled {
+			return lane.Reject
+		}
+		g.health.failure(c)
+		g.o.Metrics.upstreamError(s.ctx, c, 0, "connection")
+		x.last = &failure{kind: translate.KindServer}
+		g.o.Logger.WarnContext(s.ctx, "upstream request failed", slog.String("target", c.targetID()),
+			slog.String("credential", c.label()), slog.Any("error", a.Err))
+		if a.Unsent() {
+			s.kind = "connection"
+			return lane.Retry
+		}
+		// The upstream may have run it: don't run it twice.
+		s.kind = "uncertain"
+		x.uncertain = true
+		return lane.Reject
+	}
+	res := a.Response
+	if res.StatusCode/100 == 2 {
+		if a.Err != nil {
+			// The accepted response broke off, or cannot be read, before
+			// any of it reached the client: another target may answer.
+			if a.Kind == lane.Canceled {
+				return lane.Reject
+			}
+			g.health.failure(c)
+			g.o.Logger.WarnContext(s.ctx, "upstream response broke off before reaching the client", slog.String("target", c.targetID()),
+				slog.String("credential", c.label()), slog.Any("error", a.Err))
+			return lane.Retry
+		}
+		g.health.success(c)
+		return lane.Accept
+	}
+	kind, msg, retry := g.judge(s.ctx, c, s.errorDialect, res, a.ErrorBody)
+	s.kind = kindName(kind)
+	g.o.Metrics.upstreamError(s.ctx, c, res.StatusCode, s.kind)
+	x.last = &failure{status: res.StatusCode, body: a.ErrorBody, dialect: s.errorDialect, kind: kind, retryAfter: res.Header.Get("Retry-After")}
+	if retry {
+		return lane.Retry
+	}
+	if x.larger != nil && tooLong(res.StatusCode, msg) {
+		if more := x.larger(c); more != nil {
+			g.o.Logger.InfoContext(s.ctx, "request too long for a target; trying a larger window", slog.String("target", c.targetID()))
+			s.kind = "context_window"
+			x.cands = more
+			return lane.Retry
+		}
+	}
+	return lane.Reject
+}
+
+func (x *exchange) relayAttempt(w http.ResponseWriter, a *lane.Attempt) error {
+	s := a.Target.(*attemptState)
+	s.relayed = true
+	return x.relay(w, a, s)
+}
+
+// done ends the span of an attempt and, for the one that answered,
+// records its usage and cost, how fast it was, and the session it keeps.
+func (x *exchange) done(a *lane.Attempt) {
+	g, s, rec := x.g, a.Target.(*attemptState), x.call.Record
+	switch {
+	case s.relayed && !a.Written() && a.Verdict == lane.Retry:
+		s.at.fail(outcomeFailover, s.broke)
+		return
+	case s.relayed:
+	case a.Kind == lane.Canceled:
+		s.at.canceled()
+		return
+	case a.Verdict == lane.Retry:
+		s.at.fail(outcomeFailover, s.kind)
+		return
+	default:
+		s.at.fail(outcomeFailed, s.kind)
+		return
+	}
+	x.answered = &s.cand
+	u := s.usage
+	rec.InputTokens, rec.CacheReadTokens, rec.CacheWrite5m, rec.CacheWrite1h = u.Input, u.CacheRead, u.CacheWrite5m, u.CacheWrite1h
+	rec.OutputTokens, rec.ReasoningTokens = u.Output, u.Reasoning
+	rec.Cost, rec.Unpriced = pricing.Cost(s.price, s.found, u)
+	rec.Unpriced = rec.Unpriced || s.fallback
+	switch {
+	case a.Written():
+		rec.Status = s.status
+		rec.TTFTMillis = int(a.FirstByte.Sub(x.begin) / time.Millisecond)
+		if a.Err != nil {
+			if a.Kind == lane.Canceled {
+				rec.Status, rec.ErrorKind = 499, "canceled"
+			} else {
+				rec.ErrorKind = "stream"
+				g.o.Logger.WarnContext(s.ctx, "stream ended with an error", slog.Any("error", a.Err))
+			}
+		}
+		if x.stream {
+			firstChunk(x.span, s.at.span, x.begin, a.FirstByte)
+		}
+	case a.Kind == lane.Canceled:
+		rec.Status, rec.ErrorKind = 499, "canceled"
+	default:
+		rec.ErrorKind = s.broke
+	}
+	s.at.succeed(rec)
+	g.measure(s.cand, rec, a, u.Output, x.stream)
+}
+
+// request builds the upstream request of an operation for c: its URL, its
+// body shaped for the endpoint's platform, its headers and its credential.
+func (g *Gateway) request(ctx context.Context, client *http.Request, c candidate, op provider.Op, body []byte, stream bool) (*http.Request, error) {
+	u := c.endpoint.URL(op, c.target.Model, stream)
+	if u == "" {
+		return nil, errors.New("the endpoint cannot do this operation")
+	}
+	var beta []string
+	if client.Header.Get("Anthropic-Version") != "" {
+		beta = client.Header.Values("Anthropic-Beta")
+	}
+	body, err := c.endpoint.Shape(op, body, beta)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	g.headers(req, client, c, stream)
+	if err := g.authorize(ctx, req, c.up, c.endpoint, c.secret(), body); err != nil {
+		return nil, err
+	}
+	return req, nil
+}
+
+// call sends one upstream request of an operation outside a client's
+// request, such as a token count or a probe.
+func (g *Gateway) call(ctx context.Context, client *http.Request, c candidate, op provider.Op, body []byte) (*http.Response, error) {
+	req, err := g.request(ctx, client, c, op, body, false)
+	if err != nil {
+		return nil, err
+	}
+	return c.up.Client.Do(req)
+}

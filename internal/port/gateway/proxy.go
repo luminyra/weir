@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/lane"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/weir/internal/application/inference"
@@ -124,7 +124,7 @@ type failure struct {
 
 // serve handles one generation request.
 func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pathModel string, pathStream bool) {
-	start := g.o.now()
+	start, begin := g.o.now(), time.Now()
 	reqID := requestID(r)
 	w.Header().Set("X-Request-Id", reqID)
 	rec := &usage.Record{
@@ -217,139 +217,101 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		g.unpriced(w, c.dialect, rec, model)
 		return
 	}
-	tried := map[string]bool{}
-	var last *failure
-	var why unavailable
-	g.retries.Deposit()
-	for attempt := 0; attempt < g.o.MaxAttempts; attempt++ {
-		cand, ok, reason := g.health.pick(cands, rt.Strategy, tried, stuck.seed, prefer, g.o.rnd)
-		if !ok {
-			why = reason
-			break
+	named := func(c candidate) string {
+		// The response names the model the client asked for; an alias
+		// equal to the upstream model needs no rewrite.
+		if model == c.target.Model {
+			return ""
 		}
-		if attempt > 0 && !g.retries.Withdraw() {
-			break
-		}
-		tried[cand.id()] = true
-		rec.Attempts = attempt + 1
-		rec.Provider, rec.Credential, rec.UpstreamModel, rec.UpstreamDialect = cand.up.Name, cand.label(), cand.target.Model, cand.endpoint.Dialect
-		upD := translate.For(cand.endpoint.Dialect, cand.endpoint.Compat)
-		price, found, fallback := g.o.Prices.Resolve(cand.target.Model, cand.up.Preset, start)
-
-		if !call.Reserved() && g.o.Budget != nil {
-			if !g.reserve(ctx, w, c.dialect, call, st, pricing.Estimate(price, found, input, maxTokens)) {
-				return
-			}
-		}
-
-		limit := g.maxTokens(cand, info.MaxTokens, input)
-		upBody, err := translate.Request(body, c.dialect, upD, cand.target.Model, limit, stream)
-		if err != nil {
-			if translate.IsMalformed(err) {
-				rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, "the request body does not fit the "+c.name+" API: "+err.Error(), 0)
-				return
-			}
-			// This target's dialect cannot take the request; another may.
-			last = &failure{status: http.StatusBadRequest, kind: translate.KindInvalidRequest}
-			skipped(span, cand, "untranslatable")
-			g.o.Logger.InfoContext(ctx, "request cannot be translated for a target", slog.String("target", cand.targetID()), slog.Any("error", err))
-			continue
-		}
-		actx, at := g.startAttempt(ctx, operation(c.name), cand, attempt+1, stream)
-		if info.MaxTokens > 0 {
-			at.span.SetAttributes(attrMaxTokens.Int(info.MaxTokens))
-		}
-		sent := g.o.now()
-		resp, err := g.send(actx, r, cand, upBody, stream)
-		if err != nil {
-			if ctx.Err() != nil {
-				at.canceled()
-				rec.Status, rec.ErrorKind = 499, "canceled"
-				return
-			}
-			g.health.failure(cand)
-			g.o.Metrics.upstreamError(actx, cand, 0, "connection")
-			last = &failure{kind: translate.KindServer}
-			g.o.Logger.WarnContext(actx, "upstream request failed", slog.String("target", cand.targetID()),
-				slog.String("credential", cand.label()), slog.Any("error", err))
-			if !definitelyUnsent(err) {
-				at.fail(outcomeFailed, "uncertain")
-				rec.ErrorKind = "uncertain"
-				rec.Status = g.fail(w, c.dialect, translate.KindServer, http.StatusBadGateway, "upstream outcome unknown", 0)
-				return
-			}
-			at.fail(outcomeFailover, "connection")
-			continue
-		}
-		if resp.StatusCode/100 != 2 {
-			data, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-			resp.Body.Close()
-			kind, msg, retry := g.judge(actx, cand, upD, resp, data)
-			g.o.Metrics.upstreamError(actx, cand, resp.StatusCode, kindName(kind))
-			last = &failure{status: resp.StatusCode, body: data, dialect: upD, kind: kind, retryAfter: resp.Header.Get("Retry-After")}
-			if retry {
-				at.fail(outcomeFailover, kindName(kind))
-				continue
-			}
-			if tooLong(resp.StatusCode, msg) {
-				// A target with a larger window may take what this one
-				// could not; the estimate stands for a window unknown.
-				limit := cand.window
-				if limit == 0 {
-					limit = input + info.MaxTokens
-				}
-				if more := g.health.larger(cands, tried, limit); more != nil {
-					g.o.Logger.InfoContext(actx, "request too long for a target; trying a larger window", slog.String("target", cand.targetID()))
-					at.fail(outcomeFailover, "context_window")
-					cands = more
-					continue
-				}
-			}
-			at.fail(outcomeFailed, kindName(kind))
-			break
-		}
-		g.health.success(cand)
-		// The response names the model the client asked for; an alias equal to
-		// the upstream model needs no rewrite.
-		named := model
-		if named == cand.target.Model {
-			named = ""
-		}
-		usage, first := g.relay(actx, w, resp, upD, c.dialect, named, stream, info.IncludeUsage, rec, start)
-		rec.InputTokens, rec.CacheReadTokens, rec.CacheWrite5m, rec.CacheWrite1h = usage.Input, usage.CacheRead, usage.CacheWrite5m, usage.CacheWrite1h
-		rec.OutputTokens, rec.ReasoningTokens = usage.Output, usage.Reasoning
-		rec.Cost, rec.Unpriced = pricing.Cost(price, found, usage)
-		rec.Unpriced = rec.Unpriced || fallback
-		if stream && !first.IsZero() {
-			firstChunk(span, at.span, start, first)
-		}
-		at.succeed(rec)
-		g.measure(cand, rec, start, sent, usage.Output, stream)
-		if stuck.key != "" && rec.Status == http.StatusOK {
-			g.affinity.set(ctx, stuck.key, cand.id(), g.o.now(), stuck.ttl)
-		}
-		return
+		return model
 	}
-	g.giveUp(w, c.dialect, rec, model, last, why, false)
+	x := &exchange{g: g, w: w, r: r, span: span, call: call, st: st, start: start, begin: begin, model: model,
+		dialect: c.dialect, op: provider.OpGenerate, opName: operation(c.name), stream: stream,
+		cands: cands, strategy: rt.Strategy, seed: stuck.seed, prefer: prefer,
+		estimate: func(price toll.Price, found bool) toll.Amount {
+			return pricing.Estimate(price, found, input, maxTokens)
+		},
+		errorDialect: func(cand candidate) translate.Dialect {
+			return translate.For(cand.endpoint.Dialect, cand.endpoint.Compat)
+		},
+		onAttempt: func(at *attempt) {
+			if info.MaxTokens > 0 {
+				at.span.SetAttributes(attrMaxTokens.Int(info.MaxTokens))
+			}
+		},
+	}
+	x.body = func(cand candidate) ([]byte, error) {
+		upD := translate.For(cand.endpoint.Dialect, cand.endpoint.Compat)
+		upBody, err := translate.Request(body, c.dialect, upD, cand.target.Model, g.maxTokens(cand, info.MaxTokens, input), stream)
+		if err != nil && translate.IsMalformed(err) {
+			rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, "the request body does not fit the "+c.name+" API: "+err.Error(), 0)
+			return nil, errAnswered
+		}
+		return upBody, err
+	}
+	x.larger = func(cand candidate) []candidate {
+		// A target with a larger window may take what this one could not;
+		// the estimate stands for a window unknown.
+		limit := cand.window
+		if limit == 0 {
+			limit = input + info.MaxTokens
+		}
+		return g.health.larger(x.cands, x.tried, limit)
+	}
+	x.relay = func(w http.ResponseWriter, a *lane.Attempt, s *attemptState) error {
+		from := s.errorDialect
+		if !stream {
+			data, err := io.ReadAll(io.LimitReader(a.Response.Body, maxResponse))
+			if err != nil {
+				s.broke = "upstream_read"
+				return err
+			}
+			out, usage, err := translate.Response(data, from, c.dialect, named(s.cand))
+			s.usage = usage
+			if err != nil {
+				s.broke = "upstream_response"
+				g.o.Logger.WarnContext(s.ctx, "upstream response cannot be translated", slog.Any("error", err))
+				return err
+			}
+			s.status = http.StatusOK
+			writeJSON(w, http.StatusOK, out)
+			return nil
+		}
+		upstream := a.Response.Body
+		if s.cand.endpoint.Platform == core.PlatformBedrock {
+			upstream = cloud.BedrockSSE(upstream)
+		}
+		h := w.Header()
+		h.Set("Content-Type", "text/event-stream")
+		h.Set("Cache-Control", "no-cache")
+		h.Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+		s.status = http.StatusOK
+		usage, err := translate.Stream(s.ctx, upstream, from, c.dialect, w, named(s.cand), info.IncludeUsage)
+		s.usage = usage
+		if err != nil {
+			s.broke = "upstream_read"
+		}
+		return err
+	}
+	x.forward()
+	if stuck.key != "" && rec.Status == http.StatusOK && x.answered != nil {
+		g.affinity.set(ctx, stuck.key, x.answered.id(), g.o.now(), stuck.ttl)
+	}
 }
 
-// measure records how fast c answered a request that succeeded, which
-// it sent at sent: the time to the first byte the client got, and for a
-// stream the output speed after it.
-func (g *Gateway) measure(c candidate, rec *usage.Record, start, sent time.Time, output int64, stream bool) {
-	if rec.Status != http.StatusOK || rec.ErrorKind != "" {
+// measure records how fast c answered a request that succeeded: the time
+// from sending it to the first byte the client got, and for a stream the
+// output speed after it.
+func (g *Gateway) measure(c candidate, rec *usage.Record, a *lane.Attempt, output int64, stream bool) {
+	if rec.Status != http.StatusOK || rec.ErrorKind != "" || !a.Written() {
 		return
-	}
-	end := g.o.now()
-	first := start.Add(time.Duration(rec.TTFTMillis) * time.Millisecond)
-	if first.Before(sent) {
-		first = sent
 	}
 	gen := time.Duration(0)
 	if stream {
-		gen = end.Sub(first)
+		gen = a.Ended.Sub(a.FirstByte)
 	}
-	g.health.speeds.observe(c, end, first.Sub(sent), output, gen)
+	g.health.speeds.observe(c, g.o.now(), max(a.FirstByte.Sub(a.Sent), 0), output, gen)
 }
 
 // giveUp answers a request no target served: with the last upstream
@@ -442,44 +404,6 @@ func budgetMessage(e *budget.Exceeded, st *State) string {
 		}
 	}
 	return fmt.Sprintf("the %s spending limit of %s ($%s) is reached", e.Limit.Window, who, e.Limit.Max)
-}
-
-// send makes the upstream request.
-func (g *Gateway) send(ctx context.Context, client *http.Request, c candidate, body []byte, stream bool) (*http.Response, error) {
-	resp, err := g.call(ctx, client, c, provider.OpGenerate, body, stream)
-	if ce, ok := errors.AsType[*credentialError](err); ok {
-		g.disable(ctx, c, "the credential cannot be used: "+truncate(ce.Error(), 200))
-	}
-	if err == nil && stream && c.endpoint.Platform == core.PlatformBedrock && resp.StatusCode/100 == 2 {
-		resp.Body = cloud.BedrockSSE(resp.Body)
-	}
-	return resp, err
-}
-
-// call sends one upstream request of an operation, shaped and authorized
-// for the endpoint's platform.
-func (g *Gateway) call(ctx context.Context, client *http.Request, c candidate, op provider.Op, body []byte, stream bool) (*http.Response, error) {
-	u := c.endpoint.URL(op, c.target.Model, stream)
-	if u == "" {
-		return nil, errors.New("the endpoint cannot do this operation")
-	}
-	var beta []string
-	if client.Header.Get("Anthropic-Version") != "" {
-		beta = client.Header.Values("Anthropic-Beta")
-	}
-	body, err := c.endpoint.Shape(op, body, beta)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	g.headers(req, client, c, stream)
-	if err := g.authorize(ctx, req, c.up, c.endpoint, c.secret(), body); err != nil {
-		return nil, err
-	}
-	return c.up.Client.Do(req)
 }
 
 // headers sets an upstream request's headers, except the credential.
@@ -605,79 +529,6 @@ func (g *Gateway) disable(ctx context.Context, c candidate, reason string) {
 				slog.String("credential", c.label()), slog.Any("error", err))
 		}
 	}()
-}
-
-// relay sends a successful upstream response to the client and returns its
-// usage.
-func (g *Gateway) relay(ctx context.Context, w http.ResponseWriter, resp *http.Response, from, to translate.Dialect,
-	model string, stream, includeUsage bool, rec *usage.Record, start time.Time) (translate.Usage, time.Time) {
-	defer resp.Body.Close()
-	if !stream {
-		data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
-		if err != nil {
-			rec.ErrorKind = "upstream_read"
-			if ctx.Err() != nil {
-				rec.Status = 499
-				return translate.Usage{}, time.Time{}
-			}
-			rec.Status = g.fail(w, to, translate.KindServer, http.StatusBadGateway, "the provider's response broke off", 0)
-			return translate.Usage{}, time.Time{}
-		}
-		out, usage, err := translate.Response(data, from, to, model)
-		if err != nil {
-			g.o.Logger.WarnContext(ctx, "upstream response cannot be translated", slog.Any("error", err))
-			rec.Status, rec.ErrorKind = g.fail(w, to, translate.KindServer, http.StatusBadGateway, "the provider's response cannot be read", 0), "upstream_response"
-			return usage, time.Time{}
-		}
-		first := g.o.now()
-		rec.TTFTMillis = int(first.Sub(start) / time.Millisecond)
-		writeJSON(w, http.StatusOK, out)
-		rec.Status = http.StatusOK
-		return usage, first
-	}
-	h := w.Header()
-	h.Set("Content-Type", "text/event-stream")
-	h.Set("Cache-Control", "no-cache")
-	h.Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	rec.Status = http.StatusOK
-	fw := &firstWrite{w: w, now: g.o.now}
-	usage, err := translate.Stream(ctx, resp.Body, from, to, fw, model, includeUsage)
-	if !fw.at.IsZero() {
-		rec.TTFTMillis = int(fw.at.Sub(start) / time.Millisecond)
-	}
-	if err != nil {
-		if ctx.Err() != nil {
-			rec.Status, rec.ErrorKind = 499, "canceled"
-		} else {
-			rec.ErrorKind = "stream"
-			g.o.Logger.WarnContext(ctx, "stream ended with an error", slog.Any("error", err))
-		}
-	}
-	return usage, fw.at
-}
-
-// firstWrite notes when the first byte reaches the client and flushes.
-type firstWrite struct {
-	w   http.ResponseWriter
-	at  time.Time
-	now func() time.Time
-}
-
-func (f *firstWrite) Write(b []byte) (int, error) {
-	if f.at.IsZero() && len(b) > 0 {
-		f.at = f.now()
-	}
-	return f.w.Write(b)
-}
-
-func (f *firstWrite) Flush() { _ = http.NewResponseController(f.w).Flush() }
-
-// Only retry transport failures known to precede upstream execution.
-func definitelyUnsent(err error) bool {
-	var op *net.OpError
-	var ce *credentialError
-	return errors.As(err, &ce) || (errors.As(err, &op) && op.Op == "dial")
 }
 
 func (g *Gateway) finish(ctx context.Context, call *inference.Call) {

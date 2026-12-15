@@ -10,6 +10,7 @@ require (
 	github.com/luminyra/conf v0.3.0
 	github.com/luminyra/errs v0.2.0
 	github.com/luminyra/hail v0.5.0
+	github.com/luminyra/lane v0.3.0
 	github.com/luminyra/loom v0.1.0
 	github.com/luminyra/memo v0.3.0
 	github.com/luminyra/obs/otelcask v0.1.1
@@ -40,6 +41,7 @@ require (
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	github.com/luminyra/coll v0.1.2 // indirect
+	github.com/luminyra/disc v0.3.0 // indirect
 	github.com/luminyra/fp v0.3.0 // indirect
 	github.com/luminyra/obs v0.1.2 // indirect
 	github.com/luminyra/trans/sse v0.3.0 // indirect

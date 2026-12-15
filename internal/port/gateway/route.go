@@ -7,12 +7,12 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"uuid"
 
+	"github.com/luminyra/lane"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/provider"
@@ -514,13 +514,8 @@ func randN(n int) int { return rand.IntN(n) }
 // x-ratelimit-reset-* headers. It prefers the resets of the limits that are
 // exhausted. ok is false when no header says.
 func resetAfter(h http.Header, now time.Time) (time.Duration, bool) {
-	if v := h.Get("Retry-After"); v != "" {
-		if s, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && s >= 0 {
-			return time.Duration(s) * time.Second, true
-		}
-		if t, err := http.ParseTime(v); err == nil {
-			return t.Sub(now), true
-		}
+	if d, ok := lane.RetryAfter(h, now); ok {
+		return d, true
 	}
 	var exhausted, any time.Duration
 	note := func(d time.Duration, out bool) {

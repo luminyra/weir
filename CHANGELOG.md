@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Upstream attempts run on lane's `Forwarder` (lane v0.3.0). A 2xx response that breaks off, or cannot be translated, before its first byte reaches the client now fails over to the next target instead of ending the request; a stream that breaks before its first event no longer answers 200 with an empty body. A target whose request cannot be built, such as a Vertex AI key Google refuses, is skipped without counting an attempt.
+- Provider credentials are sealed by seal/safe (seal v0.4.0). Values stay `wenc1:<key ID>:...` and existing databases open unchanged.
 - Chat alerts are rendered by hail/bot (hail v0.5.0): Feishu interactive cards with a header colored by severity, WeCom and DingTalk markdown, and Slack Block Kit with a plain text fallback, each titled `[weir]` and the alert's kind, instead of plain text messages. Standard Webhooks payloads are unchanged. The admin API shows an endpoint URL that does not parse as `(invalid URL)`.
 
 - Personal mode now requires a dedicated PostgreSQL schema. Use `weir personal -preview -import-pool FILE` before migrating old selections. Multiple mounted profiles require an explicit account or pool choice on each model call.
