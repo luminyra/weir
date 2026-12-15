@@ -86,7 +86,7 @@ func openManager(ctx context.Context, b startup, home string, port int, key seal
 	if err != nil {
 		return nil, err
 	}
-	gw, err := gateway.New(st, gateway.Options{Keys: b.st, Recorder: b.recorder, MaxAttempts: math.MaxInt, Version: "personal"})
+	gw, err := newGateway(st, gateway.Options{Keys: b.st, Recorder: b.recorder, MaxAttempts: math.MaxInt, Version: "personal"})
 	if err != nil {
 		return nil, err
 	}

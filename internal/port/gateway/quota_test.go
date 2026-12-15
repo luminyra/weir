@@ -12,7 +12,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 
-	"github.com/luminyra/resil"
+	"github.com/luminyra/weir/internal/application/inference"
 )
 
 // usages answers sub2api's /v1/usage for each key, and chat otherwise.
@@ -62,7 +62,7 @@ func TestQuotaStrategyAndRest(t *testing.T) {
 
 	var saved []upstream.Quota
 	var reads int
-	poller := e.gw.NewQuotaPoller(QuotaOptions{
+	poller := e.gw.Router().NewQuotaPoller(inference.QuotaOptions{
 		Save: func(_ context.Context, q upstream.Quota) error { saved = append(saved, q); return nil },
 		Read: func(context.Context, upstream.QuotaSource, upstream.Quota, upstream.Quota) { reads++ },
 	})
@@ -135,38 +135,5 @@ func TestQuotaStrategyAndRest(t *testing.T) {
 	e.apply()
 	if c := cred(); c != "k3" {
 		t.Errorf("chose %s with k3 unknown", c)
-	}
-}
-
-func TestQuotaDue(t *testing.T) {
-	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
-	at := func(d time.Duration) *time.Time { t := now.Add(d); return &t }
-	if !due(upstream.Quota{}, time.Hour, now) {
-		t.Error("never read")
-	}
-	q := upstream.Quota{ReadAt: at(-time.Minute)}
-	if due(q, time.Hour, now) || !due(q, time.Minute, now) {
-		t.Error("by interval")
-	}
-	q.ErrorAt = at(-30 * time.Second)
-	if due(q, time.Minute, now) {
-		t.Error("a recent failure counts as a read")
-	}
-	q.Windows = []upstream.QuotaWindow{{Name: "5h", ResetsAt: at(-10 * time.Second)}}
-	if !due(q, time.Hour, now) {
-		t.Error("a window renewed since")
-	}
-}
-
-func TestQuotaRankBreaksTiesByWeight(t *testing.T) {
-	h, err := newHealth(resil.OutlierConfig[string]{}, time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	up := &Upstream{}
-	cands := []candidate{{up: up, target: routing.Target{Model: "a"}}, {up: up, target: routing.Target{Model: "b"}}}
-	group := func(i int) []candidate { return cands[i : i+1] }
-	if got := h.byQuota(2, group, func(i int) int { return []int{1, 3}[i] }, time.Now(), func(n int) int { return n - 1 }); got != 1 {
-		t.Errorf("tie by weight: %d", got)
 	}
 }

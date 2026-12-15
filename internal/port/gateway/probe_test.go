@@ -13,6 +13,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/domain/usage"
 
+	"github.com/luminyra/weir/internal/application/inference"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -37,7 +38,7 @@ func TestProbe(t *testing.T) {
 		t.Errorf("openai %+v", res[1])
 	}
 	// The probe changes no health: the provider is not disabled.
-	if ok, _, _ := e.gw.health.available(candidate{up: &Upstream{Provider: p}, target: routing.Target{Model: "up-model"}}); !ok {
+	if ok, _, _ := e.gw.health.Available(inference.Candidate{Up: &inference.Upstream{Provider: p}, Target: routing.Target{Model: "up-model"}}); !ok {
 		t.Error("probe changed health")
 	}
 	res, err = e.gw.Probe(t.Context(), p, "", "openai", "up-model", http.DefaultClient)

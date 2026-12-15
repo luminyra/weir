@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,12 +20,9 @@ import (
 	"github.com/luminyra/lane"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
-	"github.com/luminyra/weir/internal/adapter/cloud"
-	"github.com/luminyra/weir/internal/adapter/pricing"
-	"github.com/luminyra/weir/internal/adapter/provider"
-	"github.com/luminyra/weir/internal/adapter/translate"
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/usage"
+	"github.com/luminyra/weir/internal/port/gateway/translate"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -174,7 +170,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		rec.Status = g.fail(w, c.dialect, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
 		return
 	}
-	rt, ok = st.selectAccount(rt, r.Header.Get("X-Weir-Account"))
+	rt, ok = st.SelectAccount(rt, r.Header.Get("X-Weir-Account"))
 	if !ok {
 		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, accountRequired, 0)
 		return
@@ -184,7 +180,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		rec.ErrorKind = "key_rate_limit"
 		return
 	}
-	cands := candidates(st, rt, c.name, info.Stateful)
+	cands := inference.Candidates(st, rt, c.name, info.Stateful)
 	resolved(span, rt.Name, len(cands))
 	if len(cands) == 0 {
 		msg := "no provider of model " + strconvQuote(model) + " is configured"
@@ -201,8 +197,8 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		maxTokens = g.o.DefaultMaxTokens
 	}
 	input := estimateTokens(body)
-	g.limits(st, cands)
-	if fit, largest := fitting(cands, input, info.MaxTokens); len(fit) == 0 {
+	g.router.Limits(st, cands)
+	if fit, largest := inference.Fitting(cands, input, info.MaxTokens); len(fit) == 0 {
 		rec.ErrorKind = "context_window"
 		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest,
 			contextMessage(model, input, info.MaxTokens, largest), 0)
@@ -213,29 +209,29 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	stuck := g.sticky(rt, p, r, body, true)
 	prefer := ""
 	if stuck.key != "" {
-		prefer = g.affinity.get(ctx, stuck.key, start)
+		prefer = g.router.Affinity().Get(ctx, stuck.key, start)
 	}
 
-	if cands = g.priced(call.Budgets, cands, start); len(cands) == 0 {
+	if cands = g.router.Priced(g.o.Budget != nil, call.Budgets, cands, start); len(cands) == 0 {
 		g.unpriced(w, c.dialect, rec, model)
 		return
 	}
-	named := func(c candidate) string {
+	named := func(c inference.Candidate) string {
 		// The response names the model the client asked for; an alias
 		// equal to the upstream model needs no rewrite.
-		if model == c.target.Model {
+		if model == c.Target.Model {
 			return ""
 		}
 		return model
 	}
 	x := &exchange{g: g, w: w, r: r, span: span, call: call, st: st, start: start, begin: begin, model: model,
-		dialect: c.dialect, op: provider.OpGenerate, opName: operation(c.name), stream: stream,
+		dialect: c.dialect, op: upstream.OpGenerate, opName: operation(c.name), stream: stream,
 		cands: cands, strategy: rt.Strategy, seed: stuck.seed, prefer: prefer,
 		estimate: func(price toll.Price, found bool) toll.Amount {
-			return pricing.Estimate(price, found, input, maxTokens)
+			return inference.Estimate(price, found, input, maxTokens)
 		},
-		errorDialect: func(cand candidate) translate.Dialect {
-			return translate.For(cand.endpoint.Dialect, cand.endpoint.Compat)
+		errorDialect: func(cand inference.Candidate) translate.Dialect {
+			return translate.For(cand.Endpoint.Dialect, cand.Endpoint.Compat)
 		},
 		onAttempt: func(at *attempt) {
 			if info.MaxTokens > 0 {
@@ -243,23 +239,23 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			}
 		},
 	}
-	x.body = func(cand candidate) ([]byte, error) {
-		upD := translate.For(cand.endpoint.Dialect, cand.endpoint.Compat)
-		upBody, err := translate.Request(body, c.dialect, upD, cand.target.Model, g.maxTokens(cand, info.MaxTokens, input), stream)
+	x.body = func(cand inference.Candidate) ([]byte, error) {
+		upD := translate.For(cand.Endpoint.Dialect, cand.Endpoint.Compat)
+		upBody, err := translate.Request(body, c.dialect, upD, cand.Target.Model, g.maxTokens(cand, info.MaxTokens, input), stream)
 		if err != nil && translate.IsMalformed(err) {
 			rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, "the request body does not fit the "+c.name+" API: "+err.Error(), 0)
 			return nil, errAnswered
 		}
 		return upBody, err
 	}
-	x.larger = func(cand candidate) []candidate {
+	x.larger = func(cand inference.Candidate) []inference.Candidate {
 		// A target with a larger window may take what this one could not;
 		// the estimate stands for a window unknown.
-		limit := cand.window
+		limit := cand.Window
 		if limit == 0 {
 			limit = input + info.MaxTokens
 		}
-		return g.health.larger(x.cands, x.tried, limit)
+		return g.health.Larger(x.cands, x.tried, limit)
 	}
 	x.relay = func(w http.ResponseWriter, a *lane.Attempt, s *attemptState) error {
 		from := s.errorDialect
@@ -280,10 +276,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			writeJSON(w, http.StatusOK, out)
 			return nil
 		}
-		events := a.Response.Body
-		if s.cand.endpoint.Platform == upstream.PlatformBedrock {
-			events = cloud.BedrockSSE(events)
-		}
+		events := g.o.Wire.Events(s.cand.Endpoint, a.Response.Body)
 		h := w.Header()
 		h.Set("Content-Type", "text/event-stream")
 		h.Set("Cache-Control", "no-cache")
@@ -299,14 +292,14 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	}
 	x.forward()
 	if stuck.key != "" && rec.Status == http.StatusOK && x.answered != nil {
-		g.affinity.set(ctx, stuck.key, x.answered.id(), g.o.now(), stuck.ttl)
+		g.router.Affinity().Set(ctx, stuck.key, x.answered.ID(), g.o.now(), stuck.ttl)
 	}
 }
 
 // measure records how fast c answered a request that succeeded: the time
 // from sending it to the first byte the client got, and for a stream the
 // output speed after it.
-func (g *Gateway) measure(c candidate, rec *usage.Record, a *lane.Attempt, output int64, stream bool) {
+func (g *Gateway) measure(c inference.Candidate, rec *usage.Record, a *lane.Attempt, output int64, stream bool) {
 	if rec.Status != http.StatusOK || rec.ErrorKind != "" || !a.Written() {
 		return
 	}
@@ -314,13 +307,13 @@ func (g *Gateway) measure(c candidate, rec *usage.Record, a *lane.Attempt, outpu
 	if stream {
 		gen = a.Ended.Sub(a.FirstByte)
 	}
-	g.health.speeds.observe(c, g.o.now(), max(a.FirstByte.Sub(a.Sent), 0), output, gen)
+	g.health.Observe(c, g.o.now(), max(a.FirstByte.Sub(a.Sent), 0), output, gen)
 }
 
 // giveUp answers a request no target served: with the last upstream
 // error, in the client's dialect or with raw as the upstream sent it, or
 // else weir's own.
-func (g *Gateway) giveUp(w http.ResponseWriter, d translate.Dialect, rec *usage.Record, model string, last *failure, why unavailable, raw bool) {
+func (g *Gateway) giveUp(w http.ResponseWriter, d translate.Dialect, rec *usage.Record, model string, last *failure, why inference.Unavailable, raw bool) {
 	switch {
 	case last != nil && last.status > 0 && last.dialect != nil:
 		status, data := last.status, last.body
@@ -335,27 +328,15 @@ func (g *Gateway) giveUp(w http.ResponseWriter, d translate.Dialect, rec *usage.
 	case last != nil && last.status > 0:
 		rec.Status = g.fail(w, d, last.kind, last.status, "no provider of model "+strconvQuote(model)+" can take this request", 0)
 		rec.ErrorKind = kindName(last.kind)
-	case why.rateLimit:
+	case why.RateLimit:
 		rec.Status = g.fail(w, d, translate.KindRateLimit, http.StatusTooManyRequests,
-			"every provider of model "+strconvQuote(model)+" is rate limited", why.retryAt.Sub(g.o.now()))
+			"every provider of model "+strconvQuote(model)+" is rate limited", why.RetryAt.Sub(g.o.now()))
 		rec.ErrorKind = "rate_limit"
 	default:
 		rec.Status = g.fail(w, d, translate.KindOverloaded, http.StatusServiceUnavailable,
 			"no provider of model "+strconvQuote(model)+" is available", time.Second)
 		rec.ErrorKind = "unavailable"
 	}
-}
-
-// priced keeps the candidates a budget can hold: those with a price, when
-// a budget limits the request.
-func (g *Gateway) priced(budgets []budget.Budget, cands []candidate, at time.Time) []candidate {
-	if g.o.Budget == nil || !slices.ContainsFunc(budgets, func(b budget.Budget) bool { return len(b.Limits) > 0 }) {
-		return cands
-	}
-	return slices.DeleteFunc(cands, func(c candidate) bool {
-		_, found, _ := g.o.Prices.Resolve(c.target.Model, c.up.Preset, at)
-		return !found
-	})
 }
 
 // unpriced refuses a request under a budget that no target can price.
@@ -366,7 +347,7 @@ func (g *Gateway) unpriced(w http.ResponseWriter, d translate.Dialect, rec *usag
 }
 
 // reserve holds an estimate on the budgets, or writes the error.
-func (g *Gateway) reserve(ctx context.Context, w http.ResponseWriter, d translate.Dialect, call *inference.Call, st *State, estimate toll.Amount) bool {
+func (g *Gateway) reserve(ctx context.Context, w http.ResponseWriter, d translate.Dialect, call *inference.Call, st *inference.State, estimate toll.Amount) bool {
 	rec := call.Record
 	err := call.Reserve(ctx, g.o.Budget, estimate)
 	var exceeded *budget.Exceeded
@@ -386,7 +367,7 @@ func (g *Gateway) reserve(ctx context.Context, w http.ResponseWriter, d translat
 	return true
 }
 
-func budgetMessage(e *budget.Exceeded, st *State) string {
+func budgetMessage(e *budget.Exceeded, st *inference.State) string {
 	who := e.Subject
 	if kind, id, ok := strings.Cut(e.Subject, ":"); ok {
 		switch kind {
@@ -410,11 +391,11 @@ func budgetMessage(e *budget.Exceeded, st *State) string {
 }
 
 // headers sets an upstream request's headers, except the credential.
-func (g *Gateway) headers(req, client *http.Request, c candidate, stream bool) {
+func (g *Gateway) headers(req, client *http.Request, c inference.Candidate, stream bool) {
 	h := req.Header
 	h.Set("Content-Type", "application/json")
 	switch {
-	case stream && c.endpoint.Platform == upstream.PlatformBedrock:
+	case stream && c.Endpoint.Platform == upstream.PlatformBedrock:
 		h.Set("Accept", "application/vnd.amazon.eventstream")
 	case stream:
 		h.Set("Accept", "text/event-stream")
@@ -423,7 +404,7 @@ func (g *Gateway) headers(req, client *http.Request, c candidate, stream bool) {
 	}
 	h.Set("User-Agent", "weir/"+g.o.Version)
 	// Vertex AI and Bedrock take the version and beta flags in the body.
-	if c.endpoint.Dialect == upstream.DialectAnthropic && c.endpoint.Platform == "" {
+	if c.Endpoint.Dialect == upstream.DialectAnthropic && c.Endpoint.Platform == "" {
 		version := "2023-06-01"
 		if v := client.Header.Get("Anthropic-Version"); v != "" {
 			version = v
@@ -433,7 +414,7 @@ func (g *Gateway) headers(req, client *http.Request, c candidate, stream bool) {
 			h["Anthropic-Beta"] = v
 		}
 	}
-	for k, v := range c.up.Headers {
+	for k, v := range c.Up.Headers {
 		h.Set(k, v)
 	}
 }
@@ -443,7 +424,7 @@ func (g *Gateway) headers(req, client *http.Request, c candidate, stream bool) {
 // request, with the upstream's message. Rate limits, refusals and 403s
 // belong to one credential; an overload to the target, whichever
 // credential calls it.
-func (g *Gateway) judge(ctx context.Context, c candidate, d translate.Dialect, resp *http.Response, body []byte) (translate.Kind, string, bool) {
+func (g *Gateway) judge(ctx context.Context, c inference.Candidate, d translate.Dialect, resp *http.Response, body []byte) (translate.Kind, string, bool) {
 	kind, msg := translate.Classify(resp.StatusCode, body, d)
 	status := resp.StatusCode
 	switch {
@@ -456,8 +437,8 @@ func (g *Gateway) judge(ctx context.Context, c candidate, d translate.Dialect, r
 		g.cooldown(ctx, c, wait, true, false)
 		g.o.Metrics.cooldown(ctx, c, "rate_limit")
 		note(ctx, cooldownAttrs("rate_limit", wait)...)
-		g.o.Logger.InfoContext(ctx, "upstream rate limit", slog.String("target", c.targetID()),
-			slog.String("credential", c.label()), slog.Duration("cooldown", wait))
+		g.o.Logger.InfoContext(ctx, "upstream rate limit", slog.String("target", c.TargetID()),
+			slog.String("credential", c.Label()), slog.Duration("cooldown", wait))
 		return translate.KindRateLimit, msg, true
 	case status == 529 || status == http.StatusServiceUnavailable || kind == translate.KindOverloaded:
 		g.cooldown(ctx, c, g.o.OverloadCooldown, false, true)
@@ -476,7 +457,7 @@ func (g *Gateway) judge(ctx context.Context, c candidate, d translate.Dialect, r
 	case status == http.StatusNotFound:
 		return kind, msg, true
 	case status == http.StatusRequestTimeout || status >= 500:
-		g.health.failure(c)
+		g.health.Failure(c)
 		return kind, msg, true
 	}
 	return kind, msg, false
@@ -485,8 +466,8 @@ func (g *Gateway) judge(ctx context.Context, c candidate, d translate.Dialect, r
 // cooldown keeps c's credential, or with wide its whole target, out for
 // d, in this process at once and through the cooldown store in the
 // others.
-func (g *Gateway) cooldown(ctx context.Context, c candidate, d time.Duration, rateLimit, wide bool) {
-	id, until := g.health.cooldown(c, d, rateLimit, wide)
+func (g *Gateway) cooldown(ctx context.Context, c inference.Candidate, d time.Duration, rateLimit, wide bool) {
+	id, until := g.health.Cooldown(c, d, rateLimit, wide)
 	if g.o.Cooldowns == nil {
 		return
 	}
@@ -502,18 +483,18 @@ func (g *Gateway) cooldown(ctx context.Context, c candidate, d time.Duration, ra
 
 // disable turns off c's credential, or the provider when it has none, in
 // this process at once and in the database for the others.
-func (g *Gateway) disable(ctx context.Context, c candidate, reason string) {
-	if c.cred != nil {
+func (g *Gateway) disable(ctx context.Context, c inference.Candidate, reason string) {
+	if c.Cred != nil {
 		note(ctx, attrDisabled.String("credential"))
-		g.health.disableCred(c.cred.ID)
-		g.o.Metrics.disableCredential(ctx, c.up.Name, c.cred.Label)
-		g.o.Logger.WarnContext(ctx, "credential disabled", slog.String("provider", c.up.Name),
-			slog.String("credential", c.cred.Label), slog.String("reason", reason))
+		g.health.DisableCred(c.Cred.ID)
+		g.o.Metrics.disableCredential(ctx, c.Up.Name, c.Cred.Label)
+		g.o.Logger.WarnContext(ctx, "credential disabled", slog.String("provider", c.Up.Name),
+			slog.String("credential", c.Cred.Label), slog.String("reason", reason))
 	} else {
 		note(ctx, attrDisabled.String("provider"))
-		g.health.disable(c.up.Name)
-		g.o.Metrics.disable(ctx, c.up.Name)
-		g.o.Logger.WarnContext(ctx, "provider disabled", slog.String("provider", c.up.Name), slog.String("reason", reason))
+		g.health.Disable(c.Up.Name)
+		g.o.Metrics.disable(ctx, c.Up.Name)
+		g.o.Logger.WarnContext(ctx, "provider disabled", slog.String("provider", c.Up.Name), slog.String("reason", reason))
 	}
 	if g.o.Disabler == nil {
 		return
@@ -522,14 +503,14 @@ func (g *Gateway) disable(ctx context.Context, c candidate, reason string) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		var err error
-		if c.cred != nil {
-			_, err = g.o.Disabler.DisableCredential(ctx, c.up.ID, c.cred.ID, reason)
+		if c.Cred != nil {
+			_, err = g.o.Disabler.DisableCredential(ctx, c.Up.ID, c.Cred.ID, reason)
 		} else {
-			_, err = g.o.Disabler.DisableProvider(ctx, c.up.ID, reason)
+			_, err = g.o.Disabler.DisableProvider(ctx, c.Up.ID, reason)
 		}
 		if err != nil {
-			g.o.Logger.ErrorContext(ctx, "cannot record that a credential is disabled", slog.String("provider", c.up.Name),
-				slog.String("credential", c.label()), slog.Any("error", err))
+			g.o.Logger.ErrorContext(ctx, "cannot record that a credential is disabled", slog.String("provider", c.Up.Name),
+				slog.String("credential", c.Label()), slog.Any("error", err))
 		}
 	}()
 }

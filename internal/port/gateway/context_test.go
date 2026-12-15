@@ -12,6 +12,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/upstream"
 
 	"github.com/luminyra/weir/internal/adapter/catalog"
+	"github.com/luminyra/weir/internal/application/inference"
 )
 
 // longChat is a Chat Completions request of about n input tokens.
@@ -22,7 +23,7 @@ func longChat(model string, n int) string {
 func TestContextWindowRouting(t *testing.T) {
 	small := newFake(t, openAIUpstream)
 	big := newFake(t, openAIUpstream)
-	e := newEnv(t, []upstream.Provider{
+	e := newRoutedEnv(t, []upstream.Provider{
 		newProvider("small", "openai-compatible", map[string]string{"openai": small.srv.URL + "/v1"}),
 		newProvider("big", "openai-compatible", map[string]string{"openai": big.srv.URL + "/v1"}),
 		newProvider("unknown", "openai-compatible", map[string]string{"openai": big.srv.URL + "/v1"}),
@@ -30,9 +31,10 @@ func TestContextWindowRouting(t *testing.T) {
 		newRoute("m", routing.StrategyPriority, target("small", "small-model", 10, 0), target("big", "big-model", 0, 0)),
 		newRoute("tight", routing.StrategyPriority, target("small", "small-model", 0, 0)),
 		newRoute("open", routing.StrategyPriority, target("unknown", "mystery-model", 0, 0)),
-	}, func(o *Options) {
-		o.Catalog = &catalog.Catalog{}
-		o.Catalog.Set(map[string]catalog.Info{"big-model": {Context: 100_000}})
+	}, func(r *inference.RouterOptions) {
+		c := &catalog.Catalog{}
+		c.Set(map[string]catalog.Info{"big-model": {Context: 100_000}})
+		r.Catalog = c
 	})
 	e.data.Models = []routing.Model{{Name: "small-model", ContextWindow: 1000}}
 	e.apply()
@@ -99,17 +101,17 @@ func TestTooLongFailsOverToLargerWindow(t *testing.T) {
 
 func TestDefaultMaxTokensFromOutputLimit(t *testing.T) {
 	up := newFake(t, anthropicUpstream)
-	e := newEnv(t, []upstream.Provider{newProvider("a", "anthropic", map[string]string{"anthropic": up.srv.URL})},
+	e := newRoutedEnv(t, []upstream.Provider{newProvider("a", "anthropic", map[string]string{"anthropic": up.srv.URL})},
 		[]routing.Route{
 			newRoute("known", routing.StrategyPriority, target("a", "claude-known", 0, 0)),
 			newRoute("huge", routing.StrategyPriority, target("a", "claude-huge", 0, 0)),
 			newRoute("tight", routing.StrategyPriority, target("a", "claude-tight", 0, 0)),
 			newRoute("plain", routing.StrategyPriority, target("a", "claude-plain", 0, 0)),
-		}, func(o *Options) {
-			o.MaxOutputTokens = 50_000
-			o.Catalog = &catalog.Catalog{}
-			o.Catalog.Set(map[string]catalog.Info{"claude-known": {Context: 200_000, Output: 16_000}, "claude-huge": {Context: 1_000_000, Output: 128_000}})
-		})
+		}, func(r *inference.RouterOptions) {
+			c := &catalog.Catalog{}
+			c.Set(map[string]catalog.Info{"claude-known": {Context: 200_000, Output: 16_000}, "claude-huge": {Context: 1_000_000, Output: 128_000}})
+			r.Catalog = c
+		}, func(o *Options) { o.MaxOutputTokens = 50_000 })
 	e.data.Models = []routing.Model{{Name: "claude-tight", ContextWindow: 1_000, MaxOutputTokens: 64_000}}
 	e.apply()
 	for _, c := range []struct {

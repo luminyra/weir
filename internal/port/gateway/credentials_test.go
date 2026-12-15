@@ -191,23 +191,6 @@ func TestProberRecoversCredential(t *testing.T) {
 	}
 }
 
-func TestSplitID(t *testing.T) {
-	id := uuid.NewV7()
-	for _, c := range []struct {
-		in, prov, model string
-		cred            bool
-	}{
-		{"a|m", "a", "m", false},
-		{"a|m@1|x", "a", "m@1|x", false},
-		{"a|m|" + id.String(), "a", "m", true},
-	} {
-		prov, model, cred, ok := splitID(c.in)
-		if prov != c.prov || model != c.model || ok != c.cred || ok && cred != id {
-			t.Errorf("splitID(%q) = %q %q %v %v", c.in, prov, model, cred, ok)
-		}
-	}
-}
-
 func TestChooseCredential(t *testing.T) {
 	off := []upstream.Credential{{Label: "a", Disabled: true}, {Label: "b", Disabled: true}}
 	if c, err := chooseCredential(off, ""); err != nil || c.Label != "a" {

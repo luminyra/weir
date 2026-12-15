@@ -17,6 +17,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/upstream"
 
 	"github.com/luminyra/conc"
+	"github.com/luminyra/weir/internal/application/inference"
 	poolapp "github.com/luminyra/weir/internal/application/pools"
 	"github.com/luminyra/weir/internal/domain/pool"
 	"github.com/luminyra/weir/internal/port/cli"
@@ -115,7 +116,7 @@ type server struct {
 	mu         sync.RWMutex
 }
 
-func subscriptions(st *gateway.State, active transport) []*subscription {
+func subscriptions(st *inference.State, active transport) []*subscription {
 	var accounts []*subscription
 	byWorker := map[*plugin]*subscription{}
 	for _, rt := range st.Routes() {

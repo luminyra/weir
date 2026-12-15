@@ -5,12 +5,17 @@ import (
 	"log/slog"
 
 	"github.com/luminyra/ioc"
+	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
+	"github.com/luminyra/weir/internal/adapter/provider"
+	"github.com/luminyra/weir/internal/adapter/quota"
 	"github.com/luminyra/weir/internal/application/identity"
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/compose"
 	"github.com/luminyra/weir/internal/config"
+	"github.com/luminyra/weir/internal/port/gateway"
 )
 
 func registerUseCases(root *ioc.Container) {
@@ -45,6 +50,31 @@ func registerUseCases(root *ioc.Container) {
 			deps.Wards = d.Directory
 		}
 		return compose.NewServices(deps), nil
+	})
+	// Routing, which every model API shares: the snapshot served, with an
+	// empty configuration until the database is set up, the targets'
+	// health, the quotas and the sessions of sticky routes.
+	c.Provide(func(c *ioc.Container) (*inference.Router, error) {
+		cfg, st := c.Need[*config.Config](), c.Need[*store.Store]()
+		o := inference.RouterOptions{
+			Prices: c.Need[*pricing.Prices](), Catalog: c.Need[*catalog.Catalog](), Quota: quota.Reader{},
+			MaxSessions: cfg.Gateway.MaxSessions, Logger: c.Need[*slog.Logger](),
+			Tracer: c.Need[*telemetry.Instruments]().TracerProvider().Tracer(gateway.Instrumentation),
+		}
+		if cfg.Gateway.ShareSessions {
+			o.Sessions = st
+		}
+		return inference.NewRouter(inference.Build(inference.Data{}, c.Need[*provider.Wire](), c.Need[*clients]().get), o)
+	})
+	// Reads the providers' quotas, under a lease so that one instance
+	// reads.
+	c.Provide(func(c *ioc.Container) (*inference.QuotaPoller, error) {
+		cfg, st := c.Need[*config.Config](), c.Need[*store.Store]()
+		lease := leases{st: st, name: quotaLease, instance: c.Need[instance]()}
+		return c.Need[*inference.Router]().NewQuotaPoller(inference.QuotaOptions{
+			Interval: cfg.Quota.Interval, Refresh: cfg.Quota.Refresh, Timeout: cfg.Quota.Timeout,
+			Save: st.SaveQuota, Read: c.Need[*compose.Services]().Watch.QuotaRead, Lease: lease.claim, Release: lease.release,
+		}), nil
 	})
 	// Signs ward's users in, when ward is the identity source; nil
 	// otherwise.

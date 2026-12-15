@@ -1,4 +1,4 @@
-package gateway
+package inference
 
 import (
 	"maps"
@@ -28,8 +28,8 @@ const (
 	minSpeedSpan = 100 * time.Millisecond
 )
 
-// speed is what weir measured of one target or credential.
-type speed struct {
+// Speed is what weir measured of one target or credential.
+type Speed struct {
 	// TTFT is the average time to the first token, in seconds.
 	TTFT float64
 	// TPS is the average output speed in tokens per second; zero until a
@@ -43,7 +43,7 @@ type speed struct {
 
 // score is the expected time of a reply of speedReference tokens, or the
 // time to first token alone without withRate.
-func (s speed) score(withRate bool) float64 {
+func (s Speed) score(withRate bool) float64 {
 	if withRate && s.TPS > 0 {
 		return s.TTFT + speedReference/s.TPS
 	}
@@ -53,15 +53,15 @@ func (s speed) score(withRate bool) float64 {
 // speeds holds the measurements by target ID and by candidate ID.
 type speeds struct {
 	mu sync.Mutex
-	m  map[string]speed
+	m  map[string]Speed
 }
 
-func newSpeeds() *speeds { return &speeds{m: map[string]speed{}} }
+func newSpeeds() *speeds { return &speeds{m: map[string]Speed{}} }
 
 // observe records a successful request of c: the time from sending it to
 // its first token, and the output tokens written over gen after that,
 // which measure the speed when gen is long enough.
-func (s *speeds) observe(c candidate, at time.Time, ttft time.Duration, output int64, gen time.Duration) {
+func (s *speeds) observe(c Candidate, at time.Time, ttft time.Duration, output int64, gen time.Duration) {
 	if ttft < 0 {
 		return
 	}
@@ -71,9 +71,9 @@ func (s *speeds) observe(c candidate, at time.Time, ttft time.Duration, output i
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ids := []string{c.targetID()}
-	if c.cred != nil {
-		ids = append(ids, c.id())
+	ids := []string{c.TargetID()}
+	if c.Cred != nil {
+		ids = append(ids, c.ID())
 	}
 	for _, id := range ids {
 		cur := s.m[id]
@@ -95,7 +95,7 @@ func ewma(cur, sample float64, first bool) float64 {
 }
 
 // get returns the measurement of a target or candidate ID.
-func (s *speeds) get(id string) (speed, bool) {
+func (s *speeds) get(id string) (Speed, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sp, ok := s.m[id]
@@ -108,14 +108,14 @@ func (s *speeds) get(id string) (speed, bool) {
 // the output speed only when every choice has one. One request in
 // speedExplore goes to a random choice instead, so that a slow target
 // that recovered is noticed.
-func (s *speeds) fastest(n int, get func(int) (speed, bool), now time.Time, rnd func(int) int) int {
+func (s *speeds) fastest(n int, get func(int) (Speed, bool), now time.Time, rnd func(int) int) int {
 	if n <= 1 {
 		return 0
 	}
 	if rnd(speedExplore) == speedExplore-1 {
 		return rnd(n)
 	}
-	all := make([]speed, n)
+	all := make([]Speed, n)
 	withRate := true
 	for i := range n {
 		sp, ok := get(i)
@@ -137,11 +137,11 @@ func (s *speeds) fastest(n int, get func(int) (speed, bool), now time.Time, rnd 
 // best is the measurement of a group of candidates, such as a target's
 // credentials or a nested route's targets: that of their target measured
 // lately with the shortest time to first token, if any.
-func (s *speeds) best(cands []candidate, now time.Time) (speed, bool) {
-	var out speed
+func (s *speeds) best(cands []Candidate, now time.Time) (Speed, bool) {
+	var out Speed
 	found := false
 	for _, c := range cands {
-		sp, ok := s.get(c.targetID())
+		sp, ok := s.get(c.TargetID())
 		if !ok || now.Sub(sp.At) > speedStale {
 			continue
 		}
@@ -153,8 +153,20 @@ func (s *speeds) best(cands []candidate, now time.Time) (speed, bool) {
 }
 
 // snapshot copies the measurements, for metrics and status.
-func (s *speeds) snapshot() map[string]speed {
+func (s *speeds) snapshot() map[string]Speed {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return maps.Clone(s.m)
 }
+
+// Observe records a successful request of c: the time from sending it to
+// its first token, and the output tokens written over gen after that.
+func (h *Health) Observe(c Candidate, at time.Time, ttft time.Duration, output int64, gen time.Duration) {
+	h.speeds.observe(c, at, ttft, output, gen)
+}
+
+// Speed returns the measurement of a target or candidate ID.
+func (h *Health) Speed(id string) (Speed, bool) { return h.speeds.get(id) }
+
+// Speeds copies the measurements by target and candidate ID.
+func (h *Health) Speeds() map[string]Speed { return h.speeds.snapshot() }

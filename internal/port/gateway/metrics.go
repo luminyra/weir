@@ -8,6 +8,7 @@ import (
 
 	"github.com/luminyra/weir/internal/domain/upstream"
 
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/usage"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -152,24 +153,24 @@ func (m *Metrics) request(ctx context.Context, rec *usage.Record, member string)
 	}
 }
 
-func (m *Metrics) cooldown(ctx context.Context, c candidate, reason string) {
+func (m *Metrics) cooldown(ctx context.Context, c inference.Candidate, reason string) {
 	if m == nil {
 		return
 	}
-	credential := c.label()
+	credential := c.Label()
 	if reason == "overload" {
 		credential = "" // the whole target cools down
 	}
-	m.cools.Add(ctx, 1, metric.WithAttributes(attribute.String("provider", c.up.Name),
-		attribute.String("model", c.target.Model), attribute.String("credential", credential), attribute.String("reason", reason)))
+	m.cools.Add(ctx, 1, metric.WithAttributes(attribute.String("provider", c.Up.Name),
+		attribute.String("model", c.Target.Model), attribute.String("credential", credential), attribute.String("reason", reason)))
 }
 
-func (m *Metrics) upstreamError(ctx context.Context, c candidate, status int, kind string) {
+func (m *Metrics) upstreamError(ctx context.Context, c inference.Candidate, status int, kind string) {
 	if m == nil {
 		return
 	}
-	m.upErrors.Add(ctx, 1, metric.WithAttributes(attribute.String("provider", c.up.Name), attribute.String("model", c.target.Model),
-		attribute.String("credential", c.label()), attribute.String("status", strconv.Itoa(status)), attribute.String("kind", kind)))
+	m.upErrors.Add(ctx, 1, metric.WithAttributes(attribute.String("provider", c.Up.Name), attribute.String("model", c.Target.Model),
+		attribute.String("credential", c.Label()), attribute.String("status", strconv.Itoa(status)), attribute.String("kind", kind)))
 }
 
 func (m *Metrics) disable(ctx context.Context, provider string) {
@@ -193,10 +194,10 @@ func (m *Metrics) observe(g *Gateway) error {
 	}
 	_, err := m.meter.RegisterCallback(func(_ context.Context, o metric.Observer) error {
 		counts := map[[2]string]int64{}
-		for id, c := range g.health.coolingAll() {
+		for id, c := range g.health.CoolingAll() {
 			name, _, _ := strings.Cut(id, "|")
 			reason := "other"
-			if c.rateLimit {
+			if c.RateLimit {
 				reason = "rate_limit"
 			}
 			counts[[2]string{name, reason}]++
@@ -205,12 +206,12 @@ func (m *Metrics) observe(g *Gateway) error {
 			o.ObserveInt64(m.unavailable, n, metric.WithAttributes(attribute.String("provider", k[0]), attribute.String("reason", k[1])))
 		}
 		st := g.State()
-		for _, up := range st.upstreams {
+		for _, up := range st.SortedUpstreams() {
 			by := ""
 			switch {
 			case up.Disabled:
 				by = cmp.Or(up.DisabledBy, upstream.DisabledAdmin)
-			case g.health.isOff(up.Name):
+			case g.health.IsOff(up.Name):
 				by = upstream.DisabledAuto
 			default:
 				o.ObserveInt64(m.disabled, 0, metric.WithAttributes(attribute.String("provider", up.Name), attribute.String("by", "")))
@@ -218,13 +219,13 @@ func (m *Metrics) observe(g *Gateway) error {
 			}
 			o.ObserveInt64(m.disabled, 1, metric.WithAttributes(attribute.String("provider", up.Name), attribute.String("by", by)))
 		}
-		for _, up := range st.upstreams {
+		for _, up := range st.SortedUpstreams() {
 			for _, c := range up.Pool {
 				by, n := "", int64(1)
 				switch {
 				case c.Disabled:
 					by = cmp.Or(c.DisabledBy, upstream.DisabledAdmin)
-				case g.health.isCredOff(c.ID):
+				case g.health.IsCredOff(c.ID):
 					by = upstream.DisabledAuto
 				default:
 					n = 0
@@ -233,8 +234,8 @@ func (m *Metrics) observe(g *Gateway) error {
 					attribute.String("credential", c.Label), attribute.String("by", by)))
 			}
 		}
-		for id, sp := range g.health.speeds.snapshot() {
-			name, model, _, one := splitID(id)
+		for id, sp := range g.health.Speeds() {
+			name, model, _, one := inference.SplitID(id)
 			if one {
 				continue // a credential's; the gauges are by target
 			}

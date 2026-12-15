@@ -36,7 +36,7 @@ func build(key seal.APIKey, models []string, plugins map[string][]*plugin) (*ser
 	}
 	// The pool size changes at runtime. The gateway excludes tried targets
 	// and still enforces its retry budget.
-	g, err := gateway.New(st, gateway.Options{Keys: localKey{access.Key{ID: key.ID, Hash: key.Hash, MemberID: member.ID}}, MaxAttempts: math.MaxInt, Version: "personal"})
+	g, err := newGateway(st, gateway.Options{Keys: localKey{access.Key{ID: key.ID, Hash: key.Hash, MemberID: member.ID}}, MaxAttempts: math.MaxInt, Version: "personal"})
 	if err != nil {
 		return nil, err
 	}

@@ -2,10 +2,11 @@ package gateway
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json/jsontext"
 	"fmt"
 	"strings"
+
+	"github.com/luminyra/weir/internal/application/inference"
 )
 
 // blobTokens is what one base64 blob, such as an image, counts for in an
@@ -60,61 +61,10 @@ func isBlob(s string) bool {
 	return upper && lower && digit
 }
 
-// limits sets each candidate's context window and output limit: the
-// admin's model settings, then the synced catalog; zero is unknown.
-func (g *Gateway) limits(st *State, cands []candidate) {
-	for i := range cands {
-		c := &cands[i]
-		m := st.models[strings.ToLower(c.target.Model)]
-		c.window, c.output = m.ContextWindow, m.MaxOutputTokens
-		if (c.window == 0 || c.output == 0) && g.o.Catalog != nil {
-			if info, ok := g.o.Catalog.Lookup(c.target.Model); ok {
-				c.window = cmp.Or(c.window, info.Context)
-				c.output = cmp.Or(c.output, info.Output)
-			}
-		}
-	}
-}
-
-// fits reports whether a request of input tokens that may write output
-// tokens fits a context window: it does not when they reach 95% of it,
-// which leaves room for the estimate's error. An unknown window fits.
-func fits(window, input, output int) bool {
-	return window == 0 || input+output < window*95/100
-}
-
-// fitting returns the candidates whose context window the request fits,
-// and the largest window when none does.
-func fitting(cands []candidate, input, output int) ([]candidate, int) {
-	out := make([]candidate, 0, len(cands))
-	largest := 0
-	for _, c := range cands {
-		if fits(c.window, input, output) {
-			out = append(out, c)
-		}
-		largest = max(largest, c.window)
-	}
-	return out, largest
-}
-
-// maxTokens is the output limit to ask a candidate for: the request's own,
-// or else the model's known output limit, capped at MaxOutputTokens and
-// at the room the input leaves in the context window, or else
-// DefaultMaxTokens. Only upstreams that require a limit use it.
-func (g *Gateway) maxTokens(c candidate, requested, input int) int {
-	if requested > 0 {
-		return requested
-	}
-	out := g.o.DefaultMaxTokens
-	if c.output > 0 {
-		out = min(c.output, g.o.MaxOutputTokens)
-	}
-	if c.window > 0 {
-		if room := c.window*95/100 - input; room < out {
-			out = max(room, 1)
-		}
-	}
-	return out
+// maxTokens is the output limit to ask a inference.Candidate for; see
+// [inference.MaxTokens].
+func (g *Gateway) maxTokens(c inference.Candidate, requested, input int) int {
+	return inference.MaxTokens(c, requested, input, g.o.DefaultMaxTokens, g.o.MaxOutputTokens)
 }
 
 // tooLong reports an upstream's refusal of a request longer than the
@@ -131,25 +81,6 @@ func tooLong(status int, msg string) bool {
 		}
 	}
 	return false
-}
-
-// larger returns the candidates not yet tried whose known context window
-// is larger than limit, if one of them is available now.
-func (h *health) larger(cands []candidate, tried map[string]bool, limit int) []candidate {
-	var out []candidate
-	available := false
-	for _, c := range cands {
-		if c.window > limit && !tried[c.id()] {
-			out = append(out, c)
-			if ok, _, _ := h.available(c); ok {
-				available = true
-			}
-		}
-	}
-	if !available {
-		return nil
-	}
-	return out
 }
 
 func contextMessage(model string, input, output, window int) string {

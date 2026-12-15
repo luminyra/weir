@@ -56,7 +56,7 @@ type Runtime interface {
 	Quotas(name string) []QuotaStatus
 }
 
-// QuotaReader reads a provider's quotas at once. *gateway.QuotaPoller
+// QuotaReader reads a provider's quotas at once. *inference.QuotaPoller
 // implements it.
 type QuotaReader interface {
 	ReadProvider(ctx context.Context, provider string) []upstream.Quota

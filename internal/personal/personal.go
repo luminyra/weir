@@ -26,7 +26,10 @@ import (
 	"github.com/luminyra/srv"
 	"github.com/luminyra/tick"
 	wardsdk "github.com/luminyra/ward/sdk"
+	"github.com/luminyra/weir/internal/adapter/provider"
+	"github.com/luminyra/weir/internal/adapter/quota"
 	"github.com/luminyra/weir/internal/adapter/ward"
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/port/cli"
 	"github.com/luminyra/weir/internal/port/gateway"
@@ -75,10 +78,23 @@ func keyFile(path string) (seal.APIKey, error) {
 	return record, nil
 }
 
-func snapshot(member access.Member, models []string, plugins map[string][]*plugin) (*gateway.State, transport, error) {
+// wire reaches the personal providers, through their workers' transport.
+var wire = provider.NewWire()
+
+// newGateway returns a gateway serving st.
+func newGateway(st *inference.State, o gateway.Options) (*gateway.Gateway, error) {
+	r, err := inference.NewRouter(st, inference.RouterOptions{Quota: quota.Reader{}})
+	if err != nil {
+		return nil, err
+	}
+	o.Wire = wire
+	return gateway.New(r, o)
+}
+
+func snapshot(member access.Member, models []string, plugins map[string][]*plugin) (*inference.State, transport, error) {
 	active := transport{}
 	modelIDs := map[string]int{}
-	d := gateway.Data{Accounts: map[string]string{}, Members: []access.Member{member}}
+	d := inference.Data{Accounts: map[string]string{}, Members: []access.Member{member}}
 	seen := map[string]bool{}
 	routes := map[string]bool{}
 	for _, spec := range models {
@@ -129,7 +145,7 @@ func snapshot(member access.Member, models []string, plugins map[string][]*plugi
 			return nil, nil, fmt.Errorf("plugin %q has no route, add -model alias=%s/model", id, id)
 		}
 	}
-	st := gateway.Build(d, func(string) (*http.Client, error) {
+	st := inference.Build(d, wire, func(string) (*http.Client, error) {
 		return &http.Client{Transport: active, Timeout: 10 * time.Minute}, nil
 	})
 	if len(st.Problems) > 0 {

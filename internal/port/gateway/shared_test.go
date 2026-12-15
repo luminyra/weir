@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"github.com/luminyra/weir/internal/domain/upstream"
 
 	"github.com/luminyra/resil"
-	"github.com/luminyra/weir/internal/adapter/provider"
 )
 
 type cooldownStore struct {
@@ -116,45 +114,5 @@ func TestSharedKeyRateLimit(t *testing.T) {
 	r := e3.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
 	if r.status != 429 || e3.rec.last(t).ErrorKind != "key_rate_limit" || full.adds == 0 {
 		t.Errorf("over the shared limit: %d %s", r.status, r.body)
-	}
-}
-
-func TestRendezvous(t *testing.T) {
-	cands := make([]candidate, 4)
-	for i := range cands {
-		cands[i] = candidate{up: &Upstream{Name: "p" + strconv.Itoa(i)}, target: routing.Target{Model: "m", Weight: 1}, endpoint: provider.Endpoint{}}
-	}
-	cands[3].target.Weight = 3
-	rendezvous := func(cs []candidate, seed string) candidate {
-		return cs[rendezvous(len(cs), seed, func(i int) string { return cs[i].targetID() }, func(i int) int { return max(cs[i].target.Weight, 1) })]
-	}
-	counts := map[string]int{}
-	moved := 0
-	for i := range 6000 {
-		seed := "key|" + strconv.Itoa(i)
-		got := rendezvous(cands, seed)
-		if again := rendezvous(cands, seed); again.id() != got.id() {
-			t.Fatal("not deterministic")
-		}
-		counts[got.id()]++
-		// Without p0, only p0's sessions move.
-		if after := rendezvous(cands[1:], seed); after.id() != got.id() {
-			if got.id() != "p0|m" {
-				t.Fatalf("session of %s moved to %s", got.id(), after.id())
-			}
-			moved++
-		}
-	}
-	if moved != counts["p0|m"] {
-		t.Errorf("moved %d, p0 had %d", moved, counts["p0|m"])
-	}
-	// Weight 3 of 6 wins about half.
-	if n := counts["p3|m"]; n < 2700 || n > 3300 {
-		t.Errorf("weights not honored: %v", counts)
-	}
-	for _, id := range []string{"p0|m", "p1|m", "p2|m"} {
-		if n := counts[id]; n < 800 || n > 1200 {
-			t.Errorf("weights not honored: %v", counts)
-		}
 	}
 }

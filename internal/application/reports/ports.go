@@ -29,7 +29,7 @@ type Directory interface {
 	Project(ctx context.Context, ref string) (access.Project, error)
 }
 
-// Runtime is what the serving gateway knows. *gateway.Gateway implements
+// Runtime is what the serving gateway knows. *inference.Router implements
 // it.
 type Runtime interface {
 	// SubjectName names the member or project of a budget subject, empty

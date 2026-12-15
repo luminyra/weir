@@ -42,7 +42,7 @@ type Endpoints interface {
 }
 
 // Runtime is what the serving gateway knows of routes.
-// *gateway.Gateway implements it.
+// *inference.Router implements it.
 type Runtime interface {
 	// RouteStatus returns the status of each target of a route by name,
 	// false when the gateway serves no such route.

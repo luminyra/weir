@@ -15,8 +15,8 @@ import (
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 
-	"github.com/luminyra/weir/internal/adapter/provider"
-	"github.com/luminyra/weir/internal/adapter/translate"
+	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/port/gateway/translate"
 )
 
 // ProbeResult is the outcome of a test request to one provider endpoint.
@@ -33,7 +33,7 @@ const probeBody = `{"model":"probe","max_tokens":16,"messages":[{"role":"user","
 // changes the provider's health. client nil uses the provider's client in
 // the current snapshot, or the default client.
 func (g *Gateway) Probe(ctx context.Context, p upstream.Provider, credential, dialect, model string, client *http.Client) ([]ProbeResult, error) {
-	eps, err := provider.Endpoints(&p)
+	eps, err := g.o.Wire.Endpoints(&p)
 	if err != nil {
 		return nil, err
 	}
@@ -52,10 +52,10 @@ func (g *Gateway) Probe(ctx context.Context, p upstream.Provider, credential, di
 			client = up.Client
 		}
 	}
-	kind := g.State().kindOf(p.Name, model)
+	kind := g.State().KindOf(p.Name, model)
 	names := make([]string, 0, len(eps))
 	for d, ep := range eps {
-		serves := ep.Serves(model) && (d == upstream.EndpointRerank) == (kind == routing.KindRerank) && ep.URL(probeOp(kind, ep), model, false) != ""
+		serves := ep.Serves(model) && (d == upstream.EndpointRerank) == (kind == routing.KindRerank) && g.o.Wire.URL(ep, probeOp(kind, ep), model, false) != ""
 		if d == dialect || dialect == "" && serves {
 			names = append(names, d)
 		}
@@ -87,20 +87,20 @@ func chooseCredential(pool []upstream.Credential, ref string) (*upstream.Credent
 
 // probeOp is the operation that tests an endpoint for a kind of route: a
 // rerank endpoint only reranks.
-func probeOp(kind string, ep provider.Endpoint) provider.Op {
+func probeOp(kind string, ep upstream.Endpoint) upstream.Op {
 	switch {
 	case ep.Dialect == upstream.EndpointRerank || kind == routing.KindRerank:
-		return provider.OpRerank
+		return upstream.OpRerank
 	case kind == routing.KindEmbedding:
-		return provider.OpEmbed
+		return upstream.OpEmbed
 	}
-	return provider.OpGenerate
+	return upstream.OpGenerate
 }
 
 // probeEndpoint sends the test request for model to one endpoint.
-func (g *Gateway) probeEndpoint(ctx context.Context, client *http.Client, p *upstream.Provider, cred *upstream.Credential, ep provider.Endpoint, model, kind string) ProbeResult {
+func (g *Gateway) probeEndpoint(ctx context.Context, client *http.Client, p *upstream.Provider, cred *upstream.Credential, ep upstream.Endpoint, model, kind string) ProbeResult {
 	op := probeOp(kind, ep)
-	res := ProbeResult{Dialect: ep.Dialect, URL: ep.URL(op, model, false)}
+	res := ProbeResult{Dialect: ep.Dialect, URL: g.o.Wire.URL(ep, op, model, false)}
 	if res.URL == "" {
 		res.Error = "the endpoint cannot serve " + cmp.Or(kind, routing.KindChat) + " requests"
 		return res
@@ -110,9 +110,9 @@ func (g *Gateway) probeEndpoint(ctx context.Context, client *http.Client, p *ups
 	var body []byte
 	var err error
 	switch op {
-	case provider.OpEmbed:
+	case upstream.OpEmbed:
 		body, err = passBody(map[string]jsontext.Value{"input": jsontext.Value(`"ping"`)}, model, false)
-	case provider.OpRerank:
+	case upstream.OpRerank:
 		body, err = passBody(map[string]jsontext.Value{
 			"query": jsontext.Value(`"ping"`), "documents": jsontext.Value(`["pong"]`), "top_n": jsontext.Value(`1`),
 		}, model, p.Preset == "voyage")
@@ -130,12 +130,12 @@ func (g *Gateway) probeEndpoint(ctx context.Context, client *http.Client, p *ups
 	return res
 }
 
-func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *upstream.Provider, cred *upstream.Credential, ep provider.Endpoint,
-	op provider.Op, body []byte, from, to translate.Dialect, model string) (int, string, string) {
+func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *upstream.Provider, cred *upstream.Credential, ep upstream.Endpoint,
+	op upstream.Op, body []byte, from, to translate.Dialect, model string) (int, string, string) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	up := &Upstream{Provider: *p, Endpoints: map[string]provider.Endpoint{ep.Dialect: ep}, Client: client}
-	c := candidate{up: up, target: routing.Target{Provider: p.Name, Model: model}, endpoint: ep, cred: cred}
+	up := &inference.Upstream{Provider: *p, Endpoints: map[string]upstream.Endpoint{ep.Dialect: ep}, Client: client}
+	c := inference.Candidate{Up: up, Target: routing.Target{Provider: p.Name, Model: model}, Endpoint: ep, Cred: cred}
 	resp, err := g.call(ctx, &http.Request{Header: http.Header{}}, c, op, body)
 	if err != nil {
 		return 0, "", err.Error()
@@ -145,7 +145,7 @@ func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *upstream
 	if err != nil {
 		return resp.StatusCode, "", "cannot read the response: " + err.Error()
 	}
-	if op != provider.OpGenerate {
+	if op != upstream.OpGenerate {
 		to = errorDialect
 	}
 	if resp.StatusCode/100 != 2 {
@@ -153,9 +153,9 @@ func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *upstream
 		return resp.StatusCode, "", truncate(msg, 500)
 	}
 	switch op {
-	case provider.OpEmbed:
+	case upstream.OpEmbed:
 		return resp.StatusCode, "", ""
-	case provider.OpRerank:
+	case upstream.OpRerank:
 		return resp.StatusCode, truncate(string(data), 300), ""
 	}
 	reply, _, err := translate.Response(data, to, from, model)

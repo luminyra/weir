@@ -14,11 +14,9 @@ import (
 
 	"github.com/luminyra/lane"
 	"github.com/luminyra/toll"
-	"github.com/luminyra/weir/internal/adapter/pricing"
-	"github.com/luminyra/weir/internal/adapter/provider"
-	"github.com/luminyra/weir/internal/adapter/translate"
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/usage"
+	"github.com/luminyra/weir/internal/port/gateway/translate"
 )
 
 // passAPI is an API that weir passes through to providers that speak it,
@@ -28,12 +26,12 @@ type passAPI struct {
 	kind string
 	// endpoint is the endpoint dialect that serves it.
 	endpoint string
-	op       provider.Op
+	op       upstream.Op
 }
 
 var (
-	embeddingsAPI = passAPI{routing.KindEmbedding, upstream.DialectOpenAI, provider.OpEmbed}
-	rerankAPI     = passAPI{routing.KindRerank, upstream.EndpointRerank, provider.OpRerank}
+	embeddingsAPI = passAPI{routing.KindEmbedding, upstream.DialectOpenAI, upstream.OpEmbed}
+	rerankAPI     = passAPI{routing.KindRerank, upstream.EndpointRerank, upstream.OpRerank}
 )
 
 // errorDialect is the dialect weir's own errors, and the upstream errors
@@ -42,10 +40,10 @@ var errorDialect = translate.For(upstream.DialectOpenAI, true)
 
 // passCandidates lists the targets of a route whose provider has the
 // API's endpoint, each with every credential of its provider.
-func passCandidates(st *State, rt *routing.Route, api passAPI) []candidate {
-	return expand(st, rt, func(up *Upstream, t routing.Target) (provider.Endpoint, bool) {
+func (g *Gateway) passCandidates(st *inference.State, rt *routing.Route, api passAPI) []inference.Candidate {
+	return inference.Expand(st, rt, func(up *inference.Upstream, t routing.Target) (upstream.Endpoint, bool) {
 		e, ok := up.Endpoints[api.endpoint]
-		return e, ok && e.URL(api.op, t.Model, false) != ""
+		return e, ok && g.o.Wire.URL(e, api.op, t.Model, false) != ""
 	})
 }
 
@@ -101,7 +99,7 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 			rec.Status = g.fail(w, d, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
 			return
 		}
-		rt, ok = st.selectAccount(rt, r.Header.Get("X-Weir-Account"))
+		rt, ok = st.SelectAccount(rt, r.Header.Get("X-Weir-Account"))
 		if !ok {
 			rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest, accountRequired, 0)
 			return
@@ -111,7 +109,7 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 			rec.ErrorKind = "key_rate_limit"
 			return
 		}
-		cands := passCandidates(st, rt, api)
+		cands := g.passCandidates(st, rt, api)
 		resolved(span, rt.Name, len(cands))
 		if len(cands) == 0 {
 			rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest,
@@ -119,7 +117,7 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 			return
 		}
 
-		if cands = g.priced(call.Budgets, cands, start); len(cands) == 0 {
+		if cands = g.router.Priced(g.o.Budget != nil, call.Budgets, cands, start); len(cands) == 0 {
 			g.unpriced(w, d, rec, model)
 			return
 		}
@@ -130,11 +128,11 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 		x := &exchange{g: g, w: w, r: r, span: span, call: call, st: st, start: start, begin: begin, model: model,
 			dialect: d, raw: true, op: api.op, opName: operation(api.kind),
 			cands: cands, strategy: rt.Strategy, seed: stuck.seed,
-			estimate:     func(price toll.Price, found bool) toll.Amount { return pricing.Estimate(price, found, input, 0) },
-			errorDialect: func(candidate) translate.Dialect { return errorDialect },
+			estimate:     func(price toll.Price, found bool) toll.Amount { return inference.Estimate(price, found, input, 0) },
+			errorDialect: func(inference.Candidate) translate.Dialect { return errorDialect },
 		}
-		x.body = func(cand candidate) ([]byte, error) {
-			upBody, err := passBody(fields, cand.target.Model, api.kind == routing.KindRerank && cand.up.Preset == "voyage")
+		x.body = func(cand inference.Candidate) ([]byte, error) {
+			upBody, err := passBody(fields, cand.Target.Model, api.kind == routing.KindRerank && cand.Up.Preset == "voyage")
 			if err != nil {
 				rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest, "the request body cannot be sent: "+err.Error(), 0)
 				return nil, errAnswered

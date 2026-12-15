@@ -18,8 +18,10 @@ import (
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
+	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/adapter/ward"
 	"github.com/luminyra/weir/internal/application/identity"
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/compose"
 	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/port/admin"
@@ -62,30 +64,28 @@ func (s *Service) Watch(live *conf.Live[config.Config]) {
 func (s *Service) Run(ctx context.Context) error { return s.lifecycle.Run(ctx) }
 
 func registerService(c *ioc.Container) {
-	// The gateway, with an empty configuration until the database is set
-	// up, and the services bound to it.
+	// The gateway, routing with the router, and the services bound to it.
 	c.Provide(func(c *ioc.Container) (*runtime, error) {
 		cfg, logger, st := c.Need[*config.Config](), c.Need[*slog.Logger](), c.Need[*store.Store]()
 		ins, services := c.Need[*telemetry.Instruments](), c.Need[*compose.Services]()
+		wire := c.Need[*provider.Wire]()
 		a := &runtime{cfg: cfg, store: st, prices: c.Need[*pricing.Prices](), clients: c.Need[*clients](), logger: logger,
 			tracer: ins.TracerProvider().Tracer(gateway.Instrumentation), counters: c.Need[*resil.SQLCounterStore](),
-			services: services, catalog: c.Need[*catalog.Catalog]()}
+			services: services, catalog: c.Need[*catalog.Catalog](), router: c.Need[*inference.Router](), wire: wire,
+			poller: c.Need[*inference.QuotaPoller]()}
 		metrics, err := gateway.NewMetrics(ins.MeterProvider())
 		if err != nil {
 			return nil, err
 		}
 		g := cfg.Gateway
 		opts := gateway.Options{
-			Keys: st, Prices: a.prices, Recorder: c.Need[*store.UsageWriter](), Metrics: metrics,
+			Keys: st, Wire: wire, Recorder: c.Need[*store.UsageWriter](), Metrics: metrics,
 			TracerProvider: ins.TracerProvider(), Logger: logger, Version: c.Need[Options]().Version,
-			MaxBodyBytes: g.MaxBodyBytes, MaxAttempts: g.MaxAttempts, DefaultMaxTokens: g.DefaultMaxTokens, MaxOutputTokens: g.MaxOutputTokens, Catalog: a.catalog,
+			MaxBodyBytes: g.MaxBodyBytes, MaxAttempts: g.MaxAttempts, DefaultMaxTokens: g.DefaultMaxTokens, MaxOutputTokens: g.MaxOutputTokens,
 			DefaultRPM: g.DefaultRPM, OverloadCooldown: g.OverloadCooldown, RateLimitCooldown: g.RateLimitCooldown,
 			MaxCooldown: g.MaxCooldown, AllowDirect: g.AllowDirect, KeyCacheTTL: g.KeyCacheTTL,
-			Cooldowns: st, CacheTTL: g.CacheTTL, MaxSessions: g.MaxSessions, Counters: a.counters,
+			Cooldowns: st, CacheTTL: g.CacheTTL, Counters: a.counters,
 			Disabler: services.Providers,
-		}
-		if g.ShareSessions {
-			opts.Sessions = st
 		}
 		if t := c.Need[tracker](); t.Tracker != nil {
 			opts.Budget = t.Tracker
@@ -93,14 +93,9 @@ func registerService(c *ioc.Container) {
 				opts.OnSpend = services.Watch.Spent
 			}
 		}
-		if a.gw, err = gateway.New(gateway.Build(gateway.Data{}, a.clients.get), opts); err != nil {
+		if a.gw, err = gateway.New(a.router, opts); err != nil {
 			return nil, err
 		}
-		quota := leases{st: st, name: quotaLease, instance: c.Need[instance]()}
-		a.poller = a.gw.NewQuotaPoller(gateway.QuotaOptions{
-			Interval: cfg.Quota.Interval, Refresh: cfg.Quota.Refresh, Timeout: cfg.Quota.Timeout,
-			Save: st.SaveQuota, Read: services.Watch.QuotaRead, Lease: quota.claim, Release: quota.release,
-		})
 		services.Bind(a.gw, a.poller)
 		if id := c.Need[*identity.Service](); id != nil {
 			id.KeysRevoked = func(_ context.Context, ids []string) {

@@ -12,6 +12,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/upstream"
 
 	"github.com/luminyra/obs/telemetry"
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/usage"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -161,9 +162,9 @@ func endRequest(span trace.Span, rec *usage.Record, p *Principal) {
 }
 
 // skipped records on a request's span a target it could not try.
-func skipped(span trace.Span, c candidate, reason string) {
-	span.AddEvent("target skipped", trace.WithAttributes(attrWeirProvider.String(c.up.Name),
-		attrRequestModel.String(c.target.Model), attribute.String("weir.reason", reason)))
+func skipped(span trace.Span, c inference.Candidate, reason string) {
+	span.AddEvent("target skipped", trace.WithAttributes(attrWeirProvider.String(c.Up.Name),
+		attrRequestModel.String(c.Target.Model), attribute.String("weir.reason", reason)))
 }
 
 // attempt is the span of one upstream attempt.
@@ -171,25 +172,25 @@ type attempt struct{ span trace.Span }
 
 // startAttempt starts the span of the nth attempt, a GenAI client span
 // named after the operation and the upstream model.
-func (g *Gateway) startAttempt(ctx context.Context, op string, c candidate, n int, stream bool) (context.Context, *attempt) {
+func (g *Gateway) startAttempt(ctx context.Context, op string, c inference.Candidate, n int, stream bool) (context.Context, *attempt) {
 	attrs := []attribute.KeyValue{
 		attrOperation.String(op),
-		attrProvider.String(providerName(c.up.Preset, c.endpoint.Platform, c.endpoint.Dialect)),
-		attrRequestModel.String(c.target.Model),
-		attrWeirProvider.String(c.up.Name),
-		attrUpstreamAPI.String(c.endpoint.Dialect),
+		attrProvider.String(providerName(c.Up.Preset, c.Endpoint.Platform, c.Endpoint.Dialect)),
+		attrRequestModel.String(c.Target.Model),
+		attrWeirProvider.String(c.Up.Name),
+		attrUpstreamAPI.String(c.Endpoint.Dialect),
 		attrAttempt.Int(n),
 	}
-	if label := c.label(); label != "" {
+	if label := c.Label(); label != "" {
 		attrs = append(attrs, attrCredential.String(label))
 	}
 	if stream {
 		attrs = append(attrs, attrRequestStream.Bool(true))
 	}
-	if host, port, ok := serverOf(c.endpoint.Base); ok {
+	if host, port, ok := serverOf(c.Endpoint.Base); ok {
 		attrs = append(attrs, attrServerAddress.String(host), attrServerPort.Int(port))
 	}
-	ctx, span := g.tracer.Start(ctx, op+" "+c.target.Model, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...))
+	ctx, span := g.tracer.Start(ctx, op+" "+c.Target.Model, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...))
 	return ctx, &attempt{span: span}
 }
 

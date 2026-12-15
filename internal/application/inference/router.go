@@ -1,0 +1,203 @@
+package inference
+
+import (
+	"log/slog"
+	"slices"
+	"sync/atomic"
+	"time"
+	"uuid"
+
+	"github.com/luminyra/resil"
+	"github.com/luminyra/toll"
+	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/weir/internal/application/routes"
+	"github.com/luminyra/weir/internal/domain/upstream"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
+)
+
+// RouterOptions configure a [Router].
+type RouterOptions struct {
+	// Prices prices models; nil prices none.
+	Prices Prices
+	// Catalog holds the synced model metadata, whose context windows and
+	// output limits apply where the admin set none; nil knows none.
+	Catalog Catalog
+	// Quota reads the quotas of providers that have a quota source; nil
+	// reads none.
+	Quota QuotaReader
+	// Outlier ejects failing providers.
+	Outlier resil.OutlierConfig[string]
+	// MaxSessions bounds the sessions of auto sticky routes remembered in
+	// this process. Zero means 100000.
+	MaxSessions int
+	// Sessions shares the sessions of auto sticky routes with other
+	// instances; nil keeps them in this process.
+	Sessions AffinityStore
+	// Tracer records the quota reads; nil records none.
+	Tracer trace.Tracer
+	Logger *slog.Logger
+	// Now is the clock; nil uses time.Now.
+	Now func() time.Time
+}
+
+// Router is the runtime view of routing that every model API shares: the
+// snapshot of the configuration served, which targets and credentials
+// may take requests, how fast they answered, what their quotas have
+// left, and which target last served each session. It is safe for
+// concurrent use.
+type Router struct {
+	o        RouterOptions
+	state    atomic.Pointer[State]
+	health   *Health
+	affinity *Affinity
+}
+
+// NewRouter returns a router serving st.
+func NewRouter(st *State, o RouterOptions) (*Router, error) {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Logger == nil {
+		o.Logger = slog.Default()
+	}
+	if o.Prices == nil {
+		o.Prices = noPrices{}
+	}
+	if o.Tracer == nil {
+		o.Tracer = noop.NewTracerProvider().Tracer("")
+	}
+	h, err := newHealth(o.Outlier, o.Now)
+	if err != nil {
+		return nil, err
+	}
+	r := &Router{o: o, health: h, affinity: newAffinity(o.MaxSessions, o.Sessions, o.Logger)}
+	r.state.Store(st)
+	return r, nil
+}
+
+// Apply switches to a new snapshot. Requests in flight keep the old one.
+func (r *Router) Apply(st *State) {
+	r.state.Store(st)
+	r.health.Reset()
+}
+
+// State returns the current snapshot.
+func (r *Router) State() *State { return r.state.Load() }
+
+// Health returns what the router knows of its targets' health.
+func (r *Router) Health() *Health { return r.health }
+
+// Affinity returns the sessions of auto sticky routes.
+func (r *Router) Affinity() *Affinity { return r.affinity }
+
+// Price returns the price of an upstream model of a provider preset at a
+// time; see [Prices].
+func (r *Router) Price(model, preset string, at time.Time) (price toll.Price, found, fallback bool) {
+	return r.o.Prices.Resolve(model, preset, at)
+}
+
+// Priced keeps the candidates a budget can hold: those with a price, when
+// a budget limits the request. enforced says whether budgets are
+// enforced at all.
+func (r *Router) Priced(enforced bool, budgets []budget.Budget, cands []Candidate, at time.Time) []Candidate {
+	if !enforced || !slices.ContainsFunc(budgets, func(b budget.Budget) bool { return len(b.Limits) > 0 }) {
+		return cands
+	}
+	return slices.DeleteFunc(cands, func(c Candidate) bool {
+		_, found, _ := r.o.Prices.Resolve(c.Target.Model, c.Up.Preset, at)
+		return !found
+	})
+}
+
+// ApplyCooldowns takes cooldowns other instances recorded. A cooldown that
+// ends sooner than the one in place changes nothing.
+func (r *Router) ApplyCooldowns(cs ...upstream.Cooldown) {
+	for _, c := range cs {
+		if c.Clear {
+			r.health.Clear(c.Target)
+			continue
+		}
+		r.health.Cool(c.Target, c.Until, c.RateLimit)
+	}
+}
+
+// UnpricedTarget is a route target whose model has no price of its own.
+type UnpricedTarget = routes.UnpricedTarget
+
+// Unpriced lists the targets of the served routes whose models no price
+// source prices, at t.
+func (r *Router) Unpriced(t time.Time) []UnpricedTarget {
+	var out []UnpricedTarget
+	st := r.State()
+	for _, rt := range st.Routes() {
+		for _, tg := range rt.Targets {
+			if tg.Route != "" {
+				continue // its route lists its targets
+			}
+			up, ok := st.Upstream(tg.Provider)
+			if !ok {
+				continue
+			}
+			if _, found, fallback := r.o.Prices.Resolve(tg.Model, up.Preset, t); !found || fallback {
+				out = append(out, UnpricedTarget{Route: rt.Name, Provider: up.Name, Model: tg.Model, Fallback: fallback})
+			}
+		}
+	}
+	return out
+}
+
+// TargetStatus is what one instance knows of a route's target with one of
+// its provider's credentials.
+type TargetStatus = routes.TargetStatus
+
+// RouteStatus returns the status of each target and credential of a
+// route, by name, as this instance sees it.
+func (r *Router) RouteStatus(name string) ([]TargetStatus, bool) {
+	st := r.State()
+	rt, ok := st.Route(name, true)
+	if !ok {
+		return nil, false
+	}
+	out := []TargetStatus{}
+	for _, c := range Expand(st, rt, anyEndpoint) {
+		s := r.targetStatus(c)
+		for _, h := range c.path {
+			if h.route != "" {
+				s.Via = append(s.Via, h.route)
+			}
+		}
+		out = append(out, s)
+	}
+	return out, true
+}
+
+func (r *Router) targetStatus(c Candidate) TargetStatus {
+	s := TargetStatus{Provider: c.Up.Name, Model: c.Target.Model, Credential: c.Label(), Priority: c.Target.Priority, Weight: c.Target.Weight}
+	ok, until, rl := r.health.Available(c)
+	s.Available = ok
+	if !until.IsZero() {
+		s.CoolingUntil, s.RateLimited = &until, rl
+	}
+	if sp, ok := r.health.speeds.get(c.ID()); ok {
+		ms := int64(sp.TTFT * 1000)
+		at := sp.At
+		s.TTFTMillis, s.TokensPerSecond, s.Samples, s.MeasuredAt = &ms, sp.TPS, sp.Samples, &at
+	}
+	return s
+}
+
+// MemberName returns a member's name in the served snapshot, or its ID
+// when unknown.
+func (r *Router) MemberName(id uuid.UUID) string { return r.State().MemberName(id) }
+
+// SubjectName names the member or project of a budget subject in the
+// served snapshot.
+func (r *Router) SubjectName(subject string) string { return r.State().SubjectName(subject) }
+
+// Served counts the routes served and lists the problems of the
+// configuration served.
+func (r *Router) Served() (routes int, problems []string) {
+	st := r.State()
+	return len(st.Routes()), st.Problems
+}

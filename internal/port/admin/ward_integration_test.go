@@ -13,7 +13,10 @@ import (
 
 	"github.com/luminyra/seal"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
+	"github.com/luminyra/weir/internal/adapter/provider"
+	"github.com/luminyra/weir/internal/adapter/quota"
 	"github.com/luminyra/weir/internal/application/identity"
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/compose"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/port/admin"
@@ -37,7 +40,12 @@ func TestWardMembers(t *testing.T) {
 	ctx := t.Context()
 	_, st := dbtest.Store(t)
 	logger := slog.New(slog.DiscardHandler)
-	gw, err := gateway.New(gateway.Build(gateway.Data{}, clients), gateway.Options{Keys: st, Logger: logger, KeyCacheTTL: time.Minute})
+	wire := provider.NewWire()
+	router, err := inference.NewRouter(inference.Build(inference.Data{}, wire, clients), inference.RouterOptions{Quota: quota.Reader{}, Logger: logger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw, err := gateway.New(router, gateway.Options{Keys: st, Wire: wire, Logger: logger, KeyCacheTTL: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}

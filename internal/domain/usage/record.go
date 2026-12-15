@@ -46,3 +46,12 @@ type Record struct {
 	ClientIP        string      `json:"client_ip,omitempty"`
 	UserAgent       string      `json:"user_agent,omitempty"`
 }
+
+// Tokens are a request's token counts: the input buckets do not overlap,
+// and Output includes Reasoning.
+type Tokens struct {
+	Input, CacheRead, CacheWrite5m, CacheWrite1h, Output, Reasoning int64
+}
+
+// IsZero reports whether no token was counted.
+func (t Tokens) IsZero() bool { return t == Tokens{} }

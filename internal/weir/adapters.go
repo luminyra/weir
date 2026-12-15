@@ -19,6 +19,7 @@ import (
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
+	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/adapter/ward"
 	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/domain/alert"
@@ -123,6 +124,7 @@ func registerAdapters(c *ioc.Container) {
 		return prices, loadPrices(prices, c.Need[*config.Config]().Pricing, c.Need[*slog.Logger]())
 	})
 	c.Provide(func(*ioc.Container) (*catalog.Catalog, error) { return &catalog.Catalog{}, nil })
+	c.Provide(func(*ioc.Container) (*provider.Wire, error) { return provider.NewWire(), nil })
 	c.Provide(func(c *ioc.Container) (*catalog.Syncer, error) {
 		return newSyncer(c.Need[*config.Config]().Catalog, c.Need[*store.Store](), c.Need[*telemetry.Instruments]()), nil
 	})

@@ -30,6 +30,9 @@ import (
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/adapter/pricing"
+	"github.com/luminyra/weir/internal/adapter/provider"
+	"github.com/luminyra/weir/internal/adapter/quota"
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/app"
 	"github.com/luminyra/weir/internal/port/admin"
 	"github.com/luminyra/weir/internal/port/gateway"
@@ -101,12 +104,17 @@ func newHarness(t *testing.T) *harness {
 	}
 	t.Cleanup(func() { _ = tracker.Close() })
 	logger := slog.New(slog.DiscardHandler)
-	h.gw, err = gateway.New(gateway.Build(h.data(ctx), clients), gateway.Options{Keys: st, Prices: h.prices, Budget: tracker, Logger: logger, KeyCacheTTL: time.Minute})
+	wire := provider.NewWire()
+	router, err := inference.NewRouter(inference.Build(h.data(ctx), wire, clients), inference.RouterOptions{Prices: h.prices, Quota: quota.Reader{}, Logger: logger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.gw, err = gateway.New(router, gateway.Options{Keys: st, Wire: wire, Budget: tracker, Logger: logger, KeyCacheTTL: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
 	reload := func(ctx context.Context) error {
-		h.gw.Apply(gateway.Build(h.data(ctx), clients))
+		h.gw.Apply(inference.Build(h.data(ctx), wire, clients))
 		return nil
 	}
 	h.cat = &catalog.Catalog{}
@@ -133,7 +141,7 @@ func newHarness(t *testing.T) *harness {
 	})
 	services := compose.NewServices(compose.Deps{Store: st, Wards: trustedWard{},
 		Reload: reload, Logger: logger, Tracker: tracker, Notifier: h.alerts, Prices: h.prices, Catalog: h.cat, Syncer: syncCatalog})
-	services.Bind(h.gw, h.gw.NewQuotaPoller(gateway.QuotaOptions{}))
+	services.Bind(h.gw, router.NewQuotaPoller(inference.QuotaOptions{}))
 	api := admin.New(admin.Options{Services: services.Admin(), Auth: h.gw})
 	mux := http.NewServeMux()
 	mux.Handle(admin.Prefix, api)
@@ -148,8 +156,8 @@ type syncFunc func(context.Context) ([]catalog.Report, error)
 
 func (f syncFunc) Sync(ctx context.Context, _ bool) ([]catalog.Report, error) { return f(ctx) }
 
-func (h *harness) data(ctx context.Context) gateway.Data {
-	var d gateway.Data
+func (h *harness) data(ctx context.Context) inference.Data {
+	var d inference.Data
 	d.Members, _ = h.st.Members(ctx)
 	d.Projects, _ = h.st.Projects(ctx)
 	d.Providers, _ = h.st.Providers(ctx)

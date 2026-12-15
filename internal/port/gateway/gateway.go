@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"uuid"
 
@@ -27,8 +26,6 @@ import (
 	"github.com/luminyra/resil"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll/budget"
-	"github.com/luminyra/weir/internal/adapter/catalog"
-	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/application/inference"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -58,8 +55,9 @@ type Budget = inference.Budget
 
 // Options configure a [Gateway].
 type Options struct {
-	Keys     KeyStore
-	Prices   *pricing.Prices
+	Keys KeyStore
+	// Wire reaches the providers; it is required.
+	Wire     inference.Wire
 	Recorder Recorder
 	Disabler Disabler
 	// Budget enforces spending limits; nil enforces none.
@@ -87,9 +85,6 @@ type Options struct {
 	// behalf: a model's known output limit, when the request sets none
 	// and the upstream requires one. Zero means 32768.
 	MaxOutputTokens int
-	// Catalog holds the synced model metadata, whose context windows and
-	// output limits apply where the admin set none; nil knows none.
-	Catalog *catalog.Catalog
 	// DefaultRPM caps each key's requests per minute when the key sets no
 	// limit. Zero means no limit.
 	DefaultRPM int
@@ -118,14 +113,6 @@ type Options struct {
 	// a request with a 1h cache breakpoint keeps it an hour. Zero means
 	// 5 minutes.
 	CacheTTL time.Duration
-	// MaxSessions bounds the sessions of auto sticky routes remembered in
-	// this process. Zero means 100000.
-	MaxSessions int
-	// Sessions shares the sessions of auto sticky routes with other
-	// instances; nil keeps them in this process.
-	Sessions AffinityStore
-	// Outlier ejects failing providers.
-	Outlier resil.OutlierConfig[string]
 	// RetryBudget bounds failover attempts.
 	RetryBudget resil.RetryBudgetConfig
 
@@ -136,12 +123,10 @@ type Options struct {
 // Gateway serves the model APIs. It is an http.Handler.
 type Gateway struct {
 	o        Options
-	state    atomic.Pointer[State]
+	router   *inference.Router
+	health   *inference.Health
 	keys     *memo.Cache[string, *access.Key]
 	verifier *seal.APIKeyVerifier
-	health   *health
-	affinity *affinity
-	tokens   tokens
 	retries  *resil.RetryBudget
 	fwd      *lane.Forwarder
 	mux      *http.ServeMux
@@ -164,13 +149,16 @@ type keyLimiter struct {
 	shared *resil.SharedLimiter
 }
 
-// New returns a gateway serving st.
-func New(st *State, o Options) (*Gateway, error) {
+// New returns a gateway that routes with r.
+func New(r *inference.Router, o Options) (*Gateway, error) {
+	if r == nil || o.Wire == nil {
+		return nil, errors.New("gateway: a router and Options.Wire are required")
+	}
 	if o.now == nil {
 		o.now = time.Now
 	}
 	if o.rnd == nil {
-		o.rnd = randN
+		o.rnd = inference.RandN
 	}
 	if o.Logger == nil {
 		o.Logger = slog.Default()
@@ -202,12 +190,7 @@ func New(st *State, o Options) (*Gateway, error) {
 	if o.KeyCacheTTL == 0 {
 		o.KeyCacheTTL = 30 * time.Second
 	}
-	if o.Prices == nil {
-		o.Prices = pricing.New()
-	}
-	g := &Gateway{o: o, limiters: map[int]*keyLimiter{}, affinity: newAffinity(o.MaxSessions, o.Sessions, o.Logger),
-		tracer: tracerOf(o.TracerProvider)}
-	g.state.Store(st)
+	g := &Gateway{o: o, router: r, health: r.Health(), limiters: map[int]*keyLimiter{}, tracer: tracerOf(o.TracerProvider)}
 	var err error
 	g.keys, err = memo.New(memo.Config[string, *access.Key]{
 		Capacity: 10000, TTL: o.KeyCacheTTL, CacheMissing: true,
@@ -233,9 +216,6 @@ func New(st *State, o Options) (*Gateway, error) {
 		Prefix: KeyPrefix, CacheTTL: -1, Store: sealStore{g.keys}, Now: o.now,
 	})
 	if err != nil {
-		return nil, err
-	}
-	if g.health, err = newHealth(o.Outlier, o.now); err != nil {
 		return nil, err
 	}
 	if err := o.Metrics.observe(g); err != nil {
@@ -269,14 +249,36 @@ func New(st *State, o Options) (*Gateway, error) {
 // ServeHTTP serves the model APIs.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) { g.mux.ServeHTTP(w, r) }
 
-// Apply switches to a new snapshot. Requests in flight keep the old one.
-func (g *Gateway) Apply(st *State) {
-	g.state.Store(st)
-	g.health.reset()
+// Router returns the router the gateway routes with.
+func (g *Gateway) Router() *inference.Router { return g.router }
+
+// Apply switches its router to a new snapshot. Requests in flight keep
+// the old one.
+func (g *Gateway) Apply(st *inference.State) { g.router.Apply(st) }
+
+// State returns its router's current snapshot.
+func (g *Gateway) State() *inference.State { return g.router.State() }
+
+// ApplyCooldowns takes cooldowns other instances recorded; see
+// [inference.Router.ApplyCooldowns].
+func (g *Gateway) ApplyCooldowns(cs ...upstream.Cooldown) { g.router.ApplyCooldowns(cs...) }
+
+// ApplyQuotas takes quotas read by this or another instance.
+func (g *Gateway) ApplyQuotas(qs ...upstream.Quota) { g.router.ApplyQuotas(qs...) }
+
+// Quotas lists the quotas of the providers that have a quota source, or
+// of the one named; see [inference.Router.Quotas].
+func (g *Gateway) Quotas(name string) []inference.QuotaStatus { return g.router.Quotas(name) }
+
+// RouteStatus returns the status of each target and credential of a
+// route; see [inference.Router.RouteStatus].
+func (g *Gateway) RouteStatus(name string) ([]inference.TargetStatus, bool) {
+	return g.router.RouteStatus(name)
 }
 
-// State returns the current snapshot.
-func (g *Gateway) State() *State { return g.state.Load() }
+// Unpriced lists the targets of the served routes whose models no price
+// source prices, at t.
+func (g *Gateway) Unpriced(t time.Time) []inference.UnpricedTarget { return g.router.Unpriced(t) }
 
 // ForgetKey drops a cached key record, after it changed.
 func (g *Gateway) ForgetKey(id string) { g.keys.Delete(id) }
@@ -404,16 +406,4 @@ func (g *Gateway) limiter(rpm int) (*keyLimiter, error) {
 	}
 	g.limiters[rpm] = l
 	return l, nil
-}
-
-// ApplyCooldowns takes cooldowns other instances recorded. A cooldown that
-// ends sooner than the one in place changes nothing.
-func (g *Gateway) ApplyCooldowns(cs ...upstream.Cooldown) {
-	for _, c := range cs {
-		if c.Clear {
-			g.health.clear(c.Target)
-			continue
-		}
-		g.health.cool(c.Target, c.Until, c.RateLimit)
-	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/compose"
 	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/port/gateway"
@@ -31,7 +32,9 @@ type runtime struct {
 	cfg      *config.Config
 	store    *store.Store
 	gw       *gateway.Gateway
-	poller   *gateway.QuotaPoller
+	router   *inference.Router
+	wire     inference.Resolver
+	poller   *inference.QuotaPoller
 	prices   *pricing.Prices
 	clients  *clients
 	logger   *slog.Logger
@@ -84,8 +87,8 @@ func newSyncer(cfg config.Catalog, st catalog.Store, ins *telemetry.Instruments)
 }
 
 // data reads the configuration the gateway serves.
-func (a *runtime) data(ctx context.Context) (gateway.Data, error) {
-	var d gateway.Data
+func (a *runtime) data(ctx context.Context) (inference.Data, error) {
+	var d inference.Data
 	var err error
 	if d.Members, err = a.store.Members(ctx); err != nil {
 		return d, err
@@ -125,21 +128,21 @@ func (a *runtime) reload(ctx context.Context) error {
 	if err != nil {
 		a.logger.WarnContext(ctx, "cannot read quotas", slog.Any("error", err))
 	}
-	st := gateway.Build(d, a.clients.get)
-	a.gw.Apply(st)
-	a.gw.ApplyCooldowns(cools...)
-	a.gw.ApplyQuotas(quotas...)
+	st := inference.Build(d, a.wire, a.clients.get)
+	a.router.Apply(st)
+	a.router.ApplyCooldowns(cools...)
+	a.router.ApplyQuotas(quotas...)
 	a.gw.ForgetKeys()
 	a.lastError = ""
 	a.report(ctx, st)
 	return nil
 }
 
-func (a *runtime) report(ctx context.Context, st *gateway.State) {
+func (a *runtime) report(ctx context.Context, st *inference.State) {
 	for _, p := range st.Problems {
 		a.logger.WarnContext(ctx, "configuration problem", slog.String("problem", p))
 	}
-	for _, u := range a.gw.Unpriced(time.Now()) {
+	for _, u := range a.router.Unpriced(time.Now()) {
 		if u.Fallback {
 			continue
 		}
@@ -325,11 +328,11 @@ func (a *runtime) listenOnce(ctx context.Context, dsn string, connected func()) 
 		switch n.Channel {
 		case store.QuotaChannel:
 			if q, err := store.ParseQuota(n.Payload); err == nil {
-				a.gw.ApplyQuotas(q)
+				a.router.ApplyQuotas(q)
 			}
 		case store.HealthChannel:
 			if c, err := store.ParseCooldown(n.Payload); err == nil {
-				a.gw.ApplyCooldowns(c)
+				a.router.ApplyCooldowns(c)
 			}
 		default:
 			a.refresh(ctx)

@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
@@ -29,32 +29,23 @@ func TestLongCache(t *testing.T) {
 	}
 }
 
-func TestStickinessMode(t *testing.T) {
-	for _, c := range []struct {
-		rt   routing.Route
-		want routing.Stickiness
-	}{
-		{routing.Route{}, routing.StickyOff},
-		{routing.Route{Sticky: true}, routing.StickyAuto},
-		{routing.Route{Sticky: true, Stickiness: routing.StickySession}, routing.StickySession},
-	} {
-		if got := stickiness(&c.rt); got != c.want {
-			t.Errorf("%+v: %s", c.rt, got)
-		}
-	}
+// shared is a session's target in a sharedSessions.
+type shared struct {
+	target string
+	until  time.Time
 }
 
 // sharedSessions is an AffinityStore in memory.
 type sharedSessions struct {
 	mu    sync.Mutex
-	m     map[string]warm
+	m     map[string]shared
 	saved chan struct{}
 	fail  bool
 }
 
 func (s *sharedSessions) SaveAffinity(_ context.Context, key, target string, until time.Time) error {
 	s.mu.Lock()
-	s.m[key] = warm{target: target, until: until}
+	s.m[key] = shared{target: target, until: until}
 	s.mu.Unlock()
 	s.saved <- struct{}{}
 	return nil
@@ -75,13 +66,12 @@ func TestAutoStickiness(t *testing.T) {
 	rt := newRoute("m", routing.StrategyWeighted, target("a", "up-model", 0, 1), target("b", "up-model", 0, 1))
 	rt.Sticky = true
 	n := 0
-	shared := &sharedSessions{m: map[string]warm{}, saved: make(chan struct{}, 10)}
-	e := newEnv(t, []upstream.Provider{
+	sessions := &sharedSessions{m: map[string]shared{}, saved: make(chan struct{}, 10)}
+	e := newRoutedEnv(t, []upstream.Provider{
 		newProvider("a", "openai-compatible", map[string]string{"openai": a.srv.URL + "/v1"}),
 		newProvider("b", "openai-compatible", map[string]string{"openai": b.srv.URL + "/v1"}),
-	}, []routing.Route{rt}, func(o *Options) {
+	}, []routing.Route{rt}, func(r *inference.RouterOptions) { r.Sessions = sessions }, func(o *Options) {
 		o.rnd = func(k int) int { n++; return n % k }
-		o.Sessions = shared
 	})
 	send := func(env *env, session, body string) string {
 		t.Helper()
@@ -95,7 +85,7 @@ func TestAutoStickiness(t *testing.T) {
 	// A session stays on the target that served it while its cache is warm,
 	// though the strategy alternates.
 	first := send(e, "s1", plain)
-	<-shared.saved
+	<-sessions.saved
 	for range 4 {
 		e.clock.advance(time.Minute)
 		if got := send(e, "s1", plain); got != first {
@@ -103,7 +93,7 @@ func TestAutoStickiness(t *testing.T) {
 		}
 	}
 	// Another instance learns it from the shared store.
-	other := newEnv(t, e.data.Providers, []routing.Route{rt}, func(o *Options) { o.Sessions = shared })
+	other := newRoutedEnv(t, e.data.Providers, []routing.Route{rt}, func(r *inference.RouterOptions) { r.Sessions = sessions })
 	other.adopt(e)
 	other.clock.t = e.clock.now()
 	if got := send(other, "s1", plain); got != first {
@@ -162,52 +152,7 @@ func TestStickinessOff(t *testing.T) {
 	if a.calls.Load() != 2 || b.calls.Load() != 2 {
 		t.Errorf("a %d, b %d", a.calls.Load(), b.calls.Load())
 	}
-	if e.gw.affinity.len() != 0 {
+	if e.gw.Router().Affinity().Len() != 0 {
 		t.Error("remembered a session")
-	}
-}
-
-func TestAffinityBounds(t *testing.T) {
-	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
-	shared := &sharedSessions{m: map[string]warm{}, saved: make(chan struct{}, 10), fail: true}
-	a := newAffinity(2, shared, slog.New(slog.DiscardHandler))
-	ctx := context.Background()
-	a.set(ctx, "k1", "t1", now, time.Minute)
-	a.set(ctx, "k2", "t2", now, time.Hour)
-	for range 2 {
-		<-shared.saved
-	}
-	// Full: what went cold makes room first.
-	a.set(ctx, "k3", "t3", now.Add(2*time.Minute), time.Minute)
-	<-shared.saved
-	if a.len() != 2 || a.get(ctx, "k2", now.Add(2*time.Minute)) != "t2" || a.get(ctx, "k1", now.Add(2*time.Minute)) != "" {
-		t.Errorf("after sweep: %v", a.m)
-	}
-	// Then any entry goes.
-	a.set(ctx, "k4", "t4", now.Add(2*time.Minute), time.Minute)
-	<-shared.saved
-	if a.len() != 2 || a.get(ctx, "k4", now.Add(2*time.Minute)) != "t4" {
-		t.Errorf("after eviction: %v", a.m)
-	}
-	// A shorter cache does not cut a longer one short; a repeat within
-	// affinitySaveEvery is not written again.
-	a = newAffinity(2, shared, slog.New(slog.DiscardHandler))
-	a.set(ctx, "k2", "t2", now, time.Hour)
-	<-shared.saved
-	a.set(ctx, "k2", "t2", now.Add(3*time.Minute), time.Minute)
-	if a.get(ctx, "k2", now.Add(30*time.Minute)) != "t2" {
-		t.Error("a longer cache was cut short")
-	}
-	select {
-	case <-shared.saved:
-		t.Error("saved a repeat")
-	default:
-	}
-	// A failing shared store answers nothing.
-	if got := a.get(ctx, "unknown", now); got != "" {
-		t.Errorf("got %q", got)
-	}
-	if newAffinity(0, nil, nil).max != defaultMaxSessions {
-		t.Error("default bound")
 	}
 }

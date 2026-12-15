@@ -18,6 +18,7 @@ import (
 
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/sl"
+	"github.com/luminyra/weir/internal/application/inference"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -69,7 +70,7 @@ func newTraced(t *testing.T, providers []upstream.Provider, routes []routing.Rou
 		o.TracerProvider, o.Logger, o.now = tp, logger, time.Now
 	})
 	client := &http.Client{Transport: ins.HTTPTransport(nil)}
-	e.gw.Apply(Build(e.data, func(string) (*http.Client, error) { return client, nil }))
+	e.gw.Apply(inference.Build(e.data, testWire, func(string) (*http.Client, error) { return client, nil }))
 	srv := httptest.NewServer(ins.HTTP(sl.HTTPMiddleware(logger, sl.HTTPConfig{})(e.gw)))
 	t.Cleanup(srv.Close)
 	return &traced{env: e, spans: spans, logs: logs, srv: srv}

@@ -40,7 +40,7 @@ type Tracker interface {
 }
 
 // Names names members and budget subjects as the serving gateway knows
-// them. *gateway.Gateway implements it.
+// them. *inference.Router implements it.
 type Names interface {
 	// MemberName returns a member's name, or its ID when unknown.
 	MemberName(id uuid.UUID) string

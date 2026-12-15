@@ -13,7 +13,6 @@ import (
 
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
-	"github.com/luminyra/weir/internal/adapter/provider"
 )
 
 // passUpstream answers /embeddings and /rerank.
@@ -236,12 +235,12 @@ func TestProbeKinds(t *testing.T) {
 	if len(res) != 1 || res[0].OK || !strings.Contains(res[0].Error, "rerank requests") {
 		t.Errorf("forced rerank: %+v", res)
 	}
-	if probeOp(routing.KindChat, provider.Endpoint{Dialect: "openai"}) != provider.OpGenerate {
+	if probeOp(routing.KindChat, upstream.Endpoint{Dialect: "openai"}) != upstream.OpGenerate {
 		t.Error("chat op")
 	}
 	// The prober tests a target with a request of its route's kind.
 	pr := e.gw.NewProber(ProberOptions{})
-	up2 := e.gw.State().upstreams["v"]
+	up2, _ := e.gw.State().Upstream("v")
 	if err := pr.probeTarget(t.Context(), up2, "voyage-3", routing.KindEmbedding, nil); err != nil {
 		t.Errorf("probe embedding target: %v", err)
 	}

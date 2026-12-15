@@ -80,37 +80,19 @@ func LookupPreset(id string) (Preset, bool) {
 }
 
 // Op is an upstream operation.
-type Op uint8
+type Op = upstream.Op
 
 // The operations.
 const (
-	OpGenerate Op = iota
-	OpCountTokens
-	OpModels
-	// OpEmbed is OpenAI's /embeddings, at an openai endpoint.
-	OpEmbed
-	// OpRerank is /rerank, at a rerank endpoint.
-	OpRerank
+	OpGenerate    = upstream.OpGenerate
+	OpCountTokens = upstream.OpCountTokens
+	OpModels      = upstream.OpModels
+	OpEmbed       = upstream.OpEmbed
+	OpRerank      = upstream.OpRerank
 )
 
 // Endpoint is one dialect of a provider.
-type Endpoint struct {
-	// Dialect is the dialect's name, such as "anthropic".
-	Dialect string
-	// Base is the base URL, without a trailing slash.
-	Base string
-	// Compat marks an OpenAI Chat endpoint of a provider other than
-	// OpenAI, whose conventions differ slightly.
-	Compat bool
-	// Auth is how an anthropic endpoint takes the credential.
-	Auth Auth
-	// Platform is the cloud platform, empty for a vendor's own API.
-	Platform string
-	// Region is the platform region, which Bedrock signs requests for.
-	Region string
-	// APIVersion is the Azure OpenAI api-version; empty uses the v1 API.
-	APIVersion string
-}
+type Endpoint = upstream.Endpoint
 
 // The Anthropic API versions that Vertex AI and Bedrock take in the body.
 const (
@@ -118,10 +100,10 @@ const (
 	BedrockAnthropicVersion = "bedrock-2023-05-31"
 )
 
-// URL returns the URL of an operation, or "" when the endpoint cannot do
-// it. model matters for Gemini and the cloud platforms, whose URLs name
-// it; stream selects their streaming method.
-func (e Endpoint) URL(op Op, model string, stream bool) string {
+// URL returns the URL of an operation at e, or "" when the endpoint
+// cannot do it. model matters for Gemini and the cloud platforms, whose
+// URLs name it; stream selects their streaming method.
+func URL(e Endpoint, op Op, model string, stream bool) string {
 	switch {
 	case e.Dialect == upstream.EndpointRerank:
 		if op == OpRerank {
@@ -133,11 +115,11 @@ func (e Endpoint) URL(op Op, model string, stream bool) string {
 	}
 	switch e.Platform {
 	case upstream.PlatformVertex:
-		return e.vertexURL(op, model, stream)
+		return vertexURL(e, op, model, stream)
 	case upstream.PlatformBedrock:
-		return e.bedrockURL(op, model, stream)
+		return bedrockURL(e, op, model, stream)
 	case upstream.PlatformAzure:
-		return e.azureURL(op, model)
+		return azureURL(e, op, model)
 	}
 	switch e.Dialect {
 	case upstream.DialectOpenAI:
@@ -180,7 +162,7 @@ func (e Endpoint) URL(op Op, model string, stream bool) string {
 
 // vertexURL serves Vertex AI's publisher models, whose base ends in
 // /publishers/anthropic or /publishers/google.
-func (e Endpoint) vertexURL(op Op, model string, stream bool) string {
+func vertexURL(e Endpoint, op Op, model string, stream bool) string {
 	if op == OpEmbed {
 		return ""
 	}
@@ -212,7 +194,7 @@ func (e Endpoint) vertexURL(op Op, model string, stream bool) string {
 
 // bedrockURL serves Bedrock's InvokeModel API, which speaks the Anthropic
 // Messages body.
-func (e Endpoint) bedrockURL(op Op, model string, stream bool) string {
+func bedrockURL(e Endpoint, op Op, model string, stream bool) string {
 	if e.Dialect != upstream.DialectAnthropic || op != OpGenerate {
 		return ""
 	}
@@ -226,7 +208,7 @@ func (e Endpoint) bedrockURL(op Op, model string, stream bool) string {
 
 // azureURL serves Azure OpenAI: with an api-version, the deployment URLs,
 // where the model is the deployment name; without one, the v1 API.
-func (e Endpoint) azureURL(op Op, model string) string {
+func azureURL(e Endpoint, op Op, model string) string {
 	if e.APIVersion == "" {
 		switch {
 		case op == OpModels:
@@ -256,11 +238,11 @@ func (e Endpoint) azureURL(op Op, model string) string {
 	return e.Base + "/deployments/" + url.PathEscape(model) + "/chat/completions" + q
 }
 
-// Shape adapts a translated request body to the endpoint's platform. Vertex
+// Shape adapts a translated request body to e's platform. Vertex
 // AI and Bedrock take the Anthropic version and beta flags in the body and
 // the model in the URL; Vertex AI counts Gemini tokens from a bare
 // request. beta is the client's Anthropic-Beta header.
-func (e Endpoint) Shape(op Op, body []byte, beta []string) ([]byte, error) {
+func Shape(e Endpoint, op Op, body []byte, beta []string) ([]byte, error) {
 	if e.Platform != upstream.PlatformVertex && e.Platform != upstream.PlatformBedrock {
 		return body, nil
 	}
@@ -294,9 +276,10 @@ func (e Endpoint) Shape(op Op, body []byte, beta []string) ([]byte, error) {
 	return json.Marshal(m, json.Deterministic(true))
 }
 
-// Authorize sets a static credential on an upstream request. The cloud
-// platforms' signed and token credentials are the gateway's to set.
-func (e Endpoint) Authorize(h http.Header, credential string) {
+// Authorize sets a static credential for e on an upstream request's
+// headers. The cloud platforms' signed and token credentials are
+// [Wire.Authorize]'s to set.
+func Authorize(e Endpoint, h http.Header, credential string) {
 	if credential == "" {
 		return
 	}
@@ -437,38 +420,8 @@ func supported(platform string, eps map[string]Endpoint) error {
 	return nil
 }
 
-// preference orders the upstream dialects to try for a client dialect:
-// its own first, then the ones that lose least in translation.
-var preference = map[string][]string{
-	upstream.DialectOpenAI:    {upstream.DialectOpenAI, upstream.DialectResponses, upstream.DialectAnthropic, upstream.DialectGemini},
-	upstream.DialectResponses: {upstream.DialectResponses, upstream.DialectOpenAI, upstream.DialectAnthropic, upstream.DialectGemini},
-	upstream.DialectAnthropic: {upstream.DialectAnthropic, upstream.DialectResponses, upstream.DialectOpenAI, upstream.DialectGemini},
-	upstream.DialectGemini:    {upstream.DialectGemini, upstream.DialectOpenAI, upstream.DialectResponses, upstream.DialectAnthropic},
-}
-
-// Choose picks the endpoint to send a client dialect's request to. A
-// stateful request, such as a Responses request with
-// previous_response_id, needs the client's own dialect.
+// Choose picks the endpoint to send a client dialect's request to; see
+// [upstream.Choose].
 func Choose(endpoints map[string]Endpoint, client, model string, stateful bool) (Endpoint, bool) {
-	if stateful {
-		e, ok := endpoints[client]
-		return e, ok && e.Serves(model)
-	}
-	for _, d := range preference[client] {
-		if e, ok := endpoints[d]; ok && e.Serves(model) {
-			return e, true
-		}
-	}
-	return Endpoint{}, false
-}
-
-// Serves reports whether the endpoint can serve a model. Vertex AI serves
-// each publisher's models from its own endpoint: Claude from Anthropic's,
-// the rest from Google's.
-func (e Endpoint) Serves(model string) bool {
-	if e.Platform != upstream.PlatformVertex {
-		return true
-	}
-	claude := strings.HasPrefix(strings.ToLower(model), "claude")
-	return claude == (e.Dialect == upstream.DialectAnthropic)
+	return upstream.Choose(endpoints, client, model, stateful)
 }

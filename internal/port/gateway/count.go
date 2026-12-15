@@ -11,8 +11,8 @@ import (
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 
-	"github.com/luminyra/weir/internal/adapter/provider"
-	"github.com/luminyra/weir/internal/adapter/translate"
+	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/port/gateway/translate"
 )
 
 // CountHeader says how weir counted the tokens of a request: "upstream"
@@ -75,23 +75,23 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		g.fail(w, c.dialect, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
 		return
 	}
-	rt, ok = st.selectAccount(rt, r.Header.Get("X-Weir-Account"))
+	rt, ok = st.SelectAccount(rt, r.Header.Get("X-Weir-Account"))
 	if !ok {
 		g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, accountRequired, 0)
 		return
 	}
 	order := append([]string{c.name}, counting...)
-	for _, t := range st.leaves(rt) {
+	for _, t := range st.Leaves(rt) {
 		up, ok := st.Upstream(t.Provider)
 		if !ok {
 			continue
 		}
 		for _, d := range order {
 			e, ok := up.Endpoints[d]
-			if !ok || (d == c.name && !isCounting(d)) || !e.Serves(t.Model) || e.URL(provider.OpCountTokens, t.Model, false) == "" {
+			if !ok || (d == c.name && !isCounting(d)) || !e.Serves(t.Model) || g.o.Wire.URL(e, upstream.OpCountTokens, t.Model, false) == "" {
 				continue
 			}
-			cand, ok := g.firstAvailable(credentials(up, t, e))
+			cand, ok := g.firstAvailable(inference.Credentials(up, t, e))
 			if !ok {
 				break
 			}
@@ -110,16 +110,16 @@ func isCounting(d string) bool {
 }
 
 // countUpstream asks one target's counting endpoint.
-func (g *Gateway) countUpstream(r *http.Request, cand candidate, c clientAPI, body []byte) (int, bool) {
-	upD := translate.For(cand.endpoint.Dialect, cand.endpoint.Compat)
-	upBody, err := translate.Request(body, c.dialect, upD, cand.target.Model, 1, false)
+func (g *Gateway) countUpstream(r *http.Request, cand inference.Candidate, c clientAPI, body []byte) (int, bool) {
+	upD := translate.For(cand.Endpoint.Dialect, cand.Endpoint.Compat)
+	upBody, err := translate.Request(body, c.dialect, upD, cand.Target.Model, 1, false)
 	if err != nil {
 		return 0, false
 	}
-	if upBody, err = countRequest(upBody, cand.endpoint, cand.target.Model); err != nil {
+	if upBody, err = countRequest(upBody, cand.Endpoint, cand.Target.Model); err != nil {
 		return 0, false
 	}
-	resp, err := g.call(r.Context(), r, cand, provider.OpCountTokens, upBody)
+	resp, err := g.call(r.Context(), r, cand, upstream.OpCountTokens, upBody)
 	if err != nil {
 		return 0, false
 	}
@@ -148,7 +148,7 @@ func (g *Gateway) countUpstream(r *http.Request, cand candidate, c clientAPI, bo
 // endpoint: without the settings it refuses, and for Gemini wrapped as
 // the generateContentRequest that names the model, except on Vertex AI,
 // which counts a bare request.
-func countRequest(body []byte, ep provider.Endpoint, model string) ([]byte, error) {
+func countRequest(body []byte, ep upstream.Endpoint, model string) ([]byte, error) {
 	var m map[string]jsontext.Value
 	if err := json.Unmarshal(body, &m); err != nil {
 		return nil, err
@@ -184,11 +184,11 @@ func (g *Gateway) writeCount(w http.ResponseWriter, c clientAPI, n int, how stri
 }
 
 // firstAvailable returns the first of cands that may take a request.
-func (g *Gateway) firstAvailable(cands []candidate) (candidate, bool) {
+func (g *Gateway) firstAvailable(cands []inference.Candidate) (inference.Candidate, bool) {
 	for _, c := range cands {
-		if ok, _, _ := g.health.available(c); ok {
+		if ok, _, _ := g.health.Available(c); ok {
 			return c, true
 		}
 	}
-	return candidate{}, false
+	return inference.Candidate{}, false
 }

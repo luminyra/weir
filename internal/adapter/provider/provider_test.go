@@ -97,7 +97,7 @@ func TestURL(t *testing.T) {
 		{Endpoint{Dialect: "rerank", Base: "https://r/v1"}, OpGenerate, false, ""},
 		{Endpoint{Dialect: "rerank", Base: "https://r/v1"}, OpModels, false, ""},
 	} {
-		if got := tc.e.URL(tc.op, "m/1", tc.stream); got != tc.want {
+		if got := URL(tc.e, tc.op, "m/1", tc.stream); got != tc.want {
 			t.Errorf("%s %d: %s, want %s", tc.e.Dialect, tc.op, got, tc.want)
 		}
 	}
@@ -115,13 +115,13 @@ func TestAuthorize(t *testing.T) {
 		{Endpoint{Dialect: "openai"}, "Authorization", "Bearer k", true},
 	} {
 		h := http.Header{}
-		tc.e.Authorize(h, "k")
+		Authorize(tc.e, h, "k")
 		if h.Get(tc.key) != tc.value || (h.Get("Authorization") != "") != tc.bearer {
 			t.Errorf("%+v: %v", tc.e, h)
 		}
 	}
 	h := http.Header{}
-	(Endpoint{Dialect: "openai"}).Authorize(h, "")
+	Authorize(Endpoint{Dialect: "openai"}, h, "")
 	if len(h) != 0 {
 		t.Errorf("empty credential set %v", h)
 	}
@@ -226,18 +226,18 @@ func TestPlatformURL(t *testing.T) {
 		{vg, OpEmbed, false, ""},
 		{br, OpEmbed, false, ""},
 	} {
-		if got := tc.e.URL(tc.op, "claude-x@1", tc.stream); got != tc.want {
+		if got := URL(tc.e, tc.op, "claude-x@1", tc.stream); got != tc.want {
 			t.Errorf("%s/%s op %d: %q, want %q", tc.e.Platform, tc.e.Dialect, tc.op, got, tc.want)
 		}
 	}
-	if got := br.URL(OpGenerate, "us.anthropic.claude-v1:0", false); got != "https://b/model/us.anthropic.claude-v1%3A0/invoke" {
+	if got := URL(br, OpGenerate, "us.anthropic.claude-v1:0", false); got != "https://b/model/us.anthropic.claude-v1%3A0/invoke" {
 		t.Errorf("bedrock colon %q", got)
 	}
 	if !vx.Serves("Claude-x") || vx.Serves("gemini-2") || !vg.Serves("gemini-2") || vg.Serves("claude-x") || !br.Serves("gemini") {
 		t.Error("Serves")
 	}
 	h := http.Header{}
-	az.Authorize(h, "k")
+	Authorize(az, h, "k")
 	if h.Get("Api-Key") != "k" || h.Get("Authorization") != "" {
 		t.Errorf("azure auth %v", h)
 	}
@@ -246,24 +246,24 @@ func TestPlatformURL(t *testing.T) {
 func TestShape(t *testing.T) {
 	body := []byte(`{"model":"m","stream":true,"max_tokens":5}`)
 	vx := Endpoint{Dialect: "anthropic", Platform: "vertex"}
-	got, err := vx.Shape(OpGenerate, body, []string{"a-1,b-2", " a-1"})
+	got, err := Shape(vx, OpGenerate, body, []string{"a-1,b-2", " a-1"})
 	if err != nil || string(got) != `{"anthropic_beta":["a-1","b-2"],"anthropic_version":"vertex-2023-10-16","max_tokens":5,"stream":true}` {
 		t.Errorf("vertex %s %v", got, err)
 	}
-	got, _ = Endpoint{Dialect: "anthropic", Platform: "bedrock"}.Shape(OpGenerate, body, nil)
+	got, _ = Shape(Endpoint{Dialect: "anthropic", Platform: "bedrock"}, OpGenerate, body, nil)
 	if string(got) != `{"anthropic_version":"bedrock-2023-05-31","max_tokens":5}` {
 		t.Errorf("bedrock %s", got)
 	}
-	got, _ = vx.Shape(OpCountTokens, body, nil)
+	got, _ = Shape(vx, OpCountTokens, body, nil)
 	if string(got) != `{"max_tokens":5,"model":"m","stream":true}` {
 		t.Errorf("vertex count %s", got)
 	}
 	for _, e := range []Endpoint{{Dialect: "anthropic"}, {Dialect: "gemini", Platform: "vertex"}, {Dialect: "openai", Platform: "azure"}} {
-		if got, _ := e.Shape(OpGenerate, body, nil); string(got) != string(body) {
+		if got, _ := Shape(e, OpGenerate, body, nil); string(got) != string(body) {
 			t.Errorf("%+v changed the body: %s", e, got)
 		}
 	}
-	if _, err := vx.Shape(OpGenerate, []byte("nope"), nil); err == nil {
+	if _, err := Shape(vx, OpGenerate, []byte("nope"), nil); err == nil {
 		t.Error("bad JSON shaped")
 	}
 }

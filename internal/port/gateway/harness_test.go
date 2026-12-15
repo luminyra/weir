@@ -25,6 +25,9 @@ import (
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/weir/internal/adapter/pricing"
+	"github.com/luminyra/weir/internal/adapter/provider"
+	"github.com/luminyra/weir/internal/adapter/quota"
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/app"
 )
 
@@ -152,7 +155,7 @@ func geminiUpstream(w http.ResponseWriter, r *http.Request, body []byte) {
 
 type keyStore struct {
 	limits map[string][]budget.Limit
-	state  func() *State
+	state  func() *inference.State
 	mu     sync.Mutex
 	keys   map[string]access.Key
 	err    error
@@ -236,7 +239,7 @@ type env struct {
 	keys    *keyStore
 	rec     *recorder
 	dis     *disabled
-	data    Data
+	data    inference.Data
 	member  access.Member
 	key     string // the member's key
 	keyRec  access.Key
@@ -272,8 +275,22 @@ func newRoute(name string, strategy routing.Strategy, targets ...routing.Target)
 	return routing.Route{ID: uuid.NewV7(), Name: name, Strategy: strategy, Targets: targets}
 }
 
+// testWire reaches the fake upstreams, as weir reaches providers.
+var testWire = provider.NewWire()
+
+// build makes a snapshot of d whose providers use the default client.
+func build(d inference.Data) *inference.State {
+	return inference.Build(d, testWire, func(string) (*http.Client, error) { return http.DefaultClient, nil })
+}
+
 // newEnv builds a gateway serving providers and routes.
 func newEnv(t *testing.T, providers []upstream.Provider, routes []routing.Route, configure ...func(*Options)) *env {
+	t.Helper()
+	return newRoutedEnv(t, providers, routes, nil, configure...)
+}
+
+// newRoutedEnv is newEnv whose router route configures.
+func newRoutedEnv(t *testing.T, providers []upstream.Provider, routes []routing.Route, route func(*inference.RouterOptions), configure ...func(*Options)) *env {
 	t.Helper()
 	e := &env{t: t, keys: &keyStore{keys: map[string]access.Key{}}, rec: &recorder{},
 		dis: &disabled{ch: make(chan struct{}, 10)}, clock: &clock{t: time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)}}
@@ -285,13 +302,21 @@ func newEnv(t *testing.T, providers []upstream.Provider, routes []routing.Route,
 	e.prices.SetModels([]routing.Model{{Name: "up-model", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{
 		toll.InputTokens: 3 * toll.DollarPerMillion, toll.OutputTokens: 15 * toll.DollarPerMillion,
 	}}}})
-	e.data = Data{Members: []access.Member{e.member, adminMember}, Providers: providers, Routes: routes}
-	o := Options{Keys: e.keys, Recorder: e.rec, Disabler: e.dis, Prices: e.prices, Version: "test",
+	e.data = inference.Data{Members: []access.Member{e.member, adminMember}, Providers: providers, Routes: routes}
+	o := Options{Keys: e.keys, Wire: testWire, Recorder: e.rec, Disabler: e.dis, Version: "test",
 		now: e.clock.now, rnd: func(int) int { return 0 }, Logger: slog.New(slog.DiscardHandler)}
 	for _, f := range configure {
 		f(&o)
 	}
-	gw, err := New(Build(e.data, func(string) (*http.Client, error) { return http.DefaultClient, nil }), o)
+	ro := inference.RouterOptions{Prices: e.prices, Quota: quota.Reader{}, Logger: o.Logger, Now: o.now, Tracer: tracerOf(o.TracerProvider)}
+	if route != nil {
+		route(&ro)
+	}
+	r, err := inference.NewRouter(build(e.data), ro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw, err := New(r, o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +349,7 @@ func (e *env) setKey(k access.Key) {
 
 // apply serves data again.
 func (e *env) apply() {
-	e.gw.Apply(Build(e.data, func(string) (*http.Client, error) { return http.DefaultClient, nil }))
+	e.gw.Apply(build(e.data))
 }
 
 type response struct {

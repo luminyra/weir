@@ -1,4 +1,4 @@
-package gateway
+package inference
 
 import (
 	"cmp"
@@ -14,19 +14,17 @@ import (
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 
-	"github.com/luminyra/weir/internal/adapter/provider"
-	"github.com/luminyra/weir/internal/adapter/quota"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
 
 // quotaKey is the key of c's quota: its credential's ID, or its
 // provider's when it sends none.
-func quotaKey(c candidate) uuid.UUID {
-	if c.cred != nil {
-		return c.cred.ID
+func quotaKey(c Candidate) uuid.UUID {
+	if c.Cred != nil {
+		return c.Cred.ID
 	}
-	return c.up.ID
+	return c.Up.ID
 }
 
 // quotas holds the last quota read of each credential, by quotaKey.
@@ -50,7 +48,7 @@ func (q *quotas) set(v upstream.Quota) {
 
 // exhausted reports whether c's quota is used up at now, and until when
 // it rests: zero when no renewal is known.
-func (h *health) exhausted(c candidate, now time.Time) (bool, time.Time) {
+func (h *Health) exhausted(c Candidate, now time.Time) (bool, time.Time) {
 	q, ok := h.quotas.get(quotaKey(c))
 	if !ok {
 		return false, time.Time{}
@@ -80,7 +78,7 @@ func (a quotaRank) compare(b quotaRank) int {
 	return 0
 }
 
-func (h *health) quotaRank(c candidate, now time.Time) quotaRank {
+func (h *Health) quotaRank(c Candidate, now time.Time) quotaRank {
 	q, ok := h.quotas.get(quotaKey(c))
 	if !ok {
 		return quotaRank{tier: 1}
@@ -92,7 +90,7 @@ func (h *health) quotaRank(c candidate, now time.Time) quotaRank {
 // byQuota returns one of n groups of candidates for the quota strategy:
 // a group ranks as its best candidate, the best groups win, and ties are
 // broken by weight.
-func (h *health) byQuota(n int, group func(int) []candidate, weight func(int) int, now time.Time, rnd func(int) int) int {
+func (h *Health) byQuota(n int, group func(int) []Candidate, weight func(int) int, now time.Time, rnd func(int) int) int {
 	ranks := make([]quotaRank, n)
 	for i := range n {
 		for j, c := range group(i) {
@@ -116,9 +114,9 @@ func (h *health) byQuota(n int, group func(int) []candidate, weight func(int) in
 }
 
 // ApplyQuotas takes quotas read by this or another instance.
-func (g *Gateway) ApplyQuotas(qs ...upstream.Quota) {
+func (r *Router) ApplyQuotas(qs ...upstream.Quota) {
 	for _, q := range qs {
-		g.health.quotas.set(q)
+		r.health.quotas.set(q)
 	}
 }
 
@@ -127,21 +125,21 @@ type QuotaStatus = providers.QuotaStatus
 
 // Quotas lists the quotas of the providers that have a quota source, or
 // of the one named, each credential whether read yet or not.
-func (g *Gateway) Quotas(name string) []QuotaStatus {
-	st := g.State()
+func (r *Router) Quotas(name string) []QuotaStatus {
+	st := r.State()
 	out := []QuotaStatus{}
-	now := g.o.now()
-	for _, up := range st.sortedUpstreams() {
+	now := r.o.Now()
+	for _, up := range st.SortedUpstreams() {
 		if name != "" && !strings.EqualFold(up.Name, name) {
 			continue
 		}
-		src, _, ok := quota.Source(&up.Provider, up.Endpoints)
+		src, _, ok := r.quotaSource(up)
 		if !ok {
 			continue
 		}
-		for _, c := range credentials(up, routing.Target{}, provider.Endpoint{}) {
-			q, _ := g.health.quotas.get(quotaKey(c))
-			q.ProviderID, q.CredentialID, q.Provider, q.Credential = up.ID, quotaKey(c), up.Name, c.label()
+		for _, c := range Credentials(up, routing.Target{}, upstream.Endpoint{}) {
+			q, _ := r.health.quotas.get(quotaKey(c))
+			q.ProviderID, q.CredentialID, q.Provider, q.Credential = up.ID, quotaKey(c), up.Name, c.Label()
 			s := QuotaStatus{Quota: q, Source: src.Kind}
 			if spent, until := q.Exhausted(now); spent {
 				s.Exhausted = true
@@ -155,14 +153,12 @@ func (g *Gateway) Quotas(name string) []QuotaStatus {
 	return out
 }
 
-// sortedUpstreams returns the providers by name.
-func (s *State) sortedUpstreams() []*Upstream {
-	out := make([]*Upstream, 0, len(s.upstreams))
-	for _, up := range s.upstreams {
-		out = append(out, up)
+// quotaSource returns a provider's quota source; none without a reader.
+func (r *Router) quotaSource(up *Upstream) (upstream.QuotaSource, string, bool) {
+	if r.o.Quota == nil {
+		return upstream.QuotaSource{}, "", false
 	}
-	slices.SortFunc(out, func(a, b *Upstream) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
-	return out
+	return r.o.Quota.Source(&up.Provider, up.Endpoints)
 }
 
 // QuotaOptions configure the quota poller.
@@ -189,16 +185,16 @@ type QuotaOptions struct {
 // QuotaPoller reads the balances and allowance windows of the providers
 // that have a quota source, under a lease so that one instance reads.
 type QuotaPoller struct {
-	g *Gateway
+	r *Router
 	o QuotaOptions
 }
 
-// NewQuotaPoller returns a poller for the gateway.
-func (g *Gateway) NewQuotaPoller(o QuotaOptions) *QuotaPoller {
+// NewQuotaPoller returns a poller of the router's providers.
+func (r *Router) NewQuotaPoller(o QuotaOptions) *QuotaPoller {
 	o.Interval = cmp.Or(o.Interval, time.Minute)
 	o.Refresh = cmp.Or(o.Refresh, 10*time.Minute)
 	o.Timeout = cmp.Or(o.Timeout, 30*time.Second)
-	return &QuotaPoller{g: g, o: o}
+	return &QuotaPoller{r: r, o: o}
 }
 
 // Run polls each interval until ctx ends, while this instance holds the
@@ -212,7 +208,7 @@ func (p *QuotaPoller) Run(ctx context.Context) error {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			if err := p.o.Release(ctx); err != nil {
-				p.g.o.Logger.WarnContext(ctx, "cannot release the quota lease", slog.Any("error", err))
+				p.r.o.Logger.WarnContext(ctx, "cannot release the quota lease", slog.Any("error", err))
 			}
 		}
 	}()
@@ -229,7 +225,7 @@ func (p *QuotaPoller) Run(ctx context.Context) error {
 // tick claims the lease and, holding it, reads the credentials that are
 // due, in a trace of its own.
 func (p *QuotaPoller) tick(ctx context.Context) bool {
-	ctx, span := p.g.tracer.Start(ctx, "quota.refresh", trace.WithNewRoot())
+	ctx, span := p.r.o.Tracer.Start(ctx, "quota.refresh", trace.WithNewRoot())
 	defer span.End()
 	held := p.lead(ctx)
 	span.SetAttributes(attribute.Bool("weir.lease_held", held))
@@ -246,7 +242,7 @@ func (p *QuotaPoller) lead(ctx context.Context) bool {
 	}
 	ok, err := p.o.Lease(ctx, 3*p.o.Interval)
 	if err != nil {
-		p.g.o.Logger.WarnContext(ctx, "cannot claim the quota lease", slog.Any("error", err))
+		p.r.o.Logger.WarnContext(ctx, "cannot claim the quota lease", slog.Any("error", err))
 		return false
 	}
 	return ok
@@ -264,14 +260,14 @@ func (p *QuotaPoller) ReadProvider(ctx context.Context, name string) []upstream.
 }
 
 func (p *QuotaPoller) read(ctx context.Context, name string, all bool) []upstream.Quota {
-	st := p.g.State()
-	now := p.g.o.now()
+	st := p.r.State()
+	now := p.r.o.Now()
 	var out []upstream.Quota
-	for _, up := range st.sortedUpstreams() {
+	for _, up := range st.SortedUpstreams() {
 		if name != "" && !strings.EqualFold(up.Name, name) {
 			continue
 		}
-		src, u, ok := quota.Source(&up.Provider, up.Endpoints)
+		src, u, ok := p.r.quotaSource(up)
 		if !ok || up.Disabled && name == "" {
 			continue
 		}
@@ -279,19 +275,19 @@ func (p *QuotaPoller) read(ctx context.Context, name string, all bool) []upstrea
 		if d, err := time.ParseDuration(src.Interval); err == nil && d > 0 {
 			every = d
 		}
-		for _, c := range credentials(up, routing.Target{}, provider.Endpoint{}) {
-			if c.cred != nil && c.cred.Disabled && name == "" {
+		for _, c := range Credentials(up, routing.Target{}, upstream.Endpoint{}) {
+			if c.Cred != nil && c.Cred.Disabled && name == "" {
 				continue
 			}
-			prev, _ := p.g.health.quotas.get(quotaKey(c))
+			prev, _ := p.r.health.quotas.get(quotaKey(c))
 			if !all && !due(prev, every, now) {
 				continue
 			}
 			cur := p.readOne(ctx, src, u, c, prev, now)
-			p.g.ApplyQuotas(cur)
+			p.r.ApplyQuotas(cur)
 			if p.o.Save != nil {
 				if err := p.o.Save(ctx, cur); err != nil {
-					p.g.o.Logger.WarnContext(ctx, "cannot save a quota", slog.String("provider", up.Name), slog.Any("error", err))
+					p.r.o.Logger.WarnContext(ctx, "cannot save a quota", slog.String("provider", up.Name), slog.Any("error", err))
 				}
 			}
 			if p.o.Read != nil {
@@ -323,16 +319,23 @@ func due(prev upstream.Quota, every time.Duration, now time.Time) bool {
 
 // readOne reads one credential; a failed read keeps the last windows
 // and records the error.
-func (p *QuotaPoller) readOne(ctx context.Context, src upstream.QuotaSource, u string, c candidate, prev upstream.Quota, now time.Time) upstream.Quota {
+func (p *QuotaPoller) readOne(ctx context.Context, src upstream.QuotaSource, u string, c Candidate, prev upstream.Quota, now time.Time) upstream.Quota {
 	ctx, cancel := context.WithTimeout(ctx, p.o.Timeout)
 	defer cancel()
-	q, err := quota.Read(ctx, c.up.Client, src, u, c.secret(), now)
+	q, err := p.r.o.Quota.Read(ctx, c.Up.Client, src, u, c.Secret(), now)
 	if err != nil {
 		q = prev
 		q.Error, q.ErrorAt = truncate(err.Error(), 300), &now
-		p.g.o.Logger.InfoContext(ctx, "quota read failed", slog.String("provider", c.up.Name),
-			slog.String("credential", c.label()), slog.Any("error", err))
+		p.r.o.Logger.InfoContext(ctx, "quota read failed", slog.String("provider", c.Up.Name),
+			slog.String("credential", c.Label()), slog.Any("error", err))
 	}
-	q.ProviderID, q.CredentialID, q.Provider, q.Credential = c.up.ID, quotaKey(c), c.up.Name, c.label()
+	q.ProviderID, q.CredentialID, q.Provider, q.Credential = c.Up.ID, quotaKey(c), c.Up.Name, c.Label()
 	return q
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
 }

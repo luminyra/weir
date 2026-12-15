@@ -574,3 +574,18 @@ func Lookup(doc any, path string) any {
 	}
 	return v
 }
+
+// Reader reads the quotas of the providers that have a quota source, for
+// the gateway's runtime.
+type Reader struct{}
+
+// Source returns p's quota source and the URL to read it from; see
+// [Source].
+func (Reader) Source(p *upstream.Provider, eps map[string]upstream.Endpoint) (upstream.QuotaSource, string, bool) {
+	return Source(p, eps)
+}
+
+// Read reads one credential's quota; see [Read].
+func (Reader) Read(ctx context.Context, client *http.Client, src upstream.QuotaSource, u, secret string, now time.Time) (upstream.Quota, error) {
+	return Read(ctx, client, src, u, secret, now)
+}

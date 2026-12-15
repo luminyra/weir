@@ -15,7 +15,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 
-	"github.com/luminyra/weir/internal/adapter/provider"
+	"github.com/luminyra/weir/internal/application/inference"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -145,18 +145,13 @@ func (p *Prober) Round(ctx context.Context) {
 	st := p.g.State()
 	now := p.g.o.now()
 	live := map[string]bool{}
-	names := make([]string, 0, len(st.upstreams))
-	for name := range st.upstreams {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	for _, name := range names {
-		up := st.upstreams[name]
+	ups := st.SortedUpstreams()
+	for _, up := range ups {
 		auto := up.Disabled && up.DisabledBy == upstream.DisabledAuto
-		if up.NoProbe || !auto && (up.Disabled || !p.g.health.isOff(up.Name)) {
+		if up.NoProbe || !auto && (up.Disabled || !p.g.health.IsOff(up.Name)) {
 			continue
 		}
-		key := "provider|" + name
+		key := "provider|" + strings.ToLower(up.Name)
 		live[key] = true
 		if !p.due(key, now) {
 			continue
@@ -170,7 +165,7 @@ func (p *Prober) Round(ctx context.Context) {
 			continue
 		}
 		p.forget(key)
-		p.g.health.enable(up.Name)
+		p.g.health.Enable(up.Name)
 		p.g.o.Logger.InfoContext(ctx, "provider probe succeeded; turning it on", slog.String("provider", up.Name))
 		if p.o.Recover != nil {
 			if _, err := p.o.Recover(ctx, up.Provider); err != nil {
@@ -178,15 +173,14 @@ func (p *Prober) Round(ctx context.Context) {
 			}
 		}
 	}
-	for _, name := range names {
-		up := st.upstreams[name]
+	for _, up := range ups {
 		if up.NoProbe || up.Disabled {
 			continue
 		}
 		for i := range up.Pool {
 			cred := &up.Pool[i]
 			auto := cred.Disabled && cred.DisabledBy == upstream.DisabledAuto
-			if !auto && (cred.Disabled || !p.g.health.isCredOff(cred.ID)) {
+			if !auto && (cred.Disabled || !p.g.health.IsCredOff(cred.ID)) {
 				continue
 			}
 			key := "credential|" + cred.ID.String()
@@ -203,7 +197,7 @@ func (p *Prober) Round(ctx context.Context) {
 				continue
 			}
 			p.forget(key)
-			p.g.health.enableCred(cred.ID)
+			p.g.health.EnableCred(cred.ID)
 			p.g.o.Logger.InfoContext(ctx, "credential probe succeeded; turning it on", slog.String("provider", up.Name),
 				slog.String("credential", cred.Label))
 			if p.o.RecoverCredential != nil {
@@ -214,14 +208,14 @@ func (p *Prober) Round(ctx context.Context) {
 			}
 		}
 	}
-	cooling := p.g.health.cooling()
+	cooling := p.g.health.Cooling()
 	ids := make([]string, 0, len(cooling))
 	for id := range cooling {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
 	for _, id := range ids {
-		name, model, credID, one := splitID(id)
+		name, model, credID, one := inference.SplitID(id)
 		up, ok := st.Upstream(name)
 		if !ok || up.NoProbe || up.Disabled {
 			continue
@@ -239,7 +233,7 @@ func (p *Prober) Round(ctx context.Context) {
 		if !p.due(key, now) {
 			continue
 		}
-		err = p.probeTarget(ctx, up, model, st.kindOf(up.Name, model), cred)
+		err = p.probeTarget(ctx, up, model, st.KindOf(up.Name, model), cred)
 		p.g.o.Metrics.probe(ctx, up.Name, "target", err == nil)
 		if err != nil {
 			p.failed(key, now)
@@ -248,7 +242,7 @@ func (p *Prober) Round(ctx context.Context) {
 			continue
 		}
 		p.forget(key)
-		p.g.health.clear(id)
+		p.g.health.Clear(id)
 		p.g.o.Logger.InfoContext(ctx, "target probe succeeded; ending its cooldown", slog.String("target", name+"|"+model),
 			slog.String("credential", labelOf(cred)))
 		if p.o.Clear != nil {
@@ -305,7 +299,7 @@ func (p *Prober) forget(key string) {
 // when it has none: with its models list, which costs nothing, where an
 // endpoint has one, else with a minimal request for a model a route sends
 // it.
-func (p *Prober) probeProvider(ctx context.Context, st *State, up *Upstream, cred *upstream.Credential) error {
+func (p *Prober) probeProvider(ctx context.Context, st *inference.State, up *inference.Upstream, cred *upstream.Credential) error {
 	ctx, cancel := context.WithTimeout(ctx, p.o.Timeout)
 	defer cancel()
 	dialects := make([]string, 0, len(up.Endpoints))
@@ -315,7 +309,7 @@ func (p *Prober) probeProvider(ctx context.Context, st *State, up *Upstream, cre
 	slices.Sort(dialects)
 	for _, d := range dialects {
 		ep := up.Endpoints[d]
-		if ep.URL(provider.OpModels, "", false) == "" {
+		if p.g.o.Wire.URL(ep, upstream.OpModels, "", false) == "" {
 			continue
 		}
 		status, err := p.g.listModels(ctx, up, ep, cred)
@@ -337,10 +331,10 @@ func (p *Prober) probeProvider(ctx context.Context, st *State, up *Upstream, cre
 
 // probeTarget sends a minimal request of a route kind for model with a
 // credential.
-func (p *Prober) probeTarget(ctx context.Context, up *Upstream, model, kind string, cred *upstream.Credential) error {
+func (p *Prober) probeTarget(ctx context.Context, up *inference.Upstream, model, kind string, cred *upstream.Credential) error {
 	ctx, cancel := context.WithTimeout(ctx, p.o.Timeout)
 	defer cancel()
-	var ep provider.Endpoint
+	var ep upstream.Endpoint
 	ok := false
 	switch kind {
 	case routing.KindEmbedding:
@@ -348,7 +342,7 @@ func (p *Prober) probeTarget(ctx context.Context, up *Upstream, model, kind stri
 	case routing.KindRerank:
 		ep, ok = up.Endpoints[rerankAPI.endpoint]
 	default:
-		ep, ok = provider.Choose(up.Endpoints, upstream.DialectOpenAI, model, false)
+		ep, ok = upstream.Choose(up.Endpoints, upstream.DialectOpenAI, model, false)
 	}
 	if !ok {
 		return fmt.Errorf("no endpoint serves model %s", model)
@@ -372,15 +366,15 @@ func probeError(status int, err error) error {
 
 // listModels asks an endpoint for its models with a credential and
 // returns the status.
-func (g *Gateway) listModels(ctx context.Context, up *Upstream, ep provider.Endpoint, cred *upstream.Credential) (int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ep.URL(provider.OpModels, "", false), nil)
+func (g *Gateway) listModels(ctx context.Context, up *inference.Upstream, ep upstream.Endpoint, cred *upstream.Credential) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.o.Wire.URL(ep, upstream.OpModels, "", false), nil)
 	if err != nil {
 		return 0, err
 	}
-	c := candidate{up: up, endpoint: ep, cred: cred}
+	c := inference.Candidate{Up: up, Endpoint: ep, Cred: cred}
 	g.headers(req, &http.Request{Header: http.Header{}}, c, false)
 	req.Header.Del("Content-Type")
-	if err := g.authorize(ctx, req, up, ep, c.secret(), nil); err != nil {
+	if err := g.o.Wire.Authorize(ctx, req, up.Client, ep, c.Secret(), nil, g.o.now()); err != nil {
 		return 0, err
 	}
 	resp, err := up.Client.Do(req)

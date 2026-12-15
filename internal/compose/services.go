@@ -108,15 +108,16 @@ func NewServices(d Deps) *Services {
 	return s
 }
 
-// Bind connects the services to the serving gateway and to quota, which
-// reads quotas at once; quota may be nil.
+// Bind connects the services to the serving gateway, to the router it
+// routes with and to quota, which reads quotas at once; quota may be nil.
 func (s *Services) Bind(gw *gateway.Gateway, quota providers.QuotaReader) *Services {
+	router := gw.Router()
 	s.Members.Keys = gw
 	s.Keys.Cache = gw
 	s.Providers.Runtime, s.Providers.Quota = gw, quota
-	s.Routes.Runtime = gw
-	s.Watch.Names = gw
-	s.Reports.Runtime = gw
+	s.Routes.Runtime = router
+	s.Watch.Names = router
+	s.Reports.Runtime = router
 	return s
 }
 
