@@ -139,7 +139,8 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		return // not recorded: the caller is unknown
 	}
 	call := inference.Begin(p, rec)
-	defer g.finish(ctx, call)
+	var metricRoute *routing.Route
+	defer func() { g.finish(ctx, call, metricRoute) }()
 
 	body, ok := g.readBody(w, r, c.dialect)
 	if !ok {
@@ -169,6 +170,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	if !ok {
 		rec.Status = g.fail(w, c.dialect, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
 		return
+	}
+	// Direct routes synthesize their names from untrusted input.
+	metricRoute, _ = st.Route(model, false)
+	if metricRoute == nil {
+		metricRoute = &routing.Route{}
 	}
 	rt, ok = st.SelectAccount(rt, r.Header.Get("X-Weir-Account"))
 	if !ok {
@@ -515,14 +521,23 @@ func (g *Gateway) disable(ctx context.Context, c inference.Candidate, reason str
 	}()
 }
 
-func (g *Gateway) finish(ctx context.Context, call *inference.Call) {
+func (g *Gateway) finish(ctx context.Context, call *inference.Call, metricRoute *routing.Route) {
 	event, err := call.Finish(ctx, g.o.now(), g.o.Recorder, g.o.OnSpend)
 	if err != nil {
 		g.o.Logger.ErrorContext(ctx, "cannot settle a budget hold", slog.String("request_id", call.Record.RequestID), slog.Any("error", err))
 	} else if event != "" {
 		trace.SpanFromContext(ctx).AddEvent(event)
 	}
-	g.o.Metrics.request(ctx, call.Record, call.Caller.Member.Name)
+	labels := *call.Record
+	switch {
+	case metricRoute == nil:
+		labels.Route = "unknown"
+	case metricRoute.Name == "":
+		labels.Route, labels.UpstreamModel = "direct", "direct"
+	default:
+		labels.Route = metricRoute.Name
+	}
+	g.o.Metrics.request(ctx, &labels, call.Caller.Member.Name)
 }
 
 func kindName(k translate.Kind) string { return strings.ReplaceAll(k.String(), " ", "_") }

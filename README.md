@@ -655,7 +655,7 @@ Logs are JSON or text on standard error (`log.level`, `log.format`), with creden
 
 | Metric | Labels | Meaning |
 | --- | --- | --- |
-| `weir_requests_total` | `route`, `provider`, `model`, `member`, `client_dialect`, `upstream_dialect`, `status`, `error` | model requests, by the target that answered last; `error` is weir's error kind, such as `budget`, `rate_limit` or `unavailable` |
+| `weir_requests_total` | `route`, `provider`, `model`, `member`, `client_dialect`, `upstream_dialect`, `status`, `error` | model requests, by the target that answered last. The route label uses the configured name, `unknown` before resolution, or `direct` for synthetic provider routes; `error` is weir's error kind, such as `budget`, `rate_limit` or `unavailable` |
 | `weir_upstream_errors_total` | `provider`, `model`, `credential`, `status`, `kind` | every failed upstream attempt, failed over or not |
 | `weir_request_duration_seconds` | `provider`, `model` | time to the end of a request, a histogram |
 | `weir_time_to_first_byte_seconds` | `provider`, `model` | time until the first byte reached the client, a histogram |

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- Use bounded route labels for model requests while retaining the requested model in usage history.
+
 - Mask query API keys in the public HTTP access log, including administration requests.
 
 ### Changed

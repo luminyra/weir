@@ -46,3 +46,28 @@ func TestPrometheusNames(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestRouteLabels(t *testing.T) {
+	prom := telemetry.NewPrometheus()
+	m, err := NewMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(prom)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := newFake(t, openAIUpstream)
+	e := newEnv(t, []upstream.Provider{newProvider("ok", "openai-compatible", map[string]string{"openai": good.srv.URL + "/v1"})}, []routing.Route{newRoute("known", routing.StrategyPriority, target("ok", "up-model", 1, 0))}, func(o *Options) { o.Metrics = m })
+	for _, path := range []string{"/v1/chat/completions", "/v1/embeddings", "/v1beta/models/random:generateContent"} {
+		r := e.post(path, `{"model":"random","input":"hello"}`)
+		if r.status != 404 || e.rec.last(t).Route != "random" {
+			t.Fatalf("%s: %d", path, r.status)
+		}
+	}
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatStream, "KNOWN")); r.status != 200 {
+		t.Fatal(r.status)
+	}
+	w := httptest.NewRecorder()
+	prom.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	got := w.Body.String()
+	if strings.Contains(got, "random") || strings.Contains(got, `route="KNOWN"`) || !strings.Contains(got, `route="known"`) || !strings.Contains(got, `route="unknown"`) {
+		t.Error("route label was not normalized")
+	}
+}

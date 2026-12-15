@@ -70,7 +70,8 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 			return
 		}
 		call := inference.Begin(p, rec)
-		defer g.finish(ctx, call)
+		var metricRoute *routing.Route
+		defer func() { g.finish(ctx, call, metricRoute) }()
 
 		body, ok := g.readBody(w, r, d)
 		if !ok {
@@ -98,6 +99,11 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 		if !ok {
 			rec.Status = g.fail(w, d, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
 			return
+		}
+		// Direct routes synthesize their names from untrusted input.
+		metricRoute, _ = st.Route(model, false)
+		if metricRoute == nil {
+			metricRoute = &routing.Route{}
 		}
 		rt, ok = st.SelectAccount(rt, r.Header.Get("X-Weir-Account"))
 		if !ok {
