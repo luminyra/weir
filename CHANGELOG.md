@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking:** with `ward.issuer` set, members are not created by hand or bootstrapped, and keys go only to the members of ward users.
 - The team server is assembled in an ioc container and run by srv (srv v0.5.0): the internal listener answers `/livez` while the database is migrated in a startup hook. The application services moved out of the admin API into one package per capability, and the domain into one package per aggregate.
 
+- Routing moved out of the gateway port into the `inference` application package: the served snapshot, candidates, strategies, stickiness, cooldowns, context windows, cost, and the quota view and poller. The gateway reaches providers, prices, the catalog and quota sources through interfaces that the composition root fills with the adapters, and a test keeps ports, the application and the domain from importing adapters. Behavior is unchanged.
 - Upstream attempts run on lane's `Forwarder` (lane v0.3.0). A 2xx response that breaks off, or cannot be translated, before its first byte reaches the client now fails over to the next target instead of ending the request; a stream that breaks before its first event no longer answers 200 with an empty body. A target whose request cannot be built, such as a Vertex AI key Google refuses, is skipped without counting an attempt.
 - Provider credentials are sealed by seal/safe (seal v0.4.0). Values stay `wenc1:<key ID>:...` and existing databases open unchanged.
 - Chat alerts are rendered by hail/bot (hail v0.5.0): Feishu interactive cards with a header colored by severity, WeCom and DingTalk markdown, and Slack Block Kit with a plain text fallback, each titled `[weir]` and the alert's kind, instead of plain text messages. Standard Webhooks payloads are unchanged. The admin API shows an endpoint URL that does not parse as `(invalid URL)`.
@@ -36,7 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A model gateway serving the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, with token counting and model lists, keys in any of the four APIs' headers, and errors in the client's API.
 - Providers from embedded presets or custom OpenAI- and Anthropic-compatible endpoints, with credentials sealed by AES-256-GCM under a key ID and resealed after a key rotation.
 - Routes with priority and weighted strategies, sticky sessions, failover before the first byte, cooldowns from rate limit headers, outlier ejection, a retry budget, per-key request rates, and providers turned off when they refuse their credential.
-- Translation between the four APIs through loom, behind one internal adapter.
+- Translation between the four APIs through loom, behind one internal package.
 - Budgets per key, member and project over calendar or rolling windows with toll/budget: reserved before a request, settled at the toll cost, released on failure, and a 429 with `Retry-After` when exceeded.
 - Asynchronous batched usage logging into monthly partitions, prices from the database, a toll catalog file or a LiteLLM price list, and Prometheus metrics.
 - An admin HTTP/JSON API with an audit log of every change and self-service endpoints for members; changes reach every instance through PostgreSQL notifications.
