@@ -40,3 +40,13 @@ func ValidateName(field, s string) error {
 	}
 	return nil
 }
+
+// Violation returns an error matching [ErrInvalid] whose message is msg
+// alone, for a rule that concerns no single field.
+func Violation(msg string) error { return &RuleError{Msg: msg} }
+
+// RuleError reports a broken rule. It matches [ErrInvalid].
+type RuleError struct{ Msg string }
+
+func (e *RuleError) Error() string        { return e.Msg }
+func (e *RuleError) Is(target error) bool { return target == ErrInvalid }

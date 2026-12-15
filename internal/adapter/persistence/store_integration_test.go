@@ -11,8 +11,10 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/audit"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/upstream"
@@ -87,7 +89,7 @@ func TestMembersProjectsKeys(t *testing.T) {
 	if err := st.TouchKeys(ctx, []string{k.ID}, now); err != nil {
 		t.Fatal(err)
 	}
-	keys, err := st.KeysPage(ctx, &m.ID, store.PageQuery{})
+	keys, err := st.KeysPage(ctx, &m.ID, page.Query{})
 	if err != nil || len(keys.Items) != 1 || keys.Items[0].RevokedAt == nil || keys.Items[0].LastUsedAt == nil {
 		t.Errorf("keys %+v %v", keys, err)
 	}
@@ -159,9 +161,9 @@ func TestCredentialPool(t *testing.T) {
 	if err := st.DeleteCredential(ctx, list[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	page, err := st.ProvidersPage(ctx, store.PageQuery{})
-	if err != nil || len(page.Items) != 1 || len(page.Items[0].Credentials) != 1 || page.Items[0].Credentials[0].Label != "b" {
-		t.Errorf("page %+v %v", page, err)
+	listed, err := st.ProvidersPage(ctx, page.Query{})
+	if err != nil || len(listed.Items) != 1 || len(listed.Items[0].Credentials) != 1 || listed.Items[0].Credentials[0].Label != "b" {
+		t.Errorf("page %+v %v", listed, err)
 	}
 }
 
@@ -317,24 +319,24 @@ func TestRoutesModelsBudgetsAudit(t *testing.T) {
 		t.Errorf("deleted budget: %v", err)
 	}
 
-	if err := st.Audit(ctx, store.AuditEntry{ActorKeyID: "k", Action: "create", Resource: "member", ResourceID: "1", Detail: map[string]any{"name": "a"}}); err != nil {
+	if err := st.Audit(ctx, audit.Entry{ActorKeyID: "k", Action: "create", Resource: "member", ResourceID: "1", Detail: map[string]any{"name": "a"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Audit(ctx, store.AuditEntry{Action: "delete", Resource: "member"}); err != nil {
+	if err := st.Audit(ctx, audit.Entry{Action: "delete", Resource: "member"}); err != nil {
 		t.Fatal(err)
 	}
-	log, err := st.AuditPage(ctx, store.PageQuery{Limit: 1})
+	log, err := st.AuditPage(ctx, page.Query{Limit: 1})
 	if err != nil || len(log.Items) != 1 || log.Items[0].Action != "delete" || log.Next == "" {
 		t.Errorf("audit %+v %v", log, err)
 	}
-	log, err = st.AuditPage(ctx, store.PageQuery{Limit: 1, After: log.Next})
+	log, err = st.AuditPage(ctx, page.Query{Limit: 1, After: log.Next})
 	if err != nil || len(log.Items) != 1 || log.Items[0].Detail["name"] != "a" || log.Next != "" {
 		t.Errorf("audit page 2 %+v %v", log, err)
 	}
-	if _, err := st.AuditPage(ctx, store.PageQuery{After: "bogus"}); !errors.Is(err, domain.ErrInvalid) {
+	if _, err := st.AuditPage(ctx, page.Query{After: "bogus"}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("bad cursor: %v", err)
 	}
-	if _, err := st.AuditPage(ctx, store.PageQuery{Limit: 1000}); !errors.Is(err, domain.ErrInvalid) {
+	if _, err := st.AuditPage(ctx, page.Query{Limit: 1000}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("huge limit: %v", err)
 	}
 	if err := st.Notify(ctx); err != nil {
@@ -379,11 +381,11 @@ func TestUsage(t *testing.T) {
 	if _, err := st.SummarizeUsage(ctx, store.UsageQuery{By: "nope"}); !errors.Is(err, store.ErrBadGroup) {
 		t.Errorf("bad group: %v", err)
 	}
-	recent, err := st.UsagePage(ctx, store.UsageFilter{Member: &alice}, store.PageQuery{})
+	recent, err := st.UsagePage(ctx, store.UsageFilter{Member: &alice}, page.Query{})
 	if err != nil || len(recent.Items) != 2 {
 		t.Errorf("recent %d %v", len(recent.Items), err)
 	}
-	if all, _ := st.UsagePage(ctx, store.UsageFilter{}, store.PageQuery{Limit: 2}); len(all.Items) != 2 || all.Next == "" {
+	if all, _ := st.UsagePage(ctx, store.UsageFilter{}, page.Query{Limit: 2}); len(all.Items) != 2 || all.Next == "" {
 		t.Errorf("limit: %+v", all)
 	}
 	n, err := st.EnsurePartitions(ctx, 4)

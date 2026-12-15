@@ -16,7 +16,7 @@ type KeyRepository interface {
 	Application(context.Context, string) (app.Application, error)
 	Member(context.Context, uuid.UUID) (access.Member, error)
 	// WriteKey locks the current record before applying a partial update.
-	WriteKey(context.Context, Actor, string, string, func(context.Context, *access.Key) error) (access.Key, error)
+	WriteKey(context.Context, access.Actor, string, string, func(context.Context, *access.Key) error) (access.Key, error)
 }
 
 type Keys struct {
@@ -48,7 +48,7 @@ type Patch struct {
 	Revoked    *bool
 }
 
-func (c Keys) Issue(ctx context.Context, actor Actor, in Issue) (string, access.Key, error) {
+func (c Keys) Issue(ctx context.Context, actor access.Actor, in Issue) (string, access.Key, error) {
 	raw, record, err := seal.GenerateAPIKey(c.Prefix)
 	if err != nil {
 		return "", access.Key{}, err
@@ -72,7 +72,7 @@ func (c Keys) Issue(ctx context.Context, actor Actor, in Issue) (string, access.
 	return raw, key, nil
 }
 
-func (c Keys) Update(ctx context.Context, actor Actor, id string, p Patch, now time.Time) (access.Key, error) {
+func (c Keys) Update(ctx context.Context, actor access.Actor, id string, p Patch, now time.Time) (access.Key, error) {
 	if p.Inherit && p.Allowed != nil {
 		return access.Key{}, domain.Invalid("allowed", "set either inherit or allowed")
 	}
@@ -128,7 +128,7 @@ func (c Keys) validate(ctx context.Context, k *access.Key) error {
 	return k.Validate()
 }
 
-func (c Keys) Delete(ctx context.Context, actor Actor, id string) error {
+func (c Keys) Delete(ctx context.Context, actor access.Actor, id string) error {
 	if id == actor.Key {
 		return domain.Invalid("key", "cannot delete the current key")
 	}

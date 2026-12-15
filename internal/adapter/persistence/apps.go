@@ -8,12 +8,13 @@ import (
 
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/audit"
 	"github.com/luminyra/weir/internal/domain/spend"
 
 	"github.com/luminyra/cask"
 	"github.com/luminyra/toll/budget"
-	"github.com/luminyra/weir/internal/application/apps"
 	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain/app"
 )
 
@@ -43,7 +44,7 @@ func (s *Store) Application(ctx context.Context, ref string) (app.Application, e
 }
 
 func (s *Store) Applications(ctx context.Context, limit int, after string) ([]app.Application, string, error) {
-	p, err := page(ctx, s.applications, nil, "name", PageQuery{Limit: limit, After: after}, plain(applicationPO.domain))
+	p, err := findPage(ctx, s.applications, nil, "name", page.Query{Limit: limit, After: after}, plain(applicationPO.domain))
 	return p.Items, p.Next, err
 }
 
@@ -73,7 +74,7 @@ func (s *Store) revise(ctx context.Context) (int64, error) {
 	return row.Revision, err
 }
 
-func (s *Store) Commit(ctx context.Context, actor apps.Actor, action string, a *app.Application) error {
+func (s *Store) Commit(ctx context.Context, actor access.Actor, action string, a *app.Application) error {
 	return s.Tx(ctx, func(ctx context.Context) error {
 		rev, err := s.revise(ctx)
 		if err != nil {
@@ -115,7 +116,7 @@ func (s *Store) Commit(ctx context.Context, actor apps.Actor, action string, a *
 		if err != nil {
 			return mapErr(err)
 		}
-		return s.Audit(ctx, AuditEntry{ActorKeyID: actor.Key, ActorMemberID: &actor.Member, Action: action, Resource: "application", ResourceID: a.ID.String(), Detail: map[string]any{"name": a.Name, "disabled": a.Disabled, "allowed": a.Allowed, "ward_issuer": a.WardIssuer, "ward_app_id": a.WardAppID, "revision": rev}})
+		return s.Audit(ctx, audit.Entry{ActorKeyID: actor.Key, ActorMemberID: &actor.Member, Action: action, Resource: "application", ResourceID: a.ID.String(), Detail: map[string]any{"name": a.Name, "disabled": a.Disabled, "allowed": a.Allowed, "ward_issuer": a.WardIssuer, "ward_app_id": a.WardAppID, "revision": rev}})
 	})
 }
 
@@ -163,7 +164,7 @@ func (s *Store) Access(ctx context.Context, id string) (inference.Principal, err
 
 // WriteKey serializes policy changes with their audit and revision. A partial
 // update always applies to the latest committed key, including revocation.
-func (s *Store) WriteKey(ctx context.Context, actor apps.Actor, action, id string, apply func(context.Context, *access.Key) error) (access.Key, error) {
+func (s *Store) WriteKey(ctx context.Context, actor access.Actor, action, id string, apply func(context.Context, *access.Key) error) (access.Key, error) {
 	var key access.Key
 	err := s.Tx(ctx, func(ctx context.Context) error {
 		revision, err := s.revise(ctx)
@@ -195,7 +196,7 @@ func (s *Store) WriteKey(ctx context.Context, actor apps.Actor, action, id strin
 		if err != nil {
 			return err
 		}
-		return s.Audit(ctx, AuditEntry{ActorKeyID: actor.Key, ActorMemberID: &actor.Member, Action: action, Resource: "key", ResourceID: id,
+		return s.Audit(ctx, audit.Entry{ActorKeyID: actor.Key, ActorMemberID: &actor.Member, Action: action, Resource: "key", ResourceID: id,
 			Detail: map[string]any{"revision": revision, "application_id": key.ApplicationID, "name": key.Name, "admin": key.Admin, "revoked": key.RevokedAt != nil, "allowed": key.Allowed, "deny_all": key.DenyAll}})
 	})
 	return key, err

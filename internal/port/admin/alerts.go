@@ -6,12 +6,12 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/alert"
 
 	"github.com/luminyra/hail"
 	"github.com/luminyra/hail/bot"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
 
@@ -56,7 +56,7 @@ func (a *API) listAlerts(w http.ResponseWriter, r *http.Request, _ *gateway.Prin
 	if err != nil {
 		return fail(err)
 	}
-	views := store.Page[alertView]{Items: make([]alertView, len(list.Items)), Next: list.Next}
+	views := page.Page[alertView]{Items: make([]alertView, len(list.Items)), Next: list.Next}
 	for i, e := range list.Items {
 		views.Items[i] = viewAlert(e)
 	}

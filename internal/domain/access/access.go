@@ -127,3 +127,19 @@ func (k *Key) Subjects() []string {
 
 	return subjects
 }
+
+// Actor is who performs a change: a member, through a key when there is
+// one, within an application.
+type Actor struct {
+	// Member is the member's ID and Name their name, which messages such
+	// as "disabled by" show.
+	Member uuid.UUID
+	Name   string
+	// Key is the ID of the key the member called with; empty when the
+	// change comes from elsewhere.
+	Key string
+	// Application is the application of the key.
+	Application uuid.UUID
+	// Admin is true when the actor acts as an admin.
+	Admin bool
+}

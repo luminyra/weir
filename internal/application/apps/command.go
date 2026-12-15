@@ -7,18 +7,14 @@ import (
 
 	"github.com/luminyra/weir/internal/domain"
 
+	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/app"
 )
-
-type Actor struct {
-	Member, Application uuid.UUID
-	Key                 string
-}
 
 type Repository interface {
 	Reader
 	// Commit checks the loaded revision and persists the change, audit and notification atomically.
-	Commit(context.Context, Actor, string, *app.Application) error
+	Commit(context.Context, access.Actor, string, *app.Application) error
 }
 
 type Commands struct {
@@ -35,7 +31,7 @@ type Change struct {
 	WardAppID  *string   `json:"ward_app_id"`
 }
 
-func (c Commands) Save(ctx context.Context, actor Actor, ref string, change Change) (app.Application, error) {
+func (c Commands) Save(ctx context.Context, actor access.Actor, ref string, change Change) (app.Application, error) {
 	a := app.Application{ID: uuid.NewV7(), Allowed: []string{}}
 	action := "create"
 	if ref != "" {
@@ -74,7 +70,7 @@ func (c Commands) Save(ctx context.Context, actor Actor, ref string, change Chan
 	return a, err
 }
 
-func (c Commands) Delete(ctx context.Context, actor Actor, ref string) error {
+func (c Commands) Delete(ctx context.Context, actor access.Actor, ref string) error {
 	a, err := c.Repository.Application(ctx, ref)
 	if err != nil {
 		return err

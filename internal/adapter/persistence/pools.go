@@ -11,6 +11,7 @@ import (
 
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/audit"
 
 	"github.com/luminyra/cask"
 	"github.com/luminyra/weir/internal/application/pools"
@@ -100,7 +101,7 @@ func (s *Store) BootstrapPrivate(ctx context.Context, key access.Key, plan pools
 				return err
 			}
 		}
-		return s.Audit(ctx, AuditEntry{ActorMemberID: &plan.Owner.ID, Action: "bootstrap", Resource: "personal", ResourceID: plan.Owner.ID.String(), Detail: map[string]any{"revision": rev, "models": plan.Models}})
+		return s.Audit(ctx, audit.Entry{ActorMemberID: &plan.Owner.ID, Action: "bootstrap", Resource: "personal", ResourceID: plan.Owner.ID.String(), Detail: map[string]any{"revision": rev, "models": plan.Models}})
 	})
 	return plan, err
 }
@@ -110,7 +111,7 @@ func (s *Store) ReplaceMembership(ctx context.Context, st pools.State, provider 
 		if err := s.writePool(ctx, st, provider); err != nil {
 			return err
 		}
-		return s.Audit(ctx, AuditEntry{ActorMemberID: &st.Owner.ID, Action: "update", Resource: "pool", ResourceID: provider, Detail: map[string]any{"revision": rev, "profiles": st.Members[provider]}})
+		return s.Audit(ctx, audit.Entry{ActorMemberID: &st.Owner.ID, Action: "update", Resource: "pool", ResourceID: provider, Detail: map[string]any{"revision": rev, "profiles": st.Members[provider]}})
 	})
 }
 
@@ -132,7 +133,7 @@ func (s *Store) ReplaceModels(ctx context.Context, st pools.State) (int64, error
 		if err != nil {
 			return err
 		}
-		return s.Audit(ctx, AuditEntry{ActorMemberID: &st.Owner.ID, Action: "update", Resource: "models", ResourceID: st.Owner.ID.String(), Detail: map[string]any{"revision": rev, "models": st.Models}})
+		return s.Audit(ctx, audit.Entry{ActorMemberID: &st.Owner.ID, Action: "update", Resource: "models", ResourceID: st.Owner.ID.String(), Detail: map[string]any{"revision": rev, "models": st.Models}})
 	})
 }
 

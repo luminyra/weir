@@ -5,6 +5,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/alert"
 
@@ -70,8 +71,8 @@ func (s *Store) AlertEndpoints(ctx context.Context) ([]alert.Endpoint, error) {
 }
 
 // AlertEndpointsPage lists alert endpoints by name.
-func (s *Store) AlertEndpointsPage(ctx context.Context, q PageQuery) (Page[alert.Endpoint], error) {
-	return page(ctx, s.alerts, nil, "name", q, s.alertDomain)
+func (s *Store) AlertEndpointsPage(ctx context.Context, q page.Query) (page.Page[alert.Endpoint], error) {
+	return findPage(ctx, s.alerts, nil, "name", q, s.alertDomain)
 }
 
 // AlertEndpoint returns an alert endpoint by ID.

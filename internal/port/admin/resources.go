@@ -23,6 +23,7 @@ import (
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/application/apps"
+	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
 
@@ -384,7 +385,7 @@ func (a *API) listProviders(w http.ResponseWriter, r *http.Request, _ *gateway.P
 	if err != nil {
 		return fail(err)
 	}
-	views := store.Page[providerView]{Items: make([]providerView, len(list.Items)), Next: list.Next}
+	views := page.Page[providerView]{Items: make([]providerView, len(list.Items)), Next: list.Next}
 	for i, p := range list.Items {
 		views.Items[i] = viewProvider(p)
 	}

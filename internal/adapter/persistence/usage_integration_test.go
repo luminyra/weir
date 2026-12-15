@@ -11,6 +11,7 @@ import (
 
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
+	"github.com/luminyra/weir/internal/application/page"
 )
 
 func TestDropUsageBefore(t *testing.T) {
@@ -40,7 +41,7 @@ func TestDropUsageBefore(t *testing.T) {
 	if err != nil || !slices.Equal(dropped, []string{"usage_logs_202501"}) {
 		t.Fatalf("dropped %v, %v", dropped, err)
 	}
-	recent, err := st.UsagePage(ctx, store.UsageFilter{}, store.PageQuery{})
+	recent, err := st.UsagePage(ctx, store.UsageFilter{}, page.Query{})
 	if err != nil || len(recent.Items) != 2 {
 		t.Errorf("left %d rows, %v", len(recent.Items), err)
 	}
@@ -72,14 +73,14 @@ func TestUsageSessions(t *testing.T) {
 	if sum, _ := st.SummarizeUsage(ctx, q); len(sum) != 1 || sum[0].Group != "e" {
 		t.Errorf("one session by route %+v", sum)
 	}
-	page, err := st.UsagePage(ctx, store.UsageFilter{Session: "s1"}, store.PageQuery{})
-	if err != nil || len(page.Items) != 2 || page.Items[0].Session != "s1" {
-		t.Errorf("recent of a session %+v %v", page.Items, err)
+	session, err := st.UsagePage(ctx, store.UsageFilter{Session: "s1"}, page.Query{})
+	if err != nil || len(session.Items) != 2 || session.Items[0].Session != "s1" {
+		t.Errorf("recent of a session %+v %v", session.Items, err)
 	}
-	if all, _ := st.UsagePage(ctx, store.UsageFilter{}, store.PageQuery{}); len(all.Items) != 4 {
+	if all, _ := st.UsagePage(ctx, store.UsageFilter{}, page.Query{}); len(all.Items) != 4 {
 		t.Errorf("recent of all: %d", len(all.Items))
 	}
-	traced, err := st.UsagePage(ctx, store.UsageFilter{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736"}, store.PageQuery{})
+	traced, err := st.UsagePage(ctx, store.UsageFilter{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736"}, page.Query{})
 	if err != nil || len(traced.Items) != 1 || traced.Items[0].TraceID != "4bf92f3577b34da6a3ce929d0e0e4736" {
 		t.Errorf("recent of a trace %+v %v", traced.Items, err)
 	}

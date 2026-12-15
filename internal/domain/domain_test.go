@@ -198,3 +198,14 @@ func TestNesting(t *testing.T) {
 		t.Errorf("kind: %v", err)
 	}
 }
+
+func TestViolation(t *testing.T) {
+	err := domain.Violation("you cannot delete yourself")
+	if !errors.Is(err, domain.ErrInvalid) || err.Error() != "you cannot delete yourself" {
+		t.Errorf("violation %v", err)
+	}
+	var fe *domain.FieldError
+	if errors.As(err, &fe) {
+		t.Error("a violation names a field")
+	}
+}

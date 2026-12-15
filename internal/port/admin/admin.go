@@ -32,6 +32,8 @@ import (
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/application/apps"
+	"github.com/luminyra/weir/internal/application/changes"
+	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain/app"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
@@ -46,6 +48,7 @@ type API struct {
 	appCommands apps.Commands
 	appQueries  apps.Queries
 	store       *store.Store
+	changes     *changes.Service
 	gw          *gateway.Gateway
 	tracker     *budget.Tracker
 	reload      func(context.Context) error
@@ -110,6 +113,7 @@ func New(o Options) *API {
 		appKeys:     apps.Keys{Repository: o.Store, Prefix: gateway.KeyPrefix},
 		appCommands: apps.Commands{Repository: o.Store, TrustedWard: o.TrustedWard},
 		appQueries:  apps.Queries{Reader: o.Store},
+		changes:     &changes.Service{Store: o.Store, Reload: o.Reload, Logger: o.Logger},
 		store:       o.Store, gw: o.Gateway, tracker: o.Tracker, reload: o.Reload, logger: o.Logger, now: time.Now, client: o.Client, alerts: o.Alerts,
 		prices: o.Prices, catalog: o.Catalog, syncCatalogFn: o.SyncCatalog, readQuota: o.ReadQuota}
 	if a.logger == nil {
@@ -294,19 +298,7 @@ func reply(w http.ResponseWriter, status int, v any) error { return trans.WriteJ
 
 // changed audits a change and makes every instance reload.
 func (a *API) changed(ctx context.Context, p *gateway.Principal, action, resource, id string, detail map[string]any) {
-	member := p.Member.ID
-	if err := a.store.Audit(ctx, store.AuditEntry{ActorKeyID: p.Key.ID, ActorMemberID: &member, Action: action,
-		Resource: resource, ResourceID: id, Detail: detail}); err != nil {
-		a.logger.ErrorContext(ctx, "cannot write the audit log", slog.Any("error", err))
-	}
-	if err := a.store.Notify(ctx); err != nil {
-		a.logger.WarnContext(ctx, "cannot notify other instances", slog.Any("error", err))
-	}
-	if a.reload != nil {
-		if err := a.reload(ctx); err != nil {
-			a.logger.ErrorContext(ctx, "reload after a change failed", slog.Any("error", err))
-		}
-	}
+	a.changes.Record(ctx, actorOf(p), action, resource, id, detail)
 }
 
 func parseID(s string) (uuid.UUID, bool) {
@@ -315,21 +307,21 @@ func parseID(s string) (uuid.UUID, bool) {
 }
 
 // pageQuery reads limit and after, the cursor of the previous page.
-func pageQuery(r *http.Request) (store.PageQuery, error) {
-	q := store.PageQuery{After: r.URL.Query().Get("after")}
+func pageQuery(r *http.Request) (page.Query, error) {
+	q := page.Query{After: r.URL.Query().Get("after")}
 	if v := r.URL.Query().Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n <= 0 {
 			return q, badRequest("limit must be a positive number")
 		}
-		q.Limit = min(n, store.MaxPage)
+		q.Limit = min(n, page.Max)
 	}
 	return q, nil
 }
 
 // replyPage writes a page as {name: items, "next": cursor}, without next
 // on the last page.
-func replyPage[T any](w http.ResponseWriter, name string, p store.Page[T]) error {
+func replyPage[T any](w http.ResponseWriter, name string, p page.Page[T]) error {
 	body := map[string]any{name: p.Items}
 	if p.Next != "" {
 		body["next"] = p.Next

@@ -11,6 +11,7 @@ import (
 
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/audit"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/upstream"
@@ -821,20 +822,8 @@ type auditPO struct {
 	Detail        cask.JSON[map[string]any] `db:"detail"`
 }
 
-// AuditEntry is one administrative change.
-type AuditEntry struct {
-	ID            uuid.UUID      `json:"id"`
-	CreatedAt     time.Time      `json:"created_at"`
-	ActorKeyID    string         `json:"actor_key_id,omitempty"`
-	ActorMemberID *uuid.UUID     `json:"actor_member_id,omitempty"`
-	Action        string         `json:"action"`
-	Resource      string         `json:"resource"`
-	ResourceID    string         `json:"resource_id,omitempty"`
-	Detail        map[string]any `json:"detail,omitempty"`
-}
-
 // Audit records an entry.
-func (s *Store) Audit(ctx context.Context, e AuditEntry) error {
+func (s *Store) Audit(ctx context.Context, e audit.Entry) error {
 	detail := e.Detail
 	if detail == nil {
 		detail = map[string]any{}
@@ -844,8 +833,8 @@ func (s *Store) Audit(ctx context.Context, e AuditEntry) error {
 	return s.audit.Insert(ctx, &po)
 }
 
-func (po auditPO) domain() AuditEntry {
-	return AuditEntry{ID: po.ID, CreatedAt: po.CreatedAt, ActorKeyID: po.ActorKeyID, ActorMemberID: po.ActorMemberID,
+func (po auditPO) domain() audit.Entry {
+	return audit.Entry{ID: po.ID, CreatedAt: po.CreatedAt, ActorKeyID: po.ActorKeyID, ActorMemberID: po.ActorMemberID,
 		Action: po.Action, Resource: po.Resource, ResourceID: po.ResourceID, Detail: po.Detail.V}
 }
 

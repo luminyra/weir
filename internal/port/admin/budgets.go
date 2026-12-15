@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/spend"
 
 	"github.com/luminyra/toll"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
 
@@ -99,7 +99,7 @@ func (a *API) listBudgets(w http.ResponseWriter, r *http.Request, _ *gateway.Pri
 	if err != nil {
 		return fail(err)
 	}
-	out := store.Page[budgetView]{Items: make([]budgetView, 0, len(list.Items)), Next: list.Next}
+	out := page.Page[budgetView]{Items: make([]budgetView, 0, len(list.Items)), Next: list.Next}
 	for _, b := range list.Items {
 		v, err := a.budgetView(r, b.Subject)
 		if err != nil {

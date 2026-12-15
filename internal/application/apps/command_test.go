@@ -5,6 +5,7 @@ import (
 	"testing"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/app"
 )
 
@@ -15,7 +16,7 @@ type memory struct {
 }
 
 func (m *memory) Application(context.Context, string) (app.Application, error) { return m.current, nil }
-func (m *memory) Commit(_ context.Context, _ Actor, _ string, a *app.Application) error {
+func (m *memory) Commit(_ context.Context, _ access.Actor, _ string, a *app.Application) error {
 	m.current = *a
 	m.commits++
 	return nil
@@ -24,7 +25,7 @@ func (m *memory) Commit(_ context.Context, _ Actor, _ string, a *app.Application
 func TestGrantsAndLink(t *testing.T) {
 	r := &memory{}
 	c := Commands{Repository: r}
-	actor := Actor{Application: uuid.NewV7()}
+	actor := access.Actor{Application: uuid.NewV7()}
 	name := "tool"
 	a, err := c.Save(t.Context(), actor, "", Change{Name: &name})
 	if err != nil || a.Allows("chat") {
