@@ -13,10 +13,10 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers pgx
 	"github.com/luminyra/cask"
+	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/toll/budget"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/alerts"
-	"github.com/luminyra/weir/internal/secret"
 )
 
 // URL creates an empty schema and returns a connection URL whose
@@ -49,13 +49,13 @@ func URL(t testing.TB) string {
 }
 
 // Keyring returns a keyring with one fixed test key.
-func Keyring(t testing.TB) *secret.Keyring {
+func Keyring(t testing.TB) *safe.Keyring {
 	t.Helper()
-	k, err := secret.NewKeyring("1", map[string][]byte{"1": make([]byte, 32)})
+	k, err := safe.NewKeyring(safe.Key{ID: "1", Secret: make([]byte, 32)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return k
+	return k.WithScheme("wenc1")
 }
 
 // Store returns a store on a fresh schema with weir's and the budget

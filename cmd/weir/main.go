@@ -23,12 +23,12 @@ import (
 	"strings"
 
 	"github.com/luminyra/seal"
+	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/personal"
 	"github.com/luminyra/weir/internal/port/cli"
 	"github.com/luminyra/weir/internal/port/gateway"
-	"github.com/luminyra/weir/internal/secret"
 	"github.com/luminyra/weir/internal/weir"
 )
 
@@ -112,7 +112,7 @@ func migrate(ctx context.Context, args []string, env cli.Env) error {
 }
 
 func keygen(w io.Writer) error {
-	_, err := fmt.Fprintln(w, secret.NewKey())
+	_, err := fmt.Fprintln(w, safe.GenerateKey())
 	return err
 }
 

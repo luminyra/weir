@@ -15,7 +15,7 @@ require (
 	github.com/luminyra/obs/otelcask v0.1.1
 	github.com/luminyra/obs/telemetry v0.5.0
 	github.com/luminyra/resil v0.5.0
-	github.com/luminyra/seal v0.3.0
+	github.com/luminyra/seal v0.4.0
 	github.com/luminyra/sl v0.3.0
 	github.com/luminyra/srv v0.4.0
 	github.com/luminyra/tick v0.2.0

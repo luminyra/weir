@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -16,11 +17,11 @@ import (
 	"github.com/luminyra/codec/yaml"
 	"github.com/luminyra/hail"
 	"github.com/luminyra/obs/telemetry"
+	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/weir/internal/domain/core"
-	"github.com/luminyra/weir/internal/secret"
 )
 
 // Config is the whole configuration file. Sections tagged reload:"restart"
@@ -210,8 +211,13 @@ type Secrets struct {
 	Previous map[string]string `yaml:"previous" secret:"true"`
 }
 
-// Keyring builds the keyring.
-func (s Secrets) Keyring() (*secret.Keyring, error) {
+// Scheme starts weir's sealed values: "wenc1:<key ID>:<base64url>", the
+// text form of seal/safe under weir's own label.
+const Scheme = "wenc1"
+
+// Keyring builds the keyring: the current key seals, and it and the
+// previous keys open.
+func (s Secrets) Keyring() (*safe.Keyring, error) {
 	raw := s.Key
 	if s.KeyFile != "" {
 		data, err := os.ReadFile(s.KeyFile)
@@ -223,22 +229,26 @@ func (s Secrets) Keyring() (*secret.Keyring, error) {
 	if raw == "" {
 		return nil, errors.New("secrets.key: required; generate one with `weir keygen`")
 	}
-	key, err := secret.ParseKey(raw)
+	key, err := safe.ParseKey(raw)
 	if err != nil {
 		return nil, fmt.Errorf("secrets.key: %w", err)
 	}
-	keys := map[string][]byte{s.KeyID: key}
-	for id, v := range s.Previous {
+	keys := []safe.Key{{ID: s.KeyID, Secret: key}}
+	for _, id := range slices.Sorted(maps.Keys(s.Previous)) {
 		if id == s.KeyID {
 			continue
 		}
-		k, err := secret.ParseKey(v)
+		k, err := safe.ParseKey(s.Previous[id])
 		if err != nil {
 			return nil, fmt.Errorf("secrets.previous.%s: %w", id, err)
 		}
-		keys[id] = k
+		keys = append(keys, safe.Key{ID: id, Secret: k})
 	}
-	return secret.NewKeyring(s.KeyID, keys)
+	ring, err := safe.NewKeyring(keys...)
+	if err != nil {
+		return nil, fmt.Errorf("secrets: %w", err)
+	}
+	return ring.WithScheme(Scheme), nil
 }
 
 // Gateway tunes request handling.

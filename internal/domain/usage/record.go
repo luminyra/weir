@@ -2,9 +2,10 @@
 package usage
 
 import (
-	"github.com/luminyra/toll"
 	"time"
 	"uuid"
+
+	"github.com/luminyra/toll"
 )
 
 // Record is one request's record.

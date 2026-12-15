@@ -10,11 +10,11 @@ import (
 	"uuid"
 
 	"github.com/luminyra/cask"
+	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/weir/internal/adapter/persistence/migrations"
 	"github.com/luminyra/weir/internal/domain/app"
 	"github.com/luminyra/weir/internal/domain/core"
-	"github.com/luminyra/weir/internal/secret"
 )
 
 // Channel is the PostgreSQL notification channel that tells every weir
@@ -24,7 +24,7 @@ const Channel = "weir_config"
 // Store reads and writes weir's tables.
 type Store struct {
 	db   *cask.DB
-	keys *secret.Keyring
+	keys *safe.Keyring
 	now  func() time.Time
 
 	members      *cask.Table[memberPO]
@@ -42,7 +42,7 @@ type Store struct {
 }
 
 // New returns a store on db that seals credentials with keys.
-func New(db *cask.DB, keys *secret.Keyring) *Store {
+func New(db *cask.DB, keys *safe.Keyring) *Store {
 	return &Store{
 		db: db, keys: keys, now: time.Now,
 		members:      db.Table[memberPO]("members"),
@@ -511,7 +511,7 @@ type credentialPO struct {
 }
 
 func (s *Store) credentialDomain(po credentialPO) (core.Credential, error) {
-	secret, err := s.keys.Open(po.Secret, po.ID.String())
+	secret, err := s.keys.OpenString(po.Secret, po.ID.String())
 	if err != nil {
 		return core.Credential{}, errors.Join(errors.New("credential "+po.Label+" of provider "+po.ProviderID.String()+" does not decrypt; check secrets.key"), err)
 	}
@@ -524,7 +524,7 @@ func (s *Store) credentialDomain(po credentialPO) (core.Credential, error) {
 
 func (s *Store) credentialRow(c *core.Credential) credentialPO {
 	return credentialPO{
-		ID: c.ID, ProviderID: c.ProviderID, Label: c.Label, Secret: s.keys.Seal(c.Secret, c.ID.String()), Weight: c.Weight,
+		ID: c.ID, ProviderID: c.ProviderID, Label: c.Label, Secret: s.keys.SealString(c.Secret, c.ID.String()), Weight: c.Weight,
 		Disabled: c.Disabled, DisabledReason: c.DisabledReason, DisabledBy: c.DisabledBy,
 		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	}
@@ -617,14 +617,14 @@ func (s *Store) ResealCredentials(ctx context.Context) (int, error) {
 	}
 	n := 0
 	for _, po := range rows {
-		if !s.keys.Stale(po.Secret) {
+		if !s.keys.StaleString(po.Secret) {
 			continue
 		}
 		c, err := s.credentialDomain(po)
 		if err != nil {
 			return n, err
 		}
-		po.Secret = s.keys.Seal(c.Secret, po.ID.String())
+		po.Secret = s.keys.SealString(c.Secret, po.ID.String())
 		if err := s.credentials.Update(ctx, &po, &po.Secret); err != nil {
 			return n, err
 		}
@@ -635,7 +635,7 @@ func (s *Store) ResealCredentials(ctx context.Context) (int, error) {
 		return n, err
 	}
 	for _, po := range alerts {
-		if !s.keys.Stale(po.URL) && !s.keys.Stale(po.Secret) {
+		if !s.keys.StaleString(po.URL) && !s.keys.StaleString(po.Secret) {
 			continue
 		}
 		e, err := s.alertDomain(po)

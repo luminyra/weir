@@ -23,11 +23,11 @@ type alertEndpointPO struct {
 
 func (s *Store) alertDomain(po alertEndpointPO) (core.AlertEndpoint, error) {
 	owner := po.ID.String()
-	u, err := s.keys.Open(po.URL, owner)
+	u, err := s.keys.OpenString(po.URL, owner)
 	if err != nil {
 		return core.AlertEndpoint{}, err
 	}
-	secret, err := s.keys.Open(po.Secret, owner)
+	secret, err := s.keys.OpenString(po.Secret, owner)
 	if err != nil {
 		return core.AlertEndpoint{}, err
 	}
@@ -44,7 +44,7 @@ func (s *Store) alertRow(e *core.AlertEndpoint) alertEndpointPO {
 		events = []string{}
 	}
 	return alertEndpointPO{
-		ID: e.ID, Name: e.Name, URL: s.keys.Seal(e.URL, owner), Format: string(e.Format), Secret: s.keys.Seal(e.Secret, owner),
+		ID: e.ID, Name: e.Name, URL: s.keys.SealString(e.URL, owner), Format: string(e.Format), Secret: s.keys.SealString(e.Secret, owner),
 		Events: cask.JSON[[]string]{V: events}, Disabled: e.Disabled, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
 	}
 }

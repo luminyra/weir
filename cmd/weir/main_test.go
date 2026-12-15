@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/weir/internal/port/cli"
-	"github.com/luminyra/weir/internal/secret"
 	"github.com/luminyra/weir/internal/weir"
 )
 
@@ -31,7 +31,7 @@ func TestCommands(t *testing.T) {
 	if err := run(t.Context(), []string{"keygen"}, env); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := secret.ParseKey(out.String()); err != nil {
+	if _, err := safe.ParseKey(out.String()); err != nil {
 		t.Errorf("keygen printed %q: %v", out.String(), err)
 	}
 	out.Reset()

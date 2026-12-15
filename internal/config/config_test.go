@@ -1,14 +1,16 @@
 package config
 
 import (
+	"bytes"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/toll"
-	"github.com/luminyra/weir/internal/secret"
 )
 
 func TestDecode(t *testing.T) {
@@ -92,12 +94,12 @@ func TestValidate(t *testing.T) {
 }
 
 func TestKeyring(t *testing.T) {
-	k1, k2 := secret.NewKey(), secret.NewKey()
+	k1, k2 := safe.GenerateKey(), safe.GenerateKey()
 	ring, err := Secrets{Key: k1, KeyID: "2", Previous: map[string]string{"1": k2, "2": k2}}.Keyring()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := ring.Seal("x", "o"); !strings.HasPrefix(v, "wenc1:2:") {
+	if v := ring.SealString("x", "o"); !strings.HasPrefix(v, "wenc1:2:") {
 		t.Errorf("sealed with %q", v)
 	}
 	file := filepath.Join(t.TempDir(), "key")
@@ -114,6 +116,39 @@ func TestKeyring(t *testing.T) {
 		if _, err := s.Keyring(); err == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+// TestSealedVectors opens values that weir's own AES-GCM sealing wrote
+// before it moved to seal/safe, so that credentials in existing databases
+// still open.
+func TestSealedVectors(t *testing.T) {
+	cur := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	old := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32))
+	ring, err := Secrets{Key: cur, KeyID: "1", Previous: map[string]string{"old": old}}.Keyring()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []struct{ sealed, owner, plain string }{
+		{"wenc1:1:KXVmR-FfAUON8Vb7CxfPg0YG1STNyIDlf-2XfjfyYm6zEROooYbmKqGWzc4S", "0193b1a2-0000-7000-8000-000000000001", "sk-ant-api03-weir"},
+		{"wenc1:old:cQrqVG0_ImSUvwjHjtnJn6XSh489m5fi2Hk4zaj-sURRPMB8IQ8qmoBUaoysFIlbruFsKJI", "alert-owner", "https://hooks.example/abc"},
+	} {
+		got, err := ring.OpenString(v.sealed, v.owner)
+		if err != nil || got != v.plain {
+			t.Errorf("open %s = %q, %v", v.sealed, got, err)
+		}
+		if _, err := ring.OpenString(v.sealed, "other"); err == nil {
+			t.Errorf("%s opened for another owner", v.sealed)
+		}
+	}
+	if !ring.StaleString("wenc1:old:x") || ring.StaleString("wenc1:1:x") || !ring.StaleString("plain") || ring.StaleString("") {
+		t.Error("stale")
+	}
+	if s := ring.SealString("x", "o"); !strings.HasPrefix(s, "wenc1:1:") {
+		t.Errorf("sealed as %q", s)
+	}
+	if ring.SealString("", "o") != "" {
+		t.Error("empty secret sealed")
 	}
 }
 

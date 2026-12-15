@@ -21,11 +21,12 @@ import (
 
 	"github.com/luminyra/cask"
 	"github.com/luminyra/seal"
+	"github.com/luminyra/seal/safe"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
+	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/domain/core"
 	"github.com/luminyra/weir/internal/port/gateway"
-	"github.com/luminyra/weir/internal/secret"
 )
 
 // syncBuffer is a log that tests read while weir writes it.
@@ -81,7 +82,7 @@ func call(t *testing.T, key, method, url, body string) (int, string) {
 
 func TestServe(t *testing.T) {
 	dsn := dbtest.URL(t)
-	key := secret.NewKey()
+	key := safe.GenerateKey()
 	dir := t.TempDir()
 	catalog := filepath.Join(dir, "prices.json")
 	if err := os.WriteFile(catalog, []byte(`[{"model":"up-model","price":{"rates":{"input_tokens":"3","output_tokens":"15"}}}]`), 0o600); err != nil {
@@ -184,8 +185,9 @@ func TestServe(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	raw, _ := secret.ParseKey(key)
-	ring, _ := secret.NewKeyring("1", map[string][]byte{"1": raw})
+	raw, _ := safe.ParseKey(key)
+	ring, _ := safe.NewKeyring(safe.Key{ID: "1", Secret: raw})
+	ring = ring.WithScheme(config.Scheme)
 	st := store.New(db, ring)
 	root := core.Member{Name: "root", Role: core.RoleAdmin}
 	if err := st.CreateMember(t.Context(), &root); err != nil {

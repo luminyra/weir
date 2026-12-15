@@ -56,8 +56,8 @@ github.com/luminyra/obs/telemetry v0.5.0 h1:811D3u+3GxebEEUVESNncBh3ns+ylaiIq6vw
 github.com/luminyra/obs/telemetry v0.5.0/go.mod h1:t4e7ToQju42n5E+3rUqndbTItHApeQDP+kHgLLLHfI8=
 github.com/luminyra/resil v0.5.0 h1:Vp69Ty3t3dSnY2LaaKUfexf02RnqLi21Yp0B5bGm8zI=
 github.com/luminyra/resil v0.5.0/go.mod h1:rMt8WgKQykAz1T4xyGeTbFlvufuBIb7Cyb4W65oVfX0=
-github.com/luminyra/seal v0.3.0 h1:GmVHPJ0VmaGZEt0GvaZl7GI9QmBANBtbPCZ7zAylZJE=
-github.com/luminyra/seal v0.3.0/go.mod h1:sBmiXq3cRu5Pd96apzuWteqGkLo3qsAPiEK1nWcvMTE=
+github.com/luminyra/seal v0.4.0 h1:SepHkpYVab029GPLCrdVtFdlVD3RPlj639hFT9PK5Qs=
+github.com/luminyra/seal v0.4.0/go.mod h1:sBmiXq3cRu5Pd96apzuWteqGkLo3qsAPiEK1nWcvMTE=
 github.com/luminyra/sl v0.3.0 h1:Syd/u4XGhdk+0EqEdiCon1yS5Qm7PI/6Bqkwqfo0DqQ=
 github.com/luminyra/sl v0.3.0/go.mod h1:8m0kDAbbkgsFQss4QutFciDKz1caZql0H48L/WWgHGk=
 github.com/luminyra/srv v0.4.0 h1:eDEg9N7PK1EKvNGADoUvjUX9kblMrC/RdhdCl5YrweM=

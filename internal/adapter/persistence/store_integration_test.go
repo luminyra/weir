@@ -13,12 +13,12 @@ import (
 
 	"github.com/luminyra/cask"
 	"github.com/luminyra/seal"
+	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/toll"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/adapter/persistence/migrations"
 	"github.com/luminyra/weir/internal/domain/core"
-	"github.com/luminyra/weir/internal/secret"
 )
 
 func TestMembersProjectsKeys(t *testing.T) {
@@ -227,7 +227,8 @@ func TestProvidersSealed(t *testing.T) {
 	old := make([]byte, 32)
 	next := make([]byte, 32)
 	next[0] = 1
-	ring, _ := secret.NewKeyring("2", map[string][]byte{"1": old, "2": next})
+	ring, _ := safe.NewKeyring(safe.Key{ID: "2", Secret: next}, safe.Key{ID: "1", Secret: old})
+	ring = ring.WithScheme("wenc1")
 	st2 := store.New(db, ring)
 	n, err := st2.ResealCredentials(ctx)
 	if err != nil || n != 1 {
@@ -414,7 +415,7 @@ func TestCredentialMigration(t *testing.T) {
 		id         uuid.UUID
 		name, cred string
 		disabled   bool
-	}{{refused, "refused", keys.Seal("sk-old", refused.String()), true}, {bare, "ollama", "", false}} {
+	}{{refused, "refused", keys.SealString("sk-old", refused.String()), true}, {bare, "ollama", "", false}} {
 		by := ""
 		if p.disabled {
 			by = core.DisabledAuto

@@ -25,6 +25,7 @@ import (
 	"github.com/luminyra/obs/otelcask"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/resil"
+	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll/budget"
@@ -36,7 +37,6 @@ import (
 	"github.com/luminyra/weir/internal/port/admin"
 	"github.com/luminyra/weir/internal/port/gateway"
 	"github.com/luminyra/weir/internal/pricing"
-	"github.com/luminyra/weir/internal/secret"
 	"github.com/luminyra/weir/internal/usage"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -79,7 +79,7 @@ func Load(args []string, lookup func(string) (string, bool), out io.Writer) (con
 
 // Open opens the database and the store. keys may be nil for commands
 // that read no provider.
-func Open(cfg *config.Config, keys *secret.Keyring, hook cask.Hook) (*cask.DB, *store.Store, error) {
+func Open(cfg *config.Config, keys *safe.Keyring, hook cask.Hook) (*cask.DB, *store.Store, error) {
 	db, err := cask.Open("pgx", cfg.Database, cask.Config{Dialect: cask.Postgres, Hook: hook})
 	if err != nil {
 		return nil, nil, fmt.Errorf("database: %w", err)
