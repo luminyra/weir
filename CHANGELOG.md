@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
+Released as `v0.3.0`.
+
 ### Added
 
 - Speech APIs: `POST /v1/audio/transcriptions` and `/v1/audio/translations` for `transcription` routes, `POST /v1/audio/speech` for `speech` routes, passed through to providers' OpenAI endpoints (Azure OpenAI's v1 and deployment URLs included) with routing, failover before the first byte, cooldowns, sticky sessions, rewrite rules, key limits and budgets as for chat. Uploads are multipart forms of one file, spooled past 1 MiB to a temporary file so that failover resends them without holding them in memory; every response format and streamed transcript events pass through, and speech audio streams back as it comes.
