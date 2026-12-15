@@ -19,12 +19,9 @@ import (
 
 	"github.com/luminyra/hail"
 	"github.com/luminyra/hail/bot"
+	"github.com/luminyra/obs/otelhail"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/trans"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
-	"go.opentelemetry.io/otel/trace/noop"
 )
 
 // Table is the hail queue table of the deliveries.
@@ -68,7 +65,6 @@ type Notifier struct {
 	queue      *hail.Queue
 	dispatcher *hail.Dispatcher
 	sender     *bot.Sender
-	tracer     trace.Tracer
 }
 
 // New returns a notifier that queues in db.
@@ -79,11 +75,20 @@ func New(db *sql.DB, st Store, cfg Config) (*Notifier, error) {
 	if cfg.now == nil {
 		cfg.now = time.Now
 	}
-	q, err := hail.NewQueue(db, hail.QueueConfig{Table: Table, TxOf: cfg.TxOf})
+	qc := hail.QueueConfig{Table: Table, TxOf: cfg.TxOf}
+	dc := hail.DispatcherConfig{Lifetime: cfg.Lifetime, Logger: cfg.Logger}
+	if ins := cfg.Telemetry; ins != nil {
+		// Each attempt is a span in the trace that raised the alert, and
+		// the outcomes are measured.
+		qc.Inject, dc.Extract = otelhail.Inject(ins), otelhail.Extract(ins)
+		dc.Middleware = []hail.Middleware{otelhail.Middleware(ins)}
+		dc.OnOutcome = otelhail.OnOutcome(ins, nil)
+	}
+	q, err := hail.NewQueue(db, qc)
 	if err != nil {
 		return nil, err
 	}
-	n := &Notifier{store: st, cfg: cfg, queue: q, tracer: noop.NewTracerProvider().Tracer(""),
+	n := &Notifier{store: st, cfg: cfg, queue: q,
 		sender: &bot.Sender{UserAgent: "weir", Client: cfg.Client, Now: cfg.now}}
 	if cfg.Client == nil {
 		n.sender.Client, err = client(cfg.AllowPrivateNetworks)
@@ -94,24 +99,17 @@ func New(db *sql.DB, st Store, cfg Config) (*Notifier, error) {
 			n.sender.Client.Transport = ins.HTTPTransport(n.sender.Client.Transport)
 		}
 	}
-	if cfg.Telemetry != nil {
-		n.tracer = cfg.Telemetry.TracerProvider().Tracer(instrumentation)
+	dc.Send = n.sender.Send
+	dc.DeadLetter = func(ctx context.Context, e hail.Event, err error) error {
+		cfg.Logger.WarnContext(ctx, "alert given up", slog.String("endpoint", e.Tenant), slog.String("type", e.Type), slog.Any("error", err))
+		return nil
 	}
-	n.dispatcher, err = hail.NewDispatcher(q, hail.ResolverFunc(n.resolve), hail.DispatcherConfig{
-		Lifetime: cfg.Lifetime, Send: n.send, Logger: cfg.Logger,
-		DeadLetter: func(ctx context.Context, e hail.Event, err error) error {
-			cfg.Logger.WarnContext(ctx, "alert given up", slog.String("endpoint", e.Tenant), slog.String("type", e.Type), slog.Any("error", err))
-			return nil
-		},
-	})
+	n.dispatcher, err = hail.NewDispatcher(q, hail.ResolverFunc(n.resolve), dc)
 	if err != nil {
 		return nil, err
 	}
 	return n, nil
 }
-
-// instrumentation names the tracer of deliveries.
-const instrumentation = "github.com/luminyra/weir"
 
 // client is hail's own client: it follows no redirect and, unless private
 // networks are allowed, refuses internal addresses.
@@ -197,7 +195,7 @@ func (n *Notifier) SendTest(ctx context.Context, ep alert.Endpoint) error {
 	if err != nil {
 		return err
 	}
-	return n.send(ctx, hail.Delivery{Event: ev, Endpoint: target, Attempt: 1})
+	return n.sender.Send(ctx, hail.Delivery{Event: ev, Endpoint: target, Attempt: 1})
 }
 
 func accepts(patterns []string, t string) bool {
@@ -246,19 +244,6 @@ func (n *Notifier) endpoint(ep alert.Endpoint) (hail.Endpoint, error) {
 		return hail.Endpoint{}, errors.Join(hail.ErrNoEndpoint, err)
 	}
 	return out, nil
-}
-
-// send posts a delivery, signed as its bot asks at the time it is sent.
-func (n *Notifier) send(ctx context.Context, d hail.Delivery) (err error) {
-	ctx, span := n.tracer.Start(ctx, "alert.deliver", trace.WithAttributes(
-		attribute.String("weir.alert.type", d.Event.Type), attribute.String("weir.alert.endpoint", d.Event.Tenant)))
-	defer func() {
-		if err != nil {
-			span.SetStatus(codes.Error, err.Error())
-		}
-		span.End()
-	}()
-	return n.sender.Send(ctx, d)
 }
 
 // titles are the headlines of the alert types.
