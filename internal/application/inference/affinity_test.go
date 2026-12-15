@@ -79,15 +79,20 @@ func TestAffinityBounds(t *testing.T) {
 	a = newAffinity(2, shared, slog.New(slog.DiscardHandler))
 	a.Set(ctx, "k2", "t2", now, time.Hour)
 	<-shared.saved
-	a.Set(ctx, "k2", "t2", now.Add(3*time.Minute), time.Minute)
+	a.Set(ctx, "k2", "t2", now.Add(affinitySaveEvery/2), time.Minute)
 	if a.Get(ctx, "k2", now.Add(30*time.Minute)) != "t2" {
 		t.Error("a longer cache was cut short")
 	}
-	select {
-	case <-shared.saved:
+	// Set records the save time synchronously, even when the shared
+	// write has not yet run. Inspect it before waiting for the next save.
+	if !a.m["k2"].saved.Equal(now) {
 		t.Error("saved a repeat")
-	default:
 	}
+	a.Set(ctx, "k2", "t2", now.Add(affinitySaveEvery), time.Minute)
+	if !a.m["k2"].saved.Equal(now.Add(affinitySaveEvery)) {
+		t.Fatal("did not save at the next interval")
+	}
+	<-shared.saved
 	// A failing shared store answers nothing.
 	if got := a.Get(ctx, "unknown", now); got != "" {
 		t.Errorf("got %q", got)
