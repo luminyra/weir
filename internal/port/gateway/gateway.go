@@ -27,9 +27,9 @@ import (
 	"github.com/luminyra/resil"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/weir/internal/adapter/catalog"
+	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/application/inference"
-	"github.com/luminyra/weir/internal/catalog"
-	"github.com/luminyra/weir/internal/pricing"
 	"go.opentelemetry.io/otel/trace"
 )
 

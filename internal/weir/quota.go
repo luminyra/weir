@@ -4,9 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/luminyra/weir/internal/domain/alert"
 	"github.com/luminyra/weir/internal/domain/upstream"
-
-	"github.com/luminyra/weir/internal/alerts"
 )
 
 // quotaLease is the lease of the instance that reads quotas.
@@ -22,12 +21,12 @@ func (a *app) quotaRead(ctx context.Context, src upstream.QuotaSource, _, cur up
 	if pct := a.cfg.Alerts.QuotaThreshold; pct > 0 {
 		for _, w := range cur.Windows {
 			if w.Limit > 0 && w.Share()*100 >= float64(pct) {
-				a.emit(ctx, alerts.QuotaLowEvent(cur.Provider, cur.Credential, w.Name, int(w.Share()*100), w.Used, w.Limit, w.Unit, w.ResetsAt))
+				a.emit(ctx, alert.QuotaLowEvent(cur.Provider, cur.Credential, w.Name, int(w.Share()*100), w.Used, w.Limit, w.Unit, w.ResetsAt))
 			}
 		}
 	}
 	if src.LowBalance > 0 && cur.Balance != nil && *cur.Balance < src.LowBalance {
-		a.emit(ctx, alerts.BalanceLowEvent(cur.Provider, cur.Credential, *cur.Balance, src.LowBalance, cur.Currency,
+		a.emit(ctx, alert.BalanceLowEvent(cur.Provider, cur.Credential, *cur.Balance, src.LowBalance, cur.Currency,
 			cur.ReadAt.UTC().Format(time.DateOnly)))
 	}
 }

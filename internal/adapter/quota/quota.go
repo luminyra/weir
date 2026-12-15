@@ -18,7 +18,7 @@ import (
 
 	"github.com/luminyra/weir/internal/domain/upstream"
 
-	"github.com/luminyra/weir/internal/provider"
+	"github.com/luminyra/weir/internal/adapter/provider"
 )
 
 // maxBody caps an answer.

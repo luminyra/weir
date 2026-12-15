@@ -13,7 +13,7 @@ import (
 
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
-	"github.com/luminyra/weir/internal/provider"
+	"github.com/luminyra/weir/internal/adapter/provider"
 )
 
 // passUpstream answers /embeddings and /rerank.

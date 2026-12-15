@@ -12,7 +12,6 @@ import (
 	"github.com/luminyra/hail"
 	"github.com/luminyra/hail/bot"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
-	"github.com/luminyra/weir/internal/alerts"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
 
@@ -31,7 +30,7 @@ func viewAlert(e alert.Endpoint) alertView {
 	return v
 }
 
-func (a *API) emit(ctx context.Context, e alerts.Event) {
+func (a *API) emit(ctx context.Context, e alert.Event) {
 	if a.alerts == nil {
 		return
 	}

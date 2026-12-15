@@ -5,7 +5,7 @@ import (
 
 	"github.com/luminyra/weir/internal/domain/routing"
 
-	"github.com/luminyra/weir/internal/provider"
+	"github.com/luminyra/weir/internal/adapter/provider"
 )
 
 // TargetStatus is what one instance knows of a route's target with one of

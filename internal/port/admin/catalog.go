@@ -10,7 +10,7 @@ import (
 	"github.com/luminyra/errs"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/trans"
-	"github.com/luminyra/weir/internal/catalog"
+	"github.com/luminyra/weir/internal/adapter/catalog"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
 

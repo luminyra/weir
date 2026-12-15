@@ -1,6 +1,4 @@
-// Package usage writes usage records to the database in batches, off the
-// request path.
-package usage
+package persistence
 
 import (
 	"context"
@@ -9,21 +7,20 @@ import (
 	"sync/atomic"
 	"time"
 
-	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 )
 
-// Sink stores records.
-type Sink interface {
-	InsertUsage(ctx context.Context, records []store.Usage) error
+// UsageSink stores records.
+type UsageSink interface {
+	InsertUsage(ctx context.Context, records []Usage) error
 	TouchKeys(ctx context.Context, ids []string, t time.Time) error
 }
 
-// Config tunes a [Writer].
-type Config struct {
+// UsageWriterConfig tunes a [UsageWriter].
+type UsageWriterConfig struct {
 	// Buffer is how many records may wait; more are dropped. Zero means
 	// 10000.
 	Buffer int
@@ -38,17 +35,17 @@ type Config struct {
 	TracerProvider trace.TracerProvider
 }
 
-// Writer batches records. Record never blocks; Run writes.
-type Writer struct {
-	sink    Sink
-	cfg     Config
-	ch      chan store.Usage
+// UsageWriter batches records. Record never blocks; Run writes.
+type UsageWriter struct {
+	sink    UsageSink
+	cfg     UsageWriterConfig
+	ch      chan Usage
 	dropped atomic.Int64
 	tracer  trace.Tracer
 }
 
 // New returns a writer to sink.
-func New(sink Sink, cfg Config) *Writer {
+func NewUsageWriter(sink UsageSink, cfg UsageWriterConfig) *UsageWriter {
 	if cfg.Buffer <= 0 {
 		cfg.Buffer = 10000
 	}
@@ -65,11 +62,11 @@ func New(sink Sink, cfg Config) *Writer {
 	if tp == nil {
 		tp = noop.NewTracerProvider()
 	}
-	return &Writer{sink: sink, cfg: cfg, ch: make(chan store.Usage, cfg.Buffer), tracer: tp.Tracer("github.com/luminyra/weir")}
+	return &UsageWriter{sink: sink, cfg: cfg, ch: make(chan Usage, cfg.Buffer), tracer: tp.Tracer("github.com/luminyra/weir")}
 }
 
 // Record queues a record, or drops it when the buffer is full.
-func (w *Writer) Record(u store.Usage) {
+func (w *UsageWriter) Record(u Usage) {
 	select {
 	case w.ch <- u:
 	default:
@@ -81,14 +78,14 @@ func (w *Writer) Record(u store.Usage) {
 }
 
 // Dropped returns how many records were dropped.
-func (w *Writer) Dropped() int64 { return w.dropped.Load() }
+func (w *UsageWriter) Dropped() int64 { return w.dropped.Load() }
 
 // Run writes records until ctx ends, then writes what is left, waiting up
 // to ten seconds.
-func (w *Writer) Run(ctx context.Context) error {
+func (w *UsageWriter) Run(ctx context.Context) error {
 	ticker := time.NewTicker(w.cfg.Interval)
 	defer ticker.Stop()
-	var pending []store.Usage
+	var pending []Usage
 	for {
 		select {
 		case u := <-w.ch:
@@ -126,7 +123,7 @@ func (w *Writer) Run(ctx context.Context) error {
 
 // write writes up to one batch and returns what is left. A failed batch
 // stays, unless that leaves more than a buffer's worth waiting.
-func (w *Writer) write(ctx context.Context, pending []store.Usage) []store.Usage {
+func (w *UsageWriter) write(ctx context.Context, pending []Usage) []Usage {
 	if len(pending) == 0 {
 		return pending
 	}

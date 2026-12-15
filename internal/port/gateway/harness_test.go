@@ -24,8 +24,8 @@ import (
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/domain/app"
-	"github.com/luminyra/weir/internal/pricing"
 )
 
 // fake is a scripted upstream.

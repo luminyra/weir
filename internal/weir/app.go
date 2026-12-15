@@ -32,14 +32,13 @@ import (
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/weir/internal/adapter/alerts"
+	"github.com/luminyra/weir/internal/adapter/catalog"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
-	"github.com/luminyra/weir/internal/alerts"
-	"github.com/luminyra/weir/internal/catalog"
+	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/port/admin"
 	"github.com/luminyra/weir/internal/port/gateway"
-	"github.com/luminyra/weir/internal/pricing"
-	"github.com/luminyra/weir/internal/usage"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -230,7 +229,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 	if err != nil {
 		return err
 	}
-	writer := usage.New(st, usage.Config{Buffer: cfg.Usage.Buffer, Batch: cfg.Usage.Batch, Interval: cfg.Usage.Interval,
+	writer := store.NewUsageWriter(st, store.UsageWriterConfig{Buffer: cfg.Usage.Buffer, Batch: cfg.Usage.Batch, Interval: cfg.Usage.Interval,
 		Logger: logger, TracerProvider: ins.TracerProvider()})
 	g := cfg.Gateway
 	opts := gateway.Options{
@@ -629,7 +628,7 @@ func (a *app) recoverProvider(ctx context.Context, p upstream.Provider) (bool, e
 	if err != nil || !changed {
 		return changed, err
 	}
-	a.emit(ctx, alerts.ProviderRecoveredEvent(p.Name))
+	a.emit(ctx, alert.ProviderRecoveredEvent(p.Name))
 	if err := a.store.Notify(ctx); err != nil {
 		a.logger.WarnContext(ctx, "cannot notify other instances", slog.Any("error", err))
 	}
@@ -646,7 +645,7 @@ func (d disabler) DisableProvider(ctx context.Context, id uuid.UUID, reason stri
 		return changed, err
 	}
 	if p, err := d.a.store.Provider(ctx, id); err == nil {
-		d.a.emit(ctx, alerts.ProviderDisabledEvent(p.Name, reason))
+		d.a.emit(ctx, alert.ProviderDisabledEvent(p.Name, reason))
 	}
 	if err := d.a.store.Notify(ctx); err != nil {
 		d.a.logger.WarnContext(ctx, "cannot notify other instances", slog.Any("error", err))
@@ -662,7 +661,7 @@ func (d disabler) DisableCredential(ctx context.Context, provider, id uuid.UUID,
 	if p, err := d.a.store.Provider(ctx, provider); err == nil {
 		for _, c := range p.Credentials {
 			if c.ID == id {
-				d.a.emit(ctx, alerts.CredentialDisabledEvent(p.Name, c.Label, reason))
+				d.a.emit(ctx, alert.CredentialDisabledEvent(p.Name, c.Label, reason))
 			}
 		}
 	}
@@ -679,7 +678,7 @@ func (a *app) recoverCredential(ctx context.Context, p upstream.Provider, c upst
 	if err != nil || !changed {
 		return changed, err
 	}
-	a.emit(ctx, alerts.CredentialRecoveredEvent(p.Name, c.Label))
+	a.emit(ctx, alert.CredentialRecoveredEvent(p.Name, c.Label))
 	if err := a.store.Notify(ctx); err != nil {
 		a.logger.WarnContext(ctx, "cannot notify other instances", slog.Any("error", err))
 	}

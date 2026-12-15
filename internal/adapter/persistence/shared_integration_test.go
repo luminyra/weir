@@ -14,9 +14,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/luminyra/resil"
+	"github.com/luminyra/weir/internal/adapter/catalog"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
-	"github.com/luminyra/weir/internal/catalog"
 )
 
 func TestCooldowns(t *testing.T) {

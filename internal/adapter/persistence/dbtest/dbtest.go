@@ -15,8 +15,8 @@ import (
 	"github.com/luminyra/cask"
 	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/weir/internal/adapter/alerts"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
-	"github.com/luminyra/weir/internal/alerts"
 )
 
 // URL creates an empty schema and returns a connection URL whose

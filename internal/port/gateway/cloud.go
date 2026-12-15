@@ -11,8 +11,8 @@ import (
 
 	"github.com/luminyra/weir/internal/domain/upstream"
 
-	"github.com/luminyra/weir/internal/cloud"
-	"github.com/luminyra/weir/internal/provider"
+	"github.com/luminyra/weir/internal/adapter/cloud"
+	"github.com/luminyra/weir/internal/adapter/provider"
 )
 
 // tokens keeps a Vertex AI token source per service account key, so that

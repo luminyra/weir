@@ -28,13 +28,12 @@ import (
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/trans"
+	"github.com/luminyra/weir/internal/adapter/catalog"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
-	"github.com/luminyra/weir/internal/alerts"
+	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/application/apps"
-	"github.com/luminyra/weir/internal/catalog"
 	"github.com/luminyra/weir/internal/domain/app"
 	"github.com/luminyra/weir/internal/port/gateway"
-	"github.com/luminyra/weir/internal/pricing"
 )
 
 // Prefix is the path prefix of the API.
@@ -65,7 +64,7 @@ type API struct {
 // Alerts queues alerts and tests alert endpoints. *alerts.Notifier
 // implements it.
 type Alerts interface {
-	Emit(ctx context.Context, e alerts.Event) error
+	Emit(ctx context.Context, e alert.Event) error
 	SendTest(ctx context.Context, ep alert.Endpoint) error
 }
 

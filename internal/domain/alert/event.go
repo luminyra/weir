@@ -1,17 +1,16 @@
-package alerts
+package alert
 
 import (
 	"fmt"
 	"strconv"
 	"time"
 
-	"github.com/luminyra/hail/bot"
 	"github.com/luminyra/toll"
 )
 
 // ProviderDisabledEvent tells that a provider was turned off.
 func ProviderDisabledEvent(provider, reason string) Event {
-	return Event{Type: ProviderDisabled, Text: fmt.Sprintf("provider %s disabled: %s", provider, reason), Severity: bot.Critical,
+	return Event{Type: ProviderDisabled, Text: fmt.Sprintf("provider %s disabled: %s", provider, reason), Severity: Critical,
 		Data: map[string]any{"provider": provider, "reason": reason}}
 }
 
@@ -24,7 +23,7 @@ func ProviderRecoveredEvent(provider string) Event {
 // CredentialDisabledEvent tells that a credential of a provider was
 // turned off.
 func CredentialDisabledEvent(provider, credential, reason string) Event {
-	return Event{Type: CredentialDisabled, Text: fmt.Sprintf("credential %s of provider %s disabled: %s", credential, provider, reason), Severity: bot.Warning,
+	return Event{Type: CredentialDisabled, Text: fmt.Sprintf("credential %s of provider %s disabled: %s", credential, provider, reason), Severity: Warning,
 		Data: map[string]any{"provider": provider, "credential": credential, "reason": reason}}
 }
 
@@ -38,7 +37,7 @@ func CredentialRecoveredEvent(provider, credential string) Event {
 // CatalogChangedEvent tells that a catalog sync added, removed or repriced
 // models.
 func CatalogChangedEvent(summary string, changes map[string]any) Event {
-	return Event{Type: CatalogChanged, Text: "model catalog changed: " + summary, Severity: bot.Info, Data: changes}
+	return Event{Type: CatalogChanged, Text: "model catalog changed: " + summary, Severity: Info, Data: changes}
 }
 
 // BudgetThresholdEvent tells that a subject spent a share of a limit in a
@@ -48,9 +47,9 @@ func BudgetThresholdEvent(subject, name, window, period string, threshold int, s
 	if name != "" {
 		who = name + " (" + subject + ")"
 	}
-	severity := bot.Warning
+	severity := Warning
 	if threshold >= 100 {
-		severity = bot.Critical
+		severity = Critical
 	}
 	return Event{
 		Type:     BudgetThreshold,

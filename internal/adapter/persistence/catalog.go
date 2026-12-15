@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/luminyra/cask"
-	"github.com/luminyra/weir/internal/catalog"
+	"github.com/luminyra/weir/internal/adapter/catalog"
 )
 
 type catalogPO struct {

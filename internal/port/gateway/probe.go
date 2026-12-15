@@ -14,8 +14,8 @@ import (
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 
-	"github.com/luminyra/weir/internal/provider"
-	"github.com/luminyra/weir/internal/translate"
+	"github.com/luminyra/weir/internal/adapter/provider"
+	"github.com/luminyra/weir/internal/adapter/translate"
 )
 
 // ProbeResult is the outcome of a test request to one provider endpoint.

@@ -24,14 +24,13 @@ import (
 
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/weir/internal/adapter/catalog"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
-	"github.com/luminyra/weir/internal/alerts"
-	"github.com/luminyra/weir/internal/catalog"
+	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/domain/app"
 	"github.com/luminyra/weir/internal/port/admin"
 	"github.com/luminyra/weir/internal/port/gateway"
-	"github.com/luminyra/weir/internal/pricing"
 )
 
 type harness struct {
@@ -48,12 +47,12 @@ type harness struct {
 
 type fakeAlerts struct {
 	mu     sync.Mutex
-	events []alerts.Event
+	events []alert.Event
 	tested []alert.Endpoint
 	fail   error
 }
 
-func (f *fakeAlerts) Emit(_ context.Context, e alerts.Event) error {
+func (f *fakeAlerts) Emit(_ context.Context, e alert.Event) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.events = append(f.events, e)
@@ -641,7 +640,7 @@ func TestAlertEndpoints(t *testing.T) {
 	if r.v["disabled_by"] != nil {
 		t.Errorf("enabled: %s", r.body)
 	}
-	if got := h.alerts.types(); !slices.Equal(got, []string{alerts.ProviderDisabled, alerts.ProviderRecovered}) {
+	if got := h.alerts.types(); !slices.Equal(got, []string{alert.ProviderDisabled, alert.ProviderRecovered}) {
 		t.Errorf("provider alerts %v", got)
 	}
 
@@ -761,7 +760,7 @@ func TestCredentials(t *testing.T) {
 		types = append(types, e.Type)
 	}
 	h.alerts.mu.Unlock()
-	if !slices.Contains(types, alerts.CredentialDisabled) || !slices.Contains(types, alerts.CredentialRecovered) {
+	if !slices.Contains(types, alert.CredentialDisabled) || !slices.Contains(types, alert.CredentialRecovered) {
 		t.Errorf("alerts %v", types)
 	}
 	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/audit?limit=100", ""))

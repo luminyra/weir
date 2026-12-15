@@ -13,7 +13,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/upstream"
 
-	"github.com/luminyra/weir/internal/provider"
+	"github.com/luminyra/weir/internal/adapter/provider"
 )
 
 // Data is what the gateway serves from, as the store holds it.

@@ -17,6 +17,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
@@ -26,7 +27,6 @@ import (
 	"github.com/luminyra/tick"
 	"github.com/luminyra/weir/internal/port/cli"
 	"github.com/luminyra/weir/internal/port/gateway"
-	auditusage "github.com/luminyra/weir/internal/usage"
 	"github.com/luminyra/weir/internal/weir"
 )
 
@@ -194,7 +194,7 @@ func Serve(ctx context.Context, args []string, env cli.Env) error {
 			return err
 		}
 	}
-	writer := auditusage.New(st, auditusage.Config{})
+	writer := persistence.NewUsageWriter(st, persistence.UsageWriterConfig{})
 	boot := startup{trustedWard: cfg.TrustedWard, st: st, seed: seed, recorder: writer}
 	plugins := map[string]*plugin{"codex": newPlugin("codex", "openai"), "claude": newPlugin("claude", "openai")}
 	for _, file := range files {

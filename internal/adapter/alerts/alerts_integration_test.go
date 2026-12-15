@@ -14,8 +14,8 @@ import (
 	"github.com/luminyra/weir/internal/domain/alert"
 
 	"github.com/luminyra/hail"
+	"github.com/luminyra/weir/internal/adapter/alerts"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
-	"github.com/luminyra/weir/internal/alerts"
 )
 
 func TestEmitAndDeliver(t *testing.T) {
@@ -49,10 +49,10 @@ func TestEmitAndDeliver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := n.Emit(ctx, alerts.ProviderDisabledEvent("a", "401")); err != nil {
+	if err := n.Emit(ctx, alert.ProviderDisabledEvent("a", "401")); err != nil {
 		t.Fatal(err)
 	}
-	once := alerts.BudgetThresholdEvent("member:1", "alice", "month", "2026-12", 80, 80, 100)
+	once := alert.BudgetThresholdEvent("member:1", "alice", "month", "2026-12", 80, 80, 100)
 	for range 2 {
 		if err := n.Emit(ctx, once); err != nil {
 			t.Fatal(err)

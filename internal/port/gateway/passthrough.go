@@ -14,11 +14,11 @@ import (
 
 	"github.com/luminyra/lane"
 	"github.com/luminyra/toll"
+	"github.com/luminyra/weir/internal/adapter/pricing"
+	"github.com/luminyra/weir/internal/adapter/provider"
+	"github.com/luminyra/weir/internal/adapter/translate"
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/usage"
-	"github.com/luminyra/weir/internal/pricing"
-	"github.com/luminyra/weir/internal/provider"
-	"github.com/luminyra/weir/internal/translate"
 )
 
 // passAPI is an API that weir passes through to providers that speak it,

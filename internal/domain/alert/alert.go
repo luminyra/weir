@@ -66,3 +66,49 @@ func (e *Endpoint) Validate() error {
 	}
 	return nil
 }
+
+// The alert types.
+const (
+	ProviderDisabled  = "provider.disabled"
+	ProviderRecovered = "provider.recovered"
+	// CredentialDisabled and CredentialRecovered concern one credential
+	// of a provider's key pool.
+	CredentialDisabled  = "credential.disabled"
+	CredentialRecovered = "credential.recovered"
+	BudgetThreshold     = "budget.threshold"
+	KeyExpiring         = "key.expiring"
+	CatalogChanged      = "catalog.changed"
+	QuotaLow            = "provider.quota_low"
+	BalanceLow          = "provider.balance_low"
+	Test                = "alert.test"
+)
+
+// Severity is how urgent an alert is, from least to most.
+type Severity string
+
+// The severities.
+const (
+	Info     Severity = "info"
+	Warning  Severity = "warning"
+	Critical Severity = "critical"
+)
+
+// Event is one alert.
+type Event struct {
+	// Type is one of the alert types.
+	Type string
+	// Title is the headline the chat formats show. Empty means the
+	// type's title.
+	Title string
+	// Text is a one-line summary for people, which the chat formats send.
+	Text string
+	// Severity colors the chat message. Empty means warning.
+	Severity Severity
+	// Resolved marks an alert that something is fine again.
+	Resolved bool
+	// Data is the alert's detail, which the standard format sends.
+	Data map[string]any
+	// Once, when set, sends the alert only the first time an alert with
+	// the same value is emitted, such as a budget threshold per window.
+	Once string
+}

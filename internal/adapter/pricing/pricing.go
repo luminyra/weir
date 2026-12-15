@@ -13,7 +13,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/routing"
 
 	"github.com/luminyra/toll"
-	"github.com/luminyra/weir/internal/translate"
+	"github.com/luminyra/weir/internal/adapter/translate"
 )
 
 // Prices finds the price of a model and charges usage. It is safe for

@@ -15,15 +15,15 @@ import (
 
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/alert"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 
 	"github.com/luminyra/toll"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
-	"github.com/luminyra/weir/internal/alerts"
+	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/application/apps"
 	"github.com/luminyra/weir/internal/port/gateway"
-	"github.com/luminyra/weir/internal/provider"
 )
 
 // --- members ---
@@ -508,9 +508,9 @@ func (a *API) updateProvider(w http.ResponseWriter, r *http.Request, p *gateway.
 	a.changed(r.Context(), p, "update", "provider", prov.ID.String(), changes)
 	switch {
 	case wasDisabled && !prov.Disabled:
-		a.emit(r.Context(), alerts.ProviderRecoveredEvent(prov.Name))
+		a.emit(r.Context(), alert.ProviderRecoveredEvent(prov.Name))
 	case !wasDisabled && prov.Disabled:
-		a.emit(r.Context(), alerts.ProviderDisabledEvent(prov.Name, cmp.Or(prov.DisabledReason, "disabled by "+p.Member.Name)))
+		a.emit(r.Context(), alert.ProviderDisabledEvent(prov.Name, cmp.Or(prov.DisabledReason, "disabled by "+p.Member.Name)))
 	}
 	return reply(w, http.StatusOK, viewProvider(prov))
 }
@@ -730,9 +730,9 @@ func (a *API) updateCredential(w http.ResponseWriter, r *http.Request, p *gatewa
 		"secret_changed": req.Secret != nil, "disabled": c.Disabled})
 	switch {
 	case wasDisabled && !c.Disabled:
-		a.emit(r.Context(), alerts.CredentialRecoveredEvent(prov.Name, c.Label))
+		a.emit(r.Context(), alert.CredentialRecoveredEvent(prov.Name, c.Label))
 	case !wasDisabled && c.Disabled:
-		a.emit(r.Context(), alerts.CredentialDisabledEvent(prov.Name, c.Label, c.DisabledReason))
+		a.emit(r.Context(), alert.CredentialDisabledEvent(prov.Name, c.Label, c.DisabledReason))
 	}
 	return reply(w, http.StatusOK, viewCredential(c))
 }

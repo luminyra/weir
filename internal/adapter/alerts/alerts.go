@@ -30,42 +30,6 @@ import (
 // Table is the hail queue table of the deliveries.
 const Table = "alert_deliveries"
 
-// The alert types.
-const (
-	ProviderDisabled  = "provider.disabled"
-	ProviderRecovered = "provider.recovered"
-	// CredentialDisabled and CredentialRecovered concern one credential
-	// of a provider's key pool.
-	CredentialDisabled  = "credential.disabled"
-	CredentialRecovered = "credential.recovered"
-	BudgetThreshold     = "budget.threshold"
-	KeyExpiring         = "key.expiring"
-	CatalogChanged      = "catalog.changed"
-	QuotaLow            = "provider.quota_low"
-	BalanceLow          = "provider.balance_low"
-	Test                = "alert.test"
-)
-
-// Event is one alert.
-type Event struct {
-	// Type is one of the alert types.
-	Type string
-	// Title is the headline the chat formats show. Empty means the
-	// type's title.
-	Title string
-	// Text is a one-line summary for people, which the chat formats send.
-	Text string
-	// Severity colors the chat message. Empty means warning.
-	Severity bot.Severity
-	// Resolved marks an alert that something is fine again.
-	Resolved bool
-	// Data is the alert's detail, which the standard format sends.
-	Data map[string]any
-	// Once, when set, sends the alert only the first time an alert with
-	// the same value is emitted, such as a budget threshold per window.
-	Once string
-}
-
 // Store reads the alert endpoints and records the alerts sent once.
 type Store interface {
 	AlertEndpoints(ctx context.Context) ([]alert.Endpoint, error)
@@ -183,7 +147,7 @@ func tenant(e alert.Endpoint) string {
 
 // Emit queues an alert for every enabled endpoint that takes its type. An
 // alert with Once set is queued only the first time.
-func (n *Notifier) Emit(ctx context.Context, e Event) error {
+func (n *Notifier) Emit(ctx context.Context, e alert.Event) error {
 	stored, err := n.store.AlertEndpoints(ctx)
 	if err != nil {
 		return err
@@ -194,7 +158,7 @@ func (n *Notifier) Emit(ctx context.Context, e Event) error {
 		if ep.Disabled || !accepts(ep.Events, e.Type) {
 			continue
 		}
-		ev, err := bot.Event(tenant(ep), bot.Format(ep.Format), e.alert(at))
+		ev, err := bot.Event(tenant(ep), bot.Format(ep.Format), toBot(e, at))
 		if err != nil {
 			return err
 		}
@@ -217,8 +181,8 @@ func (n *Notifier) Emit(ctx context.Context, e Event) error {
 // SendTest delivers a test alert to one endpoint at once and returns what
 // came of it.
 func (n *Notifier) SendTest(ctx context.Context, ep alert.Endpoint) error {
-	e := Event{Type: Test, Text: "weir test alert to " + ep.Name, Severity: bot.Info, Data: map[string]any{"endpoint": ep.Name}}
-	ev, err := bot.Event(tenant(ep), bot.Format(ep.Format), e.alert(n.cfg.now().UTC()))
+	e := alert.Event{Type: alert.Test, Text: "weir test alert to " + ep.Name, Severity: alert.Info, Data: map[string]any{"endpoint": ep.Name}}
+	ev, err := bot.Event(tenant(ep), bot.Format(ep.Format), toBot(e, n.cfg.now().UTC()))
 	if err != nil {
 		return err
 	}
@@ -293,24 +257,24 @@ func (n *Notifier) send(ctx context.Context, d hail.Delivery) (err error) {
 
 // titles are the headlines of the alert types.
 var titles = map[string]string{
-	ProviderDisabled:    "Provider disabled",
-	ProviderRecovered:   "Provider enabled again",
-	CredentialDisabled:  "Credential disabled",
-	CredentialRecovered: "Credential enabled again",
-	BudgetThreshold:     "Budget threshold reached",
-	KeyExpiring:         "Key expiring",
-	CatalogChanged:      "Model catalog changed",
-	QuotaLow:            "Allowance running low",
-	BalanceLow:          "Balance low",
-	Test:                "Test alert",
+	alert.ProviderDisabled:    "Provider disabled",
+	alert.ProviderRecovered:   "Provider enabled again",
+	alert.CredentialDisabled:  "Credential disabled",
+	alert.CredentialRecovered: "Credential enabled again",
+	alert.BudgetThreshold:     "Budget threshold reached",
+	alert.KeyExpiring:         "Key expiring",
+	alert.CatalogChanged:      "Model catalog changed",
+	alert.QuotaLow:            "Allowance running low",
+	alert.BalanceLow:          "Balance low",
+	alert.Test:                "Test alert",
 }
 
 // alert is the event as hail/bot renders it, from weir, at a time.
-func (e Event) alert(at time.Time) bot.Alert {
+func toBot(e alert.Event, at time.Time) bot.Alert {
 	title := e.Title
 	if title == "" {
 		title = titles[e.Type]
 	}
-	return bot.Alert{Type: e.Type, Source: "weir", Title: title, Text: e.Text, Severity: e.Severity,
+	return bot.Alert{Type: e.Type, Source: "weir", Title: title, Text: e.Text, Severity: bot.Severity(e.Severity),
 		Resolved: e.Resolved, Time: at, Data: e.Data}
 }

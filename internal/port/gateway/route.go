@@ -17,7 +17,7 @@ import (
 
 	"github.com/luminyra/lane"
 	"github.com/luminyra/resil"
-	"github.com/luminyra/weir/internal/provider"
+	"github.com/luminyra/weir/internal/adapter/provider"
 )
 
 // candidate is one target, with one of its provider's credentials, that

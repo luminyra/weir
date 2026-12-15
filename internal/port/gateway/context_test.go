@@ -11,7 +11,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 
-	"github.com/luminyra/weir/internal/catalog"
+	"github.com/luminyra/weir/internal/adapter/catalog"
 )
 
 // longChat is a Chat Completions request of about n input tokens.

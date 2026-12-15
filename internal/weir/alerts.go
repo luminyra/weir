@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"github.com/luminyra/toll/budget"
-	"github.com/luminyra/weir/internal/alerts"
+	"github.com/luminyra/weir/internal/domain/alert"
 )
 
 // emit sends an alert, if alerts are on, and logs a failure.
-func (a *app) emit(ctx context.Context, e alerts.Event) {
+func (a *app) emit(ctx context.Context, e alert.Event) {
 	if a.alerts == nil {
 		return
 	}
@@ -43,7 +43,7 @@ func (a *app) spent(ctx context.Context, budgets []budget.Budget) {
 			pct := int(int64(s.Spent) * 100 / int64(l.Max))
 			for _, level := range levels {
 				if pct >= level {
-					a.emit(ctx, alerts.BudgetThresholdEvent(b.Subject, a.subjectName(ctx, b.Subject), l.Window.String(),
+					a.emit(ctx, alert.BudgetThresholdEvent(b.Subject, a.subjectName(ctx, b.Subject), l.Window.String(),
 						period(l.Window, now, a.loc), level, s.Spent, l.Max))
 					break
 				}
@@ -112,6 +112,6 @@ func (a *app) keysExpiring(ctx context.Context) {
 	}
 	st := a.gw.State()
 	for _, k := range keys {
-		a.emit(ctx, alerts.KeyExpiringEvent(k.ID, k.Name, st.MemberName(k.MemberID), *k.ExpiresAt))
+		a.emit(ctx, alert.KeyExpiringEvent(k.ID, k.Name, st.MemberName(k.MemberID), *k.ExpiresAt))
 	}
 }

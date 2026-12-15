@@ -1,4 +1,4 @@
-package usage
+package persistence
 
 import (
 	"context"
@@ -8,37 +8,35 @@ import (
 	"testing"
 	"time"
 	"uuid"
-
-	store "github.com/luminyra/weir/internal/adapter/persistence"
 )
 
-type sink struct {
+type memorySink struct {
 	mu       sync.Mutex
-	batches  [][]store.Usage
+	batches  [][]Usage
 	touched  []string
 	fail     int // fail this many inserts
 	touchErr error
 }
 
-func (s *sink) InsertUsage(_ context.Context, records []store.Usage) error {
+func (s *memorySink) InsertUsage(_ context.Context, records []Usage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.fail > 0 {
 		s.fail--
 		return errors.New("db down")
 	}
-	s.batches = append(s.batches, append([]store.Usage(nil), records...))
+	s.batches = append(s.batches, append([]Usage(nil), records...))
 	return nil
 }
 
-func (s *sink) TouchKeys(_ context.Context, ids []string, _ time.Time) error {
+func (s *memorySink) TouchKeys(_ context.Context, ids []string, _ time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.touched = append(s.touched, ids...)
 	return s.touchErr
 }
 
-func (s *sink) count() int {
+func (s *memorySink) count() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
@@ -48,20 +46,20 @@ func (s *sink) count() int {
 	return n
 }
 
-func rec(key string) store.Usage {
-	return store.Usage{ID: uuid.NewV7(), CreatedAt: time.Now(), KeyID: key, Status: 200}
+func usageOf(key string) Usage {
+	return Usage{ID: uuid.NewV7(), CreatedAt: time.Now(), KeyID: key, Status: 200}
 }
 
 var quiet = slog.New(slog.DiscardHandler)
 
 func TestBatchesAndShutdown(t *testing.T) {
-	s := &sink{}
-	w := New(s, Config{Batch: 3, Interval: time.Hour, Logger: quiet})
+	s := &memorySink{}
+	w := NewUsageWriter(s, UsageWriterConfig{Batch: 3, Interval: time.Hour, Logger: quiet})
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error)
 	go func() { done <- w.Run(ctx) }()
 	for _, k := range []string{"a", "b", "a", "c"} {
-		w.Record(rec(k))
+		w.Record(usageOf(k))
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for s.count() < 3 && time.Now().Before(deadline) {
@@ -83,12 +81,12 @@ func TestBatchesAndShutdown(t *testing.T) {
 }
 
 func TestIntervalAndRetry(t *testing.T) {
-	s := &sink{fail: 1, touchErr: errors.New("no")}
-	w := New(s, Config{Interval: 10 * time.Millisecond, Logger: quiet})
+	s := &memorySink{fail: 1, touchErr: errors.New("no")}
+	w := NewUsageWriter(s, UsageWriterConfig{Interval: 10 * time.Millisecond, Logger: quiet})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go func() { _ = w.Run(ctx) }()
-	w.Record(rec("a"))
+	w.Record(usageOf("a"))
 	deadline := time.Now().Add(5 * time.Second)
 	for s.count() < 1 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -99,10 +97,10 @@ func TestIntervalAndRetry(t *testing.T) {
 }
 
 func TestDropWhenFull(t *testing.T) {
-	s := &sink{}
-	w := New(s, Config{Buffer: 2, Batch: 2, Logger: quiet})
+	s := &memorySink{}
+	w := NewUsageWriter(s, UsageWriterConfig{Buffer: 2, Batch: 2, Logger: quiet})
 	for range 5 {
-		w.Record(rec(""))
+		w.Record(usageOf(""))
 	}
 	if w.Dropped() != 3 {
 		t.Errorf("dropped %d", w.Dropped())
@@ -110,7 +108,7 @@ func TestDropWhenFull(t *testing.T) {
 	// A database that keeps refusing loses the oldest batch rather than
 	// growing without bound.
 	s.fail = 100
-	left := w.write(t.Context(), []store.Usage{rec(""), rec(""), rec("")})
+	left := w.write(t.Context(), []Usage{usageOf(""), usageOf(""), usageOf("")})
 	if len(left) != 1 || w.Dropped() != 5 {
 		t.Errorf("left %d, dropped %d", len(left), w.Dropped())
 	}
@@ -121,9 +119,9 @@ func TestDropWhenFull(t *testing.T) {
 }
 
 func TestShutdownGivesUp(t *testing.T) {
-	s := &sink{fail: 1000}
-	w := New(s, Config{Logger: quiet})
-	w.Record(rec("a"))
+	s := &memorySink{fail: 1000}
+	w := NewUsageWriter(s, UsageWriterConfig{Logger: quiet})
+	w.Record(usageOf("a"))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if err := w.Run(ctx); err != nil {
@@ -135,7 +133,7 @@ func TestShutdownGivesUp(t *testing.T) {
 }
 
 func TestDefaults(t *testing.T) {
-	w := New(&sink{}, Config{})
+	w := NewUsageWriter(&memorySink{}, UsageWriterConfig{})
 	if w.cfg.Buffer != 10000 || w.cfg.Batch != 500 || w.cfg.Interval != time.Second || w.cfg.Logger == nil {
 		t.Errorf("%+v", w.cfg)
 	}

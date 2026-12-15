@@ -22,7 +22,7 @@ import (
 
 func TestRender(t *testing.T) {
 	at := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
-	e := ProviderDisabledEvent("anthropic", "401")
+	e := alert.ProviderDisabledEvent("anthropic", "401")
 	for f, want := range map[alert.Format]string{
 		alert.FormatStandard: `{"data":{"provider":"anthropic","reason":"401"},"timestamp":"2026-12-14T10:00:00Z","type":"provider.disabled"}`,
 		alert.FormatFeishu:   `"title":{"content":"[weir] Provider disabled","tag":"plain_text"}`,
@@ -30,58 +30,58 @@ func TestRender(t *testing.T) {
 		alert.FormatDingTalk: `"title":"[weir] Provider disabled"`,
 		alert.FormatSlack:    `"text":"[weir] Provider disabled: provider anthropic disabled: 401"`,
 	} {
-		ev, err := bot.Event("t", bot.Format(f), e.alert(at))
-		if err != nil || !strings.Contains(string(ev.Payload), want) || ev.Type != ProviderDisabled {
+		ev, err := bot.Event("t", bot.Format(f), toBot(e, at))
+		if err != nil || !strings.Contains(string(ev.Payload), want) || ev.Type != alert.ProviderDisabled {
 			t.Errorf("%s: %s %v", f, ev.Payload, err)
 		}
 		if f != alert.FormatStandard && !strings.Contains(string(ev.Payload), "provider anthropic disabled: 401") {
 			t.Errorf("%s: no text: %s", f, ev.Payload)
 		}
 	}
-	if got, _ := bot.Render(bot.Feishu, e.alert(at)); !strings.Contains(string(got), `"template":"red"`) {
+	if got, _ := bot.Render(bot.Feishu, toBot(e, at)); !strings.Contains(string(got), `"template":"red"`) {
 		t.Errorf("severity: %s", got)
 	}
-	if got, _ := bot.Render(bot.Feishu, ProviderRecoveredEvent("a").alert(at)); !strings.Contains(string(got), `"template":"green"`) {
+	if got, _ := bot.Render(bot.Feishu, toBot(alert.ProviderRecoveredEvent("a"), at)); !strings.Contains(string(got), `"template":"green"`) {
 		t.Errorf("resolved: %s", got)
 	}
-	if got := (Event{Type: "x", Title: "Custom"}).alert(at); got.Title != "Custom" || got.Source != "weir" {
+	if got := toBot(alert.Event{Type: "x", Title: "Custom"}, at); got.Title != "Custom" || got.Source != "weir" {
 		t.Errorf("%+v", got)
 	}
-	if got, _ := bot.Render(bot.Standard, Event{Type: Test}.alert(at)); !strings.Contains(string(got), `"data":{}`) {
+	if got, _ := bot.Render(bot.Standard, toBot(alert.Event{Type: alert.Test}, at)); !strings.Contains(string(got), `"data":{}`) {
 		t.Errorf("empty data: %s", got)
 	}
 }
 
 func TestEvents(t *testing.T) {
-	b := BudgetThresholdEvent("member:1", "alice", "month", "2026-12", 80, 80*toll.Cent, toll.Dollar)
+	b := alert.BudgetThresholdEvent("member:1", "alice", "month", "2026-12", 80, 80*toll.Cent, toll.Dollar)
 	if b.Once != "budget|member:1|month|2026-12|80" || !strings.Contains(b.Text, "alice (member:1) has spent 80% of its month budget") {
 		t.Errorf("%+v", b)
 	}
-	if b := BudgetThresholdEvent("key:k", "", "5h0m0s", "p", 100, 0, 1); !strings.HasPrefix(b.Text, "key:k has") {
+	if b := alert.BudgetThresholdEvent("key:k", "", "5h0m0s", "p", 100, 0, 1); !strings.HasPrefix(b.Text, "key:k has") {
 		t.Errorf("%s", b.Text)
 	}
 	exp := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
-	k := KeyExpiringEvent("kid", "ci", "alice", exp)
+	k := alert.KeyExpiringEvent("kid", "ci", "alice", exp)
 	if !strings.Contains(k.Text, "ci (kid) of alice expires at 2026-12-20T00:00:00Z") || k.Once == "" {
 		t.Errorf("%+v", k)
 	}
-	if k := KeyExpiringEvent("kid", "", "alice", exp); !strings.Contains(k.Text, "key kid of") {
+	if k := alert.KeyExpiringEvent("kid", "", "alice", exp); !strings.Contains(k.Text, "key kid of") {
 		t.Errorf("%s", k.Text)
 	}
-	if r := ProviderRecoveredEvent("a"); r.Type != ProviderRecovered {
+	if r := alert.ProviderRecoveredEvent("a"); r.Type != alert.ProviderRecovered {
 		t.Errorf("%+v", r)
 	}
-	if c := CatalogChangedEvent("litellm: 1 new (m)", map[string]any{"x": 1}); c.Type != CatalogChanged || c.Text != "model catalog changed: litellm: 1 new (m)" {
+	if c := alert.CatalogChangedEvent("litellm: 1 new (m)", map[string]any{"x": 1}); c.Type != alert.CatalogChanged || c.Text != "model catalog changed: litellm: 1 new (m)" {
 		t.Errorf("%+v", c)
 	}
-	q := QuotaLowEvent("mm", "k1", "5h", 92, 92, 100, "%", &exp)
-	if q.Type != QuotaLow || q.Once != "quota|mm|k1|5h|"+strconv.FormatInt(exp.Unix(), 10) || !strings.Contains(q.Text, "renews at 2026-12-20T00:00:00Z") {
+	q := alert.QuotaLowEvent("mm", "k1", "5h", 92, 92, 100, "%", &exp)
+	if q.Type != alert.QuotaLow || q.Once != "quota|mm|k1|5h|"+strconv.FormatInt(exp.Unix(), 10) || !strings.Contains(q.Text, "renews at 2026-12-20T00:00:00Z") {
 		t.Errorf("%+v", q)
 	}
-	if q := QuotaLowEvent("mm", "k1", "total", 95, 95, 100, "USD", nil); q.Once != "quota|mm|k1|total|none" {
+	if q := alert.QuotaLowEvent("mm", "k1", "total", 95, 95, 100, "USD", nil); q.Once != "quota|mm|k1|total|none" {
 		t.Errorf("%+v", q)
 	}
-	if b := BalanceLowEvent("ds", "default", 1.5, 10, "CNY", "2026-12-16"); b.Type != BalanceLow || b.Once != "balance|ds|default|2026-12-16" {
+	if b := alert.BalanceLowEvent("ds", "default", 1.5, 10, "CNY", "2026-12-16"); b.Type != alert.BalanceLow || b.Once != "balance|ds|default|2026-12-16" {
 		t.Errorf("%+v", b)
 	}
 }

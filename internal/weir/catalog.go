@@ -10,9 +10,9 @@ import (
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/trans"
-	"github.com/luminyra/weir/internal/alerts"
-	"github.com/luminyra/weir/internal/catalog"
+	"github.com/luminyra/weir/internal/adapter/catalog"
 	"github.com/luminyra/weir/internal/config"
+	"github.com/luminyra/weir/internal/domain/alert"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -67,7 +67,7 @@ func (a *app) syncCatalog(ctx context.Context, force bool) ([]catalog.Report, er
 					data[r.Source] = map[string]any{"added": r.Added, "removed": r.Removed, "repriced": r.Repriced}
 				}
 			}
-			a.emit(ctx, alerts.CatalogChangedEvent(summary, data))
+			a.emit(ctx, alert.CatalogChangedEvent(summary, data))
 		}
 	}
 	if err := a.store.Notify(ctx); err != nil {
