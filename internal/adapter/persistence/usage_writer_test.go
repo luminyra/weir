@@ -143,6 +143,11 @@ func TestDefaults(t *testing.T) {
 func TestUsageBackoff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &memorySink{fail: 100}
+		attempts := func() int {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return 100 - s.fail
+		}
 		w := NewUsageWriter(s, UsageWriterConfig{Batch: 1, Interval: time.Second, Logger: quiet})
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -151,13 +156,13 @@ func TestUsageBackoff(t *testing.T) {
 			w.Record(Usage{})
 		}
 		synctest.Wait()
-		if s.fail != 99 {
-			t.Errorf("%d writes before tick", 100-s.fail)
+		if got := attempts(); got != 1 {
+			t.Errorf("%d writes before tick", got)
 		}
 		time.Sleep(2500 * time.Millisecond)
 		synctest.Wait()
-		if s.fail != 98 {
-			t.Errorf("%d writes after backoff", 100-s.fail)
+		if got := attempts(); got != 2 {
+			t.Errorf("%d writes after backoff", got)
 		}
 	})
 }
