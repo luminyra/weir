@@ -1,0 +1,367 @@
+-- weir's schema. Until 1.0 this migration changes in place instead of
+-- gaining new ones.
+
+-- The workspace: one security boundary per schema, claimed as personal or
+-- team on first use.
+CREATE TABLE workspace (
+	singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+	id UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+	kind TEXT CHECK (kind IN ('personal', 'team')),
+	revision BIGINT NOT NULL DEFAULT 0
+);
+INSERT INTO workspace DEFAULT VALUES;
+
+-- Members, some of them ward's users, created on their first call.
+CREATE TABLE members (
+	id UUID PRIMARY KEY,
+	name TEXT NOT NULL,
+	email TEXT NOT NULL DEFAULT '',
+	role TEXT NOT NULL CHECK (role IN ('admin', 'member')),
+	disabled BOOLEAN NOT NULL DEFAULT FALSE,
+	ward_app_id TEXT NOT NULL DEFAULT '',
+	ward_user_id TEXT NOT NULL DEFAULT '',
+	created_at TIMESTAMPTZ NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL,
+	CHECK ((ward_app_id = '') = (ward_user_id = ''))
+);
+CREATE UNIQUE INDEX members_name ON members (lower(name));
+CREATE UNIQUE INDEX members_ward ON members (ward_app_id, ward_user_id) WHERE ward_user_id <> '';
+
+-- Projects, some of them standing for a ward organization.
+CREATE TABLE projects (
+	id UUID PRIMARY KEY,
+	name TEXT NOT NULL,
+	description TEXT NOT NULL DEFAULT '',
+	ward_organization_id TEXT NOT NULL DEFAULT '',
+	created_at TIMESTAMPTZ NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE UNIQUE INDEX projects_name ON projects (lower(name));
+CREATE UNIQUE INDEX projects_ward ON projects (ward_organization_id) WHERE ward_organization_id <> '';
+
+-- Applications that keys belong to, some of them ward apps.
+CREATE TABLE applications (
+	id UUID PRIMARY KEY,
+	name TEXT NOT NULL,
+	disabled BOOLEAN NOT NULL DEFAULT FALSE,
+	allowed JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(allowed) = 'array'),
+	ward_issuer TEXT NOT NULL DEFAULT '',
+	ward_app_id TEXT NOT NULL DEFAULT '',
+	revision BIGINT NOT NULL DEFAULT 0,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	CHECK ((ward_issuer = '') = (ward_app_id = ''))
+);
+CREATE UNIQUE INDEX application_names ON applications (lower(name));
+CREATE UNIQUE INDEX application_ward ON applications (ward_issuer, ward_app_id) WHERE ward_issuer <> '';
+INSERT INTO applications (id, name, allowed) VALUES ('00000000-0000-4000-8000-000000000001', 'default', '["*"]');
+
+-- API keys. id is the key's public part; only the SHA-256 of the whole key
+-- is kept.
+CREATE TABLE keys (
+	id TEXT PRIMARY KEY,
+	hash BYTEA NOT NULL,
+	name TEXT NOT NULL DEFAULT '',
+	member_id UUID NOT NULL REFERENCES members (id) ON DELETE CASCADE,
+	project_id UUID REFERENCES projects (id) ON DELETE SET NULL,
+	application_id UUID NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'
+		REFERENCES applications (id) ON DELETE RESTRICT,
+	admin BOOLEAN NOT NULL DEFAULT FALSE,
+	allowed JSONB NOT NULL DEFAULT '[]',
+	deny_all BOOLEAN NOT NULL DEFAULT FALSE,
+	rpm INTEGER NOT NULL DEFAULT 0,
+	tpm INTEGER NOT NULL DEFAULT 0 CHECK (tpm >= 0),
+	expires_at TIMESTAMPTZ,
+	revoked_at TIMESTAMPTZ,
+	last_used_at TIMESTAMPTZ,
+	created_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX keys_member ON keys (member_id);
+CREATE INDEX keys_application ON keys (application_id);
+
+-- The personal workspace's owner, key and models.
+CREATE TABLE personal_settings (
+	singleton BOOLEAN PRIMARY KEY REFERENCES workspace (singleton),
+	owner_id UUID NOT NULL REFERENCES members (id),
+	key_id TEXT NOT NULL REFERENCES keys (id),
+	models JSONB NOT NULL CHECK (jsonb_typeof(models) = 'array'),
+	revision BIGINT NOT NULL
+);
+
+-- Upstream accounts. options holds cloud platform settings, such as a
+-- Vertex AI region and project or an Azure OpenAI resource and API
+-- version. disabled_by is 'auto' when the prober turned the provider off
+-- and may undo it, or 'admin'. quota says how to read what the
+-- credentials have left.
+CREATE TABLE providers (
+	id UUID PRIMARY KEY,
+	name TEXT NOT NULL,
+	preset TEXT NOT NULL DEFAULT '',
+	endpoints JSONB NOT NULL DEFAULT '{}',
+	options JSONB NOT NULL DEFAULT '{}',
+	headers JSONB NOT NULL DEFAULT '{}',
+	proxy TEXT NOT NULL DEFAULT '',
+	rewrite JSONB NOT NULL DEFAULT '[]',
+	quota JSONB,
+	disabled BOOLEAN NOT NULL DEFAULT FALSE,
+	disabled_reason TEXT NOT NULL DEFAULT '',
+	disabled_by TEXT NOT NULL DEFAULT '',
+	no_probe BOOLEAN NOT NULL DEFAULT FALSE,
+	created_at TIMESTAMPTZ NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE UNIQUE INDEX providers_name ON providers (lower(name));
+
+-- A provider's key pool: several credentials, each sealed with
+-- AES-256-GCM for its own ID, with its own weight and disabled state.
+CREATE TABLE provider_credentials (
+	id UUID PRIMARY KEY,
+	provider_id UUID NOT NULL REFERENCES providers (id) ON DELETE CASCADE,
+	label TEXT NOT NULL,
+	secret TEXT NOT NULL,
+	weight INTEGER NOT NULL DEFAULT 0,
+	disabled BOOLEAN NOT NULL DEFAULT FALSE,
+	disabled_reason TEXT NOT NULL DEFAULT '',
+	disabled_by TEXT NOT NULL DEFAULT '',
+	created_at TIMESTAMPTZ NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE UNIQUE INDEX provider_credentials_label ON provider_credentials (provider_id, lower(label));
+
+-- The last quota read of each credential, or of a provider without
+-- credentials under the provider's ID.
+CREATE TABLE provider_quotas (
+	credential_id UUID PRIMARY KEY,
+	provider_id UUID NOT NULL REFERENCES providers (id) ON DELETE CASCADE,
+	windows JSONB NOT NULL DEFAULT '[]',
+	balance DOUBLE PRECISION,
+	currency TEXT NOT NULL DEFAULT '',
+	available BOOLEAN,
+	read_at TIMESTAMPTZ,
+	error TEXT NOT NULL DEFAULT '',
+	error_at TIMESTAMPTZ
+);
+CREATE INDEX provider_quotas_provider ON provider_quotas (provider_id);
+
+-- Model names that clients ask for, with the provider models behind them.
+-- kind is the API the route serves. stickiness says how a sticky route
+-- keeps a session: on the target whose prompt cache is warm (auto), on one
+-- target by hashing (session), or not at all.
+CREATE TABLE routes (
+	id UUID PRIMARY KEY,
+	name TEXT NOT NULL,
+	description TEXT NOT NULL DEFAULT '',
+	kind TEXT NOT NULL DEFAULT 'chat' CHECK (kind IN ('chat', 'embedding', 'rerank', 'transcription', 'speech')),
+	strategy TEXT NOT NULL CHECK (strategy IN ('priority', 'weighted', 'fastest', 'quota')),
+	sticky BOOLEAN NOT NULL DEFAULT TRUE,
+	stickiness TEXT NOT NULL DEFAULT 'auto' CHECK (stickiness IN ('auto', 'session', 'off')),
+	targets JSONB NOT NULL,
+	rewrite JSONB NOT NULL DEFAULT '[]',
+	created_at TIMESTAMPTZ NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE UNIQUE INDEX routes_name ON routes (lower(name));
+
+-- Upstream models with a price that overrides the configured catalogs.
+-- max_output_tokens is what weir asks for when a request sets no limit;
+-- zero leaves it to the synced catalog.
+CREATE TABLE models (
+	name TEXT PRIMARY KEY,
+	price JSONB,
+	context_window INTEGER NOT NULL DEFAULT 0,
+	max_output_tokens INTEGER NOT NULL DEFAULT 0,
+	updated_at TIMESTAMPTZ NOT NULL
+);
+
+-- Public model catalogs as last synced: models.dev's metadata and
+-- LiteLLM's prices. A failed sync records its error and keeps the data.
+CREATE TABLE catalog_sources (
+	source TEXT PRIMARY KEY,
+	url TEXT NOT NULL DEFAULT '',
+	data JSONB,
+	models INTEGER NOT NULL DEFAULT 0,
+	synced_at TIMESTAMPTZ,
+	checked_at TIMESTAMPTZ NOT NULL,
+	error TEXT NOT NULL DEFAULT ''
+);
+
+-- Subscription accounts of members and the pools they are grouped in.
+CREATE TABLE subscription_accounts (
+	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+	owner_id UUID NOT NULL REFERENCES members (id),
+	provider TEXT NOT NULL,
+	profile TEXT NOT NULL,
+	last_reading JSONB,
+	UNIQUE (owner_id, provider, profile),
+	UNIQUE (owner_id, provider, id)
+);
+CREATE TABLE account_pools (
+	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+	owner_id UUID NOT NULL REFERENCES members (id),
+	provider TEXT NOT NULL,
+	name TEXT NOT NULL DEFAULT 'default',
+	UNIQUE (owner_id, provider, name),
+	UNIQUE (owner_id, provider, id)
+);
+CREATE TABLE pool_members (
+	owner_id UUID NOT NULL,
+	provider TEXT NOT NULL,
+	pool_id UUID NOT NULL,
+	account_id UUID NOT NULL,
+	position INTEGER NOT NULL CHECK (position >= 0),
+	PRIMARY KEY (pool_id, account_id),
+	UNIQUE (pool_id, position),
+	FOREIGN KEY (owner_id, provider, account_id) REFERENCES subscription_accounts (owner_id, provider, id),
+	FOREIGN KEY (owner_id, provider, pool_id) REFERENCES account_pools (owner_id, provider, id) ON DELETE CASCADE
+);
+
+-- Spending limits of keys, members and projects, enforced by toll/budget.
+CREATE TABLE budgets (
+	subject TEXT PRIMARY KEY,
+	limits JSONB NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL
+);
+
+-- One row per request, partitioned by month. credential is the label of
+-- the credential that served it; session comes from X-Session-Id,
+-- Session_id or X-Claude-Code-Session-Id; trace_id is the W3C trace ID,
+-- which ties the record to its spans and log records. Speech requests
+-- count audio tokens, the seconds of audio transcribed or generated, and
+-- the characters spoken.
+CREATE TABLE usage_logs (
+	id UUID NOT NULL,
+	created_at TIMESTAMPTZ NOT NULL,
+	request_id TEXT NOT NULL DEFAULT '',
+	trace_id TEXT NOT NULL DEFAULT '',
+	application_id UUID,
+	member_id UUID,
+	key_id TEXT NOT NULL DEFAULT '',
+	project_id UUID,
+	session TEXT NOT NULL DEFAULT '',
+	route TEXT NOT NULL DEFAULT '',
+	provider TEXT NOT NULL DEFAULT '',
+	credential TEXT NOT NULL DEFAULT '',
+	upstream_model TEXT NOT NULL DEFAULT '',
+	client_dialect TEXT NOT NULL DEFAULT '',
+	upstream_dialect TEXT NOT NULL DEFAULT '',
+	stream BOOLEAN NOT NULL DEFAULT FALSE,
+	status INTEGER NOT NULL,
+	error_kind TEXT NOT NULL DEFAULT '',
+	attempts INTEGER NOT NULL DEFAULT 0,
+	input_tokens BIGINT NOT NULL DEFAULT 0,
+	cache_read_tokens BIGINT NOT NULL DEFAULT 0,
+	cache_write_5m_tokens BIGINT NOT NULL DEFAULT 0,
+	cache_write_1h_tokens BIGINT NOT NULL DEFAULT 0,
+	output_tokens BIGINT NOT NULL DEFAULT 0,
+	reasoning_tokens BIGINT NOT NULL DEFAULT 0,
+	audio_input_tokens BIGINT NOT NULL DEFAULT 0,
+	audio_output_tokens BIGINT NOT NULL DEFAULT 0,
+	audio_seconds BIGINT NOT NULL DEFAULT 0,
+	characters BIGINT NOT NULL DEFAULT 0,
+	cost BIGINT NOT NULL DEFAULT 0,
+	unpriced BOOLEAN NOT NULL DEFAULT FALSE,
+	ttft_ms INTEGER NOT NULL DEFAULT 0,
+	duration_ms INTEGER NOT NULL DEFAULT 0,
+	client_ip TEXT NOT NULL DEFAULT '',
+	user_agent TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (created_at, id)
+) PARTITION BY RANGE (created_at);
+CREATE TABLE usage_logs_default PARTITION OF usage_logs DEFAULT;
+CREATE INDEX usage_logs_member ON usage_logs (member_id, created_at);
+CREATE INDEX usage_logs_project ON usage_logs (project_id, created_at);
+CREATE INDEX usage_logs_application ON usage_logs (application_id, created_at);
+CREATE INDEX usage_logs_session ON usage_logs (session, created_at) WHERE session <> '';
+CREATE INDEX usage_logs_trace ON usage_logs (trace_id) WHERE trace_id <> '';
+
+-- Creates the monthly partitions of usage_logs from this month to ahead
+-- months later, in UTC, and returns how many it created.
+CREATE FUNCTION weir_ensure_usage_partitions(ahead INTEGER) RETURNS INTEGER
+LANGUAGE plpgsql AS $$
+DECLARE
+	first TIMESTAMP := date_trunc('month', now() AT TIME ZONE 'UTC');
+	created INTEGER := 0;
+	part TEXT;
+BEGIN
+	FOR i IN 0..ahead LOOP
+		part := 'usage_logs_' || to_char(first + make_interval(months => i), 'YYYYMM');
+		IF to_regclass(quote_ident(part)) IS NULL THEN
+			EXECUTE format('CREATE TABLE %I PARTITION OF usage_logs FOR VALUES FROM (%L) TO (%L)',
+				part,
+				(first + make_interval(months => i)) AT TIME ZONE 'UTC',
+				(first + make_interval(months => i + 1)) AT TIME ZONE 'UTC');
+			created := created + 1;
+		END IF;
+	END LOOP;
+	RETURN created;
+END
+$$;
+
+SELECT weir_ensure_usage_partitions(2);
+
+CREATE TABLE audit_log (
+	id UUID PRIMARY KEY,
+	created_at TIMESTAMPTZ NOT NULL,
+	actor_key_id TEXT NOT NULL DEFAULT '',
+	actor_member_id UUID,
+	action TEXT NOT NULL,
+	resource TEXT NOT NULL,
+	resource_id TEXT NOT NULL DEFAULT '',
+	detail JSONB NOT NULL DEFAULT '{}'
+);
+CREATE INDEX audit_log_created ON audit_log (created_at);
+
+-- State the instances of a deployment share.
+
+-- Targets cooling down after an upstream rate limit or overload. A row
+-- whose until has passed means nothing and is swept.
+CREATE TABLE target_cooldowns (
+	target TEXT PRIMARY KEY,
+	until TIMESTAMPTZ NOT NULL,
+	rate_limit BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+-- The keys' request rate counters, as resil's SQLCounterStore keeps them.
+CREATE TABLE rate_counters (
+	counter_key TEXT PRIMARY KEY,
+	total BIGINT NOT NULL,
+	expires_ms BIGINT NOT NULL
+);
+
+-- Leases on work one instance at a time does, such as probing: held by
+-- an instance until it expires or the instance lets it go.
+CREATE TABLE leases (
+	name TEXT PRIMARY KEY,
+	holder TEXT NOT NULL,
+	until TIMESTAMPTZ NOT NULL
+);
+
+-- The target and credential that last served a session of an auto
+-- sticky route, shared when gateway.share_sessions is on. The key is a
+-- hash of the route, the API key and the session.
+CREATE TABLE session_affinity (
+	key TEXT PRIMARY KEY,
+	target TEXT NOT NULL,
+	until TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX session_affinity_until ON session_affinity (until);
+
+-- Webhooks that alerts go to. The URL, which often carries a bot's
+-- credential, and the secret are sealed.
+CREATE TABLE alert_endpoints (
+	id UUID PRIMARY KEY,
+	name TEXT NOT NULL,
+	url TEXT NOT NULL,
+	format TEXT NOT NULL,
+	secret TEXT NOT NULL DEFAULT '',
+	events JSONB NOT NULL DEFAULT '[]',
+	disabled BOOLEAN NOT NULL DEFAULT FALSE,
+	created_at TIMESTAMPTZ NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE UNIQUE INDEX alert_endpoints_name ON alert_endpoints (lower(name));
+
+-- Alerts already sent once, such as a budget threshold within a window.
+CREATE TABLE alert_claims (
+	claim_key TEXT PRIMARY KEY,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

@@ -23,7 +23,7 @@ Use `weir serve` for your team's API keys and enterprise endpoints. [Personal mo
 
 Local and cloud standalone gateways use PostgreSQL. One schema represents one workspace. See [personal pool migration](#import-a-personal-pool) and [application grants](#applications-and-model-grants) for setup instructions.
 
-Released as v0.x: the schema, the configuration and the admin API may still change between minor versions; the [CHANGELOG](CHANGELOG.md) lists each change and its migration. Build it from a checkout:
+Released as v0.x: the schema, the configuration and the admin API may still change between minor versions; the [CHANGELOG](CHANGELOG.md) lists each change. Build it from a checkout:
 
 ```sh
 make build        # bin/weir
@@ -688,9 +688,7 @@ Provider credentials are write-only: the API shows `has_credential` and each cre
 - An hourly task creates the coming usage partitions, drops those past `usage.retention`, and sweeps expired cooldowns, rate counters and alert claims.
 - Keep `internal.address` private; it serves `/metrics` (see [Observability](#observability)).
 - Rotate the sealing key by moving it to `secrets.previous` under its ID and setting a new `secrets.key` and `secrets.key_id`; weir seals every credential again at startup.
-- Upgrading gives existing routes the `chat` kind.
 - The cost metric is now `weir_cost_usd_total` (it was `weir_cost_USD_total`); update queries and recording rules of your own.
-- Upgrading moves each provider's single credential into its pool as `default`, with the same sealed value; a provider weir had turned off for a refused credential becomes a provider with that credential off.
 - Upstream requests use the environment's proxy settings, or a provider's own `proxy`.
 
 ## Observability
@@ -801,13 +799,7 @@ PostgreSQL LISTEN/NOTIFY refreshes local secret lookup caches. A notification, r
 
 ## Upgrade notes
 
-The schema gains `audio_input_tokens`, `audio_output_tokens`, `audio_seconds` and `characters` on `usage_logs` and the route kinds `transcription` and `speech` (migration 0020); existing rows count zero. `weir_tokens_total` gains the types `audio_input` and `audio_output`.
-
-The schema gains `rewrite` on routes and providers and `tpm` on keys; existing rows get no rules and no token limit. `gateway.auto_cache` is on by default, so Anthropic requests without breakpoints start writing prompt caches: set it to `false` to keep requests as they were.
-
-Stream failures now emit a terminal error event. Chat Completions accepts a finish_reason without a final sentinel. Explicit provider errors retain their kind. Client errors and a missing terminator at clean EOF do not reduce upstream health. A reset or timeout does. A full background queue runs the task synchronously under its timeout, including credential disablement.
-
-Update dashboards to group by the configured route name, direct or unknown. Direct calls use direct for the upstream model label too. Usage history retains the requested model.
+weir creates its schema at start from one migration, `0001_init`. Until 1.0 that migration changes in place instead of gaining new ones, so drop and recreate the database when you upgrade. The [CHANGELOG](CHANGELOG.md) lists what each release changes.
 
 ## License
 

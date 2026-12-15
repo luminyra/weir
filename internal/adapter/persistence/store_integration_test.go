@@ -5,10 +5,7 @@ package persistence_test
 import (
 	"encoding/json/jsontext"
 	"errors"
-	"io/fs"
-	"strings"
 	"testing"
-	"testing/fstest"
 	"time"
 	"uuid"
 
@@ -28,7 +25,6 @@ import (
 	"github.com/luminyra/toll"
 	store "github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
-	"github.com/luminyra/weir/internal/adapter/persistence/migrations"
 )
 
 func TestMembersProjectsKeys(t *testing.T) {
@@ -414,104 +410,5 @@ func TestUsage(t *testing.T) {
 	}
 	if n, _ := st.EnsurePartitions(ctx, 4); n != 0 {
 		t.Errorf("partitions again %d", n)
-	}
-}
-
-func TestCredentialMigration(t *testing.T) {
-	ctx := t.Context()
-	db, err := cask.Open("pgx", cask.PoolConfig{URL: dbtest.URL(t), MaxOpenConns: 4, MaxIdleConns: 4}, cask.Config{Dialect: cask.Postgres})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	before := fstest.MapFS{}
-	entries, _ := fs.ReadDir(migrations.FS, ".")
-	for _, e := range entries {
-		if e.Name() < "0007" {
-			data, _ := fs.ReadFile(migrations.FS, e.Name())
-			before[e.Name()] = &fstest.MapFile{Data: data}
-		}
-	}
-	if err := db.Migrate(ctx, before); err != nil {
-		t.Fatal(err)
-	}
-	keys := dbtest.Keyring(t)
-	refused, bare := uuid.NewV7(), uuid.NewV7()
-	now := time.Now().UTC()
-	for _, p := range []struct {
-		id         uuid.UUID
-		name, cred string
-		disabled   bool
-	}{{refused, "refused", keys.SealString("sk-old", refused.String()), true}, {bare, "ollama", "", false}} {
-		by := ""
-		if p.disabled {
-			by = upstream.DisabledAuto
-		}
-		if _, err := db.Exec(ctx, `INSERT INTO providers (id, name, preset, credential, disabled, disabled_reason, disabled_by, created_at, updated_at)
-VALUES (@id, @name, 'openai', @cred, @disabled, 'upstream refused the credential with 401', @by, @now, @now)`,
-			cask.Args{"id": p.id, "name": p.name, "cred": p.cred, "disabled": p.disabled, "by": by, "now": now}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	st := store.New(db, keys)
-	if err := st.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	p, err := st.Provider(ctx, refused)
-	if err != nil || p.Disabled || len(p.Credentials) != 1 {
-		t.Fatalf("migrated provider %+v %v", p, err)
-	}
-	c := p.Credentials[0]
-	if c.ID != refused || c.Label != upstream.DefaultCredential || c.Secret != "sk-old" || !c.Disabled || c.DisabledBy != upstream.DisabledAuto ||
-		!strings.Contains(c.DisabledReason, "401") {
-		t.Errorf("migrated credential %+v", c)
-	}
-	if p, err := st.Provider(ctx, bare); err != nil || len(p.Credentials) != 0 || p.Disabled {
-		t.Errorf("provider without a credential %+v %v", p, err)
-	}
-}
-
-func TestApplicationMigration(t *testing.T) {
-	ctx := t.Context()
-	db, err := cask.Open("pgx", cask.PoolConfig{URL: dbtest.URL(t)}, cask.Config{Dialect: cask.Postgres})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	old := fstest.MapFS{}
-	entries, _ := fs.ReadDir(migrations.FS, ".")
-	for _, e := range entries {
-		if e.Name() < "0016" {
-			data, err := fs.ReadFile(migrations.FS, e.Name())
-			if err != nil {
-				t.Fatal(err)
-			}
-			old[e.Name()] = &fstest.MapFile{Data: data}
-		}
-	}
-	if err = db.Migrate(ctx, old); err != nil {
-		t.Fatal(err)
-	}
-	st := store.New(db, dbtest.Keyring(t))
-	m := access.Member{ID: uuid.NewV7(), Name: "before", Role: access.RoleMember}
-	if _, err = db.Exec(ctx, `INSERT INTO members (id,name,role,created_at,updated_at) VALUES (@id,@name,'member',now(),now())`, cask.Args{"id": m.ID, "name": m.Name}); err != nil {
-		t.Fatal(err)
-	}
-	_, key, _ := seal.GenerateAPIKey("weir")
-	_, err = db.Exec(ctx, `INSERT INTO keys (id,hash,member_id,created_at) VALUES (@id,@hash,@owner,now())`, cask.Args{"id": key.ID, "hash": key.Hash[:], "owner": m.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if err = st.Migrate(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	p, err := st.Access(ctx, key.ID)
-	if err != nil || p.Key.Hash != key.Hash || p.Member.ID != m.ID || p.Application.Name != "default" || !p.Allows("provider/direct") {
-		t.Fatal("existing key scope changed", err)
-	}
-	if err = st.ClaimWorkspace(ctx, "personal"); err == nil {
-		t.Fatal("personal mode opened a team schema")
 	}
 }
