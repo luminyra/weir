@@ -30,7 +30,6 @@ import (
 	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/application/members"
 	"github.com/luminyra/weir/internal/config"
-	"github.com/luminyra/weir/internal/personal"
 	"github.com/luminyra/weir/internal/port/cli"
 	"github.com/luminyra/weir/internal/port/gateway"
 	"github.com/luminyra/weir/internal/weir"
@@ -47,10 +46,6 @@ func run(ctx context.Context, args []string, env cli.Env) error {
 	}
 	var err error
 	switch command {
-	case "personal":
-		err = weir.Personal(ctx, args, env)
-	case "auth":
-		err = personal.Auth(ctx, args, env)
 	case "serve":
 		return weir.Run(ctx, args, weir.Options{Version: version(), Lookup: env.Lookup, Log: env.Stderr})
 	case "migrate":
@@ -86,10 +81,6 @@ func run(ctx context.Context, args []string, env cli.Env) error {
 const help = `usage: weir <command> [flags]
 
   serve      serve the model and admin APIs (the default)
-  personal   serve local subscriptions and OpenCode providers on loopback
-  auth       list | usage [REF ...] | login|status REF [method-index]
-             mounted | add|remove provider:profile [-port N]
-             REF is codex, claude or FILE.mjs, optionally followed by :profile
   migrate    apply the database schema
   keygen     print a new key for secrets.key
   admin      bootstrap, or manage members, keys, providers, routes and budgets
@@ -151,9 +142,6 @@ func bootstrap(ctx context.Context, args []string, env cli.Env) error {
 		if err := persistence.MigrateAll(ctx, db, st); err != nil {
 			return err
 		}
-	}
-	if err := st.ClaimWorkspace(ctx, "team"); err != nil {
-		return err
 	}
 	svc := members.Service{Repo: st, Changes: &changes.Service{Store: st}, Prefix: gateway.KeyPrefix, Ward: cfg.Ward.Enabled()}
 	raw, m, err := svc.Bootstrap(ctx, *name, *email)

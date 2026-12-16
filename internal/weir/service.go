@@ -206,9 +206,6 @@ func setUp(ctx context.Context, cfg *config.Config, db *cask.DB, a *runtime) err
 			return err
 		}
 	}
-	if err := a.store.ClaimWorkspace(ctx, "team"); err != nil {
-		return err
-	}
 	if n, err := a.store.ResealCredentials(ctx); err != nil {
 		return fmt.Errorf("reseal credentials: %w", err)
 	} else if n > 0 {

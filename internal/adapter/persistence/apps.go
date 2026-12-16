@@ -48,20 +48,6 @@ func (s *Store) Applications(ctx context.Context, limit int, after string) ([]ap
 	return p.Items, p.Next, err
 }
 
-// ClaimWorkspace keeps the loopback executor and team gateway in separate schemas.
-func (s *Store) ClaimWorkspace(ctx context.Context, kind string) error {
-	res, err := s.db.Exec(ctx, "UPDATE workspace SET kind=@kind WHERE kind IS NULL OR kind=@kind", cask.Args{"kind": kind})
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil {
-		return err
-	} else if n != 1 {
-		return errors.New("workspace type mismatch, use a separate PostgreSQL schema for personal and team gateways")
-	}
-	return nil
-}
-
 // revise must run inside the change transaction.
 func (s *Store) revise(ctx context.Context) (int64, error) {
 	row, err := s.db.Get[struct {

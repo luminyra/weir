@@ -56,9 +56,7 @@ type Budget = inference.Budget
 
 // Options configure a [Gateway].
 type Options struct {
-	// LocalDiagnostics preserves sign-in instructions from personal workers.
-	LocalDiagnostics bool
-	Keys             KeyStore
+	Keys KeyStore
 	// Wire reaches the providers; it is required.
 	Wire     inference.Wire
 	Recorder Recorder

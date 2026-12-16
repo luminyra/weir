@@ -1,11 +1,10 @@
-// Package weir holds the composition roots of the team server and of
-// personal mode. Each loads the configuration, registers the adapters,
-// the application services and the process in an ioc container, and runs
-// the process with srv until its context ends. Each part is built from
-// the container on first need: for the team server, adapters.go holds the
-// outbound adapters, usecases.go the application services, service.go the
-// servers and background work, and runtime.go what keeps the gateway's
-// configuration current; personal.go composes personal mode.
+// Package weir is the composition root of the server. It loads the
+// configuration, registers the adapters, the application services and the
+// process in an ioc container, and runs the process with srv until its
+// context ends. Each part is built from the container on first need:
+// adapters.go holds the outbound adapters, usecases.go the application
+// services, service.go the servers and background work, and runtime.go
+// what keeps the gateway's configuration current.
 package weir
 
 import (

@@ -29,7 +29,6 @@ import (
 	"github.com/luminyra/weir/internal/application/routes"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
-	"github.com/luminyra/weir/internal/domain/app"
 )
 
 // Prefix is the path prefix of the API.
@@ -37,12 +36,11 @@ const Prefix = "/weir/v1/"
 
 // API serves the management API.
 type API struct {
-	svc     Services
-	private *PrivateControl
-	auth    Authenticator
-	tokens  Tokens
-	now     func() time.Time
-	mux     *http.ServeMux
+	svc    Services
+	auth   Authenticator
+	tokens Tokens
+	now    func() time.Time
+	mux    *http.ServeMux
 }
 
 // Authenticator checks the key a request carries. It returns
@@ -61,8 +59,7 @@ type Tokens interface {
 	Authenticate(ctx context.Context, token string) (*inference.Principal, error)
 }
 
-// Services are the application services the API calls. A private API
-// needs only the applications, keys and reports.
+// Services are the application services the API calls.
 type Services struct {
 	AppCommands apps.Commands
 	AppQueries  apps.Queries
@@ -75,26 +72,17 @@ type Services struct {
 	Reports     *reports.Service
 }
 
-// PrivateControl authorizes only the local operator and limits the available
-// management resources to the capabilities of a private workspace.
-type PrivateControl struct {
-	Authorize    func(*http.Request) bool
-	Owner        access.Member
-	BootstrapKey string
-}
-
 // Options configure an [API].
 type Options struct {
 	Services
-	Private *PrivateControl
-	Auth    Authenticator
+	Auth Authenticator
 	// Tokens, when set, takes ward access tokens besides keys.
 	Tokens Tokens
 }
 
 // New returns the API.
 func New(o Options) *API {
-	a := &API{svc: o.Services, private: o.Private, auth: o.Auth, tokens: o.Tokens, now: time.Now}
+	a := &API{svc: o.Services, auth: o.Auth, tokens: o.Tokens, now: time.Now}
 	m := http.NewServeMux()
 	a.mux = m
 	admin := func(pattern string, h handler) { m.Handle(pattern, a.wrap(h, true)) }
@@ -123,9 +111,6 @@ func New(o Options) *API {
 	admin("GET /weir/v1/admin/usage", a.usageSummary)
 	admin("GET /weir/v1/admin/usage/recent", a.recentUsage)
 	admin("GET /weir/v1/admin/audit", a.auditLog)
-	if o.Private != nil {
-		return a
-	}
 	admin("GET /weir/v1/admin/presets", a.presets)
 
 	admin("GET /weir/v1/admin/members", a.listMembers)
@@ -197,12 +182,6 @@ func (a *API) wrap(h handler, adminOnly bool) http.Handler {
 		// The server span and its metrics take the pattern's route.
 		_, route, _ := strings.Cut(r.Pattern, " ")
 		telemetry.SetHTTPRoute(r, route)
-		if adminOnly && a.private != nil {
-			if !a.private.Authorize(r) {
-				return errs.New("invalid control key", trans.Status(trans.Unauthenticated), errs.Public.Attr("invalid control key"))
-			}
-			return h(w, r, &inference.Principal{Member: a.private.Owner, Key: &access.Key{ID: "personal-control", MemberID: a.private.Owner.ID, ApplicationID: app.DefaultID}})
-		}
 		p, err := a.authenticate(r)
 		switch {
 		case errors.Is(err, identity.ErrForbidden):

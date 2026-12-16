@@ -54,12 +54,6 @@ func (a *API) createKey(w http.ResponseWriter, r *http.Request, p *inference.Pri
 	if err := decode(r, &req); err != nil {
 		return err
 	}
-	if a.private != nil {
-		if req.Member != "" && req.Member != a.private.Owner.Name && req.Member != a.private.Owner.ID.String() {
-			return badRequest("invalid private member")
-		}
-		req.Member = a.private.Owner.Name
-	}
 	in := apps.Issue{Member: req.Member, Project: req.Project, Application: req.Application, Name: req.Name, Admin: req.Admin, Allowed: req.Allowed, RPM: req.RPM, TPM: req.TPM, ExpiresAt: req.ExpiresAt}
 	raw, k, err := a.svc.Keys.Issue(r.Context(), actorOf(p), in)
 	if err != nil {
@@ -77,9 +71,6 @@ func (a *API) getKey(w http.ResponseWriter, r *http.Request, _ *inference.Princi
 }
 
 func (a *API) updateKey(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {
-	if a.private != nil && r.PathValue("id") == a.private.BootstrapKey {
-		return badRequest("cannot edit the workspace ownership key")
-	}
 	var patch keyPatch
 	if err := decode(r, &patch); err != nil {
 		return err
@@ -102,9 +93,6 @@ func (a *API) updateKey(w http.ResponseWriter, r *http.Request, p *inference.Pri
 
 func (a *API) deleteKey(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {
 	id := r.PathValue("id")
-	if a.private != nil && id == a.private.BootstrapKey {
-		return badRequest("cannot delete the workspace ownership key")
-	}
 	if err := a.svc.Keys.Delete(r.Context(), actorOf(p), id); err != nil {
 		return fail(err)
 	}

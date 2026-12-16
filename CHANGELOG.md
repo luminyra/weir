@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** personal mode: `weir personal`, `weir auth`, the `/personal/*` control API, OpenCode provider plugins and the subscription account pools. weir is a team gateway over API keys and enterprise endpoints.
+
+### Changed
+
+- **Breaking:** `0001_init` loses the `personal_settings`, `subscription_accounts`, `account_pools` and `pool_members` tables and `workspace.kind`: drop and recreate the database.
+
 ## [0.9.0] - 2026-12-16
 
 Released as `v0.9.0`.

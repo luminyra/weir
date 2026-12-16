@@ -1,12 +1,11 @@
 -- weir's schema. Until 1.0 this migration changes in place instead of
 -- gaining new ones.
 
--- The workspace: one security boundary per schema, claimed as personal or
--- team on first use.
+-- The workspace: one row whose revision every change raises, and which
+-- every instance follows to reload the configuration.
 CREATE TABLE workspace (
 	singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
 	id UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-	kind TEXT CHECK (kind IN ('personal', 'team')),
 	revision BIGINT NOT NULL DEFAULT 0
 );
 INSERT INTO workspace DEFAULT VALUES;
@@ -78,15 +77,6 @@ CREATE TABLE keys (
 );
 CREATE INDEX keys_member ON keys (member_id);
 CREATE INDEX keys_application ON keys (application_id);
-
--- The personal workspace's owner, key and models.
-CREATE TABLE personal_settings (
-	singleton BOOLEAN PRIMARY KEY REFERENCES workspace (singleton),
-	owner_id UUID NOT NULL REFERENCES members (id),
-	key_id TEXT NOT NULL REFERENCES keys (id),
-	models JSONB NOT NULL CHECK (jsonb_typeof(models) = 'array'),
-	revision BIGINT NOT NULL
-);
 
 -- Upstream accounts. options holds cloud platform settings, such as a
 -- Vertex AI region and project or an Azure OpenAI resource and API
@@ -183,36 +173,6 @@ CREATE TABLE catalog_sources (
 	synced_at TIMESTAMPTZ,
 	checked_at TIMESTAMPTZ NOT NULL,
 	error TEXT NOT NULL DEFAULT ''
-);
-
--- Subscription accounts of members and the pools they are grouped in.
-CREATE TABLE subscription_accounts (
-	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-	owner_id UUID NOT NULL REFERENCES members (id),
-	provider TEXT NOT NULL,
-	profile TEXT NOT NULL,
-	last_reading JSONB,
-	UNIQUE (owner_id, provider, profile),
-	UNIQUE (owner_id, provider, id)
-);
-CREATE TABLE account_pools (
-	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-	owner_id UUID NOT NULL REFERENCES members (id),
-	provider TEXT NOT NULL,
-	name TEXT NOT NULL DEFAULT 'default',
-	UNIQUE (owner_id, provider, name),
-	UNIQUE (owner_id, provider, id)
-);
-CREATE TABLE pool_members (
-	owner_id UUID NOT NULL,
-	provider TEXT NOT NULL,
-	pool_id UUID NOT NULL,
-	account_id UUID NOT NULL,
-	position INTEGER NOT NULL CHECK (position >= 0),
-	PRIMARY KEY (pool_id, account_id),
-	UNIQUE (pool_id, position),
-	FOREIGN KEY (owner_id, provider, account_id) REFERENCES subscription_accounts (owner_id, provider, id),
-	FOREIGN KEY (owner_id, provider, pool_id) REFERENCES account_pools (owner_id, provider, id) ON DELETE CASCADE
 );
 
 -- Spending limits of keys, members and projects, enforced by toll/budget.

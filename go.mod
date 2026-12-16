@@ -29,7 +29,6 @@ require (
 	github.com/luminyra/seal v0.8.0
 	github.com/luminyra/sl v0.7.0
 	github.com/luminyra/srv v0.7.0
-	github.com/luminyra/tick v0.3.0
 	github.com/luminyra/toll v0.4.0
 	github.com/luminyra/trans v0.6.0
 	github.com/luminyra/trans/rpc v0.5.1

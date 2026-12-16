@@ -252,7 +252,7 @@ func (x *exchange) judge(a *lane.Attempt) lane.Verdict {
 	s.kind = kindName(kind)
 	g.o.Metrics.upstreamError(s.ctx, c, res.StatusCode, s.kind)
 	var detail []byte
-	if x.call.Caller.IsAdmin() || g.o.LocalDiagnostics {
+	if x.call.Caller.IsAdmin() {
 		detail = a.ErrorBody
 	}
 	x.last = &failure{status: res.StatusCode, body: detail, dialect: s.errorDialect, kind: kind, retryAfter: res.Header.Get("Retry-After")}

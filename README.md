@@ -15,135 +15,17 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 - a usage log of every request with tokens, cost and latency, and Prometheus metrics;
 - an admin HTTP/JSON API, a command line and a [web console](#web-console), with weir's own members and admin keys or with [ward](https://github.com/luminyra/ward) signing members in.
 
-Use `weir serve` for your team's API keys and enterprise endpoints. [Personal mode](#personal-mode) runs separately on loopback for your own Codex or Claude Code subscription and trusted OpenCode providers.
-
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/weir/cover-v4.webp" alt="Water spills over a stone weir as a red leaf floats downstream." width="640"></p>
 
 ## Status
 
-Local and cloud standalone gateways use PostgreSQL. One schema represents one workspace. See [personal pool migration](#import-a-personal-pool) and [application grants](#applications-and-model-grants) for setup instructions.
+weir keeps its state in PostgreSQL, one schema per gateway. See [application grants](#applications-and-model-grants) to set up who may call which models.
 
 Released as v0.x: the schema, the configuration and the admin API may still change between minor versions; the [CHANGELOG](CHANGELOG.md) lists each change. Build it from a checkout:
 
 ```sh
 make build        # bin/weir
 ```
-
-## Personal mode
-
-Use the CLI accounts on this machine with a private PostgreSQL database or schema, Node.js 22+ and the official CLI for each subscription. Keep a separate schema for each owner and for `weir serve`. Personal mode holds one PostgreSQL session for the executor lock and requires at least two connections. Stop a running executor before switching ports. If the lock session disconnects, the executor stops accepting requests and must be restarted.
-
-For an existing installation, [preview the legacy pool](#import-a-personal-pool) before the first start. For a fresh database you can run the following commands.
-
-```sh
-createdb weir_personal
-export WEIR_DATABASE_URL="postgres:///weir_personal"
-bin/weir auth status codex
-bin/weir auth status claude
-# Only if needed, sign in with the corresponding subscription.
-# bin/weir auth login codex
-# bin/weir auth login claude
-bin/weir personal
-```
-
-In another terminal, use the key in `~/.weir/personal.key` (created on first start, mode 0600). Keep it private. Anyone with the key and local access can spend your allowance. Back up the file securely. PostgreSQL stores its hash and checks ownership at every restart. Deleting it will prevent access to the workspace. Issue separate application keys for regular use and revoke them individually. Keep the service on loopback and use only accounts you are authorized to use personally.
-
-```sh
-export WEIR_PERSONAL_KEY="$(cat ~/.weir/personal.key)"
-curl http://127.0.0.1:8787/v1/chat/completions \
-  -H "Authorization: Bearer $WEIR_PERSONAL_KEY" -H "Content-Type: application/json" \
-  -d '{"model":"codex","messages":[{"role":"user","content":"Hello"}]}'
-curl http://127.0.0.1:8787/v1/messages \
-  -H "x-api-key: $WEIR_PERSONAL_KEY" -H "Content-Type: application/json" \
-  -d '{"model":"claude","max_tokens":128,"stream":true,"messages":[{"role":"user","content":"Hello"}]}'
-```
-
-Local health checks can use `GET /livez` and `GET /readyz` without a key. These [srv](https://github.com/luminyra/srv) probes report process health and lifecycle readiness. Check `/v1/quotas` separately for account availability.
-
-The same aliases work with Responses and Gemini generateContent. `GET /v1/models` lists configured aliases, including ones whose CLI still needs login. The defaults are `codex=codex/default` (the CLI default) and `claude=claude/sonnet`. The first start can seed a custom list with repeated `-model alias=provider/model` flags. Thereafter use `weir auth models` to inspect the saved list and `weir auth models fast=claude/haiku code=codex/default` to replace it live. Use `-port 8788` before the model list for another listener. A newly added provider starts empty. Remove all its accounts before dropping its last alias.
-
-Each request starts a fresh CLI in a temporary directory. The CLI owns login and refresh. Weir sends the text history as a prompt, so CLI instructions, latency and token use differ from native model APIs. Claude streams text deltas. Codex emits completed messages. For client function tools, Weir buffers a structured decision and returns the calls to your client. Validate arguments and permissions there before executing them. Send the tool results with the next turn. This mode supports one text completion per request. It does not implement media input, server-side conversation state or custom response schemas. CLI generation can ignore sampling settings, stop sequences and requested token limits. One generation runs per account at a time, with a ten-minute timeout including queue time.
-
-### Optional local Quay listener
-
-To give local tools a port that routes only model calls and discovery, run [Quay](https://github.com/luminyra/quay) on the same machine as `weir personal`. From the Weir root, start Quay in a second terminal.
-
-```sh
-quay check -config examples/personal/quay.toml
-quay -config examples/personal/quay.toml
-```
-
-Use `http://127.0.0.1:8789/v1` and the personal key. The [configuration](examples/personal/quay.toml) passes the original bearer token or `x-api-key` to Weir. Quay delegates authentication to Weir with `auth.public`. It allows `GET /v1/models` and POST requests for Chat Completions, Responses and Messages, with up to four in-flight requests per generation route. Weir still serializes generations per account.
-
-Keep both services on loopback. Use port 8787 directly for account changes, quotas, probes and Gemini. Local processes can still reach that port, so keep the control key private. Changes made with `weir auth add` or `remove` take effect through Quay without restarting either service.
-
-### Subscription quotas and account pools
-
-`bin/weir auth usage` reads the default Codex and Claude accounts directly. Supply specific references to check other accounts. The CLI shows used and remaining percentages and the local reset time. Codex reports windows through its app server's `account/rateLimits/read`. Claude Code reports them through the local `/usage` command. Claude's reader expects English output and requests UTC. A CLI version that cannot report a window may show an unknown reset or a read error.
-
-```sh
-# Sign in to a second account in an isolated CLI configuration directory.
-bin/weir auth login codex:work
-bin/weir auth status codex:work
-bin/weir auth list
-bin/weir auth usage codex:default codex:work claude:default
-
-# With weir personal already running, mount the new account alongside the default.
-bin/weir auth add codex:work
-bin/weir auth mounted
-bin/weir auth remove codex:work
-```
-
-`default` uses your existing CLI session. Other profile names use lowercase letters, digits, underscores and hyphens and start with a letter or digit. Each has a private directory under `~/.weir/accounts/<provider>/<profile>`, selected with `CODEX_HOME` or `CLAUDE_CONFIG_DIR`. `auth list` lists local profiles including the two default slots. It does not verify login. Use `auth mounted` to see which accounts the running gateway can route to.
-
-Log in once, then use `auth add provider:profile` and `auth remove provider:profile` to change the pool without restarting. For a gateway on another port, append `-port 8788` to any of these three management commands. Each command prints the current membership. Repeating an add or removal is safe. A removal preserves the login and lets requests already in progress finish. Removing the last account for a provider hides its models until you add an account.
-
-PostgreSQL stores ordered membership, empty pools, the last successful quota readings and model aliases. Changes commit with an audit entry and a revision. The control response includes `X-Weir-Revision`. Subscription sessions remain with the CLI or local integration. An unavailable named CLI profile stays unmounted until you sign in and run `weir auth add`. Changing the listener port preserves all selections.
-
-### Import a personal pool
-
-Choose one legacy file and supply the original `-model` flags for custom aliases. A preview may apply schema migrations. It leaves membership, keys and usage unchanged. Review `needs_login` and the full proposed list, including defaults for providers absent from the file.
-
-```sh
-bin/weir personal -preview -import-pool "$HOME/.weir/pool-8787.json"
-bin/weir personal -import-pool "$HOME/.weir/pool-8787.json"
-# Subsequent starts
-bin/weir personal
-```
-
-An identical import is safe to repeat. Conflicting selections are rejected. Keep the original file as a backup. Ordinary starts never read or write a pool file.
-
-### Personal controls
-
-The CLI uses a separate local key in `~/.weir/control-<port>.key`, generated on startup and removed on clean shutdown. Keep this key private. The model API key does not grant access to `GET /personal/accounts`, `PUT` and `DELETE /personal/accounts/{provider:profile}`, `GET` and `PUT /personal/models`, or `GET` and `POST /personal/quotas`, which answers like `/v1/quotas` below.
-
-On start, `weir personal` prints a [console](#web-console) link, `http://127.0.0.1:8787/console/#key=...`, carrying the control key in the URL fragment, which the browser never sends; the console takes it and removes it from the address bar. The console mounts and unmounts accounts, reads their allowances, edits the model aliases, and shows usage, keys, applications and the audit log. The key changes at every start, so open the new link after a restart.
-
-On a fresh workspace you can seed a pool with `bin/weir personal -account codex:default -account codex:work`. Specifying accounts for a provider replaces its default list, so include `:default` explicitly to keep it. When several subscriptions serve an alias, send `X-Weir-Account: codex:work` to pin the call to one account, or `X-Weir-Account: pool` to allow quota-aware routing and failover for this request. Omitting the header then returns 400. A single eligible profile needs no header. Do not mix accounts with different data access requirements in a pool.
-
-The gateway reads quotas at startup and then on five-minute boundaries by default. Each refresh checks up to four accounts at a time with [conc](https://github.com/luminyra/conc). [tick](https://github.com/luminyra/tick) skips overlapping runs. Use `-quota-refresh 10m` to change the interval, or `-quota-refresh 0` for manual refresh only. The personal key authenticates both endpoints.
-
-```sh
-curl -H "Authorization: Bearer $WEIR_PERSONAL_KEY" http://127.0.0.1:8787/v1/quotas
-curl -X POST -H "Authorization: Bearer $WEIR_PERSONAL_KEY" http://127.0.0.1:8787/v1/quotas
-```
-
-GET shows the last readings. POST refreshes the mounted accounts and returns their readings. A window has `used`, `remaining` and `limit` in percent, and `resets_at` when known. `error` marks a failed read and any retained windows are stale. The quota strategy skips spent accounts, prefers earlier renewals below 90% usage, and deprioritizes accounts at or above 90%. A model-specific window applies only to matching models. Unknown quotas remain eligible. A failed read preserves a known exhausted window until its reset. A 429 cools that account for the affected model. Only a request opting into pool routing can fail over to another identity. If every account is resting with a known reset, the gateway returns 429 with `Retry-After`.
-
-### OpenCode provider plugins
-
-Load a **trusted local JavaScript module** with its dependencies installed. It runs with your OS permissions. Only the operator chooses the module path at startup. Use the OpenCode 1.x entry point (often `opencode.mjs`), and substitute the plugin's actual `auth.provider` and model IDs below.
-
-```sh
-bin/weir auth login ./my-plugin/opencode.mjs 0
-bin/weir auth status ./my-plugin/opencode.mjs
-bin/weir personal -plugin ./my-plugin/opencode.mjs \
-  -model demo=example/model-id -model codex=codex/default -model claude=claude/sonnet
-```
-
-The worker loads a default or named async plugin factory. It supports `config`, `auth.methods` (OAuth auto or code callback, API key from a pipe), `auth.loader(getAuth, provider)`, loader `fetch` and `client.auth.set`. An optional `auth.refresh` runs before expiry. Login method numbers start at zero. Plugin credentials are local JSON files under `~/.weir/plugins` with mode 0600. A private workspace permits one active executor. For multiple plugin accounts, sign in with `bin/weir auth login ./my-plugin/opencode.mjs:work`, then select `-account example:default -account example:work` alongside the plugin and model flags. The optional `auth.usage(getAuth, provider)` extension returns `windows` with a name, percentage used in `used`, optional `resetsAt` (ISO or Unix time) and `span` in seconds. Plugins without this hook report `unsupported` and can still fail over on rate limits.
-
-Set the provider's `npm` to `@ai-sdk/openai` for Responses, `@ai-sdk/anthropic` for Messages or `@ai-sdk/google` for Gemini. Other providers use Chat Completions. The loader's `baseURL` takes precedence over `options.baseURL` and `api`. Supply a base including the version for OpenAI or Gemini and the root for Anthropic. This host implements a subset of the provider API. It does not run OpenCode 2.x setup plugins, Bun-only code, UI extensions or arbitrary OpenCode server hooks.
 
 ## Quickstart
 
@@ -195,10 +77,6 @@ bin/weir connect claude-code -undo               # puts back what it changed
 
 | Command | Does |
 | --- | --- |
-| `weir personal [-port 8787] [-plugin FILE] [-model alias=provider/model]` | serves your local subscriptions and plugins |
-| `weir auth mounted`, `weir auth add provider:profile`, `weir auth remove provider:profile` | show or change the running personal gateway’s account pools |
-| `weir auth list` and `weir auth usage [REF ...]` | list local profiles and query subscription allowances |
-| `weir auth login` or `weir auth status` followed by `codex`, `claude` or a plugin file | delegates to the CLI or plugin |
 | `weir serve -config weir.toml` | serves; `serve` is the default command |
 | `weir migrate` | applies the database schema, weir's and the budget tables; `serve` does it too unless `migrate = false` |
 | `weir keygen` | prints a new key for `secrets.key` |
@@ -364,7 +242,7 @@ Speech goes only to OpenAI-compatible endpoints. OpenAI, Azure OpenAI, Groq, Mis
 
 ### Token counting
 
-Non-streaming responses above 64 MiB fail with HTTP 502 and release the reservation. A stream without its protocol terminator records a stream error. Known usage is charged, with unresolved holds left for expiry. Server-mode members receive generic provider errors without provider account details. Personal mode keeps local worker diagnostics, including sign-in instructions.
+Non-streaming responses above 64 MiB fail with HTTP 502 and release the reservation. A stream without its protocol terminator records a stream error. Known usage is charged, with unresolved holds left for expiry. Members other than admins receive generic provider errors without provider account details.
 
 Token counting shares the key rate limit and has a ten-second upstream budget. Token counting asks the first available target whose provider counts natively (Anthropic `count_tokens`, Gemini `countTokens`, OpenAI `responses/input_tokens`), preferring the client's API and translating the request otherwise. Only when none can does weir estimate: four bytes a token, with each image or other base64 blob counted as 1,600 tokens instead of its size. `X-Weir-Token-Count: upstream` or `estimate` says which.
 
@@ -573,19 +451,6 @@ New applications start with no grants. Use exact public names or a single `"*"` 
 
 An application may record the ward app it serves: `weir admin apps update editor ward_issuer=https://ward.example ward_app_id=editor`, and clearing both fields unlinks it. weir checks the link with ward before it saves it, over ward's gRPC API with the app's secret key from `ward.secret_keys`: ward must know the app and accept the key. Without `ward.address` weir refuses links. A link grants no model access and does not turn a ward token into an inference key; keys, grants and usage stay weir's, so unlinking changes no key ID or budget.
 
-For personal mode use the loopback control key to manage applications and keys, inspect status and read usage and audit records. The member defaults to `local`. Personal mode does not enforce monetary budgets.
-
-```sh
-(
-  export WEIR_SERVER=http://127.0.0.1:8787
-  export WEIR_KEY="$(cat ~/.weir/control-8787.key)"
-  bin/weir admin apps create name=editor 'allowed=["codex","claude"]'
-  bin/weir admin keys create application=editor name=backend
-)
-```
-
-Use the issued inference key in the client. Only the original personal key can query or refresh subscription quotas.
-
 ## Members and ward
 
 weir runs in one of two ways.
@@ -776,21 +641,20 @@ weir is a modular Go monolith over one PostgreSQL schema, laid out in hexagonal 
 
 | Package | Holds |
 | --- | --- |
-| `internal/domain/...` | aggregates and their rules: `access` (members, projects, keys, ward identities), `app` (applications and grants), `upstream` (providers, their endpoints, credentials, quotas), `routing`, `pool`, `spend`, `alert`, `audit`, `usage` |
-| `internal/application/...` | use cases, one package per capability, with the ports they need: `members`, `apps`, `providers`, `routes`, `budgets`, `alerting`, `reports`, `pools`, `identity`, and `inference`, which admits and charges a model call and routes it: the served snapshot, candidate targets and credentials, strategies and stickiness, cooldowns and outlier ejection, context windows, and the quota view and its poller |
+| `internal/domain/...` | aggregates and their rules: `access` (members, projects, keys, ward identities), `app` (applications and grants), `upstream` (providers, their endpoints, credentials, quotas), `routing`, `spend`, `alert`, `audit`, `usage` |
+| `internal/application/...` | use cases, one package per capability, with the ports they need: `members`, `apps`, `providers`, `routes`, `budgets`, `alerting`, `reports`, `identity`, and `inference`, which admits and charges a model call and routes it: the served snapshot, candidate targets and credentials, strategies and stickiness, cooldowns and outlier ejection, context windows, and the quota view and its poller |
 | `internal/port/...` | inbound adapters: `gateway` (the model APIs and their dialects, translated by its `translate` package over [loom](https://github.com/luminyra/loom), the upstream relay with failover on [lane](https://github.com/luminyra/lane)'s Forwarder, and probing), `admin` (the admin API, over the application services only), `console` (the embedded web console) and `cli` |
 | `internal/adapter/...` | outbound adapters: `persistence` (cask over PostgreSQL), `provider` (endpoints, request shapes and credentials, with `cloud` for Vertex AI tokens, AWS signatures and Bedrock event streams), `quota`, `catalog`, `pricing`, `alerts` and `ward` (token verification, app checks and user events) |
-| `internal/compose` | the application services built over the adapters, shared by both composition roots |
-| `internal/weir` | the composition roots of the team server and of personal mode: [ioc](https://github.com/luminyra/ioc) containers of adapters, use cases and the process, run by [srv](https://github.com/luminyra/srv) |
-| `internal/personal` | personal mode's subscription workers, account pool, quota readings and local control, and the `weir auth` commands |
+| `internal/compose` | the application services built over the adapters, for the composition root and the admin API's tests |
+| `internal/weir` | the composition root: an [ioc](https://github.com/luminyra/ioc) container of adapters, use cases and the process, run by [srv](https://github.com/luminyra/srv) |
 
-Dependencies point inward: ports and adapters depend on the application and the domain, never the reverse, and only the composition roots wire concrete types together. The gateway reaches providers, prices, the catalog and quota sources only through the interfaces of `inference`, which `internal/weir` fills with the adapters. `TestLayers` in `internal/weir` fails the build when a port, the application, the domain or `internal/personal` imports an adapter, or the application or the domain a port, directly or through another package.
+Dependencies point inward: ports and adapters depend on the application and the domain, never the reverse, and only the composition root wires concrete types together. The gateway reaches providers, prices, the catalog and quota sources only through the interfaces of `inference`, which `internal/weir` fills with the adapters. `TestLayers` in `internal/weir` fails the build when a port, the application or the domain imports an adapter, or the application or the domain a port, directly or through another package.
 
 A model call goes through admission, routing, reservation, execution and settlement. Authorization reads the current key, member, application and budget policies together on each admission, so revocations and disabled members take effect at the next admission against the committed database state. Budget is reserved before dispatch and no database transaction is held open during an upstream call. weir tells apart a request refused before dispatch, a confirmed failure and an outcome it cannot know: it never replays a call the upstream may have accepted, and once response bytes reach the client, a failed stream ends on that upstream. A change made through the admin API is written with its audit entry and a workspace revision in one transaction, and PostgreSQL notifies every instance on commit; instances also reread on startup, on reconnect and every `reload_interval`.
 
-Provider protocols, authentication and quota readers are built in as Go adapters; there is no plugin SDK, apart from the [OpenCode compatibility layer](#opencode-provider-plugins) of personal mode.
+Provider protocols, authentication and quota readers are built in as Go adapters; there is no plugin SDK.
 
-Not built yet: remote executors on users' machines bound to the accounts they hold, several workspaces in one schema, a management gRPC API, and explicit account selection and switching rules for personal subscriptions.
+Not built yet: several gateways in one schema and a management gRPC API.
 
 ## Development
 
@@ -802,7 +666,7 @@ make console       # build the web console from internal/port/console/web into i
 make console-check # lint and test the console, and check that its committed build is current
 ```
 
-The console needs Node.js 24 and pnpm 12 to build, not to run. After changing `internal/port/console/web`, run `make console` and commit `internal/port/console/dist` with the source; CI fails when they differ. For live reloading, run `pnpm dev` in `internal/port/console/web` against a running weir: `WEIR_SERVER=http://127.0.0.1:8080 pnpm dev`, with `WEIR_MODE=personal` for a personal gateway.
+The console needs Node.js 24 and pnpm 12 to build, not to run. After changing `internal/port/console/web`, run `make console` and commit `internal/port/console/dist` with the source; CI fails when they differ. For live reloading, run `pnpm dev` in `internal/port/console/web` against a running weir: `WEIR_SERVER=http://127.0.0.1:8080 pnpm dev`.
 
 Set `WEIR_TEST_DATABASE_URL` to use an existing database instead of Docker; each test gets its own schema.
 

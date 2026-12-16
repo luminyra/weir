@@ -14,6 +14,7 @@ import (
 
 	"github.com/luminyra/hail"
 	"github.com/luminyra/seal"
+	"github.com/luminyra/trans/rpc"
 	userv1 "github.com/luminyra/ward/api/gen/go/ward/user/v1"
 	wardsdk "github.com/luminyra/ward/sdk"
 	"google.golang.org/grpc"
@@ -134,8 +135,8 @@ func TestDirectory(t *testing.T) {
 	userv1.RegisterUserServiceServer(server, users{})
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
-	d, err := Dial("https://ward.test/", wardsdk.ClientConfig{Address: listener.Addr().String(), Insecure: true,
-		SecretKeys: map[string]string{"good": "sk_good", "bad": "sk_bad", "odd": "sk_odd", "down": "sk_down"}})
+	d, err := Connect("https://ward.test/", wardsdk.ClientConfig{Address: listener.Addr().String(), Insecure: true,
+		SecretKeys: map[string]string{"good": "sk_good", "bad": "sk_bad", "odd": "sk_odd", "down": "sk_down"}}, rpc.ClientOptions{TrustStatus: true})
 	if err != nil {
 		t.Fatal(err)
 	}

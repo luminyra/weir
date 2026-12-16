@@ -86,11 +86,6 @@ type Directory struct {
 	client *wardsdk.Client
 }
 
-// Dial returns a directory of the ward at issuer, reached at cfg.Address.
-func Dial(issuer string, cfg wardsdk.ClientConfig) (*Directory, error) {
-	return Connect(issuer, cfg, rpc.ClientOptions{TrustStatus: true})
-}
-
 // Connect returns a directory of the ward at issuer, reached at cfg.Address
 // over a connection with opts.
 func Connect(issuer string, cfg wardsdk.ClientConfig, opts rpc.ClientOptions) (*Directory, error) {

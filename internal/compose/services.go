@@ -1,6 +1,6 @@
-// Package compose builds weir's application services over its adapters.
-// Both composition roots in internal/weir use it: the team server's and
-// personal mode's.
+// Package compose builds weir's application services over its adapters,
+// for the composition root in internal/weir and for the tests that drive
+// the admin API.
 package compose
 
 import (
