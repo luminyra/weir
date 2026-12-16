@@ -12,7 +12,7 @@ const kinds = ["chat", "embedding", "rerank", "transcription", "speech"];
 
 function strategies(t: T): [string, string][] {
   return [
-    ["priority", t("priority — lowest priority first, failover down", "priority：按优先级，失败依次下沉")],
+    ["priority", t("priority — highest priority first, failover down", "priority：优先级高的先用，失败依次下沉")],
     ["weighted", t("weighted — spread by weight", "weighted：按权重分流")],
     ["fastest", t("fastest — lowest measured latency", "fastest：实测最快优先")],
     ["quota", t("quota — allowance that renews soonest", "quota：优先用最早重置的额度")],
@@ -291,7 +291,7 @@ function RouteEditor({ open, route, onClose, onSaved }: { open: boolean; route?:
             {t("Add target", "添加目标")}
           </Button>
         </div>
-        <p className="text-label-12 text-muted">{t("P is the priority (lower goes first), W the weight among targets of the same priority.", "P 是优先级（数字小的先用），W 是同优先级目标之间的权重。")}</p>
+        <p className="text-label-12 text-muted">{t("P is the priority (higher goes first), W the weight among targets of the same priority.", "P 是优先级（数字大的先用），W 是同优先级目标之间的权重。")}</p>
       </div>
     </FormModal>
   );

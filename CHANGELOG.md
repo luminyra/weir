@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- The console's route form said a lower `priority` goes first; the higher one does.
+
 ## [0.11.0] - 2026-12-16
 
 Released as `v0.11.0`.
