@@ -15,6 +15,7 @@ function strategies(t: T): [string, string][] {
     ["weighted", t("weighted — spread by weight", "weighted：按权重分流")],
     ["fastest", t("fastest — lowest measured latency", "fastest：实测最快优先")],
     ["quota", t("quota — allowance that renews soonest", "quota：优先用最早重置的额度")],
+    ["least_loaded", t("least_loaded — lowest share of occupied slots", "least_loaded：优先用并发占比最低的凭据")],
   ];
 }
 
@@ -157,6 +158,8 @@ function RouteDetail({ name }: { name: string }) {
               <dd>{v.kind}</dd>
               <dt className="text-muted">{t("Strategy", "策略")}</dt>
               <dd>{strategies(t).find(([k]) => k === v.strategy)?.[1] ?? v.strategy}</dd>
+              <dt className="text-muted">{t("Capacity queue", "容量等待队列")}</dt>
+              <dd>{v.queue_limit ? t(`${v.queue_limit} requests / ${v.queue_wait_ms} ms`, `${v.queue_limit} 个请求 / ${v.queue_wait_ms} 毫秒`) : t("Off", "关闭")}</dd>
               <dt className="text-muted">{t("Stickiness", "会话保持")}</dt>
               <dd>{stickiness(t).find(([k]) => k === v.stickiness)?.[1] ?? v.stickiness}</dd>
               {v.description && (
@@ -223,7 +226,7 @@ function RouteEditor({ open, route, onClose, onSaved }: { open: boolean; route?:
         const targets = form.targets
           .filter((x) => x.route || (x.provider && x.model))
           .map((x) => (x.route ? { route: x.route, priority: x.priority || undefined, weight: x.weight || undefined } : { provider: x.provider, model: x.model, priority: x.priority || undefined, weight: x.weight || undefined }));
-        const body = { name: form.name, description: form.description ?? "", kind: form.kind, strategy: form.strategy, stickiness: form.stickiness, targets };
+        const body = { name: form.name, description: form.description ?? "", kind: form.kind, strategy: form.strategy, stickiness: form.stickiness, queue_limit: form.queue_limit ?? 0, queue_wait_ms: form.queue_wait_ms ?? 0, targets };
         const saved = route ? await api.patch<Route>(`/weir/v1/admin/routes/${enc(route.name)}`, body) : await api.post<Route>("/weir/v1/admin/routes", body);
         onSaved(saved);
       }}
@@ -238,6 +241,14 @@ function RouteEditor({ open, route, onClose, onSaved }: { open: boolean; route?:
         <Field label={t("Strategy", "策略")}>
           <Select value={form.strategy} onChange={(e) => set({ strategy: e.target.value })} options={strategies(t)} />
         </Field>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t("Queue limit", "最大排队数")} hint={t("Per gateway instance. Set both queue fields to zero to turn it off.", "每个网关副本独立计数。两项都填 0 可关闭。")}>
+            <Input type="number" min={0} max={128} value={form.queue_limit ?? 0} onChange={(e) => set({ queue_limit: Number(e.target.value) })} />
+          </Field>
+          <Field label={t("Maximum wait (ms)", "最长等待（毫秒）")}>
+            <Input type="number" min={0} max={10000} value={form.queue_wait_ms ?? 0} onChange={(e) => set({ queue_wait_ms: Number(e.target.value) })} />
+          </Field>
+        </div>
         <Field label={t("Stickiness", "会话保持")}>
           <Select value={form.stickiness} onChange={(e) => set({ stickiness: e.target.value })} options={stickiness(t)} />
         </Field>
@@ -291,7 +302,7 @@ function RouteEditor({ open, route, onClose, onSaved }: { open: boolean; route?:
 
 function RouteJSON({ open, route, path, onClose, onSaved }: { open: boolean; route: Route; path: string; onClose: () => void; onSaved: () => void }) {
   const t = useT();
-  const editable = (r: Route) => ({ description: r.description ?? "", strategy: r.strategy, stickiness: r.stickiness, targets: r.targets, rewrite: r.rewrite ?? [] });
+  const editable = (r: Route) => ({ description: r.description ?? "", strategy: r.strategy, stickiness: r.stickiness, queue_limit: r.queue_limit ?? 0, queue_wait_ms: r.queue_wait_ms ?? 0, targets: r.targets, rewrite: r.rewrite ?? [] });
   const json = useJSON(editable(route));
   const [lastOpen, setLastOpen] = useState(false);
   if (open !== lastOpen) {

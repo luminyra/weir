@@ -179,7 +179,9 @@ type Credential struct {
 	Secret string `json:"secret,omitempty"`
 	// Weight shares requests among the provider's credentials; zero
 	// means 1.
-	Weight         int    `json:"weight,omitempty"`
+	Weight int `json:"weight,omitempty"`
+	// MaxConcurrency caps in-flight inference requests across gateway instances.
+	MaxConcurrency int    `json:"max_concurrency,omitempty"`
 	Disabled       bool   `json:"disabled,omitempty"`
 	DisabledReason string `json:"disabled_reason,omitempty"`
 	// DisabledBy is DisabledAuto when the upstream refused the secret,
@@ -199,6 +201,9 @@ func (c *Credential) Validate() error {
 	}
 	if c.Secret == "" {
 		return domain.Invalid("secret", "must not be empty")
+	}
+	if err := domain.ValidateConcurrency(c.MaxConcurrency); err != nil {
+		return err
 	}
 	if c.Weight < 0 {
 		return domain.Invalid("weight", "must not be negative")

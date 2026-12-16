@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `max_concurrency` on provider credentials, in the admin API, the CLI and the console: slots in PostgreSQL, shared by every instance and held to the end of a stream, cap a credential's requests in flight. Routing skips a full credential and answers 429 with `Retry-After` when every one is full.
+- `max_concurrency` on applications, members and keys: a request needs a free slot at each scope that has one, taken in one transaction; recent requests name the scope that refused it.
+- `allowed_providers` on applications: the providers, by ID, that their keys may reach, `["*"]` for all, the default. Model discovery, inference, token counting and failover keep to them.
+- The `least_loaded` strategy, which ranks targets and credentials by their share of slots in use, then by recent time to first byte; and `queue_limit` and `queue_wait_ms` on routes, which let requests wait briefly, in order, for a slot.
+- Routing events in each usage record: up to 12 targets skipped, refused for capacity or retried on the way, with `GET /weir/v1/admin/routing/recent` and `GET /weir/v1/admin/capacity`, and the console's Capacity & routing page.
+
+### Changed
+
+- **Breaking:** `0001_init` gains the slot tables and the new columns: drop and recreate the database.
+
 ## [0.10.0] - 2026-12-16
 
 Released as `v0.10.0`.

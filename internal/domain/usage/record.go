@@ -25,20 +25,21 @@ type Record struct {
 	Session string `json:"session,omitempty"`
 	// TraceID is the request's W3C trace ID, which its spans and log
 	// records carry as trace_id.
-	TraceID         string `json:"trace_id,omitempty"`
-	UpstreamModel   string `json:"upstream_model,omitempty"`
-	ClientDialect   string `json:"client_dialect,omitempty"`
-	UpstreamDialect string `json:"upstream_dialect,omitempty"`
-	Stream          bool   `json:"stream,omitempty"`
-	Status          int    `json:"status"`
-	ErrorKind       string `json:"error_kind,omitempty"`
-	Attempts        int    `json:"attempts"`
-	InputTokens     int64  `json:"input_tokens"`
-	CacheReadTokens int64  `json:"cache_read_tokens"`
-	CacheWrite5m    int64  `json:"cache_write_5m_tokens"`
-	CacheWrite1h    int64  `json:"cache_write_1h_tokens"`
-	OutputTokens    int64  `json:"output_tokens"`
-	ReasoningTokens int64  `json:"reasoning_tokens"`
+	TraceID         string         `json:"trace_id,omitempty"`
+	UpstreamModel   string         `json:"upstream_model,omitempty"`
+	ClientDialect   string         `json:"client_dialect,omitempty"`
+	UpstreamDialect string         `json:"upstream_dialect,omitempty"`
+	Stream          bool           `json:"stream,omitempty"`
+	Status          int            `json:"status"`
+	ErrorKind       string         `json:"error_kind,omitempty"`
+	Attempts        int            `json:"attempts"`
+	RoutingEvents   []RoutingEvent `json:"routing_events,omitempty"`
+	InputTokens     int64          `json:"input_tokens"`
+	CacheReadTokens int64          `json:"cache_read_tokens"`
+	CacheWrite5m    int64          `json:"cache_write_5m_tokens"`
+	CacheWrite1h    int64          `json:"cache_write_1h_tokens"`
+	OutputTokens    int64          `json:"output_tokens"`
+	ReasoningTokens int64          `json:"reasoning_tokens"`
 	// AudioInputTokens and AudioOutputTokens are the audio tokens of a
 	// speech request whose provider counts them, apart from the text
 	// tokens in InputTokens and OutputTokens.
@@ -56,6 +57,17 @@ type Record struct {
 	DurationMillis int         `json:"duration_ms"`
 	ClientIP       string      `json:"client_ip,omitempty"`
 	UserAgent      string      `json:"user_agent,omitempty"`
+}
+
+// RoutingEvent identifies a candidate the router skipped or marked for retry.
+type RoutingEvent struct {
+	Action     string `json:"action"`
+	Reason     string `json:"reason"`
+	Provider   string `json:"provider"`
+	Credential string `json:"credential,omitempty"`
+	Model      string `json:"model"`
+	Status     int    `json:"status,omitempty"`
+	WaitMillis int    `json:"wait_ms,omitempty"`
 }
 
 // Tokens are a request's token counts: the input buckets do not overlap,

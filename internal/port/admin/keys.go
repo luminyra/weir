@@ -14,27 +14,29 @@ import (
 // --- keys ---
 
 type keyRequest struct {
-	Application string     `json:"application"`
-	Member      string     `json:"member"`
-	Name        string     `json:"name"`
-	Project     string     `json:"project"`
-	Admin       bool       `json:"admin"`
-	Allowed     []string   `json:"allowed"`
-	RPM         int        `json:"rpm"`
-	TPM         int        `json:"tpm"`
-	ExpiresAt   *time.Time `json:"expires_at"`
+	Application    string     `json:"application"`
+	Member         string     `json:"member"`
+	Name           string     `json:"name"`
+	Project        string     `json:"project"`
+	Admin          bool       `json:"admin"`
+	Allowed        []string   `json:"allowed"`
+	RPM            int        `json:"rpm"`
+	TPM            int        `json:"tpm"`
+	MaxConcurrency int        `json:"max_concurrency"`
+	ExpiresAt      *time.Time `json:"expires_at"`
 }
 
 type keyPatch struct {
-	Inherit   bool      `json:"inherit"`
-	Name      *string   `json:"name"`
-	Project   *string   `json:"project"` // "" clears
-	Admin     *bool     `json:"admin"`
-	Allowed   *[]string `json:"allowed"`
-	RPM       *int      `json:"rpm"`
-	TPM       *int      `json:"tpm"`
-	ExpiresAt *string   `json:"expires_at"` // "" clears
-	Revoked   *bool     `json:"revoked"`
+	Inherit        bool      `json:"inherit"`
+	Name           *string   `json:"name"`
+	Project        *string   `json:"project"` // "" clears
+	Admin          *bool     `json:"admin"`
+	Allowed        *[]string `json:"allowed"`
+	RPM            *int      `json:"rpm"`
+	TPM            *int      `json:"tpm"`
+	MaxConcurrency *int      `json:"max_concurrency"`
+	ExpiresAt      *string   `json:"expires_at"` // "" clears
+	Revoked        *bool     `json:"revoked"`
 }
 
 func (a *API) listKeys(w http.ResponseWriter, r *http.Request, _ *inference.Principal) error {
@@ -54,7 +56,7 @@ func (a *API) createKey(w http.ResponseWriter, r *http.Request, p *inference.Pri
 	if err := decode(r, &req); err != nil {
 		return err
 	}
-	in := apps.Issue{Member: req.Member, Project: req.Project, Application: req.Application, Name: req.Name, Admin: req.Admin, Allowed: req.Allowed, RPM: req.RPM, TPM: req.TPM, ExpiresAt: req.ExpiresAt}
+	in := apps.Issue{Member: req.Member, Project: req.Project, Application: req.Application, Name: req.Name, Admin: req.Admin, Allowed: req.Allowed, RPM: req.RPM, TPM: req.TPM, MaxConcurrency: req.MaxConcurrency, ExpiresAt: req.ExpiresAt}
 	raw, k, err := a.svc.Keys.Issue(r.Context(), actorOf(p), in)
 	if err != nil {
 		return fail(err)
@@ -75,7 +77,7 @@ func (a *API) updateKey(w http.ResponseWriter, r *http.Request, p *inference.Pri
 	if err := decode(r, &patch); err != nil {
 		return err
 	}
-	in := apps.Patch{Name: patch.Name, Project: patch.Project, Admin: patch.Admin, RPM: patch.RPM, TPM: patch.TPM, Allowed: patch.Allowed, Inherit: patch.Inherit,
+	in := apps.Patch{Name: patch.Name, Project: patch.Project, Admin: patch.Admin, RPM: patch.RPM, TPM: patch.TPM, MaxConcurrency: patch.MaxConcurrency, Allowed: patch.Allowed, Inherit: patch.Inherit,
 		Revoked: patch.Revoked, SetExpiry: patch.ExpiresAt != nil}
 	if patch.ExpiresAt != nil && *patch.ExpiresAt != "" {
 		t, err := time.Parse(time.RFC3339, *patch.ExpiresAt)

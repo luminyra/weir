@@ -181,6 +181,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, accountRequired, 0)
 		return
 	}
+	if !p.AllowsRoute(st, rt) {
+		rec.ErrorKind = "provider_scope"
+		rec.Status = g.fail(w, c.dialect, translate.KindPermission, http.StatusForbidden, "this application may not use any upstream for model "+strconvQuote(model), 0)
+		return
+	}
 	if !g.limit(ctx, p.Key) {
 		rec.Status = g.fail(w, c.dialect, translate.KindRateLimit, http.StatusTooManyRequests, "this key's request rate limit is exceeded", 10*time.Second)
 		rec.ErrorKind = "key_rate_limit"
@@ -191,7 +196,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		rec.ErrorKind = "key_token_limit"
 		return
 	}
-	cands := inference.Candidates(st, rt, c.name, info.Stateful)
+	cands := p.FilterProviders(inference.Candidates(st, rt, c.name, info.Stateful))
 	resolved(span, rt.Name, len(cands))
 	if len(cands) == 0 {
 		msg := "no provider of model " + strconvQuote(model) + " is configured"

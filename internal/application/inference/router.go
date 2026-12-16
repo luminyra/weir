@@ -191,8 +191,8 @@ func (r *Router) RouteStatus(name string) ([]TargetStatus, bool) {
 
 func (r *Router) targetStatus(c Candidate) TargetStatus {
 	s := TargetStatus{Provider: c.Up.Name, Model: c.Target.Model, Credential: c.Label(), Priority: c.Target.Priority, Weight: c.Target.Weight}
-	ok, until, rl := r.health.Available(c)
-	s.Available = ok
+	ok, until, rl, reason := r.health.availability(c)
+	s.Available, s.UnavailableReason = ok, reason
 	if !until.IsZero() {
 		s.CoolingUntil, s.RateLimited = &until, rl
 	}

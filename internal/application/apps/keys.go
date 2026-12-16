@@ -40,14 +40,15 @@ type Issue struct {
 	Application string
 	// Member and Project are the IDs or names of the key's member and
 	// project; Project may be empty.
-	Member    string
-	Project   string
-	Name      string
-	Admin     bool
-	Allowed   []string
-	RPM       int
-	TPM       int
-	ExpiresAt *time.Time
+	Member         string
+	Project        string
+	Name           string
+	Admin          bool
+	Allowed        []string
+	RPM            int
+	TPM            int
+	MaxConcurrency int
+	ExpiresAt      *time.Time
 }
 
 // Patch changes the fields of a key that are set.
@@ -55,11 +56,12 @@ type Patch struct {
 	Name    *string
 	Inherit bool
 	// Project is the ID or name of the key's project; "" clears it.
-	Project *string
-	Admin   *bool
-	Allowed *[]string
-	RPM     *int
-	TPM     *int
+	Project        *string
+	Admin          *bool
+	Allowed        *[]string
+	RPM            *int
+	TPM            *int
+	MaxConcurrency *int
 	// ExpiresAt replaces the expiry when SetExpiry is true; nil clears it.
 	ExpiresAt *time.Time
 	SetExpiry bool
@@ -127,7 +129,7 @@ func (c Keys) Issue(ctx context.Context, actor access.Actor, in Issue) (string, 
 			id = a.ID
 		}
 		*k = access.Key{ID: record.ID, Hash: record.Hash, ApplicationID: id, Name: in.Name, MemberID: m.ID, ProjectID: project,
-			Admin: in.Admin, Allowed: in.Allowed, DenyAll: in.Allowed != nil && len(in.Allowed) == 0, RPM: in.RPM, TPM: in.TPM, ExpiresAt: in.ExpiresAt}
+			Admin: in.Admin, Allowed: in.Allowed, DenyAll: in.Allowed != nil && len(in.Allowed) == 0, RPM: in.RPM, TPM: in.TPM, MaxConcurrency: in.MaxConcurrency, ExpiresAt: in.ExpiresAt}
 		return c.validate(ctx, k)
 	})
 	if err != nil {
@@ -255,6 +257,9 @@ func (c Keys) Update(ctx context.Context, actor access.Actor, id string, p Patch
 		}
 		if p.TPM != nil {
 			k.TPM = *p.TPM
+		}
+		if p.MaxConcurrency != nil {
+			k.MaxConcurrency = *p.MaxConcurrency
 		}
 		if p.SetExpiry {
 			k.ExpiresAt = p.ExpiresAt

@@ -2,11 +2,13 @@ package gateway
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/luminyra/lane"
@@ -80,15 +82,18 @@ type exchange struct {
 
 	tried map[string]bool
 	// answered is the target whose response reached the client.
-	answered  *inference.Candidate
-	last      *failure
-	why       inference.Unavailable
-	uncertain bool
+	answered               *inference.Candidate
+	last                   *failure
+	why                    inference.Unavailable
+	uncertain              bool
+	busy, slotsUnavailable bool
+	queueError             string
 }
 
 // attemptState is weir's part of one attempt: the target it went to and
 // what came of it.
 type attemptState struct {
+	release         func()
 	cand            inference.Candidate
 	ctx             context.Context // the attempt's, with its span
 	at              *attempt
@@ -111,11 +116,25 @@ type attemptState struct {
 // forward sends the request to the targets until one answers, and answers
 // the client when none does.
 func (x *exchange) forward() {
+	release, ok := x.admitCaller()
+	if !ok {
+		return
+	}
+	defer release()
 	x.tried = map[string]bool{}
 	rec := x.call.Record
 	a, err := x.g.fwd.Forward(x.w, x.r, lane.Plan{Next: x.next, Judge: x.judge, Relay: x.relayAttempt, Done: x.done})
 	switch {
 	case errors.Is(err, errAnswered):
+	case err != nil && errors.Is(context.Cause(x.r.Context()), inference.ErrSlotLost):
+		if a == nil || !a.Written() {
+			rec.ErrorKind = "caller_concurrency_unavailable"
+			if a != nil && !a.Unsent() {
+				rec.ErrorKind = "uncertain"
+			}
+			rec.Status = x.g.fail(x.w, x.dialect, translate.KindOverloaded, http.StatusServiceUnavailable,
+				"caller capacity could no longer be verified", time.Second)
+		}
 	case x.r.Context().Err() != nil:
 		if a == nil || !a.Written() {
 			rec.Status, rec.ErrorKind = 499, "canceled"
@@ -139,6 +158,19 @@ func (x *exchange) forward() {
 	case x.uncertain:
 		rec.ErrorKind = "uncertain"
 		rec.Status = x.g.fail(x.w, x.dialect, translate.KindServer, http.StatusBadGateway, "upstream outcome unknown", 0)
+	case errors.Is(err, lane.ErrUnanswered) && x.queueError != "":
+		rec.ErrorKind = x.queueError
+		message := "the route queue is full"
+		if x.queueError == "route_queue_timeout" {
+			message = "the request timed out waiting for upstream capacity"
+		}
+		rec.Status = x.g.fail(x.w, x.dialect, translate.KindRateLimit, http.StatusTooManyRequests, message, time.Second)
+	case errors.Is(err, lane.ErrUnanswered) && x.last == nil && x.slotsUnavailable:
+		rec.ErrorKind = "credential_concurrency_unavailable"
+		rec.Status = x.g.fail(x.w, x.dialect, translate.KindOverloaded, http.StatusServiceUnavailable, "upstream capacity cannot be checked right now", time.Second)
+	case errors.Is(err, lane.ErrUnanswered) && x.last == nil && x.busy:
+		rec.ErrorKind = "credential_concurrency"
+		rec.Status = x.g.fail(x.w, x.dialect, translate.KindRateLimit, http.StatusTooManyRequests, "the available upstream credentials are at their concurrency limit", time.Second)
 	case errors.Is(err, lane.ErrUnanswered):
 		x.g.giveUp(x.w, x.dialect, rec, x.model, x.last, x.why, x.raw)
 	default:
@@ -151,41 +183,93 @@ func (x *exchange) forward() {
 // that cannot take the request is skipped for another.
 func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 	g, rec := x.g, x.call.Record
+	var wait capacityWait
+	defer wait.close()
+	var saturated []string
+	loads := x.credentialLoads(ctx, time.Time{})
+	canWait := n == 1 && x.route != nil && x.route.QueueLimit > 0
 	for {
-		cand, ok, reason := g.health.Pick(x.cands, x.strategy, x.tried, x.seed, x.prefer, g.o.rnd)
-		if !ok {
-			x.why = reason
+		if wait.expired() {
+			x.queueError = "route_queue_timeout"
 			return nil, nil
 		}
+		cand, ok, reason := g.health.PickObserved(x.cands, x.strategy, x.tried, x.seed, x.prefer, g.o.rnd, loads, func(c inference.Candidate, reason string) {
+			x.recordRouting(c, "skip", reason, 0)
+		})
+		if !ok {
+			x.why = reason
+			if !canWait || len(saturated) == 0 || x.last != nil || x.slotsUnavailable || !wait.poll(ctx, x) {
+				return nil, nil
+			}
+			for _, id := range saturated {
+				delete(x.tried, id)
+			}
+			saturated = saturated[:0]
+			loads = x.credentialLoads(ctx, wait.until)
+			continue
+		}
 		x.tried[cand.ID()] = true
+		attemptCtx, release, err := g.holdCredential(ctx, cand, wait.until)
+		if wait.expired() {
+			if release != nil {
+				release()
+			}
+			x.queueError = "route_queue_timeout"
+			return nil, nil
+		}
+		if err != nil {
+			x.slotsUnavailable = true
+			x.recordRouting(cand, "skip", "credential_concurrency_unavailable", 0)
+			skipped(x.span, cand, "credential_concurrency_unavailable")
+			g.o.Logger.WarnContext(ctx, "cannot check upstream credential capacity", slog.Any("error", err))
+			continue
+		}
+		if release == nil {
+			x.busy = true
+			if canWait {
+				saturated = append(saturated, cand.ID())
+			}
+			x.recordRouting(cand, "skip", "credential_concurrency", 0)
+			skipped(x.span, cand, "credential_concurrency")
+			continue
+		}
+		wait.admitted(x, cand)
+		wait = capacityWait{}
+		canWait = false
 		rec.Attempts = n
 		rec.Provider, rec.Credential, rec.UpstreamModel, rec.UpstreamDialect = cand.Up.Name, cand.Label(), cand.Target.Model, cand.Endpoint.Dialect
-		s := &attemptState{cand: cand, errorDialect: x.errorDialect(cand)}
+		s := &attemptState{cand: cand, errorDialect: x.errorDialect(cand), release: release}
 		s.price, s.found, s.fallback = g.router.Price(cand.Target.Model, cand.Up.Preset, x.start)
 		if !x.call.Reserved() && g.o.Budget != nil {
 			if !g.reserve(ctx, x.w, x.dialect, x.call, x.st, x.estimate(s.price, s.found)) {
+				release()
 				return nil, errAnswered
 			}
 		}
 		body, err := x.body(cand)
 		if errors.Is(err, errAnswered) {
+			release()
 			return nil, err
 		}
 		if err != nil {
+			release()
 			// This target's API cannot take the request; another may.
 			x.last = &failure{status: http.StatusBadRequest, kind: translate.KindInvalidRequest}
+			x.recordRouting(cand, "skip", "untranslatable", 0)
 			skipped(x.span, cand, "untranslatable")
 			g.o.Logger.InfoContext(ctx, "request cannot be translated for a target", slog.String("target", cand.TargetID()), slog.Any("error", err))
 			continue
 		}
 		rw, err := g.rewrite(x.st.Rewrite(x.route, cand, g.o.AutoCache), cand, x.op, body)
 		if err != nil {
+			release()
 			x.last = &failure{status: http.StatusBadRequest, kind: translate.KindInvalidRequest}
+			x.recordRouting(cand, "skip", "unrewritable", 0)
 			skipped(x.span, cand, "unrewritable")
 			g.o.Logger.WarnContext(ctx, "request cannot be rewritten for a target", slog.String("target", cand.TargetID()), slog.Any("error", err))
 			continue
 		}
-		s.ctx, s.at = g.startAttempt(ctx, x.opName, cand, n, x.stream)
+		s.ctx, s.at = g.startAttempt(attemptCtx, x.opName, cand, n, x.stream)
 		rewrote(s.at.span, rw)
 		if x.onAttempt != nil {
 			x.onAttempt(s.at)
@@ -197,6 +281,7 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 			req, err = g.request(s.ctx, x.r, cand, x.op, rw.body, x.stream, rw.headers)
 		}
 		if err != nil {
+			release()
 			if ce, ok := errors.AsType[*upstream.CredentialError](err); ok {
 				g.disable(s.ctx, cand, "the credential cannot be used: "+truncate(ce.Error(), 200))
 			}
@@ -204,10 +289,26 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 				slog.String("credential", cand.Label()), slog.Any("error", err))
 			x.last = &failure{kind: translate.KindServer}
 			s.at.fail(outcomeFailover, "credential")
+			x.recordRouting(cand, "skip", "credential", 0)
 			continue
 		}
 		return &lane.Attempt{Request: req, Transport: cand.Up.Client.Transport, Target: s}, nil
 	}
+}
+
+// recordRouting keeps a bounded, deduplicated history for this request.
+func (x *exchange) recordRouting(c inference.Candidate, action, reason string, status int) {
+	rec := x.call.Record
+	// Leave room for actual upstream retries even on routes with many
+	// unavailable candidates.
+	if len(rec.RoutingEvents) >= 12 || (action == "skip" && len(rec.RoutingEvents) >= 8) {
+		return
+	}
+	event := usage.RoutingEvent{Provider: c.Up.Name, Credential: c.Label(), Model: c.Target.Model, Action: action, Reason: reason, Status: status}
+	if slices.Contains(rec.RoutingEvents, event) {
+		return
+	}
+	rec.RoutingEvents = append(rec.RoutingEvents, event)
 }
 
 // judge decides what an attempt's answer, or its failure, means for the
@@ -280,6 +381,14 @@ func (x *exchange) relayAttempt(w http.ResponseWriter, a *lane.Attempt) error {
 // records its usage and cost, how fast it was, and the session it keeps.
 func (x *exchange) done(a *lane.Attempt) {
 	g, s, rec := x.g, a.Target.(*attemptState), x.call.Record
+	defer s.release()
+	if a.Verdict == lane.Retry {
+		status := 0
+		if a.Response != nil {
+			status = a.Response.StatusCode
+		}
+		x.recordRouting(s.cand, "retry", cmp.Or(s.broke, s.kind, "upstream_failure"), status)
+	}
 	switch {
 	case s.relayed && !a.Written() && a.Verdict == lane.Retry:
 		s.at.fail(outcomeFailover, s.broke)

@@ -24,11 +24,12 @@ const (
 
 // Member is a person or service that uses the gateway.
 type Member struct {
-	ID       uuid.UUID `json:"id"`
-	Name     string    `json:"name"`
-	Email    string    `json:"email,omitempty"`
-	Role     Role      `json:"role"`
-	Disabled bool      `json:"disabled,omitempty"`
+	ID             uuid.UUID `json:"id"`
+	Name           string    `json:"name"`
+	Email          string    `json:"email,omitempty"`
+	Role           Role      `json:"role"`
+	Disabled       bool      `json:"disabled,omitempty"`
+	MaxConcurrency int       `json:"max_concurrency,omitempty"`
 	// WardAppID and WardUserID name the ward user the member stands for,
 	// empty for a member weir keeps alone.
 	WardAppID  string    `json:"ward_app_id,omitempty"`
@@ -43,6 +44,9 @@ func (m *Member) Linked() bool { return m.WardUserID != "" }
 // Validate checks the member's fields.
 func (m *Member) Validate() error {
 	if err := domain.ValidateName("name", m.Name); err != nil {
+		return err
+	}
+	if err := domain.ValidateConcurrency(m.MaxConcurrency); err != nil {
 		return err
 	}
 	if m.Role != RoleAdmin && m.Role != RoleMember {
@@ -90,11 +94,12 @@ type Key struct {
 	RPM int `json:"rpm,omitempty"`
 	// TPM caps the tokens per minute: uncached input, cache writes and
 	// output; zero uses the gateway's default.
-	TPM        int        `json:"tpm,omitempty"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
-	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
-	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
+	TPM            int        `json:"tpm,omitempty"`
+	MaxConcurrency int        `json:"max_concurrency,omitempty"`
+	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
+	RevokedAt      *time.Time `json:"revoked_at,omitempty"`
+	LastUsedAt     *time.Time `json:"last_used_at,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
 }
 
 // Validate checks the key's fields.
@@ -103,6 +108,9 @@ func (k *Key) Validate() error {
 		if _, err := path.Match(p, ""); err != nil || p == "" {
 			return domain.Invalid("allowed", fmt.Sprintf("%q is not a valid pattern", p))
 		}
+	}
+	if err := domain.ValidateConcurrency(k.MaxConcurrency); err != nil {
+		return err
 	}
 	if k.RPM < 0 {
 		return domain.Invalid("rpm", "must not be negative")

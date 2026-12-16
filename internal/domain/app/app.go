@@ -3,6 +3,7 @@ package app
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -13,19 +14,25 @@ import (
 var DefaultID = uuid.UUID{6: 0x40, 8: 0x80, 15: 1}
 
 type Application struct {
-	ID         uuid.UUID `json:"id"`
-	Name       string    `json:"name"`
-	Disabled   bool      `json:"disabled"`
-	Allowed    []string  `json:"allowed"`
-	WardIssuer string    `json:"ward_issuer,omitempty"`
-	WardAppID  string    `json:"ward_app_id,omitempty"`
-	Revision   int64     `json:"revision"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID       uuid.UUID `json:"id"`
+	Name     string    `json:"name"`
+	Disabled bool      `json:"disabled"`
+	Allowed  []string  `json:"allowed"`
+	// AllowedProviders grants access to provider IDs. A single * grants all.
+	AllowedProviders []string  `json:"allowed_providers"`
+	MaxConcurrency   int       `json:"max_concurrency,omitempty"`
+	WardIssuer       string    `json:"ward_issuer,omitempty"`
+	WardAppID        string    `json:"ward_app_id,omitempty"`
+	Revision         int64     `json:"revision"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 func (a Application) Validate() error {
 	if err := domain.ValidateName("name", a.Name); err != nil {
+		return err
+	}
+	if err := domain.ValidateConcurrency(a.MaxConcurrency); err != nil {
 		return err
 	}
 	if _, err := uuid.Parse(a.Name); err == nil || strings.Contains(a.Name, "/") || strings.TrimSpace(a.Name) != a.Name || a.Name == "." || a.Name == ".." {
@@ -48,6 +55,17 @@ func (a Application) Validate() error {
 		}
 		seen[name] = true
 	}
+	providers := map[uuid.UUID]bool{}
+	for _, ref := range a.AllowedProviders {
+		if ref == "*" && len(a.AllowedProviders) == 1 {
+			break
+		}
+		id, err := uuid.Parse(ref)
+		if err != nil || id == (uuid.UUID{}) || ref != id.String() || providers[id] {
+			return domain.Invalid("allowed_providers", "use distinct provider UUIDs or a single *")
+		}
+		providers[id] = true
+	}
 	return nil
 }
 
@@ -62,4 +80,14 @@ func (a Application) Allows(alias string) bool {
 		}
 	}
 	return false
+}
+
+// LimitsProviders reports whether inference is restricted to specific providers.
+func (a Application) LimitsProviders() bool {
+	return a.AllowedProviders != nil && !slices.Equal(a.AllowedProviders, []string{"*"})
+}
+
+// AllowsProvider checks a stable provider identity, independent of its name.
+func (a Application) AllowsProvider(id uuid.UUID) bool {
+	return !a.LimitsProviders() || slices.Contains(a.AllowedProviders, id.String())
 }

@@ -50,3 +50,11 @@ type RuleError struct{ Msg string }
 
 func (e *RuleError) Error() string        { return e.Msg }
 func (e *RuleError) Is(target error) bool { return target == ErrInvalid }
+
+// ValidateConcurrency validates an in-flight request cap. Zero is unlimited.
+func ValidateConcurrency(max int) error {
+	if max < 0 || max > 2147483647 {
+		return Invalid("max_concurrency", "must be between 0 and 2147483647")
+	}
+	return nil
+}

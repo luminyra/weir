@@ -107,6 +107,9 @@ type Options struct {
 	// Cooldowns shares the targets cooling down with other instances; nil
 	// keeps them in this process.
 	Cooldowns CooldownStore
+	// CredentialSlots enforces configured credential concurrency across instances.
+	CredentialSlots CredentialSlots
+	CallerSlots     CallerSlots
 	// Counters shares the keys' request and token rate counts with other
 	// instances; nil counts in this process alone.
 	Counters resil.CounterStore
@@ -144,6 +147,7 @@ type Gateway struct {
 	mux      *http.ServeMux
 	tracer   trace.Tracer
 	tokens   *tokenLimits
+	queues   routeQueues
 
 	limitMu    sync.Mutex
 	limiters   map[string]*list.Element

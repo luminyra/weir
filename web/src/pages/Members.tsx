@@ -5,7 +5,7 @@ import { time } from "../lib/format";
 import { useT } from "../lib/lang";
 import { useSession } from "../lib/session";
 import { listAll, useLoad } from "../lib/use";
-import { Badge, Button, Card, type Column, Confirm, ErrorNote, Field, FormModal, Input, PageHeader, Select, Table } from "../ui/kit";
+import { Badge, Button, Card, type Column, ConcurrencyLimit, Confirm, ErrorNote, Field, FormModal, Input, PageHeader, Select, Table } from "../ui/kit";
 
 export function Members() {
   const t = useT();
@@ -14,6 +14,7 @@ export function Members() {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [concurrency, setConcurrency] = useState("");
   const [role, setRole] = useState("member");
   const patch = async (m: Member, body: Partial<Member>) => {
     await api.patch(`/weir/v1/admin/members/${enc(m.id)}`, body);
@@ -34,6 +35,10 @@ export function Members() {
     { head: t("Email", "邮箱"), cell: (m) => <span className="text-muted">{m.email ?? "—"}</span> },
     { head: t("Role", "角色"), cell: (m) => <Badge tone={m.role === "admin" ? "accent" : "neutral"}>{m.role === "admin" ? t("admin", "管理员") : t("member", "成员")}</Badge> },
     { head: t("State", "状态"), cell: (m) => (m.disabled ? <Badge tone="danger">{t("disabled", "已禁用")}</Badge> : <Badge tone="success">{t("active", "正常")}</Badge>) },
+    {
+      head: t("Concurrency", "并发上限"),
+      cell: (m) => <ConcurrencyLimit value={m.max_concurrency} save={(max_concurrency) => patch(m, { max_concurrency })} />,
+    },
     { head: t("Created", "创建于"), cell: (m) => <span className="text-muted">{time(m.created_at)}</span> },
     {
       head: "",
@@ -85,9 +90,10 @@ export function Members() {
         onClose={() => setCreating(false)}
         submit={t("Add", "添加")}
         onSubmit={async () => {
-          await api.post("/weir/v1/admin/members", { name, role, ...(email ? { email } : {}) });
+          await api.post("/weir/v1/admin/members", { name, role, max_concurrency: Number(concurrency), ...(email ? { email } : {}) });
           setName("");
           setEmail("");
+          setConcurrency("");
           list.reload();
         }}
       >
@@ -96,6 +102,9 @@ export function Members() {
         </Field>
         <Field label={t("Email", "邮箱")}>
           <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+        <Field label={t("Concurrency limit", "并发上限")} hint={t("Shared by all keys belonging to this member. Zero is unlimited.", "该成员的所有 Key 共享上限。填 0 为不限。")}>
+          <Input type="number" min={0} max={2147483647} value={concurrency} onChange={(e) => setConcurrency(e.target.value)} />
         </Field>
         <Field label={t("Role", "角色")}>
           <Select value={role} onChange={(e) => setRole(e.target.value)} options={[["member", t("member", "成员")], ["admin", t("admin — manages the gateway", "管理员：可管理网关")]]} />

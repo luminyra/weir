@@ -18,42 +18,54 @@ import (
 
 type Usage = usage.Record
 
+type usageColumns struct {
+	ApplicationID     *uuid.UUID           `db:"application_id"`
+	ID                uuid.UUID            `db:"id,pk"`
+	CreatedAt         time.Time            `db:"created_at,pk"`
+	RequestID         string               `db:"request_id"`
+	MemberID          *uuid.UUID           `db:"member_id"`
+	KeyID             string               `db:"key_id"`
+	ProjectID         *uuid.UUID           `db:"project_id"`
+	Route             string               `db:"route"`
+	Provider          string               `db:"provider"`
+	Credential        string               `db:"credential"`
+	Session           string               `db:"session"`
+	TraceID           string               `db:"trace_id"`
+	UpstreamModel     string               `db:"upstream_model"`
+	ClientDialect     string               `db:"client_dialect"`
+	UpstreamDialect   string               `db:"upstream_dialect"`
+	Stream            bool                 `db:"stream"`
+	Status            int                  `db:"status"`
+	ErrorKind         string               `db:"error_kind"`
+	Attempts          int                  `db:"attempts"`
+	RoutingEvents     []usage.RoutingEvent `db:"-"`
+	InputTokens       int64                `db:"input_tokens"`
+	CacheReadTokens   int64                `db:"cache_read_tokens"`
+	CacheWrite5m      int64                `db:"cache_write_5m_tokens"`
+	CacheWrite1h      int64                `db:"cache_write_1h_tokens"`
+	OutputTokens      int64                `db:"output_tokens"`
+	ReasoningTokens   int64                `db:"reasoning_tokens"`
+	AudioInputTokens  int64                `db:"audio_input_tokens"`
+	AudioOutputTokens int64                `db:"audio_output_tokens"`
+	AudioSeconds      int64                `db:"audio_seconds"`
+	Characters        int64                `db:"characters"`
+	Cost              toll.Amount          `db:"cost"`
+	Unpriced          bool                 `db:"unpriced"`
+	TTFTMillis        int                  `db:"ttft_ms"`
+	DurationMillis    int                  `db:"duration_ms"`
+	ClientIP          string               `db:"client_ip"`
+	UserAgent         string               `db:"user_agent"`
+}
+
 type usagePO struct {
-	ApplicationID     *uuid.UUID  `db:"application_id"`
-	ID                uuid.UUID   `db:"id,pk"`
-	CreatedAt         time.Time   `db:"created_at,pk"`
-	RequestID         string      `db:"request_id"`
-	MemberID          *uuid.UUID  `db:"member_id"`
-	KeyID             string      `db:"key_id"`
-	ProjectID         *uuid.UUID  `db:"project_id"`
-	Route             string      `db:"route"`
-	Provider          string      `db:"provider"`
-	Credential        string      `db:"credential"`
-	Session           string      `db:"session"`
-	TraceID           string      `db:"trace_id"`
-	UpstreamModel     string      `db:"upstream_model"`
-	ClientDialect     string      `db:"client_dialect"`
-	UpstreamDialect   string      `db:"upstream_dialect"`
-	Stream            bool        `db:"stream"`
-	Status            int         `db:"status"`
-	ErrorKind         string      `db:"error_kind"`
-	Attempts          int         `db:"attempts"`
-	InputTokens       int64       `db:"input_tokens"`
-	CacheReadTokens   int64       `db:"cache_read_tokens"`
-	CacheWrite5m      int64       `db:"cache_write_5m_tokens"`
-	CacheWrite1h      int64       `db:"cache_write_1h_tokens"`
-	OutputTokens      int64       `db:"output_tokens"`
-	ReasoningTokens   int64       `db:"reasoning_tokens"`
-	AudioInputTokens  int64       `db:"audio_input_tokens"`
-	AudioOutputTokens int64       `db:"audio_output_tokens"`
-	AudioSeconds      int64       `db:"audio_seconds"`
-	Characters        int64       `db:"characters"`
-	Cost              toll.Amount `db:"cost"`
-	Unpriced          bool        `db:"unpriced"`
-	TTFTMillis        int         `db:"ttft_ms"`
-	DurationMillis    int         `db:"duration_ms"`
-	ClientIP          string      `db:"client_ip"`
-	UserAgent         string      `db:"user_agent"`
+	usageColumns
+	Events cask.JSON[[]usage.RoutingEvent] `db:"routing_events"`
+}
+
+func (po usagePO) domain() Usage {
+	r := Usage(po.usageColumns)
+	r.RoutingEvents = po.Events.V
+	return r
 }
 
 // InsertUsage writes records in one statement.
@@ -63,7 +75,7 @@ func (s *Store) InsertUsage(ctx context.Context, records []Usage) error {
 	}
 	rows := make([]usagePO, len(records))
 	for i, u := range records {
-		rows[i] = usagePO(u)
+		rows[i] = usagePO{usageColumns: usageColumns(u), Events: cask.JSON[[]usage.RoutingEvent]{V: u.RoutingEvents}}
 		rows[i].CreatedAt = u.CreatedAt.UTC()
 	}
 	return s.usage.InsertAll(ctx, rows)

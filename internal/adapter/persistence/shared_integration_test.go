@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/luminyra/cask"
 	"github.com/luminyra/resil"
 
 	"github.com/luminyra/weir/internal/adapter/catalog"
@@ -227,5 +228,41 @@ func TestAffinity(t *testing.T) {
 	}
 	if n, err := st.SweepAffinity(ctx); err != nil || n != 1 {
 		t.Errorf("swept %d, %v", n, err)
+	}
+}
+
+func TestExpiredCredentialSlotIsReclaimed(t *testing.T) {
+	ctx := t.Context()
+	db, st := dbtest.Store(t)
+	p := upstream.Provider{Name: "pool", Preset: "openai"}
+	if err := st.CreateProvider(ctx, &p); err != nil {
+		t.Fatal(err)
+	}
+	cred := upstream.Credential{ProviderID: p.ID, Label: "default", Secret: "test", MaxConcurrency: 1}
+	if err := st.CreateCredential(ctx, &cred); err != nil {
+		t.Fatal(err)
+	}
+	_, first, err := st.HoldCredential(ctx, cred.ID, time.Time{})
+	if err != nil || first == nil {
+		t.Fatalf("first lease: %v", err)
+	}
+	defer first()
+	if _, release, err := st.HoldCredential(ctx, cred.ID, time.Time{}); err != nil || release != nil {
+		t.Fatalf("full credential admitted another request: %v", err)
+	}
+	if _, err := db.Exec(ctx, "UPDATE credential_slots SET expires_at = clock_timestamp() - interval '1 second'", cask.Args{}); err != nil {
+		t.Fatal(err)
+	}
+	_, second, err := st.HoldCredential(ctx, cred.ID, time.Time{})
+	if err != nil || second == nil {
+		t.Fatalf("expired lease was not reclaimed: %v", err)
+	}
+	defer second()
+	first()
+	if err := st.SweepCredentialSlots(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, release, err := st.HoldCredential(ctx, cred.ID, time.Time{}); err != nil || release != nil {
+		t.Fatalf("releasing the expired lease freed its replacement: %v", err)
 	}
 }

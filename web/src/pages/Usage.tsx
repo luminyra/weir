@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api, type Summary, type UsageRecord } from "../lib/api";
 import { count, dayAfter, money, time, utcDay } from "../lib/format";
 import { type T, useT } from "../lib/lang";
+import { routingReason } from "../lib/routing-reasons";
 import { useLoad, usePaged } from "../lib/use";
 import { Bars, fillDays } from "../ui/charts";
 import { Badge, Button, Card, type Column, ErrorNote, Field, Input, Mono, PageHeader, Select, Stat, Table } from "../ui/kit";
@@ -111,7 +112,7 @@ function RecentRequests() {
     { head: t("Time", "时间"), cell: (r) => <span className="whitespace-nowrap">{time(r.created_at)}</span> },
     { head: t("Route", "路由"), cell: (r) => <Mono>{r.route ?? "—"}</Mono> },
     { head: t("Served by", "实际服务"), cell: (r) => <span className="text-muted">{[r.provider, r.upstream_model].filter(Boolean).join(" / ") || "—"}{r.credential ? ` · ${r.credential}` : ""}</span> },
-    { head: t("Status", "状态"), cell: (r) => <Badge tone={r.status >= 400 ? "danger" : "success"}>{r.error_kind ? `${r.status} ${r.error_kind}` : r.status}</Badge> },
+    { head: t("Status", "状态"), cell: (r) => <Badge tone={r.status >= 400 ? "danger" : "success"}>{r.error_kind ? `${r.status} ${routingReason(r.error_kind, t)}` : r.status}</Badge> },
     { head: t("Tokens in/out", "Token 输入/输出"), align: "right", cell: (r) => `${count(r.input_tokens + r.cache_read_tokens)} / ${count(r.output_tokens)}` },
     { head: t("Time to first token", "首 token 耗时"), align: "right", cell: (r) => (r.ttft_ms ? `${r.ttft_ms} ms` : "—") },
     { head: t("Duration", "耗时"), align: "right", cell: (r) => `${(r.duration_ms / 1000).toFixed(1)} s` },

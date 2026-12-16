@@ -6,6 +6,7 @@ import { Alerts } from "./Alerts";
 import { Applications } from "./Applications";
 import { Audit } from "./Audit";
 import { Budgets } from "./Budgets";
+import { Capacity } from "./Capacity";
 import { Keys } from "./Keys";
 import { Members } from "./Members";
 import { Models } from "./Models";
@@ -41,6 +42,7 @@ export function pages(t: T, s: Session): PageDef[] {
     { path: "keys", label: t("Keys", "密钥"), group: people, render: () => <Keys /> },
     { path: "applications", label: t("Applications & projects", "应用与项目"), group: people, render: () => <Applications /> },
     { path: "budgets", label: t("Budgets", "预算"), group: people, render: () => <Budgets /> },
+    { path: "capacity", label: t("Capacity & routing", "容量与切换"), group: ops, render: () => <Capacity /> },
     { path: "alerts", label: t("Alerts", "告警"), group: ops, render: () => <Alerts /> },
     { path: "audit", label: t("Audit log", "审计日志"), group: ops, render: () => <Audit /> },
     { path: "me", label: t("My account", "我的账户"), group: ops, render: () => <SelfService /> },

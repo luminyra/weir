@@ -19,8 +19,9 @@ import (
 
 // Service runs the report queries.
 type Service struct {
-	Repo      Repository
-	Directory Directory
+	Repo       Repository
+	Operations OperationsReader
+	Directory  Directory
 	// Runtime is the serving gateway; it may be set after the gateway is
 	// built, before the first request.
 	Runtime Runtime

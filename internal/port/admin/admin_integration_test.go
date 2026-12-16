@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"uuid"
@@ -34,6 +35,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/alert"
 	"github.com/luminyra/weir/internal/domain/app"
 	"github.com/luminyra/weir/internal/domain/upstream"
+	"github.com/luminyra/weir/internal/domain/usage"
 	"github.com/luminyra/weir/internal/port/admin"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
@@ -83,7 +85,11 @@ func (f *fakeAlerts) types() []string {
 
 func clients(string) (*http.Client, error) { return http.DefaultClient, nil }
 
-func newHarness(t *testing.T) *harness {
+type recording chan usage.Record
+
+func (r recording) Record(u usage.Record) { r <- u }
+
+func newHarness(t *testing.T, recorders ...gateway.Recorder) *harness {
 	t.Helper()
 	ctx := t.Context()
 	db, st := dbtest.Store(t)
@@ -109,7 +115,11 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.gw, err = gateway.New(router, gateway.Options{Keys: st, Wire: wire, Budget: tracker, Logger: logger, KeyCacheTTL: time.Minute})
+	options := gateway.Options{Keys: st, Wire: wire, CredentialSlots: st, CallerSlots: st, Budget: tracker, Logger: logger, KeyCacheTTL: time.Minute}
+	if len(recorders) > 0 {
+		options.Recorder = recorders[0]
+	}
+	h.gw, err = gateway.New(router, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -963,6 +973,522 @@ func TestApplicationScope(t *testing.T) {
 	op(400, "DELETE", "apps/editor", "")
 	op(201, "POST", "apps", `{"name":"spare"}`)
 	op(204, "DELETE", "apps/spare", "")
+}
+
+func TestApplicationProviderGrants(t *testing.T) {
+	h := newHarness(t)
+	var outsideCalls atomic.Int32
+	var backupDown atomic.Bool
+	newUpstream := func(name string) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if name == "outside" {
+				outsideCalls.Add(1)
+			}
+			if strings.HasSuffix(r.URL.Path, "/count_tokens") {
+				_, _ = io.WriteString(w, `{"input_tokens":7}`)
+				return
+			}
+			if name == "primary" || (name == "backup" && backupDown.Load()) {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"error":{"message":"upstream model unavailable"}}`)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":%q},"finish_reason":"stop"}]}`, name)
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	admin := func(want int, method, path, body string) reply {
+		t.Helper()
+		return h.must(want, h.call(h.admin, method, "/weir/v1/admin/"+path, body))
+	}
+	providers := make(map[string]string)
+	for _, name := range []string{"primary", "backup", "outside"} {
+		url := newUpstream(name).URL
+		resp := admin(201, "POST", "providers", fmt.Sprintf(`{"name":%q,"preset":"openai-compatible","endpoints":{"openai":%q,"anthropic":%q}}`, name, url, url))
+		providers[name] = str(resp.v, "id")
+	}
+	admin(201, "POST", "routes", `{"name":"inside","targets":[{"provider":"primary","model":"m","priority":30},{"provider":"outside","model":"m","priority":20},{"provider":"backup","model":"m","priority":10}]}`)
+	admin(201, "POST", "routes", `{"name":"nested","targets":[{"route":"inside"}]}`)
+	admin(201, "POST", "routes", `{"name":"outside-only","targets":[{"provider":"outside","model":"m"}]}`)
+	admin(201, "POST", "routes", `{"name":"embedding-outside","kind":"embedding","targets":[{"provider":"outside","model":"m"}]}`)
+	admin(400, "POST", "apps", `{"name":"bad-grant","allowed_providers":["not-a-uuid"]}`)
+	admin(400, "POST", "apps", `{"name":"null-grant","allowed_providers":null}`)
+	admin(400, "POST", "apps", `{"name":"stale-grant","allowed_providers":["00000000-0000-4000-8000-000000000042"]}`)
+	created := admin(201, "POST", "apps", fmt.Sprintf(`{"name":"restricted","allowed":["*"],"allowed_providers":[%q,%q]}`, providers["primary"], providers["backup"]))
+	if got := list(created.v, "allowed_providers"); len(got) != 2 {
+		t.Fatal(created.body)
+	}
+	key := str(admin(201, "POST", "keys", `{"member":"root","application":"restricted","admin":true}`).v, "key")
+	// Even an inference key with admin privileges obeys its application's pool grants.
+	for _, path := range []string{"/v1/models", "/v1beta/models"} {
+		models := h.must(200, h.call(key, "GET", path, ""))
+		if strings.Contains(models.body, "outside-only") || !strings.Contains(models.body, "nested") {
+			t.Fatal(models.body)
+		}
+	}
+
+	const generate = "/v1/chat/completions"
+	const payload = `{"model":"nested","messages":[{"role":"user","content":"hello"}]}`
+	result := h.must(200, h.call(key, "POST", generate, payload))
+	if !strings.Contains(result.body, `"content":"backup"`) {
+		t.Fatal(result.body)
+	}
+	backupDown.Store(true)
+	h.must(404, h.call(key, "POST", generate, payload))
+	h.must(403, h.call(key, "POST", generate, `{"model":"outside/m","messages":[{"role":"user","content":"test"}]}`))
+	h.must(403, h.call(key, "POST", "/v1/embeddings", `{"model":"embedding-outside","input":"hello"}`))
+	const counting = "/v1/messages/count_tokens"
+	h.must(404, h.call(key, "POST", counting, `{"model":"outside-only","messages":[]}`))
+	count := h.must(200, h.call(key, "POST", counting, payload))
+	if count.v["input_tokens"] != float64(7) || outsideCalls.Load() != 0 {
+		t.Fatalf("count: %s; calls to the excluded provider: %d", count.body, outsideCalls.Load())
+	}
+
+	// Changing grants affects the very next call with an already-used key.
+	admin(200, "PATCH", "apps/restricted", `{"allowed_providers":[]}`)
+	models := h.must(200, h.call(key, "GET", "/v1/models", ""))
+	if data := list(models.v, "data"); len(data) != 0 {
+		t.Fatal(models.body)
+	}
+	h.must(403, h.call(key, "POST", generate, payload))
+	admin(200, "PATCH", "apps/restricted", `{"allowed_providers":["*"]}`)
+	h.must(200, h.call(key, "POST", generate, `{"model":"outside-only","messages":[{"role":"user","content":"hello"}]}`))
+	if outsideCalls.Load() != 1 {
+		t.Fatalf("expected one authorized call, got %d", outsideCalls.Load())
+	}
+
+	endpoint := newUpstream("spare").URL
+	body := fmt.Sprintf(`{"name":"spare","preset":"openai-compatible","endpoints":{"openai":%q}}`, endpoint)
+	spare := admin(201, "POST", "providers", body)
+	admin(200, "PATCH", "apps/restricted", fmt.Sprintf(`{"allowed_providers":[%q]}`, str(spare.v, "id")))
+	const direct = `{"model":"spare/m","messages":[{"role":"user","content":"hello"}]}`
+	h.must(200, h.call(key, "POST", generate, direct))
+	admin(204, "DELETE", "providers/spare", "")
+	admin(201, "POST", "providers", body)
+	h.must(403, h.call(key, "POST", generate, direct))
+}
+
+func TestCallerConcurrencyScopes(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	t.Cleanup(cancel)
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var unblock sync.Once
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(up.Close)
+	t.Cleanup(func() { unblock.Do(func() { close(release) }) })
+
+	admin := func(want int, method, path, body string) reply {
+		t.Helper()
+		return h.must(want, h.call(h.admin, method, "/weir/v1/admin/"+path, body))
+	}
+	admin(201, "POST", "apps", `{"name":"editor","allowed":["*"],"max_concurrency":1}`)
+	admin(201, "POST", "members", `{"name":"one","max_concurrency":1}`)
+	admin(201, "POST", "members", `{"name":"two"}`)
+	one := admin(201, "POST", "keys", `{"member":"one","application":"editor","max_concurrency":1}`)
+	sibling := admin(201, "POST", "keys", `{"member":"one","application":"editor"}`)
+	neighbor := admin(201, "POST", "keys", `{"member":"two","application":"editor"}`)
+	admin(201, "POST", "providers", fmt.Sprintf(`{"name":"upstream","preset":"openai-compatible","endpoints":{"openai":%q}}`, up.URL))
+	admin(201, "POST", "routes", `{"name":"chat","targets":[{"provider":"upstream","model":"m"}]}`)
+	admin(400, "PATCH", "members/one", `{"max_concurrency":-1}`)
+	admin(400, "PATCH", "apps/editor", `{"max_concurrency":-1}`)
+	admin(400, "PATCH", "keys/"+str(one.v, "record", "id"), `{"max_concurrency":-1}`)
+
+	const path = "/v1/chat/completions"
+	const payload = `{"model":"chat","messages":[{"role":"user","content":"hello"}]}`
+	key := str(one.v, "key")
+	done := make(chan error, 1)
+	go func() {
+		req, err := http.NewRequestWithContext(ctx, "POST", h.srv.URL+path, strings.NewReader(payload))
+		if err != nil {
+			done <- err
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			done <- err
+			return
+		}
+		defer res.Body.Close()
+		_, err = io.Copy(io.Discard, res.Body)
+		if err == nil && res.StatusCode != http.StatusOK {
+			err = fmt.Errorf("first request ended with HTTP %d", res.StatusCode)
+		}
+		done <- err
+	}()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("first request never reached upstream: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	check := func(k, scope string) {
+		t.Helper()
+		res := h.must(429, h.call(k, "POST", path, payload))
+		if !strings.Contains(res.body, "the "+scope+" is at its concurrency limit") {
+			t.Fatal(res.body)
+		}
+	}
+	check(str(neighbor.v, "key"), "application")
+	admin(200, "PATCH", "apps/editor", `{"max_concurrency":2}`)
+	check(str(sibling.v, "key"), "member")
+	admin(200, "PATCH", "members/one", `{"max_concurrency":2}`)
+	check(key, "key")
+
+	unblock.Do(func() { close(release) })
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	h.must(200, h.call(key, "POST", path, payload))
+}
+
+func TestQueueWaitAndCapacity(t *testing.T) {
+	records := make(recording, 8)
+	h := newHarness(t, records)
+	up := fakeUpstream(t)
+	created := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers", fmt.Sprintf(`{"name":"queue-up","preset":"openai-compatible","endpoints":{"openai":%q},"credentials":[{"label":"default","secret":"sk-test","max_concurrency":1}]}`, up.URL+"/v1")))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"invalid-queue","queue_limit":1,"targets":[{"provider":"queue-up","model":"m"}]}`))
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"queued","queue_limit":1,"queue_wait_ms":4000,"targets":[{"provider":"queue-up","model":"m"}]}`))
+	providerID, err := uuid.Parse(str(created.v, "id"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds, err := h.st.Credentials(t.Context(), providerID)
+	if err != nil || len(creds) != 1 {
+		t.Fatalf("credentials: %v", err)
+	}
+	id := creds[0].ID
+	block := func() func() {
+		t.Helper()
+		_, release, err := h.st.HoldCredential(t.Context(), id, time.Time{})
+		if err != nil || release == nil {
+			t.Fatalf("occupy credential slot: %v", err)
+		}
+		release = sync.OnceFunc(release)
+		t.Cleanup(release)
+		return release
+	}
+	const path = "/v1/chat/completions"
+	const body = `{"model":"queued","messages":[{"role":"user","content":"ping"}]}`
+	const statusPath = "/weir/v1/admin/routes/queued/status"
+	waitForDepth := func(want float64) {
+		t.Helper()
+		for i := 0; i < 150; i++ {
+			if status := h.must(200, h.call(h.admin, "GET", statusPath, "")); status.v["queued"] == want {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("did not observe queue depth %.0f", want)
+	}
+	start := func(ctx context.Context) <-chan int {
+		done := make(chan int, 1)
+		go func() {
+			req, err := http.NewRequestWithContext(ctx, "POST", h.srv.URL+path, strings.NewReader(body))
+			if err != nil {
+				done <- 0
+				return
+			}
+			req.Header.Set("Authorization", "Bearer "+h.admin)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				done <- 0
+				return
+			}
+			defer resp.Body.Close()
+			_, _ = io.Copy(io.Discard, resp.Body)
+			done <- resp.StatusCode
+		}()
+		return done
+	}
+	release := block()
+	done := start(t.Context())
+	waitForDepth(1)
+	full := h.must(429, h.call(h.admin, "POST", path, body))
+	if !strings.Contains(full.body, "queue is full") {
+		t.Fatal(full.body)
+	}
+	release()
+	if status := <-done; status != 200 {
+		t.Fatalf("parked request did not get a slot: %d", status)
+	}
+	waitForDepth(0)
+	first, second := <-records, <-records
+	if first.ErrorKind != "route_queue_full" || !slices.ContainsFunc(second.RoutingEvents, func(e usage.RoutingEvent) bool {
+		return e.Action == "wait" && e.WaitMillis > 0
+	}) {
+		t.Fatalf("unexpected routing records: %s %+v", first.ErrorKind, second.RoutingEvents)
+	}
+
+	release = block()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	canceled := start(ctx)
+	waitForDepth(1)
+	cancel()
+	if status := <-canceled; status != 0 {
+		t.Fatalf("canceled wait returned HTTP %d", status)
+	}
+	waitForDepth(0)
+	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/routes/queued", `{"queue_wait_ms":100}`))
+	timed := h.must(429, h.call(h.admin, "POST", path, body))
+	if !strings.Contains(timed.body, "timed out waiting") {
+		t.Fatal(timed.body)
+	}
+	waitForDepth(0)
+	release()
+	h.must(200, h.call(h.admin, "POST", path, body))
+}
+
+func TestLeastLoadedCredential(t *testing.T) {
+	h := newHarness(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":%q},"finish_reason":"stop"}]}`, name)
+	}))
+	t.Cleanup(up.Close)
+	created := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers", fmt.Sprintf(`{"name":"pool","preset":"openai-compatible","endpoints":{"openai":%q},"credentials":[{"label":"heavy","secret":"heavy","max_concurrency":2,"weight":100000},{"label":"light","secret":"light","max_concurrency":2}]}`, up.URL)))
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"nested","strategy":"least_loaded","stickiness":"off","targets":[{"provider":"pool","model":"m"}]}`))
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"outer","stickiness":"off","targets":[{"route":"nested"}]}`))
+	providerID, err := uuid.Parse(str(created.v, "id"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds, err := h.st.Credentials(t.Context(), providerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(creds, func(c upstream.Credential) bool { return c.Label == "heavy" })
+	if i < 0 {
+		t.Fatal("heavy credential is missing")
+	}
+	heavy := creds[i]
+	_, release, err := h.st.HoldCredential(t.Context(), heavy.ID, time.Time{})
+	if err != nil || release == nil {
+		t.Fatalf("occupy heavy slot: %v", err)
+	}
+	defer release()
+	resp := h.must(200, h.call(h.admin, "POST", "/v1/chat/completions", `{"model":"outer","messages":[{"role":"user","content":"hello"}]}`))
+	if !strings.Contains(resp.body, `"content":"light"`) {
+		t.Fatal(resp.body)
+	}
+}
+
+func TestRecentRoutingActivity(t *testing.T) {
+	records := make(recording, 3)
+	h := newHarness(t, records)
+	create := func(path, body string) {
+		t.Helper()
+		h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/"+path, body))
+	}
+	makeUpstream := func(rateLimited bool) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if rateLimited {
+				w.Header().Set("Retry-After", "60")
+				w.WriteHeader(429)
+				_, _ = io.WriteString(w, `{"error":{"message":"upstream private diagnostic","type":"rate_limit_error"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	create("providers", fmt.Sprintf(`{"name":"primary","preset":"openai-compatible","credential":"tok1","endpoints":{"openai":%q}}`, makeUpstream(true).URL))
+	create("providers", fmt.Sprintf(`{"name":"backup","preset":"openai-compatible","credential":"tok2","endpoints":{"openai":%q}}`, makeUpstream(false).URL))
+	create("routes", `{"name":"chat","targets":[{"provider":"primary","model":"m","priority":10},{"provider":"backup","model":"m"}]}`)
+	batch := make([]usage.Record, 0, 2)
+	for _, want := range []struct{ action, reason string }{{"retry", "rate_limit"}, {"skip", "rate_limit_cooldown"}} {
+		h.must(200, h.call(h.admin, "POST", "/v1/chat/completions", `{"model":"chat","messages":[{"role":"user","content":"private prompt"}]}`))
+		select {
+		case rec := <-records:
+			if rec.Provider != "backup" || len(rec.RoutingEvents) != 1 {
+				t.Fatalf("unexpected routing record: %+v", rec)
+			}
+			e := rec.RoutingEvents[0]
+			if e.Provider != "primary" || e.Action != want.action || e.Reason != want.reason {
+				t.Fatalf("routing event: %+v, wanted %+v", e, want)
+			}
+			batch = append(batch, rec)
+		case <-time.After(2 * time.Second):
+			t.Fatal("request was not recorded")
+		}
+	}
+	if err := h.st.InsertUsage(t.Context(), batch); err != nil {
+		t.Fatal(err)
+	}
+	capacity := h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/capacity", ""))
+	capacities := list(capacity.v, "credentials")
+	if len(capacities) != 2 {
+		t.Fatal(capacity.body)
+	}
+	for _, raw := range capacities {
+		item := raw.(map[string]any)
+		if _, tracked := item["in_flight"]; tracked {
+			t.Fatal("uncapped credential appeared to have a measured value", capacity.body)
+		}
+	}
+	const recent = "/weir/v1/admin/routing/recent"
+	got := h.must(200, h.call(h.admin, "GET", recent+"?route=chat", ""))
+	if len(list(got.v, "requests")) != 2 || !strings.Contains(got.body, "rate_limit_cooldown") || !strings.Contains(got.body, `"action":"retry"`) {
+		t.Fatal(got.body)
+	}
+	for _, secret := range []string{"tok1", "tok2", "private prompt", "upstream private diagnostic"} {
+		if strings.Contains(got.body, secret) || strings.Contains(capacity.body, secret) {
+			t.Fatalf("operational report disclosed %s", secret)
+		}
+	}
+	unknown := h.must(200, h.call(h.admin, "GET", recent+"?route=other", ""))
+	if len(list(unknown.v, "requests")) != 0 {
+		t.Fatal(unknown.body)
+	}
+	key := str(h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/keys", `{"name":"limited","member":"root"}`)).v, "key")
+	h.must(403, h.call(key, "GET", recent, ""))
+	h.must(403, h.call(key, "GET", "/weir/v1/admin/capacity", ""))
+}
+
+func TestCredentialConcurrency(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	started := make(chan string, 4)
+	release := make(chan struct{})
+	var unblock sync.Once
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"id\":\"1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case started <- r.Header.Get("Authorization"):
+		case <-r.Context().Done():
+			return
+		}
+		select {
+		case <-release:
+			_, _ = io.WriteString(w, "data: {\"id\":\"1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(up.Close)
+	t.Cleanup(func() { unblock.Do(func() { close(release) }) })
+
+	admin := func(status int, method, path, body string) reply {
+		t.Helper()
+		return h.must(status, h.call(h.admin, method, "/weir/v1/admin/"+path, body))
+	}
+	admin(201, "POST", "providers", fmt.Sprintf(`{"name":"pool","preset":"openai-compatible","endpoints":{"openai":%q},"credentials":[{"label":"one","secret":"key-1","max_concurrency":1},{"label":"two","secret":"key-2"}]}`, up.URL))
+	admin(400, "PATCH", "providers/pool/credentials/two", `{"max_concurrency":-1}`)
+	record := admin(200, "PATCH", "providers/pool/credentials/two", `{"max_concurrency":1}`)
+	if record.v["max_concurrency"] != float64(1) {
+		t.Fatal(record.body)
+	}
+	for _, name := range []string{"a", "b"} {
+		admin(201, "POST", "routes", fmt.Sprintf(`{"name":%q,"targets":[{"provider":"pool","model":%q}]}`, name, name))
+	}
+
+	// A second gateway with the same database must see the first one's slots.
+	wire := provider.NewWire()
+	router, err := inference.NewRouter(inference.Build(h.data(ctx), wire, clients), inference.RouterOptions{Prices: h.prices})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := gateway.New(router, gateway.Options{Keys: h.st, Wire: wire, CredentialSlots: h.st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherServer := httptest.NewServer(other)
+	t.Cleanup(otherServer.Close)
+	t.Cleanup(cancel)
+
+	type result struct {
+		status int
+		body   string
+		retry  string
+		err    error
+	}
+	request := func(url, model string) result {
+		req, err := http.NewRequestWithContext(ctx, "POST", url+"/v1/chat/completions",
+			strings.NewReader(fmt.Sprintf(`{"model":%q,"stream":true,"messages":[{"role":"user","content":"test"}]}`, model)))
+		if err != nil {
+			return result{err: err}
+		}
+		req.Header.Set("Authorization", "Bearer "+h.admin)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return result{err: err}
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		return result{resp.StatusCode, string(b), resp.Header.Get("Retry-After"), err}
+	}
+	replies := make(chan result, 2)
+	go func() { replies <- request(h.srv.URL, "a") }()
+	awaitStart := func() string {
+		t.Helper()
+		select {
+		case name := <-started:
+			return name
+		case res := <-replies:
+			t.Fatalf("request ended before reaching upstream: %+v", res)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		return ""
+	}
+	first := awaitStart()
+	go func() { replies <- request(otherServer.URL, "b") }()
+	if second := awaitStart(); first == second {
+		t.Fatal("the second gateway reused a credential whose stream is still in flight")
+	}
+	checkCapacity := func(want float64) {
+		t.Helper()
+		r := h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/capacity", ""))
+		items := list(r.v, "credentials")
+		if len(items) != 2 {
+			t.Fatal(r.body)
+		}
+		for _, raw := range items {
+			item := raw.(map[string]any)
+			if item["in_flight"] != want || item["max_concurrency"] != float64(1) {
+				t.Fatal(r.body)
+			}
+		}
+	}
+	checkCapacity(1)
+	if res := request(otherServer.URL, "a"); res.status != 429 || res.retry != "1" || res.err != nil {
+		t.Fatalf("while both credentials are busy: %+v", res)
+	}
+	unblock.Do(func() { close(release) })
+	for range 2 {
+		if res := <-replies; res.status != 200 || !strings.Contains(res.body, "[DONE]") || res.err != nil {
+			t.Fatalf("stream did not finish: %+v", res)
+		}
+	}
+	if res := request(otherServer.URL, "a"); res.status != 200 || res.err != nil {
+		t.Fatalf("credential capacity was not released: %+v", res)
+	}
+	checkCapacity(0)
 }
 
 // trustedWard knows one ward app, as ward would with its secret key.

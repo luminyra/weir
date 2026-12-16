@@ -13,26 +13,28 @@ import (
 )
 
 type routePO struct {
-	ID          uuid.UUID                   `db:"id,pk"`
-	Name        string                      `db:"name"`
-	Description string                      `db:"description"`
-	Kind        string                      `db:"kind"`
-	Strategy    string                      `db:"strategy"`
-	Sticky      bool                        `db:"sticky"`
-	Stickiness  string                      `db:"stickiness"`
-	Targets     cask.JSON[[]routing.Target] `db:"targets"`
-	Rewrite     cask.JSON[[]rewrite.Rule]   `db:"rewrite"`
-	CreatedAt   time.Time                   `db:"created_at"`
-	UpdatedAt   time.Time                   `db:"updated_at"`
+	ID              uuid.UUID                   `db:"id,pk"`
+	Name            string                      `db:"name"`
+	Description     string                      `db:"description"`
+	Kind            string                      `db:"kind"`
+	Strategy        string                      `db:"strategy"`
+	QueueLimit      int                         `db:"queue_limit"`
+	QueueWaitMillis int                         `db:"queue_wait_ms"`
+	Sticky          bool                        `db:"sticky"`
+	Stickiness      string                      `db:"stickiness"`
+	Targets         cask.JSON[[]routing.Target] `db:"targets"`
+	Rewrite         cask.JSON[[]rewrite.Rule]   `db:"rewrite"`
+	CreatedAt       time.Time                   `db:"created_at"`
+	UpdatedAt       time.Time                   `db:"updated_at"`
 }
 
 func (po routePO) domain() routing.Route {
-	return routing.Route{ID: po.ID, Name: po.Name, Description: po.Description, Kind: po.Kind, Strategy: routing.Strategy(po.Strategy),
+	return routing.Route{ID: po.ID, Name: po.Name, Description: po.Description, Kind: po.Kind, Strategy: routing.Strategy(po.Strategy), QueueLimit: po.QueueLimit, QueueWaitMillis: po.QueueWaitMillis,
 		Sticky: po.Sticky, Stickiness: routing.Stickiness(po.Stickiness), Targets: po.Targets.V, Rewrite: po.Rewrite.V, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
 }
 
 func routeRow(r *routing.Route) routePO {
-	return routePO{ID: r.ID, Name: r.Name, Description: r.Description, Kind: r.Kind, Strategy: string(r.Strategy), Sticky: r.Sticky,
+	return routePO{ID: r.ID, Name: r.Name, Description: r.Description, Kind: r.Kind, Strategy: string(r.Strategy), QueueLimit: r.QueueLimit, QueueWaitMillis: r.QueueWaitMillis, Sticky: r.Sticky,
 		Stickiness: string(r.Stickiness), Targets: cask.JSON[[]routing.Target]{V: r.Targets}, Rewrite: cask.JSON[[]rewrite.Rule]{V: rules(r.Rewrite)}, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
@@ -67,7 +69,7 @@ func (s *Store) UpdateRoute(ctx context.Context, r *routing.Route) error {
 	}
 	r.UpdatedAt = s.stamp()
 	po := routeRow(r)
-	return mapErr(s.routes.Update(ctx, &po, &po.Name, &po.Description, &po.Kind, &po.Strategy, &po.Sticky, &po.Stickiness, &po.Targets, &po.Rewrite, &po.UpdatedAt))
+	return mapErr(s.routes.Update(ctx, &po, &po.Name, &po.Description, &po.Kind, &po.Strategy, &po.QueueLimit, &po.QueueWaitMillis, &po.Sticky, &po.Stickiness, &po.Targets, &po.Rewrite, &po.UpdatedAt))
 }
 
 // DeleteRoute deletes a route.

@@ -88,6 +88,10 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, accountRequired, 0)
 		return
 	}
+	if !p.AllowsRoute(st, rt) {
+		g.fail(w, c.dialect, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	r = r.WithContext(ctx)
@@ -97,7 +101,7 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			break
 		}
 		up, ok := st.Upstream(t.Provider)
-		if !ok {
+		if !ok || !p.Application.AllowsProvider(up.ID) {
 			continue
 		}
 		for _, d := range order {
@@ -133,7 +137,12 @@ func (g *Gateway) countUpstream(r *http.Request, cand inference.Candidate, c cli
 	if upBody, err = countRequest(upBody, cand.Endpoint, cand.Target.Model); err != nil {
 		return 0, false
 	}
-	resp, err := g.call(r.Context(), r, cand, upstream.OpCountTokens, upBody)
+	ctx, release, err := g.holdCredential(r.Context(), cand, time.Time{})
+	if err != nil || release == nil {
+		return 0, false
+	}
+	defer release()
+	resp, err := g.call(ctx, r, cand, upstream.OpCountTokens, upBody)
 	if err != nil {
 		return 0, false
 	}

@@ -250,6 +250,12 @@ func (a *runtime) maintain(ctx context.Context) {
 	if _, err := a.store.SweepCooldowns(ctx); err != nil {
 		a.logger.WarnContext(ctx, "cannot sweep cooldowns", slog.Any("error", err))
 	}
+	if err := a.store.SweepCredentialSlots(ctx); err != nil {
+		a.logger.WarnContext(ctx, "cannot sweep credential slots", slog.Any("error", err))
+	}
+	if err := a.store.SweepCallerSlots(ctx); err != nil {
+		a.logger.WarnContext(ctx, "cannot sweep caller slots", slog.Any("error", err))
+	}
 	if _, err := a.store.SweepAffinity(ctx); err != nil {
 		a.logger.WarnContext(ctx, "cannot sweep sessions", slog.Any("error", err))
 	}

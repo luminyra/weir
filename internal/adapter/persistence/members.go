@@ -13,24 +13,25 @@ import (
 )
 
 type memberPO struct {
-	ID         uuid.UUID `db:"id,pk"`
-	Name       string    `db:"name"`
-	Email      string    `db:"email"`
-	Role       string    `db:"role"`
-	Disabled   bool      `db:"disabled"`
-	WardAppID  string    `db:"ward_app_id"`
-	WardUserID string    `db:"ward_user_id"`
-	CreatedAt  time.Time `db:"created_at"`
-	UpdatedAt  time.Time `db:"updated_at"`
+	ID             uuid.UUID `db:"id,pk"`
+	Name           string    `db:"name"`
+	Email          string    `db:"email"`
+	Role           string    `db:"role"`
+	Disabled       bool      `db:"disabled"`
+	MaxConcurrency int       `db:"max_concurrency"`
+	WardAppID      string    `db:"ward_app_id"`
+	WardUserID     string    `db:"ward_user_id"`
+	CreatedAt      time.Time `db:"created_at"`
+	UpdatedAt      time.Time `db:"updated_at"`
 }
 
 func (po memberPO) domain() access.Member {
-	return access.Member{ID: po.ID, Name: po.Name, Email: po.Email, Role: access.Role(po.Role), Disabled: po.Disabled,
+	return access.Member{ID: po.ID, Name: po.Name, Email: po.Email, Role: access.Role(po.Role), Disabled: po.Disabled, MaxConcurrency: po.MaxConcurrency,
 		WardAppID: po.WardAppID, WardUserID: po.WardUserID, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
 }
 
 func memberRow(m *access.Member) memberPO {
-	return memberPO{ID: m.ID, Name: m.Name, Email: m.Email, Role: string(m.Role), Disabled: m.Disabled,
+	return memberPO{ID: m.ID, Name: m.Name, Email: m.Email, Role: string(m.Role), Disabled: m.Disabled, MaxConcurrency: m.MaxConcurrency,
 		WardAppID: m.WardAppID, WardUserID: m.WardUserID, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt}
 }
 
@@ -112,7 +113,7 @@ func (s *Store) UpdateMember(ctx context.Context, m *access.Member) error {
 	}
 	m.UpdatedAt = s.stamp()
 	po := memberRow(m)
-	return mapErr(s.members.Update(ctx, &po, &po.Name, &po.Email, &po.Role, &po.Disabled, &po.WardAppID, &po.WardUserID, &po.UpdatedAt))
+	return mapErr(s.members.Update(ctx, &po, &po.Name, &po.Email, &po.Role, &po.Disabled, &po.MaxConcurrency, &po.WardAppID, &po.WardUserID, &po.UpdatedAt))
 }
 
 // DeleteMember deletes a member and its keys.

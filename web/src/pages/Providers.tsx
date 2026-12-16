@@ -5,7 +5,7 @@ import { relative, time } from "../lib/format";
 import { useT } from "../lib/lang";
 import { go } from "../lib/router";
 import { listAll, useLoad } from "../lib/use";
-import { Badge, Button, Card, type Column, Confirm, ErrorNote, Field, FormModal, Input, Meter, Mono, PageHeader, Select, Table, TextArea, useJSON } from "../ui/kit";
+import { Badge, Button, Card, type Column, ConcurrencyLimit, Confirm, ErrorNote, Field, FormModal, Input, Meter, Mono, PageHeader, Select, Table, TextArea, useJSON } from "../ui/kit";
 
 export function Providers({ route }: { route: string }) {
   const name = route.split("/")[1];
@@ -224,6 +224,7 @@ function Credentials({ provider, reload }: { provider: Provider; reload: () => v
   const [label, setLabel] = useState("");
   const [secret, setSecret] = useState("");
   const [weight, setWeight] = useState("");
+  const [concurrency, setConcurrency] = useState("");
   const [rotating, setRotating] = useState<Credential | null>(null);
   const update = async (c: Credential, patch: Record<string, unknown>) => {
     await api.patch(`${path}/${enc(c.label)}`, patch);
@@ -243,6 +244,10 @@ function Credentials({ provider, reload }: { provider: Provider; reload: () => v
           onBlur={(e) => Number(e.target.value) !== (c.weight ?? 0) && update(c, { weight: Number(e.target.value) })}
         />
       ),
+    },
+    {
+      head: t("Concurrency", "并发上限"),
+      cell: (c) => <ConcurrencyLimit value={c.max_concurrency} save={(max_concurrency) => update(c, { max_concurrency })} />,
     },
     {
       head: t("State", "状态"),
@@ -306,10 +311,11 @@ function Credentials({ provider, reload }: { provider: Provider; reload: () => v
         onClose={() => setAdding(false)}
         submit={t("Add", "添加")}
         onSubmit={async () => {
-          await api.post(path, { label, secret, ...(weight ? { weight: Number(weight) } : {}) });
+          await api.post(path, { label, secret, ...(weight ? { weight: Number(weight) } : {}), max_concurrency: Number(concurrency) });
           setLabel("");
           setSecret("");
           setWeight("");
+          setConcurrency("");
           reload();
         }}
       >
@@ -321,6 +327,9 @@ function Credentials({ provider, reload }: { provider: Provider; reload: () => v
         </Field>
         <Field label={t("Weight", "权重")} hint={t("Optional; credentials share requests in proportion to their weights.", "可选；凭据按权重比例分摊请求。")}>
           <Input type="number" min={0} value={weight} onChange={(e) => setWeight(e.target.value)} />
+        </Field>
+        <Field label={t("Concurrency", "并发上限")} hint={t("Across all gateway instances. Zero allows unlimited concurrent requests.", "所有网关实例共享该上限，0 表示不限并发。")}>
+          <Input type="number" min={0} value={concurrency} onChange={(e) => setConcurrency(e.target.value)} />
         </Field>
       </FormModal>
       <FormModal

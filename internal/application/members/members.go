@@ -58,7 +58,7 @@ func (s *Service) CreateMember(ctx context.Context, actor access.Actor, m access
 	if err := s.Repo.CreateMember(ctx, &m); err != nil {
 		return m, err
 	}
-	s.Changes.Record(ctx, actor, "create", "member", m.ID.String(), map[string]any{"name": m.Name, "role": m.Role})
+	s.Changes.Record(ctx, actor, "create", "member", m.ID.String(), map[string]any{"name": m.Name, "role": m.Role, "max_concurrency": m.MaxConcurrency})
 	return m, nil
 }
 
@@ -82,7 +82,7 @@ func (s *Service) UpdateMember(ctx context.Context, actor access.Actor, ref stri
 		return m, err
 	}
 	s.forgetKeys()
-	s.Changes.Record(ctx, actor, "update", "member", m.ID.String(), map[string]any{"name": m.Name, "role": m.Role, "disabled": m.Disabled})
+	s.Changes.Record(ctx, actor, "update", "member", m.ID.String(), map[string]any{"name": m.Name, "role": m.Role, "disabled": m.Disabled, "max_concurrency": m.MaxConcurrency})
 	return m, nil
 }
 

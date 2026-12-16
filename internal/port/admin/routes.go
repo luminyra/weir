@@ -49,7 +49,12 @@ func (a *API) routeStatus(w http.ResponseWriter, r *http.Request, _ *inference.P
 	if err != nil {
 		return fail(err)
 	}
-	return reply(w, http.StatusOK, map[string]any{"route": rt.Name, "strategy": rt.Strategy, "status": list})
+	queued := 0
+	if depth := a.svc.Routes.QueueDepth; depth != nil {
+		queued = depth(rt.ID)
+	}
+	return reply(w, http.StatusOK, map[string]any{"route": rt.Name, "strategy": rt.Strategy, "status": list,
+		"queued": queued, "queue_limit": rt.QueueLimit, "queue_wait_ms": rt.QueueWaitMillis})
 }
 
 func (a *API) updateRoute(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {

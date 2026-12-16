@@ -84,6 +84,7 @@ export const enc = encodeURIComponent;
 
 export interface Member {
   id: string;
+  max_concurrency?: number;
   name: string;
   role: "admin" | "member";
   disabled: boolean;
@@ -93,12 +94,14 @@ export interface Member {
 
 export interface Key {
   id: string;
+  max_concurrency?: number;
   name: string;
   member_id: string;
   application_id: string;
   project_id?: string;
   admin: boolean;
   allowed?: string[];
+  deny_all?: boolean;
   rpm: number;
   tpm: number;
   expires_at?: string;
@@ -116,9 +119,11 @@ export interface Me {
 
 export interface Application {
   id: string;
+  max_concurrency?: number;
   name: string;
   disabled: boolean;
   allowed: string[];
+  allowed_providers?: string[];
   created_at: string;
 }
 
@@ -132,6 +137,7 @@ export interface Credential {
   id: string;
   label: string;
   weight?: number;
+  max_concurrency?: number;
   disabled?: boolean;
   disabled_reason?: string;
   disabled_by?: string;
@@ -181,6 +187,8 @@ export interface Route {
   kind: string;
   strategy: string;
   stickiness: string;
+  queue_limit?: number;
+  queue_wait_ms?: number;
   targets: Target[];
   rewrite?: unknown[];
 }
@@ -193,6 +201,7 @@ export interface TargetStatus {
   priority?: number;
   weight?: number;
   available: boolean;
+  unavailable_reason?: string;
   cooling_until?: string;
   rate_limited?: boolean;
   ttft_ms?: number;
@@ -241,6 +250,26 @@ export interface Summary {
   total_requests: number;
 }
 
+export interface CredentialCapacity {
+  provider_id: string;
+  provider: string;
+  credential_id?: string;
+  credential?: string;
+  max_concurrency: number;
+  in_flight?: number;
+  disabled: boolean;
+}
+
+export interface RoutingEvent {
+  action: "skip" | "retry" | "wait";
+  reason: string;
+  provider: string;
+  credential?: string;
+  model: string;
+  status?: number;
+  wait_ms?: number;
+}
+
 export interface UsageRecord {
   id: string;
   created_at: string;
@@ -255,6 +284,7 @@ export interface UsageRecord {
   status: number;
   error_kind?: string;
   attempts: number;
+  routing_events?: RoutingEvent[];
   input_tokens: number;
   cache_read_tokens: number;
   output_tokens: number;

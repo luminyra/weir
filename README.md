@@ -9,9 +9,10 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 - translation between the four APIs when a route's provider speaks another one ([loom](https://github.com/luminyra/loom));
 - rewrite rules on routes and providers that set, default, cap or remove members of the upstream request and its headers, and prompt cache breakpoints marked on Anthropic requests that have none;
 - providers from built-in presets (Anthropic, OpenAI, Gemini, DeepSeek, Moonshot, Zhipu, Bailian, MiniMax, Volcengine, SiliconFlow, OpenRouter, xAI, Mistral, Groq, Ollama, Voyage AI, Jina AI, Cohere), the cloud platforms (Claude and Gemini on Vertex AI, Claude on Amazon Bedrock, Azure OpenAI) or any OpenAI- or Anthropic-compatible endpoint, each with a pool of credentials sealed in the database;
-- cooldowns from the providers' rate limit headers per credential, outlier ejection, and credentials turned off when a provider refuses them;
+- per-credential concurrency limits across replicas, cooldowns from provider rate-limit headers, outlier ejection, and credentials turned off when a provider refuses them;
 - balances and plan allowance windows read from the vendors' usage endpoints, or any relay's through JSON paths, so that a spent credential rests until its window renews and low balances alert;
 - spending limits per application, key, member and project, by day, week, month or a rolling window, reserved before a request and settled at its real cost ([toll](https://github.com/luminyra/toll)), and requests and tokens per minute per key;
+- shared concurrency limits per application, member and key, with the rejecting scope shown in recent requests;
 - a usage log of every request with tokens, cost and latency, and Prometheus metrics;
 - an admin HTTP/JSON API, a command line and a [web console](#web-console), with weir's own members and admin keys or with [ward](https://github.com/luminyra/ward) signing members in.
 
@@ -281,6 +282,14 @@ weir admin providers test anthropic -model claude-sonnet-4-5 -credential team-b
 
 Each request picks a target, then one of its provider's enabled credentials by weight; a sticky session keeps both. A rate limit, a refusal or a 403 concerns the credential that got it, so the next attempt may take another credential of the same provider. Updating a provider's `credential` replaces the secret of its only credential (an empty string removes it); a provider with several changes them one at a time. A new secret turns on a credential weir turned off. Secrets are write-only: the API and the audit log show labels, never secrets. A provider with no credential, such as a local Ollama, sends none.
 
+Set `max_concurrency` on a credential to cap client inference across all model routes and weir instances sharing the PostgreSQL schema. For example:
+
+```sh
+weir admin providers credentials openai update default max_concurrency=4
+```
+
+Zero is unlimited, the default. A full credential is skipped even when a session would prefer it. If the eligible credentials are all busy, weir returns 429 with `Retry-After` and records `credential_concurrency`. Each slot is held until the response body closes, including during streaming. An expired slot from a stopped instance becomes available again within a minute. Native token counting also uses slots and can estimate when the upstream has no capacity.
+
 ## Routing and failover
 
 A route's `strategy` says how it chooses among its targets:
@@ -291,8 +300,11 @@ A route's `strategy` says how it chooses among its targets:
 | `weighted` | by `weight` among all targets |
 | `fastest` | the target that answered fastest lately, then its fastest credential |
 | `quota` | of the targets and credentials with allowance left, the one whose allowance renews soonest (see [Quotas](#quotas)) |
+| `least_loaded` | the target and credential with the lowest share of shared concurrency slots in use |
 
 Within a target, a credential of its provider is chosen by the credentials' weights, or by speed under `fastest` and by quota under `quota`.
+
+Under `least_loaded`, each nested target is ranked by its best eligible credential. Measured credentials with slots free rank first, followed by credentials without a configured cap or a current reading, then credentials at capacity. Equal loads use the lowest recent time to first byte when all tied choices have a fresh sample, then weights. If the load snapshot cannot be read, selection uses weights. Slot acquisition still enforces the configured limit. Session affinity keeps its normal precedence, and `stickiness=off` lets load guide each request.
 
 `fastest` ranks by what this instance measured of each target and credential: a moving average (each new request weighs 30%) of the time from sending a request upstream to the first byte the client got, and, from streamed replies, of the output tokens per second after it. The expected time of a reply of 256 tokens, the time to first token plus 256 tokens at the measured speed, ranks them; when a target has no measured speed yet, the time to first token alone ranks all of them. A target or credential never measured, or not since 10 minutes, goes first, so a new target is tried and a slow one that recovered is noticed; one request in 20 goes to a random target to measure it again. Priorities and weights play no part. The measurements are kept per instance and start afresh at a restart; `weir admin routes status NAME` shows them.
 
@@ -374,6 +386,20 @@ weir moves to the next target only before anything has been sent to the client; 
 | 400 or 413 saying the prompt exceeds the context window | the next target with a larger known context window, if one is available; else returned to the client |
 | 400 and other 4xx | returned to the client; no failover |
 
+### Waiting for upstream capacity
+
+Set both `queue_limit` (up to 128 requests per gateway replica) and `queue_wait_ms` (up to 10,000 milliseconds) on the client-facing route. Both default to zero. For example:
+
+```sh
+weir admin routes update fast strategy=least_loaded queue_limit=16 queue_wait_ms=1200
+```
+
+When every usable credential is busy before the first upstream attempt, the request can wait for a concurrency slot. Requests that enter the same route's local queue wait in arrival order, and only its head polls for shared capacity. Requests that find a slot immediately can proceed. The queue keeps the caller's admission slot and reserves a budget only after an upstream slot is found. Client cancellation removes a waiter. A full queue or a wait that times out returns `429` with `Retry-After` and the corresponding reason in recent requests.
+
+The capacity dashboard reports queue depth for the instance answering the admin request. Upstream concurrency limits remain shared across replicas. Slot polls keep the candidate set allowed by the routing filters and application grants at request admission. They do not count as upstream attempts.
+
+Token-count requests still return a local estimate when no upstream counter is available.
+
 ### Context windows
 
 weir knows a model's context window and output limit from the admin's model settings (`weir admin models update NAME context_window=200000 max_output_tokens=64000`), else from the synced models.dev catalog. Before choosing a target it estimates the request's input tokens as budgets do (see [Budgets](#budgets)) and skips a target whose window the request does not fit: when the input plus the request's `max_tokens` reach 95% of the window. A model whose window is unknown is assumed to fit. When no target fits, weir answers 400 in the client's API, naming the largest window. A provider that still refuses a prompt as too long (Anthropic's `prompt is too long`, OpenAI's `context_length_exceeded`, Bedrock's `Input is too long`) sends the request, before anything reached the client, to a target with a strictly larger known window, if one is available.
@@ -451,6 +477,20 @@ New applications start with no grants. Use exact public names or a single `"*"` 
 
 An application may record the ward app it serves: `weir admin apps update editor ward_issuer=https://ward.example ward_app_id=editor`, and clearing both fields unlinks it. weir checks the link with ward before it saves it, over ward's gRPC API with the app's secret key from `ward.secret_keys`: ward must know the app and accept the key. Without `ward.address` weir refuses links. A link grants no model access and does not turn a ward token into an inference key; keys, grants and usage stay weir's, so unlinking changes no key ID or budget.
 
+### Provider grants
+
+Use `allowed_providers` to restrict all inference keys in an application to specific providers, each with its pool of credentials. The application's model grants and the key's model policy still apply.
+
+In the console, edit an application and select its providers. In the CLI, use the provider IDs shown by `weir admin providers list -o json`:
+
+```sh
+weir admin apps update editor 'allowed_providers=["<primary-provider-id>","<backup-provider-id>"]'
+```
+
+`["*"]` allows all current and future providers and is the default. `[]` blocks all inference providers. Omit the field in a PATCH to leave the current grant in place. Grants follow provider IDs through renames. A provider recreated with the same name needs a new grant.
+
+Model discovery hides routes with no granted provider. Inference, direct provider calls, native token counting, and retry candidates all use the same grants, including for nested routes and admin keys making model calls. A request keeps the grants it had at admission for its attempts. Restrict the application to one provider to keep failover within its credential pool. A provider that points at a relay grants the models served through that relay, with finer restrictions controlled by the relay itself.
+
 ## Members and ward
 
 weir runs in one of two ways.
@@ -483,6 +523,18 @@ Both are counted per key in PostgreSQL, shared by every instance. Requests are c
 ```sh
 weir admin keys update KEY tpm=200000
 ```
+
+## Caller concurrency
+
+Set `max_concurrency` on an application, member or inference key. A request must have capacity at every configured scope. Application limits cover every key of the application, and member limits cover all of a member's keys across applications. Zero removes that scope's cap. With several scopes full, the gateway reports application, then member, then key. All replicas using the PostgreSQL schema share the limits.
+
+```sh
+weir admin apps update editor max_concurrency=12
+weir admin members update alice max_concurrency=4
+weir admin keys update KEY_ID max_concurrency=2
+```
+
+The slot is acquired before a budget hold or upstream attempt and kept through fallback and streaming. Model inference, embeddings, rerank and speech use these limits. Token counting uses the existing request-rate limit. Rejections return `429` with `Retry-After`. The request log and console show `application_concurrency`, `member_concurrency` or `key_concurrency`; upstream capacity rejections are recorded as `credential_concurrency`.
 
 ## Budgets
 
@@ -545,6 +597,8 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/budgets`, `/admin/budgets/{subject}` | GET with spending; PUT `{"limits": [...]}`, DELETE |
 | `/admin/usage` | GET `?by=application\|member\|project\|key\|route\|provider\|credential\|model\|day\|session&from=&to=&application=&member=&project=&session=`; each row totals requests, errors, input, cache and output tokens, `audio_tokens`, `audio_seconds`, `characters` and cost |
 | `/admin/usage/recent`, `/admin/audit` | GET `?application=&member=&session=&trace_id=` on recent usage |
+| `/admin/capacity` | GET: live in-flight counts and limits for capped credentials across all replicas |
+| `/admin/routing/recent` | GET `?route=`: up to 30 retries, skips and failures from the last 500 requests within the past hour |
 | `/admin/catalog` | GET: each catalog source's last sync, model count and error |
 | `/admin/catalog/sync` | POST: syncs the catalogs at once and reports what changed |
 | `/admin/catalog/models/{name}` | GET: a model's synced metadata, the admin's override, and the context window, output limit and price weir uses |
@@ -552,7 +606,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 
 Lists take `?limit=` (default 50, at most 500) and `?after=`, and answer with `next`, the cursor of the following page, until the last one.
 
-A route is `{"name", "kind", "description", "strategy", "stickiness", "sticky", "targets", "rewrite"}`; `strategy` is `priority`, `weighted`, `fastest` or `quota`; `stickiness` is `auto` (the default), `session` or `off` (see [Sticky sessions](#sticky-sessions)); `kind` is `chat` (the default), `embedding`, `rerank`, `transcription` or `speech`, and the providers of an `embedding`, `transcription` or `speech` route must have an `openai` endpoint, those of a `rerank` route a `rerank` one. A target is `{"provider", "model", "priority", "weight"}` or, for a [nested route](#nested-routes), `{"route", "priority", "weight"}`.
+A route accepts `name`, `kind`, `description`, `strategy`, `stickiness`, `sticky`, `targets`, `rewrite`, `queue_limit` and `queue_wait_ms`. The strategy can be `priority`, `weighted`, `fastest`, `quota` or `least_loaded`. Stickiness can be `auto` (the default), `session` or `off` (see [Sticky sessions](#sticky-sessions)). A target names a `provider` and `model`, or a [nested route](#nested-routes), with optional `priority` and `weight`. The route kind is `chat` by default. Embedding, transcription and speech require an `openai` endpoint, and rerank requires a `rerank` endpoint.
 
 A provider's `quota` is its quota source (see [Quotas](#quotas)); a PATCH replaces it whole, and `null` goes back to the preset's. A route's or a provider's `rewrite` is its list of [rewrite rules](#rewrite-rules); a PATCH replaces it whole, and `[]` clears it.
 
@@ -564,12 +618,17 @@ Provider credentials are write-only: the API shows `has_credential` and each cre
 - An hourly task creates the coming usage partitions, drops those past `usage.retention`, and sweeps expired cooldowns, rate counters and alert claims.
 - Keep `internal.address` private; it serves `/metrics` (see [Observability](#observability)).
 - Rotate the sealing key by moving it to `secrets.previous` under its ID and setting a new `secrets.key` and `secrets.key_id`; weir seals every credential again at startup.
-- The cost metric is now `weir_cost_usd_total` (it was `weir_cost_USD_total`); update queries and recording rules of your own.
 - Upstream requests use the environment's proxy settings, or a provider's own `proxy`.
 
 ## Observability
 
 weir records traces, metrics and logs with [obs](https://github.com/luminyra/obs) and [sl](https://github.com/luminyra/sl), and ties them together by the W3C trace ID: one request's spans, its log records and its usage record share a `trace_id`.
+
+### Capacity and routing dashboard
+
+In the web console, open **Operations → Capacity & routing**. The upstream table shows shared slots in use for credentials with a configured concurrency limit. Uncapped credentials have no measured count. Select a route to see which targets are cooling down, when they recover, and the recent routing events for that route. The panel refreshes every 15 seconds after its last read completes.
+
+A usage record keeps up to 12 routing events, including unavailable candidates, capacity rejections and retryable upstream failures. Each entry contains the provider, credential label, model, reason code and upstream HTTP status when available. Prompts, responses and credentials are excluded. A retryable outcome may still end the request when all remaining targets or the retry budget are exhausted.
 
 ### Traces
 
@@ -676,10 +735,6 @@ Set `WEIR_TEST_DATABASE_URL` to use an existing database instead of Docker; each
 Every authenticated request reads current key and member access from PostgreSQL during admission. A committed revocation takes effect on the next request, even on a replica with a cached secret. Requests already admitted can finish.
 
 PostgreSQL LISTEN/NOTIFY refreshes local secret lookup caches. A notification, reconnect or periodic reload clears the cache even when configuration loading fails. The cache TTL bounds reuse of a secret lookup after a missed notification. No NATS or ward connection is required.
-
-## Upgrade notes
-
-weir creates its schema at start from one migration, `0001_init`. Until 1.0 that migration changes in place instead of gaining new ones, so drop and recreate the database when you upgrade. The [CHANGELOG](CHANGELOG.md) lists what each release changes.
 
 ## License
 

@@ -18,7 +18,8 @@ type TargetStatus struct {
 	Weight   int      `json:"weight,omitzero"`
 	// Available is true when the target and credential may take a
 	// request now.
-	Available bool `json:"available"`
+	Available         bool   `json:"available"`
+	UnavailableReason string `json:"unavailable_reason,omitempty"`
 	// CoolingUntil is when a cooldown ends; RateLimited says it is one
 	// for a rate limit.
 	CoolingUntil *time.Time `json:"cooling_until,omitzero"`

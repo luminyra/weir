@@ -5,7 +5,7 @@ import { relative } from "../lib/format";
 import { useT } from "../lib/lang";
 import { useSession } from "../lib/session";
 import { listAll, useLoad } from "../lib/use";
-import { Badge, Button, Card, Check, type Column, Confirm, ErrorNote, Field, FormModal, Input, Mono, PageHeader, SecretOnce, Select, Table } from "../ui/kit";
+import { Badge, Button, Card, Check, type Column, ConcurrencyLimit, Confirm, ErrorNote, Field, FormModal, Input, Mono, PageHeader, SecretOnce, Select, Table } from "../ui/kit";
 
 export function keyState(k: Key, t: (en: string, zh: string) => string) {
   if (k.revoked_at) return <Badge tone="danger">{t("revoked", "已吊销")}</Badge>;
@@ -25,6 +25,14 @@ export function Keys() {
   const [secret, setSecret] = useState<string | null>(null);
   const memberName = (id: string) => members.data?.find((m) => m.id === id)?.name ?? id.slice(0, 8);
   const appName = (id: string) => apps.data?.find((a) => a.id === id)?.name ?? id.slice(0, 8);
+  const scope = (k: Key) => {
+    if (k.deny_all) return t("No models", "无模型权限");
+    const grants = apps.data?.find((a) => a.id === k.application_id)?.allowed;
+    if (grants?.length === 0) return t("No models", "无模型权限");
+    if (k.allowed?.length) return k.allowed.join(", ");
+    if (grants?.includes("*")) return t("All models", "全部模型");
+    return grants?.join(", ") ?? t("Inherits application grants", "继承应用授权");
+  };
 
   const columns: Column<Key>[] = [
     { head: t("Name", "名称"), cell: (k) => <span className="text-label-14">{k.name || "—"}</span> },
@@ -36,10 +44,19 @@ export function Keys() {
       cell: (k) => (
         <span className="flex flex-wrap gap-1">
           {k.admin && <Badge tone="accent">admin</Badge>}
-          {k.allowed?.length ? <span className="text-muted">{k.allowed.join(", ")}</span> : <span className="text-muted">{t("all models", "全部模型")}</span>}
+          <span className="text-muted">{scope(k)}</span>
           {k.rpm ? <Badge>{k.rpm} rpm</Badge> : null}
           {k.tpm ? <Badge>{k.tpm} tpm</Badge> : null}
         </span>
+      ),
+    },
+    {
+      head: t("Concurrency", "并发上限"),
+      cell: (k) => (
+        <ConcurrencyLimit value={k.max_concurrency} save={async (max_concurrency) => {
+          await api.patch(`/weir/v1/admin/keys/${enc(k.id)}`, { max_concurrency });
+          keys.reload();
+        }} />
       ),
     },
     { head: t("Last used", "最近使用"), cell: (k) => <span className="text-muted">{k.last_used_at ? relative(k.last_used_at) : t("never", "从未")}</span> },
@@ -106,11 +123,11 @@ export function Keys() {
 function CreateKey({ open, members, apps, defaultMember, onClose, onCreated }: { open: boolean; members: Member[]; apps: Application[]; defaultMember: string; onClose: () => void; onCreated: (raw: string) => void }) {
   const t = useT();
   const projects = useLoad(() => (open ? listAll<Project>("/weir/v1/admin/projects", "projects") : Promise.resolve([] as Project[])), [open]);
-  const [form, setForm] = useState({ name: "", member: "", application: "", project: "", allowed: "", rpm: "", tpm: "", expires: "", admin: false });
+  const [form, setForm] = useState({ name: "", member: "", application: "", project: "", allowed: "", rpm: "", tpm: "", concurrency: "", expires: "", admin: false });
   const [lastOpen, setLastOpen] = useState(false);
   if (open !== lastOpen) {
     setLastOpen(open);
-    if (open) setForm({ name: "", member: defaultMember, application: "", project: "", allowed: "", rpm: "", tpm: "", expires: "", admin: false });
+    if (open) setForm({ name: "", member: defaultMember, application: "", project: "", allowed: "", rpm: "", tpm: "", concurrency: "", expires: "", admin: false });
   }
   const set = (patch: Partial<typeof form>) => setForm({ ...form, ...patch });
   return (
@@ -127,6 +144,7 @@ function CreateKey({ open, members, apps, defaultMember, onClose, onCreated }: {
         if (form.allowed.trim()) body.allowed = form.allowed.split(",").map((s) => s.trim()).filter(Boolean);
         if (form.rpm) body.rpm = Number(form.rpm);
         if (form.tpm) body.tpm = Number(form.tpm);
+        if (form.concurrency) body.max_concurrency = Number(form.concurrency);
         if (form.expires) body.expires_at = new Date(form.expires + "T23:59:59").toISOString();
         if (form.admin) body.admin = true;
         const r = await api.post<{ key: string }>("/weir/v1/admin/keys", body);
@@ -161,6 +179,9 @@ function CreateKey({ open, members, apps, defaultMember, onClose, onCreated }: {
           <Input type="number" min={0} value={form.tpm} onChange={(e) => set({ tpm: e.target.value })} />
         </Field>
       </div>
+      <Field label={t("Concurrency limit", "并发上限")} hint={t("Zero leaves this key subject to its application and member limits.", "填 0 时仍受应用和成员的并发上限约束。")}>
+        <Input type="number" min={0} max={2147483647} value={form.concurrency} onChange={(e) => set({ concurrency: e.target.value })} />
+      </Field>
       <Check label={t("Admin key — may use the admin API and this console", "管理员密钥：可使用管理 API 和本控制台")} checked={form.admin} onChange={(e) => set({ admin: e.target.checked })} />
     </FormModal>
   );

@@ -16,6 +16,7 @@ type CredentialChange struct {
 	Label          *string `json:"label"`
 	Secret         *string `json:"secret"`
 	Weight         *int    `json:"weight"`
+	MaxConcurrency *int    `json:"max_concurrency"`
 	Disabled       *bool   `json:"disabled"`
 	DisabledReason *string `json:"disabled_reason"`
 }
@@ -34,6 +35,9 @@ func (ch *CredentialChange) apply(c *upstream.Credential, actor access.Actor) {
 	}
 	if ch.Weight != nil {
 		c.Weight = *ch.Weight
+	}
+	if ch.MaxConcurrency != nil {
+		c.MaxConcurrency = *ch.MaxConcurrency
 	}
 	if ch.Disabled != nil {
 		switch {
@@ -99,7 +103,7 @@ func (s *Service) CreateCredential(ctx context.Context, actor access.Actor, ref 
 	if err := s.Repo.CreateCredential(ctx, &c); err != nil {
 		return upstream.Credential{}, err
 	}
-	s.Changes.Record(ctx, actor, "create", "credential", c.ID.String(), map[string]any{"provider": p.Name, "label": c.Label})
+	s.Changes.Record(ctx, actor, "create", "credential", c.ID.String(), map[string]any{"provider": p.Name, "label": c.Label, "max_concurrency": c.MaxConcurrency})
 	c.Secret = ""
 	return c, nil
 }
@@ -117,7 +121,7 @@ func (s *Service) UpdateCredential(ctx context.Context, actor access.Actor, ref,
 		return upstream.Credential{}, err
 	}
 	s.Changes.Record(ctx, actor, "update", "credential", c.ID.String(), map[string]any{"provider": p.Name, "label": c.Label,
-		"secret_changed": ch.Secret != nil, "disabled": c.Disabled})
+		"secret_changed": ch.Secret != nil, "disabled": c.Disabled, "max_concurrency": c.MaxConcurrency})
 	switch {
 	case wasDisabled && !c.Disabled:
 		s.emit(ctx, alert.CredentialRecoveredEvent(p.Name, c.Label))

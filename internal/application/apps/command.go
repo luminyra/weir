@@ -2,6 +2,8 @@ package apps
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"slices"
 	"uuid"
@@ -27,17 +29,19 @@ type Wards interface {
 
 // Change sets the fields of an application that are not nil.
 type Change struct {
-	Name       *string   `json:"name"`
-	Disabled   *bool     `json:"disabled"`
-	Allowed    *[]string `json:"allowed"`
-	WardIssuer *string   `json:"ward_issuer"`
-	WardAppID  *string   `json:"ward_app_id"`
+	Name             *string        `json:"name"`
+	Disabled         *bool          `json:"disabled"`
+	Allowed          *[]string      `json:"allowed"`
+	AllowedProviders jsontext.Value `json:"allowed_providers"`
+	MaxConcurrency   *int           `json:"max_concurrency"`
+	WardIssuer       *string        `json:"ward_issuer"`
+	WardAppID        *string        `json:"ward_app_id"`
 }
 
 // Save creates an application, when ref is empty, or changes the one ref
 // names. A Ward link must be one the operator trusts.
 func (c Commands) Save(ctx context.Context, actor access.Actor, ref string, change Change) (app.Application, error) {
-	a := app.Application{ID: uuid.NewV7(), Allowed: []string{}}
+	a := app.Application{ID: uuid.NewV7(), Allowed: []string{}, AllowedProviders: []string{"*"}}
 	action := "create"
 	if ref != "" {
 		var err error
@@ -55,6 +59,16 @@ func (c Commands) Save(ctx context.Context, actor access.Actor, ref string, chan
 	}
 	if change.Allowed != nil {
 		a.Allowed = slices.Clone(*change.Allowed)
+	}
+	if len(change.AllowedProviders) != 0 {
+		var grants []string
+		if err := json.Unmarshal(change.AllowedProviders, &grants); err != nil || grants == nil {
+			return app.Application{}, domain.Invalid("allowed_providers", "provide a list of provider UUIDs or [\"*\"]")
+		}
+		a.AllowedProviders = grants
+	}
+	if change.MaxConcurrency != nil {
+		a.MaxConcurrency = *change.MaxConcurrency
 	}
 	if change.WardIssuer != nil {
 		a.WardIssuer = *change.WardIssuer

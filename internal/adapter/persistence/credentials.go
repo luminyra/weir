@@ -18,6 +18,7 @@ type credentialPO struct {
 	Label          string    `db:"label"`
 	Secret         string    `db:"secret"`
 	Weight         int       `db:"weight"`
+	MaxConcurrency int       `db:"max_concurrency"`
 	Disabled       bool      `db:"disabled"`
 	DisabledReason string    `db:"disabled_reason"`
 	DisabledBy     string    `db:"disabled_by"`
@@ -31,7 +32,7 @@ func (s *Store) credentialDomain(po credentialPO) (upstream.Credential, error) {
 		return upstream.Credential{}, errors.Join(errors.New("credential "+po.Label+" of provider "+po.ProviderID.String()+" does not decrypt; check secrets.key"), err)
 	}
 	return upstream.Credential{
-		ID: po.ID, ProviderID: po.ProviderID, Label: po.Label, Secret: secret, Weight: po.Weight,
+		ID: po.ID, ProviderID: po.ProviderID, Label: po.Label, Secret: secret, Weight: po.Weight, MaxConcurrency: po.MaxConcurrency,
 		Disabled: po.Disabled, DisabledReason: po.DisabledReason, DisabledBy: po.DisabledBy,
 		CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
 	}, nil
@@ -39,7 +40,7 @@ func (s *Store) credentialDomain(po credentialPO) (upstream.Credential, error) {
 
 func (s *Store) credentialRow(c *upstream.Credential) credentialPO {
 	return credentialPO{
-		ID: c.ID, ProviderID: c.ProviderID, Label: c.Label, Secret: s.keys.SealString(c.Secret, c.ID.String()), Weight: c.Weight,
+		ID: c.ID, ProviderID: c.ProviderID, Label: c.Label, Secret: s.keys.SealString(c.Secret, c.ID.String()), Weight: c.Weight, MaxConcurrency: c.MaxConcurrency,
 		Disabled: c.Disabled, DisabledReason: c.DisabledReason, DisabledBy: c.DisabledBy,
 		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	}
@@ -96,7 +97,7 @@ func (s *Store) UpdateCredential(ctx context.Context, c *upstream.Credential) er
 	}
 	c.UpdatedAt = s.stamp()
 	po := s.credentialRow(c)
-	return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Secret, &po.Weight, &po.Disabled,
+	return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Secret, &po.Weight, &po.MaxConcurrency, &po.Disabled,
 		&po.DisabledReason, &po.DisabledBy, &po.UpdatedAt))
 }
 

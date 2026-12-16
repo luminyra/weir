@@ -25,6 +25,8 @@ type Service struct {
 	// Runtime is the serving gateway; it may be set after the gateway is
 	// built, before the first request.
 	Runtime Runtime
+	// QueueDepth is the serving instance's number of waiting requests.
+	QueueDepth func(uuid.UUID) int
 	// Catalog, Prices and Syncer may be nil: then weir knows no catalog,
 	// no prices beyond the models', or cannot sync.
 	Catalog Catalog
@@ -187,7 +189,7 @@ func (s *Service) Create(ctx context.Context, actor access.Actor, rt routing.Rou
 	if err := s.Repo.CreateRoute(ctx, &rt); err != nil {
 		return rt, err
 	}
-	s.Changes.Record(ctx, actor, "create", "route", rt.ID.String(), map[string]any{"name": rt.Name, "targets": len(rt.Targets)})
+	s.Changes.Record(ctx, actor, "create", "route", rt.ID.String(), map[string]any{"name": rt.Name, "targets": len(rt.Targets), "strategy": rt.Strategy, "queue_limit": rt.QueueLimit, "queue_wait_ms": rt.QueueWaitMillis})
 	return rt, nil
 }
 
@@ -222,7 +224,7 @@ func (s *Service) Update(ctx context.Context, actor access.Actor, ref string, pa
 	if err := s.Repo.UpdateRoute(ctx, &rt); err != nil {
 		return rt, err
 	}
-	s.Changes.Record(ctx, actor, "update", "route", rt.ID.String(), map[string]any{"name": rt.Name, "targets": len(rt.Targets)})
+	s.Changes.Record(ctx, actor, "update", "route", rt.ID.String(), map[string]any{"name": rt.Name, "targets": len(rt.Targets), "strategy": rt.Strategy, "queue_limit": rt.QueueLimit, "queue_wait_ms": rt.QueueWaitMillis})
 	return rt, nil
 }
 

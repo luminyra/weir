@@ -48,13 +48,18 @@ func newHealth(cfg resil.OutlierConfig[string], now func() time.Time) (*Health, 
 // Available reports whether c may take a request, and when not because it
 // cools down, until when and whether only for rate limits.
 func (h *Health) Available(c Candidate) (ok bool, until time.Time, rateLimit bool) {
+	ok, until, rateLimit, _ = h.availability(c)
+	return
+}
+
+func (h *Health) availability(c Candidate) (ok bool, until time.Time, rateLimit bool, reason string) {
 	if c.Up.Disabled || c.Cred != nil && c.Cred.Disabled {
-		return false, time.Time{}, false
+		return false, time.Time{}, false, "disabled"
 	}
 	h.mu.Lock()
 	if h.off[strings.ToLower(c.Up.Name)] || c.Cred != nil && h.offCreds[c.Cred.ID] {
 		h.mu.Unlock()
-		return false, time.Time{}, false
+		return false, time.Time{}, false, "disabled"
 	}
 	cooled, rateLimit := false, true
 	ids := []string{c.TargetID()}
@@ -82,17 +87,21 @@ func (h *Health) Available(c Candidate) (ok bool, until time.Time, rateLimit boo
 		// A used-up allowance waits for its renewal like a rate limit;
 		// one whose renewal is unknown waits for the next read.
 		if !rest.IsZero() && (!cooled || rest.After(until)) {
-			return false, rest, rateLimit || !cooled
+			return false, rest, rateLimit || !cooled, "quota_exhausted"
 		}
-		return false, until, cooled && rateLimit
+		return false, until, cooled && rateLimit, "quota_exhausted"
 	}
 	if cooled {
-		return false, until, rateLimit
+		reason := "cooldown"
+		if rateLimit {
+			reason = "rate_limit_cooldown"
+		}
+		return false, until, rateLimit, reason
 	}
 	if h.outlier.Ejected(strings.ToLower(c.Up.Name)) {
-		return false, time.Time{}, false
+		return false, time.Time{}, false, "outlier_ejected"
 	}
-	return true, time.Time{}, false
+	return true, time.Time{}, false, ""
 }
 
 // Cooldown keeps c's credential out for d, or with wide every credential
@@ -236,6 +245,11 @@ type Unavailable struct {
 // candidate whose id is prefer, the one whose prompt cache is warm for
 // the session, goes before any choice.
 func (h *Health) Pick(cands []Candidate, strategy routing.Strategy, tried map[string]bool, seed, prefer string, rnd func(int) int) (Candidate, bool, Unavailable) {
+	return h.PickObserved(cands, strategy, tried, seed, prefer, rnd, nil, nil)
+}
+
+// PickObserved also reports unavailable candidates it considered.
+func (h *Health) PickObserved(cands []Candidate, strategy routing.Strategy, tried map[string]bool, seed, prefer string, rnd func(int) int, loads map[uuid.UUID]CredentialLoad, unavailable func(Candidate, string)) (Candidate, bool, Unavailable) {
 	var why Unavailable
 	why.RateLimit = true
 	usable := make([]Candidate, 0, len(cands))
@@ -243,8 +257,11 @@ func (h *Health) Pick(cands []Candidate, strategy routing.Strategy, tried map[st
 		if tried[c.ID()] {
 			continue
 		}
-		ok, until, rl := h.Available(c)
+		ok, until, rl, cause := h.availability(c)
 		if !ok {
+			if unavailable != nil {
+				unavailable(c, cause)
+			}
 			if !rl {
 				why.RateLimit = false
 			} else if why.RetryAt.IsZero() || until.Before(why.RetryAt) {
@@ -265,7 +282,7 @@ func (h *Health) Pick(cands []Candidate, strategy routing.Strategy, tried map[st
 			return usable[i], true, Unavailable{}
 		}
 	}
-	return h.choose(usable, strategy, 0, seed, rnd), true, Unavailable{}
+	return h.choose(usable, strategy, 0, seed, rnd, loads), true, Unavailable{}
 }
 
 // member is c's member of the route at a level of its path.
@@ -280,7 +297,7 @@ func (c Candidate) member(level int, strategy routing.Strategy) hop {
 func (c Candidate) leaf(level int) bool { return level >= len(c.path)-1 }
 
 // choose picks among usable candidates at a level of their paths.
-func (h *Health) choose(usable []Candidate, strategy routing.Strategy, level int, seed string, rnd func(int) int) Candidate {
+func (h *Health) choose(usable []Candidate, strategy routing.Strategy, level int, seed string, rnd func(int) int, loads map[uuid.UUID]CredentialLoad) Candidate {
 	strategy = cmp.Or(usable[0].member(level, strategy).strategy, routing.StrategyPriority)
 	if strategy == routing.StrategyPriority {
 		top := usable[0].member(level, strategy).priority
@@ -307,13 +324,16 @@ func (h *Health) choose(usable []Candidate, strategy routing.Strategy, level int
 		group = byKey[keys[rendezvous(len(keys), seed, func(i int) string { return keys[i] }, weight)]]
 	case strategy == routing.StrategyFastest:
 		group = byKey[keys[h.speeds.fastest(len(keys), func(i int) (Speed, bool) { return h.speeds.best(byKey[keys[i]], now) }, now, rnd)]]
+	case strategy == routing.StrategyLeastLoaded:
+		group = byKey[keys[leastLoaded(len(keys), func(i int) []Candidate { return byKey[keys[i]] },
+			func(i int) (Speed, bool) { return h.speeds.best(byKey[keys[i]], now) }, loads, weight, now, rnd)]]
 	case strategy == routing.StrategyQuota:
 		group = byKey[keys[h.byQuota(len(keys), func(i int) []Candidate { return byKey[keys[i]] }, weight, now, rnd)]]
 	default:
 		group = byKey[keys[weighted(len(keys), weight, rnd)]]
 	}
 	if !group[0].leaf(level) {
-		return h.choose(group, strategy, level+1, seed, rnd)
+		return h.choose(group, strategy, level+1, seed, rnd, loads)
 	}
 	if len(group) == 1 {
 		return group[0]
@@ -324,6 +344,9 @@ func (h *Health) choose(usable []Candidate, strategy routing.Strategy, level int
 		return group[rendezvous(len(group), seed, func(i int) string { return group[i].Cred.ID.String() }, credWeight)]
 	case strategy == routing.StrategyFastest:
 		return group[h.speeds.fastest(len(group), func(i int) (Speed, bool) { return h.speeds.get(group[i].ID()) }, now, rnd)]
+	case strategy == routing.StrategyLeastLoaded:
+		return group[leastLoaded(len(group), func(i int) []Candidate { return group[i : i+1] },
+			func(i int) (Speed, bool) { return h.speeds.get(group[i].ID()) }, loads, credWeight, now, rnd)]
 	case strategy == routing.StrategyQuota:
 		return group[h.byQuota(len(group), func(i int) []Candidate { return group[i : i+1] }, credWeight, now, rnd)]
 	}

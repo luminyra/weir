@@ -111,6 +111,8 @@ func New(o Options) *API {
 	admin("GET /weir/v1/admin/usage", a.usageSummary)
 	admin("GET /weir/v1/admin/usage/recent", a.recentUsage)
 	admin("GET /weir/v1/admin/audit", a.auditLog)
+	admin("GET /weir/v1/admin/capacity", a.capacity)
+	admin("GET /weir/v1/admin/routing/recent", a.recentRouting)
 	admin("GET /weir/v1/admin/presets", a.presets)
 
 	admin("GET /weir/v1/admin/members", a.listMembers)

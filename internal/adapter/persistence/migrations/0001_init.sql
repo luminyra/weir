@@ -19,6 +19,7 @@ CREATE TABLE members (
 	disabled BOOLEAN NOT NULL DEFAULT FALSE,
 	ward_app_id TEXT NOT NULL DEFAULT '',
 	ward_user_id TEXT NOT NULL DEFAULT '',
+	max_concurrency INTEGER NOT NULL DEFAULT 0 CHECK (max_concurrency >= 0),
 	created_at TIMESTAMPTZ NOT NULL,
 	updated_at TIMESTAMPTZ NOT NULL,
 	CHECK ((ward_app_id = '') = (ward_user_id = ''))
@@ -44,6 +45,9 @@ CREATE TABLE applications (
 	name TEXT NOT NULL,
 	disabled BOOLEAN NOT NULL DEFAULT FALSE,
 	allowed JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(allowed) = 'array'),
+	-- The providers the application's keys may reach, by ID; ["*"] for all.
+	allowed_providers JSONB NOT NULL DEFAULT '["*"]' CHECK (jsonb_typeof(allowed_providers) = 'array'),
+	max_concurrency INTEGER NOT NULL DEFAULT 0 CHECK (max_concurrency >= 0),
 	ward_issuer TEXT NOT NULL DEFAULT '',
 	ward_app_id TEXT NOT NULL DEFAULT '',
 	revision BIGINT NOT NULL DEFAULT 0,
@@ -70,6 +74,7 @@ CREATE TABLE keys (
 	deny_all BOOLEAN NOT NULL DEFAULT FALSE,
 	rpm INTEGER NOT NULL DEFAULT 0,
 	tpm INTEGER NOT NULL DEFAULT 0 CHECK (tpm >= 0),
+	max_concurrency INTEGER NOT NULL DEFAULT 0 CHECK (max_concurrency >= 0),
 	expires_at TIMESTAMPTZ,
 	revoked_at TIMESTAMPTZ,
 	last_used_at TIMESTAMPTZ,
@@ -113,6 +118,7 @@ CREATE TABLE provider_credentials (
 	disabled BOOLEAN NOT NULL DEFAULT FALSE,
 	disabled_reason TEXT NOT NULL DEFAULT '',
 	disabled_by TEXT NOT NULL DEFAULT '',
+	max_concurrency INTEGER NOT NULL DEFAULT 0 CHECK (max_concurrency >= 0),
 	created_at TIMESTAMPTZ NOT NULL,
 	updated_at TIMESTAMPTZ NOT NULL
 );
@@ -142,13 +148,17 @@ CREATE TABLE routes (
 	name TEXT NOT NULL,
 	description TEXT NOT NULL DEFAULT '',
 	kind TEXT NOT NULL DEFAULT 'chat' CHECK (kind IN ('chat', 'embedding', 'rerank', 'transcription', 'speech')),
-	strategy TEXT NOT NULL CHECK (strategy IN ('priority', 'weighted', 'fastest', 'quota')),
+	strategy TEXT NOT NULL CHECK (strategy IN ('priority', 'weighted', 'fastest', 'quota', 'least_loaded')),
 	sticky BOOLEAN NOT NULL DEFAULT TRUE,
 	stickiness TEXT NOT NULL DEFAULT 'auto' CHECK (stickiness IN ('auto', 'session', 'off')),
 	targets JSONB NOT NULL,
 	rewrite JSONB NOT NULL DEFAULT '[]',
+	-- Requests that may wait for a target's capacity, and for how long.
+	queue_limit INTEGER NOT NULL DEFAULT 0 CHECK (queue_limit BETWEEN 0 AND 128),
+	queue_wait_ms INTEGER NOT NULL DEFAULT 0 CHECK (queue_wait_ms BETWEEN 0 AND 10000),
 	created_at TIMESTAMPTZ NOT NULL,
-	updated_at TIMESTAMPTZ NOT NULL
+	updated_at TIMESTAMPTZ NOT NULL,
+	CHECK ((queue_limit = 0) = (queue_wait_ms = 0))
 );
 CREATE UNIQUE INDEX routes_name ON routes (lower(name));
 
@@ -224,6 +234,8 @@ CREATE TABLE usage_logs (
 	duration_ms INTEGER NOT NULL DEFAULT 0,
 	client_ip TEXT NOT NULL DEFAULT '',
 	user_agent TEXT NOT NULL DEFAULT '',
+	-- The targets skipped or retried on the way to the one that served.
+	routing_events JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(routing_events) = 'array'),
 	PRIMARY KEY (created_at, id)
 ) PARTITION BY RANGE (created_at);
 CREATE TABLE usage_logs_default PARTITION OF usage_logs DEFAULT;
@@ -279,6 +291,28 @@ CREATE TABLE target_cooldowns (
 	until TIMESTAMPTZ NOT NULL,
 	rate_limit BOOLEAN NOT NULL DEFAULT FALSE
 );
+
+-- Slots of requests in flight: per credential with a max_concurrency, and
+-- per application, member and key with one. A slot whose expires_at has
+-- passed is free and is swept.
+CREATE TABLE credential_slots (
+	id UUID PRIMARY KEY,
+	credential_id UUID NOT NULL REFERENCES provider_credentials (id) ON DELETE CASCADE,
+	expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX credential_slots_credential ON credential_slots (credential_id, expires_at);
+CREATE INDEX credential_slots_expiry ON credential_slots (expires_at);
+CREATE TABLE caller_slots (
+	id UUID PRIMARY KEY,
+	application_id UUID NOT NULL,
+	member_id UUID NOT NULL,
+	key_id TEXT NOT NULL,
+	expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX caller_slots_application ON caller_slots (application_id, expires_at);
+CREATE INDEX caller_slots_member ON caller_slots (member_id, expires_at);
+CREATE INDEX caller_slots_key ON caller_slots (key_id, expires_at);
+CREATE INDEX caller_slots_expiry ON caller_slots (expires_at);
 
 -- The keys' request rate counters, as resil's SQLCounterStore keeps them.
 CREATE TABLE rate_counters (

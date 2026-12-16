@@ -3,6 +3,7 @@ package persistence
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 	"uuid"
 
@@ -19,19 +20,21 @@ import (
 )
 
 type applicationPO struct {
-	ID         uuid.UUID           `db:"id,pk"`
-	Name       string              `db:"name"`
-	Disabled   bool                `db:"disabled"`
-	Allowed    cask.JSON[[]string] `db:"allowed"`
-	WardIssuer string              `db:"ward_issuer"`
-	WardAppID  string              `db:"ward_app_id"`
-	Revision   int64               `db:"revision"`
-	CreatedAt  time.Time           `db:"created_at"`
-	UpdatedAt  time.Time           `db:"updated_at"`
+	ID               uuid.UUID           `db:"id,pk"`
+	Name             string              `db:"name"`
+	Disabled         bool                `db:"disabled"`
+	Allowed          cask.JSON[[]string] `db:"allowed"`
+	AllowedProviders cask.JSON[[]string] `db:"allowed_providers"`
+	MaxConcurrency   int                 `db:"max_concurrency"`
+	WardIssuer       string              `db:"ward_issuer"`
+	WardAppID        string              `db:"ward_app_id"`
+	Revision         int64               `db:"revision"`
+	CreatedAt        time.Time           `db:"created_at"`
+	UpdatedAt        time.Time           `db:"updated_at"`
 }
 
 func (p applicationPO) domain() app.Application {
-	return app.Application{ID: p.ID, Name: p.Name, Disabled: p.Disabled, Allowed: p.Allowed.V, WardIssuer: p.WardIssuer, WardAppID: p.WardAppID, Revision: p.Revision, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+	return app.Application{ID: p.ID, Name: p.Name, Disabled: p.Disabled, Allowed: p.Allowed.V, AllowedProviders: p.AllowedProviders.V, MaxConcurrency: p.MaxConcurrency, WardIssuer: p.WardIssuer, WardAppID: p.WardAppID, Revision: p.Revision, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
 }
 
 func (s *Store) Application(ctx context.Context, ref string) (app.Application, error) {
@@ -66,6 +69,7 @@ func (s *Store) Commit(ctx context.Context, actor access.Actor, action string, a
 		if err != nil {
 			return err
 		}
+		var previous []string
 		if action != "create" {
 			old, err := s.db.Get[applicationPO](ctx, "SELECT * FROM applications WHERE id=@id FOR UPDATE", cask.Args{"id": a.ID})
 			if err != nil {
@@ -74,17 +78,39 @@ func (s *Store) Commit(ctx context.Context, actor access.Actor, action string, a
 			if old.Revision != a.Revision {
 				return domain.ErrConflict
 			}
+			previous = old.AllowedProviders.V
+		}
+		if action != "delete" && a.LimitsProviders() {
+			for _, ref := range a.AllowedProviders {
+				if slices.Contains(previous, ref) {
+					continue
+				}
+				id, err := uuid.Parse(ref)
+				if err != nil {
+					return domain.Invalid("allowed_providers", "use provider UUIDs")
+				}
+				n, err := s.providers.Count(ctx, cask.Args{"id": id})
+				if err != nil {
+					return err
+				}
+				if n == 0 {
+					return domain.Invalid("allowed_providers", "unknown provider "+ref)
+				}
+			}
 		}
 		a.Revision = rev
 		a.UpdatedAt = s.stamp()
-		po := applicationPO{ID: a.ID, Name: a.Name, Disabled: a.Disabled, Allowed: cask.JSON[[]string]{V: a.Allowed}, WardIssuer: a.WardIssuer, WardAppID: a.WardAppID, Revision: rev, UpdatedAt: a.UpdatedAt}
+		if a.AllowedProviders == nil {
+			a.AllowedProviders = []string{"*"}
+		}
+		po := applicationPO{ID: a.ID, Name: a.Name, Disabled: a.Disabled, Allowed: cask.JSON[[]string]{V: a.Allowed}, AllowedProviders: cask.JSON[[]string]{V: a.AllowedProviders}, MaxConcurrency: a.MaxConcurrency, WardIssuer: a.WardIssuer, WardAppID: a.WardAppID, Revision: rev, UpdatedAt: a.UpdatedAt}
 		switch action {
 		case "create":
 			a.CreatedAt = a.UpdatedAt
 			po.CreatedAt = a.CreatedAt
 			err = s.applications.Insert(ctx, &po)
 		case "update":
-			err = s.applications.Update(ctx, &po, &po.Name, &po.Disabled, &po.Allowed, &po.WardIssuer, &po.WardAppID, &po.Revision, &po.UpdatedAt)
+			err = s.applications.Update(ctx, &po, &po.Name, &po.Disabled, &po.Allowed, &po.AllowedProviders, &po.MaxConcurrency, &po.WardIssuer, &po.WardAppID, &po.Revision, &po.UpdatedAt)
 		case "delete":
 			if _, e := s.Budget(ctx, spend.Subject(spend.SubjectApplication, a.ID.String())); !errors.Is(e, domain.ErrNotFound) {
 				if e != nil {
@@ -102,7 +128,7 @@ func (s *Store) Commit(ctx context.Context, actor access.Actor, action string, a
 		if err != nil {
 			return mapErr(err)
 		}
-		return s.Audit(ctx, audit.Entry{ActorKeyID: actor.Key, ActorMemberID: &actor.Member, Action: action, Resource: "application", ResourceID: a.ID.String(), Detail: map[string]any{"name": a.Name, "disabled": a.Disabled, "allowed": a.Allowed, "ward_issuer": a.WardIssuer, "ward_app_id": a.WardAppID, "revision": rev}})
+		return s.Audit(ctx, audit.Entry{ActorKeyID: actor.Key, ActorMemberID: &actor.Member, Action: action, Resource: "application", ResourceID: a.ID.String(), Detail: map[string]any{"name": a.Name, "disabled": a.Disabled, "allowed": a.Allowed, "allowed_providers": a.AllowedProviders, "max_concurrency": a.MaxConcurrency, "ward_issuer": a.WardIssuer, "ward_app_id": a.WardAppID, "revision": rev}})
 	})
 }
 
@@ -110,19 +136,22 @@ func (s *Store) Commit(ctx context.Context, actor access.Actor, action string, a
 func (s *Store) Access(ctx context.Context, id string) (inference.Principal, error) {
 	type row struct {
 		keyPO
-		Limits      cask.JSON[map[string][]spend.Limit] `db:"limits"`
-		MemberName  string                              `db:"member_name"`
-		MemberEmail string                              `db:"member_email"`
-		Role        string                              `db:"role"`
-		Joined      time.Time                           `db:"joined"`
-		Modified    time.Time                           `db:"modified"`
-		AppName     string                              `db:"app_name"`
-		Grants      cask.JSON[[]string]                 `db:"grants"`
-		Revision    int64                               `db:"revision"`
+		Limits            cask.JSON[map[string][]spend.Limit] `db:"limits"`
+		MemberName        string                              `db:"member_name"`
+		MemberEmail       string                              `db:"member_email"`
+		Role              string                              `db:"role"`
+		Joined            time.Time                           `db:"joined"`
+		Modified          time.Time                           `db:"modified"`
+		AppName           string                              `db:"app_name"`
+		Grants            cask.JSON[[]string]                 `db:"grants"`
+		AllowedProviders  cask.JSON[[]string]                 `db:"allowed_providers"`
+		MemberConcurrency int                                 `db:"member_concurrency"`
+		AppConcurrency    int                                 `db:"app_concurrency"`
+		Revision          int64                               `db:"revision"`
 	}
 	r, err := s.db.Get[row](ctx, `SELECT k.*, m.name AS member_name, m.email AS member_email, m.role,
     m.created_at AS joined, m.updated_at AS modified, a.name AS app_name,
-    a.allowed AS grants, a.revision,
+    a.allowed AS grants, a.allowed_providers, a.revision, m.max_concurrency AS member_concurrency, a.max_concurrency AS app_concurrency,
     COALESCE((SELECT jsonb_object_agg(subject, limits) FROM budgets
         WHERE subject IN ('key:' || k.id, 'member:' || k.member_id::text,
             'project:' || k.project_id::text, 'application:' || a.id::text)), '{}'::jsonb) AS limits
@@ -143,8 +172,8 @@ func (s *Store) Access(ctx context.Context, id string) (inference.Principal, err
 	}
 	return inference.Principal{
 		Key: &k, Limits: limits,
-		Member:      access.Member{ID: k.MemberID, Name: r.MemberName, Role: access.Role(r.Role), Email: r.MemberEmail, CreatedAt: r.Joined, UpdatedAt: r.Modified},
-		Application: app.Application{ID: k.ApplicationID, Name: r.AppName, Allowed: r.Grants.V, Revision: r.Revision},
+		Member:      access.Member{ID: k.MemberID, Name: r.MemberName, Role: access.Role(r.Role), Email: r.MemberEmail, MaxConcurrency: r.MemberConcurrency, CreatedAt: r.Joined, UpdatedAt: r.Modified},
+		Application: app.Application{ID: k.ApplicationID, Name: r.AppName, Allowed: r.Grants.V, AllowedProviders: r.AllowedProviders.V, MaxConcurrency: r.AppConcurrency, Revision: r.Revision},
 	}, nil
 }
 
@@ -183,7 +212,7 @@ func (s *Store) WriteKey(ctx context.Context, actor access.Actor, action, id str
 			return err
 		}
 		return s.Audit(ctx, audit.Entry{ActorKeyID: actor.Key, ActorMemberID: &actor.Member, Action: action, Resource: "key", ResourceID: id,
-			Detail: map[string]any{"revision": revision, "application_id": key.ApplicationID, "name": key.Name, "admin": key.Admin, "revoked": key.RevokedAt != nil, "allowed": key.Allowed, "deny_all": key.DenyAll}})
+			Detail: map[string]any{"revision": revision, "application_id": key.ApplicationID, "name": key.Name, "admin": key.Admin, "revoked": key.RevokedAt != nil, "allowed": key.Allowed, "deny_all": key.DenyAll, "max_concurrency": key.MaxConcurrency}})
 	})
 	return key, err
 }

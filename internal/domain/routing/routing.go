@@ -36,6 +36,8 @@ const (
 	// allowance left, the one whose allowance renews soonest, so that
 	// less of it is lost at the reset. See [upstream.Quota.Rank].
 	StrategyQuota Strategy = "quota"
+	// StrategyLeastLoaded ranks available credentials by occupied share.
+	StrategyLeastLoaded Strategy = "least_loaded"
 )
 
 // The kinds of route, by the API that serves them.
@@ -63,6 +65,9 @@ type Route struct {
 	// KindEmbedding, KindRerank, KindTranscription or KindSpeech.
 	Kind     string   `json:"kind"`
 	Strategy Strategy `json:"strategy"`
+	// QueueLimit and QueueWaitMillis bound waiting for upstream capacity.
+	QueueLimit      int `json:"queue_limit,omitempty"`
+	QueueWaitMillis int `json:"queue_wait_ms,omitempty"`
 	// Sticky keeps a client's requests on the same target while it can
 	// take them, so that provider-side prompt caches keep hitting. It is
 	// false when Stickiness is StickyOff.
@@ -135,9 +140,18 @@ func (r *Route) Validate() error {
 	switch r.Strategy {
 	case "":
 		r.Strategy = StrategyPriority
-	case StrategyPriority, StrategyWeighted, StrategyFastest, StrategyQuota:
+	case StrategyPriority, StrategyWeighted, StrategyFastest, StrategyQuota, StrategyLeastLoaded:
 	default:
-		return domain.Invalid("strategy", `must be "priority", "weighted", "fastest" or "quota"`)
+		return domain.Invalid("strategy", `must be "priority", "weighted", "fastest", "quota" or "least_loaded"`)
+	}
+	if r.QueueLimit < 0 || r.QueueLimit > 128 {
+		return domain.Invalid("queue_limit", "must be between 0 and 128")
+	}
+	if r.QueueWaitMillis < 0 || r.QueueWaitMillis > 10000 {
+		return domain.Invalid("queue_wait_ms", "must be between 0 and 10000")
+	}
+	if (r.QueueLimit == 0) != (r.QueueWaitMillis == 0) {
+		return domain.Invalid("queue_limit", "set both queue_limit and queue_wait_ms, or use zero for both")
 	}
 	switch r.Stickiness {
 	case "":

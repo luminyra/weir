@@ -90,6 +90,11 @@ func (g *Gateway) admitRoute(ctx context.Context, w http.ResponseWriter, r *http
 		rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest, accountRequired, 0)
 		return admission{}, false
 	}
+	if !p.AllowsRoute(st, rt) {
+		rec.ErrorKind = "provider_scope"
+		rec.Status = g.fail(w, d, translate.KindPermission, http.StatusForbidden, "this application may not use any upstream for model "+strconvQuote(model), 0)
+		return admission{}, false
+	}
 	if !g.limit(ctx, p.Key) {
 		rec.Status = g.fail(w, d, translate.KindRateLimit, http.StatusTooManyRequests, "this key's request rate limit is exceeded", 10*time.Second)
 		rec.ErrorKind = "key_rate_limit"
@@ -100,7 +105,7 @@ func (g *Gateway) admitRoute(ctx context.Context, w http.ResponseWriter, r *http
 		rec.ErrorKind = "key_token_limit"
 		return admission{}, false
 	}
-	cands := g.passCandidates(st, rt, endpoint, op)
+	cands := p.FilterProviders(g.passCandidates(st, rt, endpoint, op))
 	resolved(span, rt.Name, len(cands))
 	if len(cands) == 0 {
 		rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest,

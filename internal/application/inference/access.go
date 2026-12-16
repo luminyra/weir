@@ -47,3 +47,6 @@ func Admit(ctx context.Context, r Reader, verified *access.Key, now time.Time) (
 // ErrUnavailable reports that keys cannot be checked because the key
 // store does not answer.
 var ErrUnavailable = errors.New("key store unavailable")
+
+// ErrSlotLost ends an in-flight request whose shared capacity lease was lost.
+var ErrSlotLost = errors.New("concurrency lease lost")

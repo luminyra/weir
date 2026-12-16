@@ -104,7 +104,7 @@ func NewServices(d Deps) *Services {
 	s.Alerts = &alerting.Endpoints{Repo: st, Sender: sender, Changes: s.Changes}
 	s.Watch = &alerting.Watch{Repo: st, Sender: sender, Levels: d.Alerts.Levels, Location: d.Alerts.Location,
 		KeyExpiryWarning: d.Alerts.KeyExpiryWarning, QuotaThreshold: d.Alerts.QuotaThreshold, Logger: d.Logger}
-	s.Reports = &reports.Service{Repo: st, Directory: s.Members, Budgets: d.Tracker != nil}
+	s.Reports = &reports.Service{Repo: st, Operations: st, Directory: s.Members, Budgets: d.Tracker != nil}
 	if d.Tracker != nil {
 		s.Budgets.Tracker, s.Watch.Tracker = d.Tracker, d.Tracker
 	}
@@ -119,6 +119,7 @@ func (s *Services) Bind(gw *gateway.Gateway, quota providers.QuotaReader) *Servi
 	s.Keys.Cache = gw
 	s.Providers.Runtime, s.Providers.Quota = gw, quota
 	s.Routes.Runtime = router
+	s.Routes.QueueDepth = gw.QueueDepth
 	s.Watch.Names = router
 	s.Reports.Runtime = router
 	return s

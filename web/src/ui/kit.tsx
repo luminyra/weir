@@ -150,6 +150,46 @@ export function Empty({ children }: { children: ReactNode }) {
   return <p className="px-4 py-10 text-center text-copy-14 text-muted">{children}</p>;
 }
 
+export function ConcurrencyLimit({ value = 0, save }: { value?: number; save: (limit: number) => Promise<void> }) {
+  const t = useT();
+  const [error, setError] = useState<Error | null>(null);
+  const [pending, setPending] = useState(false);
+
+  return (
+    <div>
+      <Input
+        key={value}
+        compact
+        type="number"
+        min={0}
+        max={2147483647}
+        aria-label={t("Concurrency limit", "并发上限")}
+        defaultValue={value}
+        disabled={pending}
+        onBlur={async (e) => {
+          const field = e.currentTarget;
+          const limit = field.valueAsNumber;
+          if (!field.checkValidity() || !Number.isInteger(limit) || limit === value) {
+            field.value = String(value);
+            return;
+          }
+          setError(null);
+          setPending(true);
+          try {
+            await save(limit);
+          } catch (cause) {
+            setError(cause instanceof Error ? cause : new Error(String(cause)));
+            field.value = String(value);
+          } finally {
+            setPending(false);
+          }
+        }}
+      />
+      <ErrorNote error={error} />
+    </div>
+  );
+}
+
 export function ErrorNote({ error }: { error?: Error | string | null }) {
   if (!error) return null;
   const text = typeof error === "string" ? error : error.message;

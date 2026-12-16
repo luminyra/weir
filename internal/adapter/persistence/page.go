@@ -117,5 +117,5 @@ func (s *Store) UsagePage(ctx context.Context, f reports.UsageFilter, q page.Que
 	if f.TraceID != "" {
 		filter.TraceID = &f.TraceID
 	}
-	return findPage(ctx, s.usage, filter, "-created_at", q, plain(func(po usagePO) Usage { return Usage(po) }))
+	return findPage(ctx, s.usage, filter, "-created_at", q, plain(usagePO.domain))
 }

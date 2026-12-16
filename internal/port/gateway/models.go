@@ -25,8 +25,9 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 	}
 	var names []string
 	var created []time.Time
-	for _, rt := range g.State().Routes() {
-		if rt.Is(routing.KindChat) && p.Allows(rt.Name) {
+	st := g.State()
+	for _, rt := range st.Routes() {
+		if rt.Is(routing.KindChat) && p.Allows(rt.Name) && p.AllowsRoute(st, rt) {
 			names = append(names, rt.Name)
 			created = append(created, rt.CreatedAt)
 		}

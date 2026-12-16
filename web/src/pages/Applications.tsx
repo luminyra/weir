@@ -1,10 +1,10 @@
 import { useState } from "react";
 
-import { type Application, api, enc, type Project } from "../lib/api";
+import { type Application, api, enc, type Project, type Provider } from "../lib/api";
 import { time } from "../lib/format";
 import { useT } from "../lib/lang";
 import { listAll, useLoad } from "../lib/use";
-import { Badge, Button, Card, type Column, Confirm, ErrorNote, Field, FormModal, Input, PageHeader, Table } from "../ui/kit";
+import { Badge, Button, Card, Check, type Column, Confirm, ErrorNote, Field, FormModal, Input, PageHeader, Table } from "../ui/kit";
 
 const defaultApp = "00000000-0000-4000-8000-000000000001";
 
@@ -26,17 +26,35 @@ export function Applications() {
 function Apps() {
   const t = useT();
   const list = useLoad(() => listAll<Application>("/weir/v1/admin/apps", "apps"), []);
+  const providers = useLoad(() => listAll<Provider>("/weir/v1/admin/providers", "providers"), []);
   const [editing, setEditing] = useState<Application | "new" | null>(null);
   const [name, setName] = useState("");
   const [allowed, setAllowed] = useState("");
+  const [allowedProviders, setAllowedProviders] = useState<string[]>(["*"]);
+  const [concurrency, setConcurrency] = useState("");
   const open = (a: Application | "new") => {
     setEditing(a);
     setName(a === "new" ? "" : a.name);
     setAllowed(a === "new" ? "*" : a.allowed.join(", "));
+    setAllowedProviders(a === "new" ? ["*"] : a.allowed_providers ?? ["*"]);
+    setConcurrency(a === "new" ? "" : String(a.max_concurrency ?? 0));
   };
+  const poolNames = new Map((providers.data ?? []).map((p) => [p.id, p.name]));
+  const pools = [...poolNames.entries()];
+  for (const id of allowedProviders) {
+    if (id !== "*" && !poolNames.has(id)) pools.push([id, id]);
+  }
   const columns: Column<Application>[] = [
     { head: t("Name", "名称"), cell: (a) => <span className="text-label-14">{a.name}</span> },
     { head: t("Models", "模型"), cell: (a) => <span className="text-muted">{a.allowed.length === 0 ? t("none", "无") : a.allowed.join(", ")}</span> },
+    {
+      head: t("Upstream pools", "上游池"),
+      cell: (a) => {
+        const ids = a.allowed_providers ?? ["*"];
+        return ids.includes("*") ? t("All", "全部") : ids.map((id) => poolNames.get(id) ?? id).join(", ") || t("None", "无");
+      },
+    },
+    { head: t("Concurrency", "并发上限"), cell: (a) => a.max_concurrency || t("Unlimited", "不限") },
     { head: t("State", "状态"), cell: (a) => (a.disabled ? <Badge tone="danger">{t("disabled", "已禁用")}</Badge> : <Badge tone="success">{t("active", "正常")}</Badge>) },
     { head: t("Created", "创建于"), cell: (a) => <span className="text-muted">{time(a.created_at)}</span> },
     {
@@ -93,7 +111,7 @@ function Apps() {
         open={editing !== null}
         onClose={() => setEditing(null)}
         onSubmit={async () => {
-          const body = { name, allowed: allowed.split(",").map((s) => s.trim()).filter(Boolean) };
+          const body = { name, allowed: allowed.split(",").map((s) => s.trim()).filter(Boolean), max_concurrency: Number(concurrency), allowed_providers: allowedProviders };
           if (editing === "new") await api.post("/weir/v1/admin/apps", body);
           else if (editing) await api.patch(`/weir/v1/admin/apps/${enc(editing.id)}`, body);
           list.reload();
@@ -102,8 +120,26 @@ function Apps() {
         <Field label={t("Name", "名称")}>
           <Input value={name} required onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label={t("Allowed models", "允许的模型")} hint={t("Comma-separated route names or patterns; * allows every route.", "逗号分隔的路由名或通配模式；* 表示全部路由。")}>
+        <Field label={t("Allowed models", "允许的模型")} hint={t("Enter exact route names separated by commas, or * to allow all current and future routes.", "填写逗号分隔的完整路由名，或填 * 授权当前及之后新增的全部路由。")}>
           <Input value={allowed} onChange={(e) => setAllowed(e.target.value)} />
+        </Field>
+        <fieldset className="grid gap-2">
+          <legend className="mb-2 text-label-14">{t("Upstream pools", "上游池")}</legend>
+          <Check label={t("Allow all current and future upstream pools", "允许当前及之后新增的所有上游池")} checked={allowedProviders.includes("*")} onChange={(e) => setAllowedProviders(e.target.checked ? ["*"] : [])} />
+          {!allowedProviders.includes("*") && (
+            <>
+              <p className="text-copy-12 text-muted">{t("Only checked pools can serve requests or take over after a failure.", "请求和故障切换都只会使用勾选的上游池。")}</p>
+              <ErrorNote error={providers.error} />
+              <div className="grid max-h-40 gap-2 overflow-auto">
+                {pools.map(([id, label]) => (
+                  <Check key={id} label={label} checked={allowedProviders.includes(id)} onChange={(e) => setAllowedProviders((current) => e.target.checked ? [...current, id] : current.filter((v) => v !== id))} />
+                ))}
+              </div>
+            </>
+          )}
+        </fieldset>
+        <Field label={t("Concurrency limit", "并发上限")} hint={t("Shared by every key in this application. Zero is unlimited.", "该应用的所有 Key 共享上限。填 0 为不限。")}>
+          <Input type="number" min={0} max={2147483647} value={concurrency} onChange={(e) => setConcurrency(e.target.value)} />
         </Field>
       </FormModal>
     </Card>

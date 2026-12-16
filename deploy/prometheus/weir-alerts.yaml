@@ -15,7 +15,7 @@ groups:
 
       - alert: WeirHighErrorRatio
         expr: |
-          sum(rate(weir_requests_total{status!~"2..", error!~"budget|key_rate_limit|canceled"}[5m]))
+          sum(rate(weir_requests_total{status!~"2..", error!~"budget|key_rate_limit|key_token_limit|application_concurrency|member_concurrency|key_concurrency|provider_scope|canceled"}[5m]))
             / sum(rate(weir_requests_total[5m])) > 0.05
         for: 10m
         labels:
