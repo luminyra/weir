@@ -2,3 +2,6 @@
 *.test
 bench.txt
 bin/
+
+# The embedded web console build is committed: go build needs it.
+!internal/port/console/dist/
