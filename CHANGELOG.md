@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-16
+
+Released as `v0.10.0`.
+
 ### Added
 
 - `admin.cors_origins`: origins of web pages, such as the console's, that may call the admin API, with the token in `Authorization` and no cookies.
