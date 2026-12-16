@@ -8,16 +8,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/routing"
-	"github.com/luminyra/weir/internal/domain/upstream"
-
 	"github.com/luminyra/obs/telemetry"
-	"github.com/luminyra/weir/internal/application/inference"
-	"github.com/luminyra/weir/internal/domain/usage"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
+
+	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+	"github.com/luminyra/weir/internal/domain/usage"
 )
 
 // Instrumentation names weir's tracer and meter.

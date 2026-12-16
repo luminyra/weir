@@ -10,9 +10,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/routing"
-
 	"github.com/luminyra/toll"
+
+	"github.com/luminyra/weir/internal/domain/routing"
 )
 
 // Prices finds the price of a model. It is safe for

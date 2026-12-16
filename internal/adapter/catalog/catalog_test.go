@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/luminyra/toll"
+
 	"github.com/luminyra/weir/internal/application/routes"
 )
 

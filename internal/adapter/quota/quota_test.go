@@ -8,9 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/upstream"
-
 	"github.com/luminyra/weir/internal/adapter/provider"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 var now = time.Date(2026, 12, 16, 10, 30, 0, 0, time.UTC) // a Wednesday

@@ -8,13 +8,13 @@ import (
 	"errors"
 	"io"
 
-	"github.com/luminyra/weir/internal/domain/upstream"
-
 	"github.com/luminyra/loom"
 	"github.com/luminyra/loom/anthropic"
 	"github.com/luminyra/loom/gemini"
 	"github.com/luminyra/loom/openai"
 	"github.com/luminyra/loom/responses"
+
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 // Dialect is a provider API format.

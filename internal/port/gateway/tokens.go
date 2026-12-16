@@ -6,11 +6,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/luminyra/resil"
+
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/usage"
-
-	"github.com/luminyra/resil"
 )
 
 // tokenWindow is the window of a key's tokens per minute.

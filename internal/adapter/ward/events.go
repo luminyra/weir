@@ -12,8 +12,9 @@ import (
 	dovenats "github.com/luminyra/dove/nats"
 	"github.com/luminyra/ward/event"
 	wardsdk "github.com/luminyra/ward/sdk"
-	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/luminyra/weir/internal/domain/access"
 )
 
 // UserSink takes in what ward tells of its users.

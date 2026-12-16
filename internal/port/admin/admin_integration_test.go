@@ -18,29 +18,29 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/luminyra/weir/internal/compose"
-	"github.com/luminyra/weir/internal/domain"
-	"github.com/luminyra/weir/internal/domain/access"
-	"github.com/luminyra/weir/internal/domain/alert"
-	"github.com/luminyra/weir/internal/domain/upstream"
-
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll/budget"
+
 	"github.com/luminyra/weir/internal/adapter/catalog"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/adapter/quota"
 	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/compose"
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/alert"
 	"github.com/luminyra/weir/internal/domain/app"
+	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/port/admin"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
 
 type harness struct {
 	t      *testing.T
-	st     *store.Store
+	st     *persistence.Store
 	gw     *gateway.Gateway
 	srv    *httptest.Server
 	admin  string // admin key
@@ -562,7 +562,7 @@ func TestBudgetsAndUsage(t *testing.T) {
 
 	dave, _ := h.st.MemberByName(ctx, "dave")
 	now := time.Now().UTC()
-	if err := h.st.InsertUsage(ctx, []store.Usage{
+	if err := h.st.InsertUsage(ctx, []persistence.Usage{
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &dave.ID, ApplicationID: &app.DefaultID, KeyID: kid, Route: "chat", Provider: "p", Credential: "k1", Session: "sess-1", UpstreamModel: "m", Status: 200, InputTokens: 5, Cost: 1000},
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &h.root.ID, KeyID: "x", Route: "chat", UpstreamModel: "m", Status: 200, Cost: 500},
 	}); err != nil {
@@ -942,7 +942,7 @@ func TestApplicationScope(t *testing.T) {
 		t.Fatal("cross application key list", r.body)
 	}
 	aid, _ := uuid.Parse(id)
-	if err := h.st.InsertUsage(t.Context(), []store.Usage{
+	if err := h.st.InsertUsage(t.Context(), []persistence.Usage{
 		{ID: uuid.NewV7(), CreatedAt: time.Now(), ApplicationID: &aid, MemberID: &h.root.ID, Status: 200},
 		{ID: uuid.NewV7(), CreatedAt: time.Now(), ApplicationID: &app.DefaultID, MemberID: &h.root.ID, Status: 200},
 	}); err != nil {

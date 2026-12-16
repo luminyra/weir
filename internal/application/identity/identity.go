@@ -14,6 +14,7 @@ import (
 	"uuid"
 
 	"github.com/luminyra/seal"
+
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"

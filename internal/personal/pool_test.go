@@ -16,10 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/access"
-
 	"github.com/luminyra/seal"
+
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
+	"github.com/luminyra/weir/internal/adapter/provider"
+	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/pool"
 	"github.com/luminyra/weir/internal/port/cli"
 )
@@ -61,13 +62,13 @@ echo '{"type":"result","subtype":"success","result":"new-account"}'
 	}
 	ts := httptest.NewUnstartedServer(nil)
 	port := ts.Listener.Addr().(*net.TCPAddr).Port
-	open := func() *manager {
-		plugins := map[string]*plugin{"claude": newPlugin("claude", "openai"), "codex": newPlugin("codex", "openai")}
-		m, err := openManager(t.Context(), startup{st: st}, home, port, key, []string{"a=claude/sonnet", "b=codex/default"}, plugins, true)
+	open := func() *Server {
+		plugins := Plugins{"claude": newPlugin("claude", "openai"), "codex": newPlugin("codex", "openai")}
+		m, err := openPool(t, st, Setup{Home: home, Models: []string{"a=claude/sonnet", "b=codex/default"}, Plugins: plugins},
+			Options{Key: key, Port: port, PollOnAdd: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(m.close)
 		return m
 	}
 	m := open()
@@ -143,25 +144,25 @@ echo '{"type":"result","subtype":"success","result":"new-account"}'
 	if err != nil || !bytes.Contains(tail, []byte("last")) || !bytes.Contains(tail, []byte("[DONE]")) {
 		t.Fatalf("broken stream %q %v", tail, err)
 	}
-	for _, file := range []string{m.tokenFile} {
+	for _, file := range []string{m.control.file} {
 		if st, e := os.Stat(file); e != nil || st.Mode().Perm() != 0600 {
 			t.Fatal("not private", file)
 		}
 	}
 	// Force a stale writer. A failed transaction must leave the published pool intact.
-	m.state.Revision--
+	m.pool.state.Revision--
 	run("error", "remove", "claude:work")
 	run("claude:work\ncodex:default", "mounted")
-	m.state.Revision++
+	m.pool.state.Revision++
 	run("codex:default", "remove", "claude:work")
-	if _, ok := m.State().Route("a", false); ok {
+	if _, ok := m.gw.State().Route("a", false); ok {
 		t.Fatal("route left with no accounts")
 	}
 	run("No accounts mounted.", "remove", "codex:default")
 	check(t, m, raw, "/v1/models", "", 200, `"data":[]`)
 	ts.Close()
-	m.close()
-	if _, err := os.Stat(m.tokenFile); !os.IsNotExist(err) {
+	m.Close()
+	if _, err := os.Stat(m.control.file); !os.IsNotExist(err) {
 		t.Fatal("control token left behind")
 	}
 	port++
@@ -181,7 +182,7 @@ echo '{"type":"result","subtype":"success","result":"new-account"}'
 	if _, err := st.PrivatePools(t.Context(), access.Key{ID: key.ID}); err == nil {
 		t.Fatal("accepted another owner")
 	}
-	if _, err := openManager(t.Context(), startup{st: st, seed: pool.Selection{"claude": {"default"}}}, home, port, key, nil, restored.plugins, false); err == nil {
+	if _, err := openPool(t, st, Setup{Home: home, Plugins: restored.workers.plugins, Seed: pool.Selection{"claude": {"default"}}}, Options{Key: key, Port: port}); err == nil {
 		t.Fatal("startup override accepted")
 	}
 	if err := st.ClaimWorkspace(t.Context(), "team"); err == nil {
@@ -210,11 +211,10 @@ func TestLivePluginPool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := openManager(t.Context(), startup{st: st}, home, 8787, key, []string{"demo=example/x"}, map[string]*plugin{id: p}, true)
+	m, err := openPool(t, st, Setup{Home: home, Models: []string{"demo=example/x"}, Plugins: Plugins{id: p}}, Options{Key: key, Port: 8787, PollOnAdd: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.close()
 	if err := m.change(t.Context(), "example:missing", true); err == nil {
 		t.Fatal("missing plugin profile accepted")
 	}
@@ -239,42 +239,36 @@ func TestPrivateImportAndControl(t *testing.T) {
 	}
 	file := filepath.Join(dir, "pool-8787.json")
 	put(t, file, `{"codex":[],"claude":["default","missing"]}`)
-	seed, err := seedSelection(nil, file)
+	seed, err := SeedSelection(nil, file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw, key, _ := seal.GenerateAPIKey("weir")
-	plugins := map[string]*plugin{"claude": newPlugin("claude", "openai"), "codex": newPlugin("codex", "openai")}
+	setup := Setup{Home: home, Plugins: Plugins{"claude": newPlugin("claude", "openai"), "codex": newPlugin("codex", "openai")}, Seed: seed}
 	var out bytes.Buffer
-	b := startup{st: st, seed: seed, preview: &out}
-	if _, err := openManager(t.Context(), b, home, 8787, key, nil, plugins, false); err != nil || !strings.Contains(out.String(), `"needs_login":["claude:missing"]`) {
+	preview := setup
+	preview.Store, preview.Wire = st, provider.NewWire()
+	if err := Preview(t.Context(), preview, filepath.Join(dir, "personal.key"), &out); err != nil || !strings.Contains(out.String(), `"needs_login":["claude:missing"]`) {
 		t.Fatal(err, out.String())
 	}
 	if plan, err := st.PrivatePools(t.Context(), access.Key{}); err != nil || plan.Revision != 0 {
 		t.Fatal("preview wrote a pool")
 	}
-	b.preview = nil
-	m, err := openManager(t.Context(), b, home, 8787, key, nil, plugins, false)
+	m, err := openPool(t, st, setup, Options{Key: key, Port: 8787})
 	if err != nil {
 		t.Fatal(err)
 	}
-	initial := m.state.Revision
-	m.close()
-	m, err = openManager(t.Context(), b, home, 8999, key, nil, plugins, false)
+	initial := m.pool.state.Revision
+	m.Close()
+	m, err = openPool(t, st, setup, Options{Key: key, Port: 8999})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.close()
-	if m.state.Revision != initial || !slices.Equal(m.names(), []string{"claude:default"}) {
+	if m.pool.state.Revision != initial || !slices.Equal(m.names(), []string{"claude:default"}) {
 		t.Fatal("reimport changed pool")
 	}
-	check(t, m, raw, "/weir/v1/admin/apps", "", 401)
-	check(t, m, m.token, "/weir/v1/admin/apps", `{"name":"editor","allowed":["claude"]}`, 201)
-	check(t, m, m.token, "/weir/v1/admin/keys", `{"application":"editor","name":"dev"}`, 201, `"key":"weir_`)
-	check(t, m, m.token, "/weir/v1/admin/providers", "", 404)
-	check(t, m, m.token, "/v1/models", "", 401)
+	check(t, m, m.control.value, "/v1/models", "", 401)
 	check(t, m, raw, "/v1/models", "", 200, "claude")
-	check(t, m, raw, "/weir/v1/me", "", 200, `"name":"local"`)
 	if err := m.setModels(t.Context(), []string{"x=claude/sonnet", "y=claude/haiku"}); err != nil {
 		t.Fatal(err)
 	}
@@ -283,13 +277,13 @@ func TestPrivateImportAndControl(t *testing.T) {
 		t.Fatal("removed mounted provider")
 	}
 	saved, err := st.PrivatePools(t.Context(), access.Key{ID: key.ID, Hash: key.Hash})
-	if err != nil || !slices.Equal(saved.Models, m.models) || len(saved.Members) != 1 {
+	if err != nil || !slices.Equal(saved.Models, m.pool.state.Models) || len(saved.Members) != 1 {
 		t.Fatal("aliases not persisted", saved, err)
 	}
 	if err := m.setModels(t.Context(), []string{"x=claude/sonnet", "b=codex/default"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.mounted["codex"]) != 0 {
+	if len(m.pool.mounted["codex"]) != 0 {
 		t.Fatal("new provider gained implicit login")
 	}
 	if lock, err := st.LockExecutor(t.Context()); err != nil {

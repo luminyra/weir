@@ -6,9 +6,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/upstream"
-
 	"github.com/luminyra/cask"
+
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 // HealthChannel is the PostgreSQL notification channel that carries a

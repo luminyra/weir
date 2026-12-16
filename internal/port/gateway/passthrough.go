@@ -9,15 +9,15 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/luminyra/weir/internal/domain/routing"
-	"github.com/luminyra/weir/internal/domain/upstream"
-
 	"github.com/luminyra/lane"
 	"github.com/luminyra/toll"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/domain/usage"
 	"github.com/luminyra/weir/internal/port/gateway/translate"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // passAPI is an API that weir passes through to providers that speak it,

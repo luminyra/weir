@@ -14,11 +14,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/luminyra/codec/toml"
+
+	"github.com/luminyra/weir/internal/adapter/cloud"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/upstream"
-
-	"github.com/luminyra/codec/toml"
-	"github.com/luminyra/weir/internal/adapter/cloud"
 )
 
 //go:embed presets.toml

@@ -16,9 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/upstream"
-
 	"github.com/luminyra/weir/internal/adapter/provider"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 // maxBody caps an answer.

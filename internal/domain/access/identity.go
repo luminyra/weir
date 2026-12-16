@@ -1,6 +1,8 @@
 package access
 
-import "slices"
+import (
+	"slices"
+)
 
 // Identity is who an identity provider says a caller is: a user of one of
 // the ward apps weir accepts access tokens of. It is not stored; the member

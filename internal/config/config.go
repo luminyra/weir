@@ -15,18 +15,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luminyra/seal"
-	"github.com/luminyra/weir/internal/domain/alert"
-
 	"github.com/luminyra/cask"
 	"github.com/luminyra/codec/toml"
-	discovery "github.com/luminyra/disc/consul"
+	"github.com/luminyra/disc/consul"
 	"github.com/luminyra/hail"
 	"github.com/luminyra/obs/telemetry"
+	"github.com/luminyra/seal"
 	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll"
+
+	"github.com/luminyra/weir/internal/domain/alert"
 )
 
 // Config is the whole configuration file. Sections tagged reload:"restart"
@@ -50,16 +50,23 @@ type Config struct {
 	Probe     Probe            `toml:"probe" env:"PROBE" reload:"restart"`
 	Catalog   Catalog          `toml:"catalog" env:"CATALOG" reload:"restart"`
 	Quota     Quota            `toml:"quota" env:"QUOTA" reload:"restart"`
+	Console   Console          `toml:"console" env:"CONSOLE" reload:"restart"`
 	Log       sl.Config        `toml:"log" env:"LOG" reload:"restart"`
 	AccessLog bool             `toml:"access_log" env:"ACCESS_LOG" default:"true" reload:"restart" usage:"log every request"`
 	Telemetry telemetry.Config `toml:"telemetry" env:"TELEMETRY" reload:"restart"`
 	Lifecycle srv.Config       `toml:"lifecycle" env:"LIFECYCLE" reload:"restart"`
 	// Discovery registers weir's listen address in Consul while it is
 	// ready, and resolves a ward.address of disc:///ward.
-	Discovery discovery.ServiceConfig `toml:"discovery" env:"DISCOVERY" reload:"restart"`
+	Discovery consul.ServiceConfig `toml:"discovery" env:"DISCOVERY" reload:"restart"`
 	// ReloadInterval is how often the database configuration is read again
 	// in case a notification was missed.
 	ReloadInterval time.Duration `toml:"reload_interval" env:"RELOAD_INTERVAL" default:"1m" reload:"restart" usage:"how often to read members, keys and routes again"`
+}
+
+// Console configures the web console at /console/ on the listen
+// address. It signs in with the keys the admin API takes.
+type Console struct {
+	Disabled bool `toml:"disabled" env:"DISABLED" usage:"serve no web console at /console/"`
 }
 
 // Probe configures the prober, which tests the providers weir turned off

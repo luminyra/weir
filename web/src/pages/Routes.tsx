@@ -1,0 +1,316 @@
+import { useState } from "react";
+
+import { api, enc, type Provider, type Route, type Target, type TargetStatus } from "../lib/api";
+import { relative } from "../lib/format";
+import { type T, useT } from "../lib/lang";
+import { go } from "../lib/router";
+import { listAll, useLoad } from "../lib/use";
+import { Badge, Button, Card, type Column, Confirm, ErrorNote, Field, FormModal, Input, Mono, PageHeader, Select, Table, TextArea, useJSON } from "../ui/kit";
+
+const kinds = ["chat", "embedding", "rerank", "transcription", "speech"];
+
+function strategies(t: T): [string, string][] {
+  return [
+    ["priority", t("priority — lowest priority first, failover down", "priority：按优先级，失败依次下沉")],
+    ["weighted", t("weighted — spread by weight", "weighted：按权重分流")],
+    ["fastest", t("fastest — lowest measured latency", "fastest：实测最快优先")],
+    ["quota", t("quota — allowance that renews soonest", "quota：优先用最早重置的额度")],
+  ];
+}
+
+function stickiness(t: T): [string, string][] {
+  return [
+    ["auto", t("auto — while the prompt cache is warm", "auto：提示缓存有效期内保持")],
+    ["session", t("session — for the whole session", "session：整个会话保持")],
+    ["off", t("off", "off：不保持")],
+  ];
+}
+
+export function Routes({ route }: { route: string }) {
+  const name = route.split("/")[1];
+  return name ? <RouteDetail name={decodeURIComponent(name)} /> : <RouteList />;
+}
+
+function describeTarget(x: Target): string {
+  return x.route ? `→ ${x.route}` : `${x.provider}/${x.model}`;
+}
+
+function RouteList() {
+  const t = useT();
+  const list = useLoad(() => listAll<Route>("/weir/v1/admin/routes", "routes"), []);
+  const [creating, setCreating] = useState(false);
+  const columns: Column<Route>[] = [
+    {
+      head: t("Model name", "模型名"),
+      cell: (r) => (
+        <a className="text-label-14 text-accent-ink hover:underline" href={`#/routes/${enc(r.name)}`}>
+          {r.name}
+        </a>
+      ),
+    },
+    { head: t("Kind", "类型"), cell: (r) => <Badge>{r.kind}</Badge> },
+    { head: t("Strategy", "策略"), cell: (r) => <Mono>{r.strategy}</Mono> },
+    {
+      head: t("Targets", "目标"),
+      cell: (r) => (
+        <span className="text-muted">
+          {r.targets.slice(0, 3).map(describeTarget).join(", ")}
+          {r.targets.length > 3 ? ` +${r.targets.length - 3}` : ""}
+        </span>
+      ),
+    },
+  ];
+  return (
+    <>
+      <PageHeader
+        title={t("Routes", "路由")}
+        description={t("A route is a model name that clients ask for, served by provider models or other routes.", "路由就是客户端请求的模型名，由一个或多个供应商模型或其他路由来提供服务。")}
+        actions={
+          <Button tone="primary" onClick={() => setCreating(true)}>
+            {t("Add route", "添加路由")}
+          </Button>
+        }
+      />
+      <ErrorNote error={list.error} />
+      <Card>
+        <Table rows={list.data ?? []} columns={columns} rowKey={(r) => r.id} empty={t("No routes yet.", "还没有路由。")} />
+      </Card>
+      <RouteEditor
+        open={creating}
+        onClose={() => setCreating(false)}
+        onSaved={(r) => go(`routes/${enc(r.name)}`)}
+      />
+    </>
+  );
+}
+
+function RouteDetail({ name }: { name: string }) {
+  const t = useT();
+  const path = `/weir/v1/admin/routes/${enc(name)}`;
+  const r = useLoad(() => api.get<Route>(path), [path]);
+  const status = useLoad(() => api.get<{ status: TargetStatus[] }>(`${path}/status`).then((s) => s.status), [path]);
+  const [editing, setEditing] = useState(false);
+  const [json, setJson] = useState(false);
+  const v = r.data;
+
+  const columns: Column<TargetStatus>[] = [
+    { head: t("Provider model", "供应商模型"), cell: (s) => <Mono>{`${s.provider}/${s.model}`}</Mono> },
+    { head: t("Credential", "凭据"), cell: (s) => s.credential ?? "—" },
+    { head: t("Via", "经由"), cell: (s) => <span className="text-muted">{s.via?.join(" → ") ?? ""}</span> },
+    { head: t("Priority", "优先级"), align: "right", cell: (s) => s.priority ?? 0 },
+    { head: t("Weight", "权重"), align: "right", cell: (s) => s.weight ?? "—" },
+    { head: t("First token", "首 token"), align: "right", cell: (s) => (s.ttft_ms ? `${s.ttft_ms} ms` : "—") },
+    { head: t("Tokens/s", "Token/秒"), align: "right", cell: (s) => (s.tokens_per_second ? s.tokens_per_second.toFixed(0) : "—") },
+    {
+      head: t("State", "状态"),
+      cell: (s) =>
+        s.available ? (
+          <Badge tone="success">{t("available", "可用")}</Badge>
+        ) : (
+          <span className="flex flex-wrap items-center gap-2">
+            <Badge tone="warning">{t("resting", "冷却中")}</Badge>
+            <span className="text-label-12 text-muted">
+              {s.rate_limited ? t("rate limited", "被限流") : ""} {s.cooling_until ? `· ${t("until", "直到")} ${relative(s.cooling_until)}` : ""}
+            </span>
+          </span>
+        ),
+    },
+  ];
+
+  return (
+    <>
+      <PageHeader
+        title={name}
+        description={
+          <a href="#/routes" className="hover:underline">
+            ← {t("All routes", "全部路由")}
+          </a>
+        }
+        actions={
+          v && (
+            <>
+              <Button onClick={() => setEditing(true)}>{t("Edit", "编辑")}</Button>
+              <Button onClick={() => setJson(true)}>{t("Edit as JSON", "以 JSON 编辑")}</Button>
+              <Confirm
+                text={t(`Delete route ${name}? Clients asking for it get an error.`, `删除路由 ${name}？请求它的客户端会收到错误。`)}
+                onConfirm={async () => {
+                  await api.del(path);
+                  go("routes");
+                }}
+              >
+                {(open) => (
+                  <Button tone="danger" onClick={open}>
+                    {t("Delete", "删除")}
+                  </Button>
+                )}
+              </Confirm>
+            </>
+          )
+        }
+      />
+      <ErrorNote error={r.error ?? status.error} />
+      {v && (
+        <div className="flex flex-col gap-4">
+          <Card title={t("Settings", "设置")}>
+            <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2 px-4 py-3 text-copy-14">
+              <dt className="text-muted">{t("Kind", "类型")}</dt>
+              <dd>{v.kind}</dd>
+              <dt className="text-muted">{t("Strategy", "策略")}</dt>
+              <dd>{strategies(t).find(([k]) => k === v.strategy)?.[1] ?? v.strategy}</dd>
+              <dt className="text-muted">{t("Stickiness", "会话保持")}</dt>
+              <dd>{stickiness(t).find(([k]) => k === v.stickiness)?.[1] ?? v.stickiness}</dd>
+              {v.description && (
+                <>
+                  <dt className="text-muted">{t("Description", "描述")}</dt>
+                  <dd>{v.description}</dd>
+                </>
+              )}
+              <dt className="text-muted">{t("Rewrite rules", "改写规则")}</dt>
+              <dd>{v.rewrite?.length ?? 0}</dd>
+            </dl>
+          </Card>
+          <Card
+            title={t("Live status", "实时状态")}
+            actions={
+              <Button small onClick={status.reload}>
+                {t("Refresh", "刷新")}
+              </Button>
+            }
+          >
+            <Table rows={status.data ?? []} columns={columns} rowKey={(s) => `${s.provider}/${s.model}/${s.credential ?? ""}/${s.via?.join(">") ?? ""}`} />
+          </Card>
+          <RouteEditor
+            open={editing}
+            route={v}
+            onClose={() => setEditing(false)}
+            onSaved={() => {
+              r.reload();
+              status.reload();
+            }}
+          />
+          <RouteJSON open={json} route={v} path={path} onClose={() => setJson(false)} onSaved={r.reload} />
+        </div>
+      )}
+    </>
+  );
+}
+
+// RouteEditor creates a route, or edits one's name, strategy and targets;
+// rewrite rules stay as they are.
+function RouteEditor({ open, route, onClose, onSaved }: { open: boolean; route?: Route; onClose: () => void; onSaved: (r: Route) => void }) {
+  const t = useT();
+  const providers = useLoad(() => (open ? listAll<Provider>("/weir/v1/admin/providers", "providers") : Promise.resolve([])), [open]);
+  const routes = useLoad(() => (open ? listAll<Route>("/weir/v1/admin/routes", "routes") : Promise.resolve([])), [open]);
+  const blank = (): Route => ({ id: "", name: "", kind: "chat", strategy: "priority", stickiness: "auto", targets: [{ provider: "", model: "" }] });
+  const [form, setForm] = useState<Route>(route ?? blank());
+  const [lastOpen, setLastOpen] = useState(false);
+  if (open !== lastOpen) {
+    setLastOpen(open);
+    if (open) setForm(route ? structuredClone(route) : blank());
+  }
+  const set = (patch: Partial<Route>) => setForm({ ...form, ...patch });
+  const setTarget = (i: number, patch: Partial<Target>) => set({ targets: form.targets.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+  const providerNames = (providers.data ?? []).map((p) => p.name);
+  const routeNames = (routes.data ?? []).map((r) => r.name).filter((n) => n !== form.name);
+
+  return (
+    <FormModal
+      wide
+      title={route ? t(`Edit ${route.name}`, `编辑 ${route.name}`) : t("Add route", "添加路由")}
+      open={open}
+      onClose={onClose}
+      onSubmit={async () => {
+        const targets = form.targets
+          .filter((x) => x.route || (x.provider && x.model))
+          .map((x) => (x.route ? { route: x.route, priority: x.priority || undefined, weight: x.weight || undefined } : { provider: x.provider, model: x.model, priority: x.priority || undefined, weight: x.weight || undefined }));
+        const body = { name: form.name, description: form.description ?? "", kind: form.kind, strategy: form.strategy, stickiness: form.stickiness, targets };
+        const saved = route ? await api.patch<Route>(`/weir/v1/admin/routes/${enc(route.name)}`, body) : await api.post<Route>("/weir/v1/admin/routes", body);
+        onSaved(saved);
+      }}
+    >
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t("Model name", "模型名")} hint={t("What clients put in model.", "客户端在 model 字段里填写的值。")}>
+          <Input value={form.name} required onChange={(e) => set({ name: e.target.value })} placeholder="sonnet" />
+        </Field>
+        <Field label={t("Kind", "类型")}>
+          <Select value={form.kind} disabled={!!route} onChange={(e) => set({ kind: e.target.value })} options={kinds} />
+        </Field>
+        <Field label={t("Strategy", "策略")}>
+          <Select value={form.strategy} onChange={(e) => set({ strategy: e.target.value })} options={strategies(t)} />
+        </Field>
+        <Field label={t("Stickiness", "会话保持")}>
+          <Select value={form.stickiness} onChange={(e) => set({ stickiness: e.target.value })} options={stickiness(t)} />
+        </Field>
+      </div>
+      <Field label={t("Description", "描述")}>
+        <Input value={form.description ?? ""} onChange={(e) => set({ description: e.target.value })} />
+      </Field>
+      <div className="flex flex-col gap-2">
+        <span className="text-label-12 text-muted">{t("Targets", "目标")}</span>
+        {form.targets.map((x, i) => {
+          const nested = x.route !== undefined;
+          return (
+            <div key={i} className="grid grid-cols-[7rem_1fr_1fr_4.5rem_4.5rem_auto] items-center gap-2">
+              <Select
+                aria-label={t("Target type", "目标类型")}
+                value={nested ? "route" : "model"}
+                onChange={(e) => setTarget(i, e.target.value === "route" ? { route: "", provider: undefined, model: undefined } : { route: undefined, provider: "", model: "" })}
+                options={[
+                  ["model", t("model", "模型")],
+                  ["route", t("route", "路由")],
+                ]}
+              />
+              {nested ? (
+                <div className="col-span-2">
+                  <Select aria-label={t("Route", "路由")} value={x.route} onChange={(e) => setTarget(i, { route: e.target.value })} options={[["", "—"], ...routeNames.map((n): [string, string] => [n, n])]} />
+                </div>
+              ) : (
+                <>
+                  <Select aria-label={t("Provider", "供应商")} value={x.provider ?? ""} onChange={(e) => setTarget(i, { provider: e.target.value })} options={[["", t("provider", "供应商")], ...providerNames.map((n): [string, string] => [n, n])]} />
+                  <Input aria-label={t("Model", "模型")} value={x.model ?? ""} placeholder={t("upstream model", "上游模型")} onChange={(e) => setTarget(i, { model: e.target.value })} />
+                </>
+              )}
+              <Input aria-label={t("Priority", "优先级")} type="number" min={0} title={t("Priority", "优先级")} placeholder="P" value={x.priority ?? ""} onChange={(e) => setTarget(i, { priority: e.target.value === "" ? undefined : Number(e.target.value) })} />
+              <Input aria-label={t("Weight", "权重")} type="number" min={0} title={t("Weight", "权重")} placeholder="W" value={x.weight ?? ""} onChange={(e) => setTarget(i, { weight: e.target.value === "" ? undefined : Number(e.target.value) })} />
+              <Button tone="ghost" small aria-label={t("Remove target", "移除目标")} onClick={() => set({ targets: form.targets.filter((_, j) => j !== i) })}>
+                ✕
+              </Button>
+            </div>
+          );
+        })}
+        <div>
+          <Button small onClick={() => set({ targets: [...form.targets, { provider: "", model: "" }] })}>
+            {t("Add target", "添加目标")}
+          </Button>
+        </div>
+        <p className="text-label-12 text-muted">{t("P is the priority (lower goes first), W the weight among targets of the same priority.", "P 是优先级（数字小的先用），W 是同优先级目标之间的权重。")}</p>
+      </div>
+    </FormModal>
+  );
+}
+
+function RouteJSON({ open, route, path, onClose, onSaved }: { open: boolean; route: Route; path: string; onClose: () => void; onSaved: () => void }) {
+  const t = useT();
+  const editable = (r: Route) => ({ description: r.description ?? "", strategy: r.strategy, stickiness: r.stickiness, targets: r.targets, rewrite: r.rewrite ?? [] });
+  const json = useJSON(editable(route));
+  const [lastOpen, setLastOpen] = useState(false);
+  if (open !== lastOpen) {
+    setLastOpen(open);
+    if (open) json.reset(editable(route));
+  }
+  return (
+    <FormModal
+      wide
+      title={t("Edit route as JSON", "以 JSON 编辑路由")}
+      open={open}
+      onClose={onClose}
+      onSubmit={async () => {
+        await api.patch(path, json.parse());
+        onSaved();
+      }}
+    >
+      <p className="text-copy-14 text-muted">{t("Rewrite rules set, default, cap or remove members of the upstream request; see the README for their form.", "改写规则可以对上游请求的字段做 set、default、cap、remove，写法见 README。")}</p>
+      <TextArea tall spellCheck={false} value={json.text} onChange={(e) => json.setText(e.target.value)} />
+    </FormModal>
+  );
+}

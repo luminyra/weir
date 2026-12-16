@@ -1,6 +1,6 @@
 // Package compose builds weir's application services over its adapters.
-// Both composition roots use it: the team server in internal/weir and the
-// personal gateway in internal/personal.
+// Both composition roots in internal/weir use it: the team server's and
+// personal mode's.
 package compose
 
 import (
@@ -9,8 +9,9 @@ import (
 	"time"
 
 	"github.com/luminyra/toll/budget"
+
 	"github.com/luminyra/weir/internal/adapter/catalog"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/application/alerting"
@@ -28,7 +29,7 @@ import (
 // Deps are what the application services are built from. Only Store is
 // required.
 type Deps struct {
-	Store *store.Store
+	Store *persistence.Store
 	// Wards checks the ward apps that applications link to; nil refuses
 	// links.
 	Wards apps.Wards

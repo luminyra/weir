@@ -8,16 +8,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luminyra/weir/internal/domain"
-	"github.com/luminyra/weir/internal/domain/routing"
-	"github.com/luminyra/weir/internal/domain/upstream"
-	"github.com/luminyra/weir/internal/domain/usage"
-
-	"github.com/luminyra/weir/internal/application/inference"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
+	"github.com/luminyra/weir/internal/domain/usage"
 )
 
 func TestProbe(t *testing.T) {

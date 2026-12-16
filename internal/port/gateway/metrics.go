@@ -6,12 +6,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/luminyra/weir/internal/domain/upstream"
-
-	"github.com/luminyra/weir/internal/application/inference"
-	"github.com/luminyra/weir/internal/domain/usage"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/domain/upstream"
+	"github.com/luminyra/weir/internal/domain/usage"
 )
 
 // Metrics records weir's request metrics with OpenTelemetry.

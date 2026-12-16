@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/luminyra/seal/safe"
+
 	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/port/cli"
 )

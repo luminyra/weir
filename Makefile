@@ -11,7 +11,7 @@ WORKSPACE := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))../go.work)
 export GOWORK ?= $(if $(wildcard $(WORKSPACE)),$(WORKSPACE),off)
 
 .DEFAULT_GOAL := help
-.PHONY: help fmt fmt-check tidy vet fix test integration cover check vuln bench build run image
+.PHONY: help fmt fmt-check tidy vet fix test integration cover check vuln bench build run image console console-check
 
 help: ## List targets
 	@awk 'BEGIN { FS = ":.*## " } /^[a-z-]+:.*## / { printf "  %-12s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -55,6 +55,14 @@ check: fmt-check tidy vet fix cover ## Run the repository checks
 
 bench: ## Benchmark the hot paths
 	$(GO) test -run='^$$' -bench=. -benchmem -count=$(COUNT) ./internal/...
+
+console: ## Build the web console from web/ into internal/port/console/dist
+	cd web && pnpm install --frozen-lockfile && pnpm build
+
+console-check: ## Lint and test the console, and fail if its committed build is stale
+	cd web && pnpm install --frozen-lockfile && pnpm lint && pnpm test && pnpm build
+	@test -z "$$(git status --porcelain -- internal/port/console/dist)" || \
+		{ git status --short -- internal/port/console/dist; echo "internal/port/console/dist is stale: run make console and commit it"; exit 1; }
 
 build: ## Build bin/weir
 	CGO_ENABLED=0 $(GO) build -trimpath -o bin/weir ./cmd/weir

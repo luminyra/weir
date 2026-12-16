@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/luminyra/toll"
+
 	"github.com/luminyra/weir/internal/domain/usage"
 )
 

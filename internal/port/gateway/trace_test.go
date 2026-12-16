@@ -13,17 +13,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/routing"
-	"github.com/luminyra/weir/internal/domain/upstream"
-
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/sl"
-	"github.com/luminyra/weir/internal/application/inference"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 const (

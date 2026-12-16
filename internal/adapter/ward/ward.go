@@ -10,17 +10,17 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-
 	"uuid"
 
 	"github.com/luminyra/seal"
 	"github.com/luminyra/trans/rpc"
 	userv1 "github.com/luminyra/ward/api/gen/go/ward/user/v1"
 	wardsdk "github.com/luminyra/ward/sdk"
-	"github.com/luminyra/weir/internal/domain"
-	"github.com/luminyra/weir/internal/domain/access"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
 )
 
 // ErrUnavailable reports that ward could not be asked: its keys could not

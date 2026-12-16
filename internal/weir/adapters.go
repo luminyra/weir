@@ -9,7 +9,7 @@ import (
 
 	"github.com/luminyra/cask"
 	"github.com/luminyra/disc"
-	discovery "github.com/luminyra/disc/consul"
+	"github.com/luminyra/disc/consul"
 	"github.com/luminyra/ioc"
 	"github.com/luminyra/obs/otelcask"
 	"github.com/luminyra/obs/otelresil"
@@ -19,9 +19,10 @@ import (
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll/budget"
 	wardsdk "github.com/luminyra/ward/sdk"
+
 	"github.com/luminyra/weir/internal/adapter/alerts"
 	"github.com/luminyra/weir/internal/adapter/catalog"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/adapter/ward"
@@ -79,12 +80,12 @@ func registerAdapters(c *ioc.Container) {
 		}
 		return db, nil
 	})
-	c.Provide(func(c *ioc.Container) (*store.Store, error) {
+	c.Provide(func(c *ioc.Container) (*persistence.Store, error) {
 		keys, err := c.Need[*config.Config]().Secrets.Keyring()
 		if err != nil {
 			return nil, srv.UsageError(err)
 		}
-		return store.New(c.Need[*cask.DB](), keys), nil
+		return persistence.New(c.Need[*cask.DB](), keys), nil
 	})
 	c.Provide(func(c *ioc.Container) (tracker, error) {
 		cfg := c.Need[*config.Config]()
@@ -109,7 +110,7 @@ func registerAdapters(c *ioc.Container) {
 			static[i] = e.Endpoint()
 		}
 		db := c.Need[*cask.DB]()
-		n, err := alerts.New(db.Pool(), c.Need[*store.Store](), alerts.Config{
+		n, err := alerts.New(db.Pool(), c.Need[*persistence.Store](), alerts.Config{
 			Static: static, AllowPrivateNetworks: cfg.Alerts.AllowPrivateNetworks, TxOf: db.TxOf,
 			Logger: c.Need[*slog.Logger](), Telemetry: c.Need[*telemetry.Instruments](),
 		})
@@ -119,11 +120,11 @@ func registerAdapters(c *ioc.Container) {
 		return otelresil.New(c.Need[*telemetry.Instruments]()), nil
 	})
 	c.Provide(func(c *ioc.Container) (*resil.SQLCounterStore, error) {
-		return resil.NewSQLCounterStore(c.Need[*cask.DB]().Pool(), store.CounterTable)
+		return resil.NewSQLCounterStore(c.Need[*cask.DB]().Pool(), persistence.CounterTable)
 	})
-	c.Provide(func(c *ioc.Container) (*store.UsageWriter, error) {
+	c.Provide(func(c *ioc.Container) (*persistence.UsageWriter, error) {
 		cfg, ins := c.Need[*config.Config]().Usage, c.Need[*telemetry.Instruments]()
-		return store.NewUsageWriter(c.Need[*store.Store](), store.UsageWriterConfig{Buffer: cfg.Buffer, Batch: cfg.Batch, Interval: cfg.Interval,
+		return persistence.NewUsageWriter(c.Need[*persistence.Store](), persistence.UsageWriterConfig{Buffer: cfg.Buffer, Batch: cfg.Batch, Interval: cfg.Interval,
 			Logger: c.Need[*slog.Logger](), TracerProvider: ins.TracerProvider()}), nil
 	})
 	c.Provide(func(c *ioc.Container) (*pricing.Prices, error) {
@@ -133,7 +134,7 @@ func registerAdapters(c *ioc.Container) {
 	c.Provide(func(*ioc.Container) (*catalog.Catalog, error) { return &catalog.Catalog{}, nil })
 	c.Provide(func(*ioc.Container) (*provider.Wire, error) { return provider.NewWire(), nil })
 	c.Provide(func(c *ioc.Container) (*catalog.Syncer, error) {
-		return newSyncer(c.Need[*config.Config]().Catalog, c.Need[*store.Store](), c.Need[*telemetry.Instruments](), c.Need[*otelresil.Metrics]()), nil
+		return newSyncer(c.Need[*config.Config]().Catalog, c.Need[*persistence.Store](), c.Need[*telemetry.Instruments](), c.Need[*otelresil.Metrics]()), nil
 	})
 	c.Provide(func(c *ioc.Container) (*clients, error) {
 		return newClients(c.Need[*config.Config]().Gateway, c.Need[*telemetry.Instruments]()), nil
@@ -153,7 +154,7 @@ func registerAdapters(c *ioc.Container) {
 		return verifier{v}, nil
 	})
 	c.Provide(func(c *ioc.Container) (membership, error) {
-		d, a, err := discovery.Join(c.Need[*config.Config]().Discovery, "weir", nil, c.Need[*slog.Logger]())
+		d, a, err := consul.Join(c.Need[*config.Config]().Discovery, "weir", nil, c.Need[*slog.Logger]())
 		if err != nil {
 			return membership{}, srv.UsageError(fmt.Errorf("discovery: %w", err))
 		}
@@ -177,7 +178,7 @@ func registerAdapters(c *ioc.Container) {
 
 // leases claims and releases a lease of this instance's.
 type leases struct {
-	st       *store.Store
+	st       *persistence.Store
 	name     string
 	instance instance
 }

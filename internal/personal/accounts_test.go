@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/luminyra/seal"
+
 	"github.com/luminyra/weir/internal/port/cli"
 )
 
@@ -20,15 +21,15 @@ func TestRefreshConcurrency(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// Occupy every worker as if it were serving a generation. Reads
 		// time out in batches of four without launching a real CLI.
-		s := &server{}
+		s := &Server{}
 		for range 9 {
 			p := newPlugin("codex", "openai")
 			p.slot <- struct{}{}
-			s.accounts = append(s.accounts, &subscription{worker: p})
+			s.pool.accounts = append(s.pool.accounts, &subscription{worker: p})
 		}
-		go s.refresh(t.Context())
+		go s.Refresh(t.Context())
 		synctest.Wait()
-		if s.refresh(t.Context()) {
+		if s.Refresh(t.Context()) {
 			t.Fatal("concurrent refresh started")
 		}
 		for _, want := range []int{4, 8, 9} {
@@ -36,7 +37,7 @@ func TestRefreshConcurrency(t *testing.T) {
 			synctest.Wait()
 			got := 0
 			s.mu.RLock()
-			for _, sub := range s.accounts {
+			for _, sub := range s.pool.accounts {
 				if sub.report.Error != "" {
 					got++
 				}
@@ -105,7 +106,7 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := build(key, []string{"a=codex/example"}, mounted)
+	s, err := build(t, key, []string{"a=codex/example"}, mounted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,17 +119,17 @@ esac
 	checkAccount(t, s, raw, "codex:default", path, body, 429)
 	checkAccount(t, s, raw, "codex:unknown", path, body, 400)
 	put(t, filepath.Join(home, "work.used"), "100")
-	s.refresh(t.Context())
+	s.Refresh(t.Context())
 	checkAccount(t, s, raw, "pool", path, body, 429)
 	// A failed poll leaves a spent account out until its reset.
 	put(t, filepath.Join(home, "work.used"), "invalid")
-	s.refresh(t.Context())
+	s.Refresh(t.Context())
 	check(t, s, raw, "/v1/quotas", "", 200, "quota unavailable")
 	checkAccount(t, s, raw, "pool", path, body, 429)
 	put(t, filepath.Join(home, "original.used"), "10")
 	put(t, filepath.Join(home, "work.used"), "95")
 	put(t, filepath.Join(home, "original.limited"), "")
-	s.refresh(t.Context())
+	s.Refresh(t.Context())
 	checkAccount(t, s, raw, "pool", path, body, 200, `"content":"work"`)
 	checkAccount(t, s, raw, "pool", path, body, 200, `"content":"work"`)
 	calls, err := os.ReadFile(filepath.Join(home, "calls"))
@@ -169,19 +170,19 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := build(key, []string{"a=claude/sonnet", "b=claude/claude-fable-1"}, map[string][]*plugin{"claude": {p}})
+	s, err := build(t, key, []string{"a=claude/sonnet", "b=claude/claude-fable-1"}, map[string][]*plugin{"claude": {p}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.refresh(t.Context())
+	s.Refresh(t.Context())
 	check(t, s, raw, "/v1/quotas", "", 200, "Fable", "claude:work", `"used":74`)
-	if len(s.accounts) != 1 || len(s.accounts[0].report.Windows) != 3 {
+	if len(s.pool.accounts) != 1 || len(s.pool.accounts[0].report.Windows) != 3 {
 		t.Fatal("expected one account with three windows")
 	}
 	check(t, s, raw, "/v1/chat/completions", `{"model":"a","messages":[{"role":"user","content":"hi"}]}`, 200, "hello")
 	check(t, s, raw, "/v1/chat/completions", `{"model":"b","messages":[{"role":"user","content":"hi"}]}`, 429)
-	a := s.accounts[0].report
-	for id, model := range s.accounts[0].targets {
+	a := s.pool.accounts[0].report
+	for id, model := range s.pool.accounts[0].targets {
 		q := a.quota(id, model)
 		if spent, _ := q.Exhausted(time.Now().Add(25 * time.Hour)); spent {
 			t.Fatal("renewed account still unavailable")
@@ -216,7 +217,7 @@ func TestPluginProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := build(key, []string{"test=example/model"}, mounted)
+	s, err := build(t, key, []string{"test=example/model"}, mounted)
 	if err != nil {
 		t.Fatal(err)
 	}

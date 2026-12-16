@@ -6,6 +6,7 @@ import (
 
 	"github.com/luminyra/errs"
 	"github.com/luminyra/trans"
+
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/application/routes"
 )

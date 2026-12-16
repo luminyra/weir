@@ -17,6 +17,7 @@ import (
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/trans"
+
 	"github.com/luminyra/weir/internal/application/alerting"
 	"github.com/luminyra/weir/internal/application/apps"
 	"github.com/luminyra/weir/internal/application/budgets"

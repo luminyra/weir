@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luminyra/weir/internal/domain/routing"
-	"github.com/luminyra/weir/internal/domain/upstream"
-
 	"github.com/luminyra/obs/telemetry"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 // TestPrometheusNames checks that the units of the instruments leave the

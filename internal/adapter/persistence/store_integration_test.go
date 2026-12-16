@@ -9,6 +9,13 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/cask"
+	"github.com/luminyra/seal"
+	"github.com/luminyra/seal/safe"
+	"github.com/luminyra/toll"
+
+	"github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/application/reports"
 	"github.com/luminyra/weir/internal/domain"
@@ -18,13 +25,6 @@ import (
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/upstream"
-
-	"github.com/luminyra/cask"
-	"github.com/luminyra/seal"
-	"github.com/luminyra/seal/safe"
-	"github.com/luminyra/toll"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
-	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 )
 
 func TestMembersProjectsKeys(t *testing.T) {
@@ -239,7 +239,7 @@ func TestProvidersSealed(t *testing.T) {
 	next[0] = 1
 	ring, _ := safe.NewKeyring(safe.Key{ID: "2", Secret: next}, safe.Key{ID: "1", Secret: old})
 	ring = ring.WithScheme("wenc1")
-	st2 := store.New(db, ring)
+	st2 := persistence.New(db, ring)
 	n, err := st2.ResealCredentials(ctx)
 	if err != nil || n != 1 {
 		t.Fatalf("reseal %d %v", n, err)
@@ -353,7 +353,7 @@ func TestUsage(t *testing.T) {
 	_, st := dbtest.Store(t)
 	alice, bob := uuid.NewV7(), uuid.NewV7()
 	now := time.Now().UTC()
-	recs := []store.Usage{
+	recs := []persistence.Usage{
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &alice, KeyID: "k1", Route: "claude", Provider: "a", UpstreamModel: "m1", Status: 200, InputTokens: 10, OutputTokens: 5, Cost: 300},
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &alice, KeyID: "k1", Route: "claude", Provider: "a", UpstreamModel: "m1", Status: 429, ErrorKind: "rate_limit"},
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &bob, KeyID: "k2", Route: "gpt", Provider: "b", UpstreamModel: "m2", Status: 200, InputTokens: 1, OutputTokens: 1, Cost: 100, CacheWrite5m: 2, CacheWrite1h: 3},

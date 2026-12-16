@@ -6,6 +6,8 @@ import (
 	"strings"
 	"uuid"
 
+	"github.com/luminyra/cask"
+
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/application/reports"
 	"github.com/luminyra/weir/internal/domain"
@@ -14,8 +16,6 @@ import (
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/upstream"
-
-	"github.com/luminyra/cask"
 )
 
 // findPage reads one page of t's rows matching filter, in order, a

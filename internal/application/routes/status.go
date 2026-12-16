@@ -1,6 +1,8 @@
 package routes
 
-import "time"
+import (
+	"time"
+)
 
 // TargetStatus is what one instance knows of a route's target with one of
 // its provider's credentials: whether it takes requests now, and how fast

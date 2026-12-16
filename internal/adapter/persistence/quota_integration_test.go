@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/upstream"
-
 	"github.com/jackc/pgx/v5"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
+
+	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 func TestQuotas(t *testing.T) {
@@ -21,7 +21,7 @@ func TestQuotas(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
-	if _, err := conn.Exec(ctx, "LISTEN "+store.QuotaChannel); err != nil {
+	if _, err := conn.Exec(ctx, "LISTEN "+persistence.QuotaChannel); err != nil {
 		t.Fatal(err)
 	}
 	p := upstream.Provider{Name: "ds", Preset: "deepseek", Credentials: []upstream.Credential{{Label: "a", Secret: "sk-a"}},
@@ -53,7 +53,7 @@ func TestQuotas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parsed, err := store.ParseQuota(n.Payload); err != nil || parsed.Credential != "a" || *parsed.Balance != 12.5 {
+	if parsed, err := persistence.ParseQuota(n.Payload); err != nil || parsed.Credential != "a" || *parsed.Balance != 12.5 {
 		t.Errorf("notified %+v %v", parsed, err)
 	}
 	q.Error, q.ErrorAt = "timeout", &now
@@ -89,7 +89,7 @@ func TestQuotas(t *testing.T) {
 	if list, _ := st.Quotas(ctx); len(list) != 0 {
 		t.Errorf("saved for a deleted provider %+v", list)
 	}
-	if _, err := store.ParseQuota("{"); err == nil {
+	if _, err := persistence.ParseQuota("{"); err == nil {
 		t.Error("bad payload parsed")
 	}
 }

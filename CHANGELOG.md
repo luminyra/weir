@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- A web console at `/console/`, embedded in the binary. With an admin key it covers the whole gateway: overview, usage and recent requests, providers and credential pools, quotas and test requests, routes and their live status, model prices, members, keys, applications, projects, budgets, alert endpoints and the audit log. Other keys see their own keys, budgets and usage. `console.disabled` turns it off.
+- `weir personal` serves the console too and prints a link carrying the control key in the URL fragment. It mounts and unmounts accounts, reads allowances and edits the model aliases.
+- `GET` and `POST /personal/quotas`: the quotas of `/v1/quotas` through the control API, with the control key.
+- `make console` and `make console-check`, and a CI job that lints and tests the console and checks its committed build.
+
+### Changed
+
+- Internal: personal mode is composed like the team server, in `internal/weir`, and the store is split by aggregate. Commands, flags, APIs, configuration and schema are unchanged.
+
+### Fixed
+
+- In personal mode, the quota reading of an account mounted at runtime, or of an account under a new alias, takes part in routing at once rather than from the next refresh.
+
 ## [0.7.0] - 2026-12-16
 
 Released as `v0.7.0`.

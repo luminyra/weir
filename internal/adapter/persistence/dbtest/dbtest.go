@@ -15,8 +15,9 @@ import (
 	"github.com/luminyra/cask"
 	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/toll/budget"
+
 	"github.com/luminyra/weir/internal/adapter/alerts"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/persistence"
 )
 
 // URL creates an empty schema and returns a connection URL whose
@@ -60,14 +61,14 @@ func Keyring(t testing.TB) *safe.Keyring {
 
 // Store returns a store on a fresh schema with weir's and the budget
 // tables.
-func Store(t testing.TB) (*cask.DB, *store.Store) {
+func Store(t testing.TB) (*cask.DB, *persistence.Store) {
 	t.Helper()
 	db, err := cask.Open("pgx", cask.PoolConfig{URL: URL(t), MaxOpenConns: 10, MaxIdleConns: 10}, cask.Config{Dialect: cask.Postgres})
 	if err != nil {
 		t.Fatal("cannot open the integration schema")
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	st := store.New(db, Keyring(t))
+	st := persistence.New(db, Keyring(t))
 	if err := st.Migrate(t.Context()); err != nil {
 		t.Fatalf("cannot migrate: %v", err)
 	}

@@ -14,15 +14,16 @@ import (
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/trans"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/luminyra/weir/internal/adapter/catalog"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/compose"
 	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/port/gateway"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // runtime keeps the gateway's configuration current: it reads members,
@@ -31,7 +32,7 @@ import (
 // instances share.
 type runtime struct {
 	cfg      *config.Config
-	store    *store.Store
+	store    *persistence.Store
 	gw       *gateway.Gateway
 	router   *inference.Router
 	wire     inference.Resolver
@@ -283,7 +284,7 @@ func every(ctx context.Context, interval time.Duration, fn func(context.Context)
 // listen reloads on each notification on the configuration channel, and
 // once after each reconnect, until ctx ends.
 func (a *runtime) listen(ctx context.Context) {
-	dsn, err := store.DSN(a.cfg.Database)
+	dsn, err := persistence.DSN(a.cfg.Database)
 	if err != nil {
 		a.logger.Error("configuration notifications off", slog.Any("error", err))
 		return
@@ -314,7 +315,7 @@ func (a *runtime) listenOnce(ctx context.Context, dsn string, connected func()) 
 		defer cancel()
 		_ = conn.Close(ctx)
 	}()
-	for _, ch := range []string{store.Channel, store.HealthChannel, store.QuotaChannel} {
+	for _, ch := range []string{persistence.Channel, persistence.HealthChannel, persistence.QuotaChannel} {
 		if _, err := conn.Exec(ctx, "LISTEN "+ch); err != nil {
 			return err
 		}
@@ -327,12 +328,12 @@ func (a *runtime) listenOnce(ctx context.Context, dsn string, connected func()) 
 			return err
 		}
 		switch n.Channel {
-		case store.QuotaChannel:
-			if q, err := store.ParseQuota(n.Payload); err == nil {
+		case persistence.QuotaChannel:
+			if q, err := persistence.ParseQuota(n.Payload); err == nil {
 				a.router.ApplyQuotas(q)
 			}
-		case store.HealthChannel:
-			if c, err := store.ParseCooldown(n.Payload); err == nil {
+		case persistence.HealthChannel:
+			if c, err := persistence.ParseCooldown(n.Payload); err == nil {
 				a.router.ApplyCooldowns(c)
 			}
 		default:

@@ -1,7 +1,6 @@
 package inference
 
 import (
-	"github.com/luminyra/weir/internal/domain/routing"
 	"log/slog"
 	"slices"
 	"sync/atomic"
@@ -11,10 +10,12 @@ import (
 	"github.com/luminyra/resil"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
-	"github.com/luminyra/weir/internal/application/routes"
-	"github.com/luminyra/weir/internal/domain/upstream"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
+
+	"github.com/luminyra/weir/internal/application/routes"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 // RouterOptions configure a [Router].

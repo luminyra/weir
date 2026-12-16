@@ -19,16 +19,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/access"
-	"github.com/luminyra/weir/internal/domain/routing"
-	"github.com/luminyra/weir/internal/domain/upstream"
-
 	"github.com/luminyra/cask"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/seal/safe"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
+
+	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/config"
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
 
@@ -196,7 +196,7 @@ func TestServe(t *testing.T) {
 	raw, _ := safe.ParseKey(key)
 	ring, _ := safe.NewKeyring(safe.Key{ID: "1", Secret: raw})
 	ring = ring.WithScheme(config.Scheme)
-	st := store.New(db, ring)
+	st := persistence.New(db, ring)
 	root := access.Member{Name: "root", Role: access.RoleAdmin}
 	if err := st.CreateMember(t.Context(), &root); err != nil {
 		t.Fatal(err)
@@ -212,6 +212,11 @@ func TestServe(t *testing.T) {
 		status, _ := call(t, adminKey, "GET", public+"/weir/v1/me", "")
 		return status == 200
 	})
+
+	// The console is served beside the APIs and needs no key to load.
+	if status, body := call(t, "", "GET", public+"/console/config.json", ""); status != 200 || !strings.Contains(body, `"mode":"team"`) {
+		t.Errorf("console config: %d %s", status, body)
+	}
 
 	for _, path := range []string{"/weir/v1/me", "/v1/models"} {
 		call(t, "", "GET", public+path+"?key=weir_log_probe&probe=yes", "")
@@ -408,14 +413,14 @@ func TestServe(t *testing.T) {
 }
 
 func TestDSN(t *testing.T) {
-	got, err := store.DSN(cask.PoolConfig{URL: "postgres://weir@db/weir", Password: "p@ss"})
+	got, err := persistence.DSN(cask.PoolConfig{URL: "postgres://weir@db/weir", Password: "p@ss"})
 	if err != nil || got != "postgres://weir:p%40ss@db/weir" {
 		t.Errorf("DSN = %q, %v", got, err)
 	}
-	if got, _ := store.DSN(cask.PoolConfig{URL: "postgres://x"}); got != "postgres://x" {
+	if got, _ := persistence.DSN(cask.PoolConfig{URL: "postgres://x"}); got != "postgres://x" {
 		t.Errorf("DSN = %q", got)
 	}
-	if _, err := store.DSN(cask.PoolConfig{URL: "postgres://db/weir", Password: "p"}); err == nil {
+	if _, err := persistence.DSN(cask.PoolConfig{URL: "postgres://db/weir", Password: "p"}); err == nil {
 		t.Error("no user accepted")
 	}
 }
@@ -460,7 +465,7 @@ func TestReplicaRevocationChecksAccessOnEveryRequest(t *testing.T) {
 	defer db.Close()
 	raw, _ := safe.ParseKey(secret)
 	ring, _ := safe.NewKeyring(safe.Key{ID: "1", Secret: raw})
-	st := store.New(db, ring.WithScheme(config.Scheme))
+	st := persistence.New(db, ring.WithScheme(config.Scheme))
 	root := access.Member{Name: "root", Role: access.RoleAdmin}
 	if err := st.CreateMember(t.Context(), &root); err != nil {
 		t.Fatal(err)

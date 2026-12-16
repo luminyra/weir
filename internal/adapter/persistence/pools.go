@@ -9,12 +9,12 @@ import (
 	"strings"
 	"uuid"
 
+	"github.com/luminyra/cask"
+
+	"github.com/luminyra/weir/internal/application/pools"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/audit"
-
-	"github.com/luminyra/cask"
-	"github.com/luminyra/weir/internal/application/pools"
 	"github.com/luminyra/weir/internal/domain/pool"
 )
 

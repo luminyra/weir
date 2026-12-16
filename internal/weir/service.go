@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/luminyra/cask"
@@ -19,8 +20,9 @@ import (
 	"github.com/luminyra/resil"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
+
 	"github.com/luminyra/weir/internal/adapter/catalog"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/adapter/ward"
@@ -29,6 +31,7 @@ import (
 	"github.com/luminyra/weir/internal/compose"
 	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/port/admin"
+	"github.com/luminyra/weir/internal/port/console"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
 
@@ -70,7 +73,7 @@ func (s *Service) Run(ctx context.Context) error { return s.lifecycle.Run(ctx) }
 func registerService(c *ioc.Container) {
 	// The gateway, routing with the router, and the services bound to it.
 	c.Provide(func(c *ioc.Container) (*runtime, error) {
-		cfg, logger, st := c.Need[*config.Config](), c.Need[*slog.Logger](), c.Need[*store.Store]()
+		cfg, logger, st := c.Need[*config.Config](), c.Need[*slog.Logger](), c.Need[*persistence.Store]()
 		ins, services := c.Need[*telemetry.Instruments](), c.Need[*compose.Services]()
 		wire := c.Need[*provider.Wire]()
 		a := &runtime{cfg: cfg, store: st, prices: c.Need[*pricing.Prices](), clients: c.Need[*clients](), logger: logger,
@@ -83,7 +86,7 @@ func registerService(c *ioc.Container) {
 		}
 		g := cfg.Gateway
 		opts := gateway.Options{
-			Keys: st, Wire: wire, Recorder: c.Need[*store.UsageWriter](), Metrics: metrics,
+			Keys: st, Wire: wire, Recorder: c.Need[*persistence.UsageWriter](), Metrics: metrics,
 			TracerProvider: ins.TracerProvider(), Logger: logger, Version: c.Need[Options]().Version,
 			MaxBodyBytes: g.MaxBodyBytes, MaxAttempts: g.MaxAttempts, DefaultMaxTokens: g.DefaultMaxTokens, MaxOutputTokens: g.MaxOutputTokens,
 			StreamIdleTimeout: g.StreamIdleTimeout, DefaultRPM: g.DefaultRPM, DefaultTPM: g.DefaultTPM, AutoCache: g.AutoCache, OverloadCooldown: g.OverloadCooldown, RateLimitCooldown: g.RateLimitCooldown,
@@ -140,7 +143,7 @@ func registerService(c *ioc.Container) {
 		lifecycle.Add(srv.Hook("database", func(ctx context.Context) error { return setUp(ctx, cfg, db, a) }, nil))
 		// Before the servers, so that it stops after them and writes what
 		// they recorded while they drained.
-		lifecycle.Add(srv.Worker("usage", c.Need[*store.UsageWriter]().Run))
+		lifecycle.Add(srv.Worker("usage", c.Need[*persistence.UsageWriter]().Run))
 		if n := c.Need[notifier](); n.Notifier != nil {
 			// Stops after the servers, which may still emit alerts.
 			lifecycle.Add(srv.Serve("alerts", n.Dispatcher()))
@@ -191,7 +194,7 @@ func setUp(ctx context.Context, cfg *config.Config, db *cask.DB, a *runtime) err
 		return fmt.Errorf("database: %w", err)
 	}
 	if cfg.Migrate {
-		if err := store.MigrateAll(ctx, db, a.store); err != nil {
+		if err := persistence.MigrateAll(ctx, db, a.store); err != nil {
 			return err
 		}
 	}
@@ -206,8 +209,9 @@ func setUp(ctx context.Context, cfg *config.Config, db *cask.DB, a *runtime) err
 	return a.reload(ctx)
 }
 
-// publicHandler serves the model APIs, the admin API and, with ward,
-// ward's webhooks, with the access log and the server spans.
+// publicHandler serves the model APIs, the admin API, the web console
+// and, with ward, ward's webhooks, with the access log and the server
+// spans.
 func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 	cfg, logger := c.Need[*config.Config](), c.Need[*slog.Logger]()
 	opts := admin.Options{Services: a.services.Admin(), Auth: a.gw}
@@ -223,6 +227,9 @@ func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 		}
 	}
 	mux.Handle(admin.Prefix, admin.New(opts))
+	if !cfg.Console.Disabled {
+		mountConsole(mux, console.Team)
+	}
 	mux.Handle("/", a.gw)
 	handler := http.Handler(mux)
 	if cfg.AccessLog {
@@ -237,7 +244,7 @@ func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 // and refresh, maintenance, alerts on keys about to expire, the catalog
 // sync, the quota reads, the prober and ward's events.
 func addWorkers(c *ioc.Container, lifecycle *srv.App, a *runtime) {
-	cfg, st := c.Need[*config.Config](), c.Need[*store.Store]()
+	cfg, st := c.Need[*config.Config](), c.Need[*persistence.Store]()
 	lifecycle.Add(
 		srv.Worker("listen", func(ctx context.Context) error { a.listen(ctx); return nil }),
 		srv.Worker("refresh", func(ctx context.Context) error { every(ctx, cfg.ReloadInterval, a.refresh); return nil }),
@@ -275,4 +282,12 @@ func addWorkers(c *ioc.Container, lifecycle *srv.App, a *runtime) {
 			id, c.Need[*slog.Logger](), oteldove.Middleware(c.Need[*telemetry.Instruments]()))
 		lifecycle.Add(srv.Worker("ward-events", consumer.Run))
 	}
+}
+
+// mountConsole serves the web console at /console/, and redirects
+// /console there.
+func mountConsole(mux *http.ServeMux, mode console.Mode) {
+	h := console.Handler(mode)
+	mux.Handle(console.Prefix, h)
+	mux.Handle(strings.TrimSuffix(console.Prefix, "/"), h)
 }

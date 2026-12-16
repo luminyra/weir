@@ -13,17 +13,17 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/luminyra/weir/internal/domain/routing"
-	"github.com/luminyra/weir/internal/domain/spend"
-	"github.com/luminyra/weir/internal/domain/upstream"
-
 	"github.com/luminyra/lane"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/spend"
+	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/domain/usage"
 	"github.com/luminyra/weir/internal/port/gateway/translate"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // maxErrorBody caps the upstream error body weir reads, and maxResponse a

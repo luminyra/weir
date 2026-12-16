@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/port/cli"
 )
 
@@ -41,11 +40,11 @@ func put(t *testing.T, path, source string) {
 func gatewayFor(t *testing.T, plugins map[string]*plugin, models ...string) (http.Handler, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.key")
-	first, err := keyFile(path)
+	first, err := LoadKey(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := keyFile(path)
+	record, err := LoadKey(path)
 	if err != nil || record.ID != first.ID || record.Hash != first.Hash {
 		t.Fatalf("key restart: %v", err)
 	}
@@ -57,7 +56,7 @@ func gatewayFor(t *testing.T, plugins map[string]*plugin, models ...string) (htt
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := build(record, models, mounted)
+	g, err := build(t, record, models, mounted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,50 +161,5 @@ func TestOpenCode(t *testing.T) {
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
 		t.Fatal("plugin auth file is not private")
-	}
-}
-
-func TestPersonalServer(t *testing.T) {
-	home := setup(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	r, w := io.Pipe()
-	defer r.Close()
-	dsn := dbtest.URL(t)
-	env := cli.Env{Home: home, Stderr: w, Lookup: func(k string) (string, bool) {
-		if k == "WEIR_DATABASE_URL" {
-			return dsn, true
-		}
-		return "", false
-	}}
-	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, []string{"-port", "0", "-quota-refresh", "0"}, env); w.Close() }()
-	buf := make([]byte, 4096)
-	n, err := r.Read(buf)
-	if err != nil || !strings.Contains(string(buf[:n]), "http://127.0.0.1:") {
-		t.Fatalf("start: %v %s", err, buf[:n])
-	}
-	base := strings.TrimSuffix(strings.Fields(string(buf[:n]))[2], "/v1")
-	client := http.Client{Timeout: 3 * time.Second}
-	for _, path := range []string{"/livez", "/readyz"} {
-		resp, err := client.Get(base + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil || resp.StatusCode != http.StatusOK || string(body) != "ok" {
-			t.Errorf("%s: %s %q %v", path, resp.Status, body, err)
-		}
-	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	env.Stderr = io.Discard
-	for _, spec := range []string{"missing", "invalid=other/x", "test=claude/-p"} {
-		if err := Serve(t.Context(), []string{"-model", spec}, env); err == nil {
-			t.Errorf("accepted invalid model %q", spec)
-		}
 	}
 }

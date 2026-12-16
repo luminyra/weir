@@ -1,0 +1,167 @@
+package persistence
+
+import (
+	"context"
+	"errors"
+	"time"
+	"uuid"
+
+	"github.com/luminyra/cask"
+
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/upstream"
+)
+
+type credentialPO struct {
+	ID             uuid.UUID `db:"id,pk"`
+	ProviderID     uuid.UUID `db:"provider_id"`
+	Label          string    `db:"label"`
+	Secret         string    `db:"secret"`
+	Weight         int       `db:"weight"`
+	Disabled       bool      `db:"disabled"`
+	DisabledReason string    `db:"disabled_reason"`
+	DisabledBy     string    `db:"disabled_by"`
+	CreatedAt      time.Time `db:"created_at"`
+	UpdatedAt      time.Time `db:"updated_at"`
+}
+
+func (s *Store) credentialDomain(po credentialPO) (upstream.Credential, error) {
+	secret, err := s.keys.OpenString(po.Secret, po.ID.String())
+	if err != nil {
+		return upstream.Credential{}, errors.Join(errors.New("credential "+po.Label+" of provider "+po.ProviderID.String()+" does not decrypt; check secrets.key"), err)
+	}
+	return upstream.Credential{
+		ID: po.ID, ProviderID: po.ProviderID, Label: po.Label, Secret: secret, Weight: po.Weight,
+		Disabled: po.Disabled, DisabledReason: po.DisabledReason, DisabledBy: po.DisabledBy,
+		CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
+	}, nil
+}
+
+func (s *Store) credentialRow(c *upstream.Credential) credentialPO {
+	return credentialPO{
+		ID: c.ID, ProviderID: c.ProviderID, Label: c.Label, Secret: s.keys.SealString(c.Secret, c.ID.String()), Weight: c.Weight,
+		Disabled: c.Disabled, DisabledReason: c.DisabledReason, DisabledBy: c.DisabledBy,
+		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
+	}
+}
+
+// Credentials lists a provider's credentials, oldest first.
+func (s *Store) Credentials(ctx context.Context, provider uuid.UUID) ([]upstream.Credential, error) {
+	rows, err := s.db.List[credentialPO](ctx, "SELECT * FROM provider_credentials WHERE provider_id = @id ORDER BY created_at, id",
+		cask.Args{"id": provider})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]upstream.Credential, 0, len(rows))
+	for _, po := range rows {
+		c, err := s.credentialDomain(po)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// Credential returns a credential by ID.
+func (s *Store) Credential(ctx context.Context, id uuid.UUID) (upstream.Credential, error) {
+	po, err := s.credentials.Get(ctx, id)
+	if err != nil {
+		return upstream.Credential{}, mapErr(err)
+	}
+	return s.credentialDomain(po)
+}
+
+// CreateCredential inserts c into its provider's pool, setting its ID and
+// times.
+func (s *Store) CreateCredential(ctx context.Context, c *upstream.Credential) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	c.ID = uuid.NewV7()
+	c.CreatedAt = s.stamp()
+	c.UpdatedAt = c.CreatedAt
+	po := s.credentialRow(c)
+	err := s.credentials.Insert(ctx, &po)
+	if err != nil && isForeignKey(err) {
+		return domain.ErrNotFound
+	}
+	return mapErr(err)
+}
+
+// UpdateCredential writes c, sealing its secret again.
+func (s *Store) UpdateCredential(ctx context.Context, c *upstream.Credential) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	c.UpdatedAt = s.stamp()
+	po := s.credentialRow(c)
+	return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Secret, &po.Weight, &po.Disabled,
+		&po.DisabledReason, &po.DisabledBy, &po.UpdatedAt))
+}
+
+// DeleteCredential deletes a credential.
+func (s *Store) DeleteCredential(ctx context.Context, id uuid.UUID) error {
+	return mapErr(s.credentials.Delete(ctx, id))
+}
+
+// DisableCredential turns a credential off with a reason, after the
+// upstream refused it, unless it is off. It reports whether it changed
+// the credential.
+func (s *Store) DisableCredential(ctx context.Context, id uuid.UUID, reason string) (bool, error) {
+	n, err := s.credentials.UpdateWhere(ctx, cask.Args{"id": id, "disabled": false},
+		cask.Args{"disabled": true, "disabled_reason": reason, "disabled_by": upstream.DisabledAuto, "updated_at": s.stamp()})
+	return n > 0, err
+}
+
+// EnableCredential turns on a credential that weir turned off, after a
+// probe succeeded; one an admin turned off stays off. It reports whether
+// it changed the credential.
+func (s *Store) EnableCredential(ctx context.Context, id uuid.UUID) (bool, error) {
+	n, err := s.credentials.UpdateWhere(ctx, cask.Args{"id": id, "disabled": true, "disabled_by": upstream.DisabledAuto},
+		cask.Args{"disabled": false, "disabled_reason": "", "disabled_by": "", "updated_at": s.stamp()})
+	return n > 0, err
+}
+
+// ResealCredentials seals again the secrets sealed with an old key and
+// reports how many it changed.
+func (s *Store) ResealCredentials(ctx context.Context) (int, error) {
+	rows, err := s.db.List[credentialPO](ctx, "SELECT * FROM provider_credentials")
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, po := range rows {
+		if !s.keys.StaleString(po.Secret) {
+			continue
+		}
+		c, err := s.credentialDomain(po)
+		if err != nil {
+			return n, err
+		}
+		po.Secret = s.keys.SealString(c.Secret, po.ID.String())
+		if err := s.credentials.Update(ctx, &po, &po.Secret); err != nil {
+			return n, err
+		}
+		n++
+	}
+	alerts, err := s.db.List[alertEndpointPO](ctx, "SELECT * FROM alert_endpoints")
+	if err != nil {
+		return n, err
+	}
+	for _, po := range alerts {
+		if !s.keys.StaleString(po.URL) && !s.keys.StaleString(po.Secret) {
+			continue
+		}
+		e, err := s.alertDomain(po)
+		if err != nil {
+			return n, err
+		}
+		row := s.alertRow(&e)
+		if err := s.alerts.Update(ctx, &row, &row.URL, &row.Secret); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}

@@ -6,16 +6,16 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/luminyra/weir/internal/domain"
-	"github.com/luminyra/weir/internal/domain/access"
-	"github.com/luminyra/weir/internal/domain/audit"
-	"github.com/luminyra/weir/internal/domain/spend"
-
 	"github.com/luminyra/cask"
 	"github.com/luminyra/toll/budget"
+
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/application/page"
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/app"
+	"github.com/luminyra/weir/internal/domain/audit"
+	"github.com/luminyra/weir/internal/domain/spend"
 )
 
 type applicationPO struct {

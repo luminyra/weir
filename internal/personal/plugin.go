@@ -28,11 +28,19 @@ var usageJS string
 //go:embed subscriptions.mjs
 var subscriptionsJS string
 
-// Never inherit gateway keys, API keys, custom provider URL overrides,
-// NODE_OPTIONS or database credentials in model processes.
+// inherited is the environment that model processes see. Never inherit
+// gateway keys, API keys, custom provider URL overrides, NODE_OPTIONS or
+// database credentials in model processes.
+var inherited = []string{
+	"HOME", "PATH", "USER", "LANG", "TMPDIR", "SystemRoot", "LOCALAPPDATA", "APPDATA",
+	"CODEX_HOME", "CLAUDE_CONFIG_DIR",
+	"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
+}
+
+// environment returns the inherited variables that are set.
 func environment() []string {
 	var env []string
-	for _, k := range []string{"HOME", "PATH", "USER", "LANG", "TMPDIR", "SystemRoot", "LOCALAPPDATA", "APPDATA", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"} {
+	for _, k := range inherited {
 		if v, ok := os.LookupEnv(k); ok {
 			env = append(env, k+"="+v)
 		}
@@ -40,6 +48,8 @@ func environment() []string {
 	return env
 }
 
+// worker returns the Node process that runs mode for the CLI or plugin
+// file. Cancelling ctx interrupts it and gives it time to clean up.
 func worker(ctx context.Context, mode, file, method string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "node", "--input-type=module", "-e", subscriptionsJS+"\n"+usageJS+"\n"+runtimeJS, "--", mode, file, method)
 	cmd.Env = environment()
@@ -48,6 +58,8 @@ func worker(ctx context.Context, mode, file, method string) *exec.Cmd {
 	return cmd
 }
 
+// plugin is the worker of one profile of a CLI or OpenCode plugin. Its
+// slot admits one request at a time.
 type plugin struct {
 	file, dialect string
 	home, profile string
@@ -73,6 +85,39 @@ func (p *plugin) providerID(model string) uuid.UUID {
 	return id
 }
 
+// Plugins are the providers that a pool may mount, by provider ID: the
+// Codex and Claude Code CLIs and the trusted OpenCode plugins.
+type Plugins map[string]*plugin
+
+// LoadPlugins returns the built-in providers and the OpenCode provider
+// modules in files, which only the local operator names.
+func LoadPlugins(ctx context.Context, files []string) (Plugins, error) {
+	plugins := Plugins{"codex": newPlugin("codex", "openai"), "claude": newPlugin("claude", "openai")}
+	for _, file := range files {
+		id, p, err := inspect(ctx, file)
+		if err != nil {
+			return nil, err
+		}
+		if plugins[id] != nil {
+			return nil, fmt.Errorf("duplicate plugin %q", id)
+		}
+		plugins[id] = p
+	}
+	return plugins, nil
+}
+
+// CheckNode fails unless Node.js 22 or newer, which runs the workers, is
+// on the PATH.
+func CheckNode(ctx context.Context) error {
+	node := exec.CommandContext(ctx, "node", "-e", "process.exit(parseInt(process.versions.node) >= 22 ? 0 : 1)")
+	node.Env = environment()
+	if err := node.Run(); err != nil {
+		return errors.New("weir personal requires Node.js 22 or newer")
+	}
+	return nil
+}
+
+// inspect reads the provider ID and dialect of the OpenCode module file.
 func inspect(ctx context.Context, file string) (string, *plugin, error) {
 	path, err := filepath.Abs(file)
 	if err != nil {
@@ -91,6 +136,22 @@ func inspect(ctx context.Context, file string) (string, *plugin, error) {
 	return meta.ID, newPlugin(path, meta.Dialect), nil
 }
 
+// checkLogin fails unless the profile has an active subscription login.
+func (p *plugin) checkLogin(ctx context.Context) error {
+	if err := p.checkProfile(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd := worker(ctx, "check", p.file, "")
+	cmd.Env = p.env()
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("no active subscription login, run weir auth login %s:%s", p.file, p.profile)
+	}
+	return nil
+}
+
+// transport reaches the mounted workers by provider name.
 type transport map[string]*plugin
 
 // One request per account at a time, including the response body. This

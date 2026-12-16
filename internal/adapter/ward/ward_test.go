@@ -16,11 +16,12 @@ import (
 	"github.com/luminyra/seal"
 	userv1 "github.com/luminyra/ward/api/gen/go/ward/user/v1"
 	wardsdk "github.com/luminyra/ward/sdk"
-	"github.com/luminyra/weir/internal/domain/access"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+
+	"github.com/luminyra/weir/internal/domain/access"
 )
 
 func TestVerifier(t *testing.T) {

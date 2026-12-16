@@ -9,10 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
-
-	"github.com/luminyra/weir/internal/application/inference"
 )
 
 // usages answers sub2api's /v1/usage for each key, and chat otherwise.

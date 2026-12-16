@@ -6,11 +6,11 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/seal"
+
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
-
-	"github.com/luminyra/seal"
 	"github.com/luminyra/weir/internal/domain/app"
 )
 

@@ -16,8 +16,8 @@ const module = "github.com/luminyra/weir/"
 // TestLayers keeps the hexagon's dependencies pointing inward: a port
 // reaches adapters only through the interfaces of the application and the
 // domain, and those two reach neither ports nor adapters, directly or
-// through another package of weir's. Only the composition roots wire
-// concrete adapters in. Test files may, to compose what they test.
+// through another package of weir's; nor does personal mode's pool. Only
+// the composition roots wire concrete adapters in. Test files may, to compose what they test.
 func TestLayers(t *testing.T) {
 	imports := internalImports(t, "../..")
 	rules := []struct{ from, to string }{
@@ -27,6 +27,7 @@ func TestLayers(t *testing.T) {
 		{"internal/domain/", "internal/adapter/"},
 		{"internal/domain/", "internal/port/"},
 		{"internal/domain/", "internal/application/"},
+		{"internal/personal/", "internal/adapter/"},
 	}
 	checked := 0
 	for _, pkg := range slices.Sorted(func(yield func(string) bool) {

@@ -7,8 +7,9 @@ import (
 	"github.com/luminyra/ioc"
 	"github.com/luminyra/obs/otelresil"
 	"github.com/luminyra/obs/telemetry"
+
 	"github.com/luminyra/weir/internal/adapter/catalog"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/adapter/quota"
@@ -27,7 +28,7 @@ func registerUseCases(root *ioc.Container) {
 		deps := compose.Deps{
 			DefaultRPM: cfg.Gateway.DefaultRPM,
 			DefaultTPM: cfg.Gateway.DefaultTPM,
-			Store:      c.Need[*store.Store](), Ward: cfg.Ward.Enabled(), Logger: c.Need[*slog.Logger](),
+			Store:      c.Need[*persistence.Store](), Ward: cfg.Ward.Enabled(), Logger: c.Need[*slog.Logger](),
 			Prices: c.Need[*pricing.Prices](), Catalog: c.Need[*catalog.Catalog](), Syncer: c.Need[*catalog.Syncer](),
 			Alerts: compose.AlertSettings{Catalog: cfg.Catalog.Alert, Levels: cfg.Alerts.Levels(),
 				KeyExpiryWarning: cfg.Alerts.KeyExpiryWarning, QuotaThreshold: cfg.Alerts.QuotaThreshold},
@@ -58,7 +59,7 @@ func registerUseCases(root *ioc.Container) {
 	// empty configuration until the database is set up, the targets'
 	// health, the quotas and the sessions of sticky routes.
 	c.Provide(func(c *ioc.Container) (*inference.Router, error) {
-		cfg, st := c.Need[*config.Config](), c.Need[*store.Store]()
+		cfg, st := c.Need[*config.Config](), c.Need[*persistence.Store]()
 		o := inference.RouterOptions{
 			Prices: c.Need[*pricing.Prices](), Catalog: c.Need[*catalog.Catalog](), Quota: quota.Reader{},
 			MaxSessions: cfg.Gateway.MaxSessions, Logger: c.Need[*slog.Logger](),
@@ -73,7 +74,7 @@ func registerUseCases(root *ioc.Container) {
 	// Reads the providers' quotas, under a lease so that one instance
 	// reads.
 	c.Provide(func(c *ioc.Container) (*inference.QuotaPoller, error) {
-		cfg, st := c.Need[*config.Config](), c.Need[*store.Store]()
+		cfg, st := c.Need[*config.Config](), c.Need[*persistence.Store]()
 		lease := leases{st: st, name: quotaLease, instance: c.Need[instance]()}
 		return c.Need[*inference.Router]().NewQuotaPoller(inference.QuotaOptions{
 			Interval: cfg.Quota.Interval, Refresh: cfg.Quota.Refresh, Timeout: cfg.Quota.Timeout,
@@ -88,7 +89,7 @@ func registerUseCases(root *ioc.Container) {
 		if v.Verifier == nil {
 			return nil, nil
 		}
-		return &identity.Service{Repository: c.Need[*store.Store](), Tokens: v.Verifier,
+		return &identity.Service{Repository: c.Need[*persistence.Store](), Tokens: v.Verifier,
 			AdminRoles: cfg.AdminRoles, MemberRoles: cfg.MemberRoles, Logger: c.Need[*slog.Logger]()}, nil
 	})
 }

@@ -9,7 +9,7 @@ import (
 	"time"
 	"uuid"
 
-	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/application/reports"
@@ -28,7 +28,7 @@ func TestDropUsageBefore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rows := []store.Usage{
+	rows := []persistence.Usage{
 		{ID: uuid.NewV7(), CreatedAt: time.Date(2025, 1, 10, 0, 0, 0, 0, time.UTC), Route: "m"},
 		{ID: uuid.NewV7(), CreatedAt: time.Date(2025, 2, 10, 0, 0, 0, 0, time.UTC), Route: "m"},
 		{ID: uuid.NewV7(), CreatedAt: time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC), Route: "m"}, // default partition
@@ -56,7 +56,7 @@ func TestUsageSessions(t *testing.T) {
 	ctx := context.Background()
 	_, st := dbtest.Store(t)
 	now := time.Now().UTC()
-	rows := []store.Usage{
+	rows := []persistence.Usage{
 		{ID: uuid.NewV7(), CreatedAt: now, Route: "m", Session: "s1", Cost: 10},
 		{ID: uuid.NewV7(), CreatedAt: now, Route: "m", Session: "s1", Cost: 5},
 		{ID: uuid.NewV7(), CreatedAt: now, Route: "e", Session: "s2", Cost: 1},

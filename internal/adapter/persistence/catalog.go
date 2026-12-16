@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/luminyra/cask"
+
 	"github.com/luminyra/weir/internal/adapter/catalog"
 )
 

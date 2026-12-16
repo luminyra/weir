@@ -5,11 +5,11 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/cask"
+
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/alert"
-
-	"github.com/luminyra/cask"
 )
 
 type alertEndpointPO struct {

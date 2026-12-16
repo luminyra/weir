@@ -1,0 +1,16 @@
+@import "tailwindcss";
+@import "@luminyra/theme";
+
+@source "./";
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+/* The console ships no font files: Noto Sans SC when installed, else the
+   system's own interface font. */
+@theme {
+  --font-sans: "Noto Sans SC Variable", "Noto Sans SC", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+}

@@ -1,0 +1,126 @@
+package persistence
+
+import (
+	"context"
+	"time"
+	"uuid"
+
+	"github.com/luminyra/cask"
+
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/audit"
+)
+
+type memberPO struct {
+	ID         uuid.UUID `db:"id,pk"`
+	Name       string    `db:"name"`
+	Email      string    `db:"email"`
+	Role       string    `db:"role"`
+	Disabled   bool      `db:"disabled"`
+	WardAppID  string    `db:"ward_app_id"`
+	WardUserID string    `db:"ward_user_id"`
+	CreatedAt  time.Time `db:"created_at"`
+	UpdatedAt  time.Time `db:"updated_at"`
+}
+
+func (po memberPO) domain() access.Member {
+	return access.Member{ID: po.ID, Name: po.Name, Email: po.Email, Role: access.Role(po.Role), Disabled: po.Disabled,
+		WardAppID: po.WardAppID, WardUserID: po.WardUserID, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
+}
+
+func memberRow(m *access.Member) memberPO {
+	return memberPO{ID: m.ID, Name: m.Name, Email: m.Email, Role: string(m.Role), Disabled: m.Disabled,
+		WardAppID: m.WardAppID, WardUserID: m.WardUserID, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt}
+}
+
+// Members lists the members by name.
+func (s *Store) Members(ctx context.Context) ([]access.Member, error) {
+	rows, err := s.db.List[memberPO](ctx, "SELECT * FROM members ORDER BY lower(name)")
+	return mapRows(rows, memberPO.domain), err
+}
+
+// Member returns a member by ID.
+func (s *Store) Member(ctx context.Context, id uuid.UUID) (access.Member, error) {
+	po, err := s.members.Get(ctx, id)
+	return po.domain(), mapErr(err)
+}
+
+// MemberByName returns a member by name, ignoring case.
+func (s *Store) MemberByName(ctx context.Context, name string) (access.Member, error) {
+	po, err := s.db.Get[memberPO](ctx, "SELECT * FROM members WHERE lower(name) = lower(@name)", cask.Args{"name": name})
+	return po.domain(), mapErr(err)
+}
+
+// MemberByWard returns the member of a ward user.
+func (s *Store) MemberByWard(ctx context.Context, appID, userID string) (access.Member, error) {
+	po, err := s.db.Get[memberPO](ctx, "SELECT * FROM members WHERE ward_app_id = @app AND ward_user_id = @user AND ward_user_id <> ''", cask.Args{"app": appID, "user": userID})
+	return po.domain(), mapErr(err)
+}
+
+// DisableMember turns a member off and revokes their usable keys at t,
+// with the audit entry and a new revision, and returns the revoked keys.
+func (s *Store) DisableMember(ctx context.Context, id uuid.UUID, t time.Time, e audit.Entry) ([]string, error) {
+	var ids []string
+	err := s.Tx(ctx, func(ctx context.Context) error {
+		stamp := t.UTC().Truncate(time.Microsecond)
+		res, err := s.db.Exec(ctx, "UPDATE members SET disabled = true, updated_at = @t WHERE id = @id", cask.Args{"id": id, "t": stamp})
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return domain.ErrNotFound
+		}
+		rows, err := s.db.List[struct {
+			ID string `db:"id"`
+		}](ctx, "UPDATE keys SET revoked_at = @t WHERE member_id = @id AND revoked_at IS NULL RETURNING id", cask.Args{"id": id, "t": stamp})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			ids = append(ids, r.ID)
+		}
+		rev, err := s.revise(ctx)
+		if err != nil {
+			return err
+		}
+		if e.Detail == nil {
+			e.Detail = map[string]any{}
+		}
+		e.Detail["revision"], e.Detail["keys_revoked"] = rev, ids
+		return s.Audit(ctx, e)
+	})
+	return ids, err
+}
+
+// CreateMember inserts m, setting its ID and times.
+func (s *Store) CreateMember(ctx context.Context, m *access.Member) error {
+	if err := m.Validate(); err != nil {
+		return err
+	}
+	m.ID = uuid.NewV7()
+	m.CreatedAt = s.stamp()
+	m.UpdatedAt = m.CreatedAt
+	po := memberRow(m)
+	return mapErr(s.members.Insert(ctx, &po))
+}
+
+// UpdateMember writes m.
+func (s *Store) UpdateMember(ctx context.Context, m *access.Member) error {
+	if err := m.Validate(); err != nil {
+		return err
+	}
+	m.UpdatedAt = s.stamp()
+	po := memberRow(m)
+	return mapErr(s.members.Update(ctx, &po, &po.Name, &po.Email, &po.Role, &po.Disabled, &po.WardAppID, &po.WardUserID, &po.UpdatedAt))
+}
+
+// DeleteMember deletes a member and its keys.
+func (s *Store) DeleteMember(ctx context.Context, id uuid.UUID) error {
+	return mapErr(s.members.Delete(ctx, id))
+}
+
+// CountAdmins counts the enabled admin members.
+func (s *Store) CountAdmins(ctx context.Context) (int64, error) {
+	return s.members.Count(ctx, cask.Args{"role": string(access.RoleAdmin), "disabled": false})
+}

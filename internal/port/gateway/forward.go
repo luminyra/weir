@@ -9,17 +9,17 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/rewrite"
-	"github.com/luminyra/weir/internal/domain/routing"
-
 	"github.com/luminyra/lane"
 	"github.com/luminyra/loom"
 	"github.com/luminyra/toll"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/domain/rewrite"
+	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/domain/usage"
 	"github.com/luminyra/weir/internal/port/gateway/translate"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // errAnswered ends a call whose client weir has already answered, such as

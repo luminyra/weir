@@ -2,6 +2,7 @@ package inference
 
 import (
 	"github.com/luminyra/toll"
+
 	"github.com/luminyra/weir/internal/domain/usage"
 )
 

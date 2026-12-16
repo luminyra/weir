@@ -3,22 +3,23 @@ package personal
 import (
 	"context"
 	"fmt"
-	"math"
+	"testing"
 	"uuid"
 
+	"github.com/luminyra/seal"
+
+	"github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/provider"
+	"github.com/luminyra/weir/internal/adapter/quota"
+	"github.com/luminyra/weir/internal/application/inference"
+	poolapp "github.com/luminyra/weir/internal/application/pools"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
-
-	"github.com/luminyra/seal"
 	"github.com/luminyra/weir/internal/domain/app"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
 
-func (k localKey) Access(ctx context.Context, id string) (gateway.Principal, error) {
-	key, err := k.Key(ctx, id)
-	return gateway.Principal{Key: &key, Member: access.Member{ID: key.MemberID, Name: "local", Role: access.RoleMember}, Application: app.Application{Allowed: []string{"*"}}}, err
-}
-
+// localKey is the only key of a gateway without a workspace.
 type localKey struct{ key access.Key }
 
 func (k localKey) Key(_ context.Context, id string) (access.Key, error) {
@@ -28,19 +29,57 @@ func (k localKey) Key(_ context.Context, id string) (access.Key, error) {
 	return k.key, nil
 }
 
-func build(key seal.APIKey, models []string, plugins map[string][]*plugin) (*server, error) {
+func (k localKey) Access(ctx context.Context, id string) (gateway.Principal, error) {
+	key, err := k.Key(ctx, id)
+	member := access.Member{ID: key.MemberID, Name: "local", Role: access.RoleMember}
+	return gateway.Principal{Key: &key, Member: member, Application: app.Application{Allowed: []string{"*"}}}, err
+}
+
+// newGateway builds an empty gateway for a pool, as the composition root
+// does.
+func newGateway(t *testing.T, wire *provider.Wire, o gateway.Options) *gateway.Gateway {
+	t.Helper()
+	r, err := inference.NewRouter(inference.Build(inference.Data{}, wire, nil), inference.RouterOptions{Quota: quota.Reader{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Wire = wire
+	gw, err := gateway.New(r, GatewayOptions(o))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gw
+}
+
+// openPool opens the pool of st as the composition root does, without
+// the admin API.
+func openPool(t *testing.T, st *persistence.Store, s Setup, o Options) (*Server, error) {
+	t.Helper()
+	wire := provider.NewWire()
+	s.Store, s.Wire = st, wire
+	o.Gateway = newGateway(t, wire, gateway.Options{Keys: st})
+	srv, err := Open(t.Context(), s, o)
+	if err == nil {
+		t.Cleanup(srv.Close)
+	}
+	return srv, err
+}
+
+// build serves the mounted workers without a workspace.
+func build(t *testing.T, key seal.APIKey, models []string, mounted map[string][]*plugin) (*Server, error) {
+	t.Helper()
 	member := access.Member{ID: uuid.NewV7(), Name: "local", Role: access.RoleMember}
-	st, active, err := snapshot(member, models, plugins)
+	wire := provider.NewWire()
+	st, active, err := snapshot(wire, member, models, mounted)
 	if err != nil {
 		return nil, err
 	}
-	// The pool size changes at runtime. The gateway excludes tried targets
-	// and still enforces its retry budget.
-	g, err := newGateway(st, gateway.Options{Keys: localKey{access.Key{ID: key.ID, Hash: key.Hash, MemberID: member.ID}}, MaxAttempts: math.MaxInt, Version: "personal"})
-	if err != nil {
-		return nil, err
-	}
-	return &server{Gateway: g, member: member, accounts: subscriptions(st, active)}, nil
+	gw := newGateway(t, wire, gateway.Options{Keys: localKey{access.Key{ID: key.ID, Hash: key.Hash, MemberID: member.ID}}})
+	gw.Apply(st)
+	return &Server{
+		gw: gw, wire: wire, readings: &readings{owner: member},
+		pool: published{state: poolapp.State{Owner: member, Models: models}, mounted: mounted, accounts: subscriptions(st, active)},
+	}, nil
 }
 
 func pools(home string, plugins map[string]*plugin, refs []string) (map[string][]*plugin, error) {

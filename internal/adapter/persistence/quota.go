@@ -6,9 +6,9 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/luminyra/weir/internal/domain/upstream"
-
 	"github.com/luminyra/cask"
+
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 // QuotaChannel is the PostgreSQL notification channel that carries a

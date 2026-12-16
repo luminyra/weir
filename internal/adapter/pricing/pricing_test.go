@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/routing"
-
 	"github.com/luminyra/toll"
+
+	"github.com/luminyra/weir/internal/domain/routing"
 )
 
 func rates(in, out toll.Rate) toll.Price {

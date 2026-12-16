@@ -25,6 +25,7 @@ import (
 
 	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/srv"
+
 	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/application/members"
@@ -47,7 +48,7 @@ func run(ctx context.Context, args []string, env cli.Env) error {
 	var err error
 	switch command {
 	case "personal":
-		err = personal.Serve(ctx, args, env)
+		err = weir.Personal(ctx, args, env)
 	case "auth":
 		err = personal.Auth(ctx, args, env)
 	case "serve":

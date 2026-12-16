@@ -2,7 +2,9 @@
 // DB.Migrate applies.
 package migrations
 
-import "embed"
+import (
+	"embed"
+)
 
 // FS holds the migrations, applied in file name order.
 //

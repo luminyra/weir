@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/routing"
-	"github.com/luminyra/weir/internal/domain/spend"
-	"github.com/luminyra/weir/internal/domain/upstream"
-
 	"github.com/luminyra/lane"
 	"github.com/luminyra/loom"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
+
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/spend"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 func target(prov, model string, priority, weight int) routing.Target {

@@ -13,7 +13,7 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 - balances and plan allowance windows read from the vendors' usage endpoints, or any relay's through JSON paths, so that a spent credential rests until its window renews and low balances alert;
 - spending limits per application, key, member and project, by day, week, month or a rolling window, reserved before a request and settled at its real cost ([toll](https://github.com/luminyra/toll)), and requests and tokens per minute per key;
 - a usage log of every request with tokens, cost and latency, and Prometheus metrics;
-- an admin HTTP/JSON API and a command line, with weir's own members and admin keys or with [ward](https://github.com/luminyra/ward) signing members in. There is no web console.
+- an admin HTTP/JSON API, a command line and a [web console](#web-console), with weir's own members and admin keys or with [ward](https://github.com/luminyra/ward) signing members in.
 
 Use `weir serve` for your team's API keys and enterprise endpoints. [Personal mode](#personal-mode) runs separately on loopback for your own Codex or Claude Code subscription and trusted OpenCode providers.
 
@@ -115,7 +115,9 @@ An identical import is safe to repeat. Conflicting selections are rejected. Keep
 
 ### Personal controls
 
-The CLI uses a separate local key in `~/.weir/control-<port>.key`, generated on startup and removed on clean shutdown. Keep this key private. The model API key does not grant access to `GET /personal/accounts` or `PUT` and `DELETE /personal/accounts/{provider:profile}`.
+The CLI uses a separate local key in `~/.weir/control-<port>.key`, generated on startup and removed on clean shutdown. Keep this key private. The model API key does not grant access to `GET /personal/accounts`, `PUT` and `DELETE /personal/accounts/{provider:profile}`, `GET` and `PUT /personal/models`, or `GET` and `POST /personal/quotas`, which answers like `/v1/quotas` below.
+
+On start, `weir personal` prints a [console](#web-console) link, `http://127.0.0.1:8787/console/#key=...`, carrying the control key in the URL fragment, which the browser never sends; the console takes it and removes it from the address bar. The console mounts and unmounts accounts, reads their allowances, edits the model aliases, and shows usage, keys, applications and the audit log. The key changes at every start, so open the new link after a restart.
 
 On a fresh workspace you can seed a pool with `bin/weir personal -account codex:default -account codex:work`. Specifying accounts for a provider replaces its default list, so include `:default` explicitly to keep it. When several subscriptions serve an alias, send `X-Weir-Account: codex:work` to pin the call to one account, or `X-Weir-Account: pool` to allow quota-aware routing and failover for this request. Omitting the header then returns 400. A single eligible profile needs no header. Do not mix accounts with different data access requirements in a pool.
 
@@ -211,13 +213,20 @@ bin/weir connect claude-code -undo               # puts back what it changed
 
 Commands that call the API read `WEIR_SERVER` (default `http://localhost:8080`) and `WEIR_KEY`, or `-server` and `-key`. When ward signs members in, `WEIR_TOKEN` or `-token` passes a ward access token instead of a key. Bodies are `-data JSON`, `-f file` (`-` for standard input) or `field=value` pairs whose values are parsed as JSON when they can be, so `rpm=60` is a number and `allowed=["claude-*"]` a list.
 
+## Web console
+
+`weir serve` serves a web console at `/console/` on the listen address; `console.disabled = true` turns it off. Sign in with a weir key or, when ward signs members in, a ward access token. An admin key manages the whole gateway: an overview of the last 30 days, usage by any dimension with the recent requests, providers and their credential pools, quotas and test requests, routes with their live status, model prices, members, keys, applications, projects, budgets, alert endpoints and the audit log. Any other key sees its own keys, budgets and usage. The token stays in the tab's session storage unless you ask the console to remember it on that device.
+
+The console is a single-page application in `web/`, built into `internal/port/console/dist` and embedded in the binary, so weir still ships as one file and needs no Node.js to run. It holds no authority of its own: it calls the [admin API](#admin-api) with the key you give it, and settings without a form of their own, such as rewrite rules, quota sources and price tiers, are edited as JSON. It is served with a strict Content Security Policy, no framing and no referrer. It is in English and Chinese, and follows the system's light or dark scheme unless you pick one.
+
 ## Configuration
 
 The file holds how weir runs; members, keys, providers, routes, model prices and budgets live in the database. `-config` or `WEIR_CONFIG` names the file, and every key can also be set by a `WEIR_` variable: `WEIR_DATABASE_URL`, `WEIR_SECRETS_KEY`, `WEIR_GATEWAY_MAX_ATTEMPTS` and so on. `weir serve -h` lists them. The file is [TOML](https://toml.io) and unknown keys are errors. Durations are strings such as `"500ms"`, `"10s"` or `"5m"`, and prices are decimal strings such as `"3"` or `"0.075"`. [examples/weir.toml](examples/weir.toml) is a starting point.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `listen` | `:8080` | the model APIs and the admin API |
+| `listen` | `:8080` | the model APIs, the admin API and the web console |
+| `console.disabled` | `false` | serve no [web console](#web-console) at `/console/` |
 | `internal.address` | `127.0.0.1:9902` | `/livez`, `/readyz` and `/metrics`; `internal.disabled` turns it off |
 | `database.url` | required | PostgreSQL connection URL; `database.password` adds the password to it; pool sizes as in cask |
 | `migrate` | `true` | apply the schema at startup |
@@ -768,13 +777,13 @@ weir is a modular Go monolith over one PostgreSQL schema, laid out in hexagonal 
 | --- | --- |
 | `internal/domain/...` | aggregates and their rules: `access` (members, projects, keys, ward identities), `app` (applications and grants), `upstream` (providers, their endpoints, credentials, quotas), `routing`, `pool`, `spend`, `alert`, `audit`, `usage` |
 | `internal/application/...` | use cases, one package per capability, with the ports they need: `members`, `apps`, `providers`, `routes`, `budgets`, `alerting`, `reports`, `pools`, `identity`, and `inference`, which admits and charges a model call and routes it: the served snapshot, candidate targets and credentials, strategies and stickiness, cooldowns and outlier ejection, context windows, and the quota view and its poller |
-| `internal/port/...` | inbound adapters: `gateway` (the model APIs and their dialects, translated by its `translate` package over [loom](https://github.com/luminyra/loom), the upstream relay with failover on [lane](https://github.com/luminyra/lane)'s Forwarder, and probing), `admin` (the admin API, over the application services only) and `cli` |
+| `internal/port/...` | inbound adapters: `gateway` (the model APIs and their dialects, translated by its `translate` package over [loom](https://github.com/luminyra/loom), the upstream relay with failover on [lane](https://github.com/luminyra/lane)'s Forwarder, and probing), `admin` (the admin API, over the application services only), `console` (the embedded web console) and `cli` |
 | `internal/adapter/...` | outbound adapters: `persistence` (cask over PostgreSQL), `provider` (endpoints, request shapes and credentials, with `cloud` for Vertex AI tokens, AWS signatures and Bedrock event streams), `quota`, `catalog`, `pricing`, `alerts` and `ward` (token verification, app checks and user events) |
 | `internal/compose` | the application services built over the adapters, shared by both composition roots |
-| `internal/weir` | the team server's composition root: an [ioc](https://github.com/luminyra/ioc) container of adapters, use cases and the process, run by [srv](https://github.com/luminyra/srv) |
-| `internal/personal` | personal mode's composition root and its commands |
+| `internal/weir` | the composition roots of the team server and of personal mode: [ioc](https://github.com/luminyra/ioc) containers of adapters, use cases and the process, run by [srv](https://github.com/luminyra/srv) |
+| `internal/personal` | personal mode's subscription workers, account pool, quota readings and local control, and the `weir auth` commands |
 
-Dependencies point inward: ports and adapters depend on the application and the domain, never the reverse, and only the composition roots wire concrete types together. The gateway reaches providers, prices, the catalog and quota sources only through the interfaces of `inference`, which `internal/weir` fills with the adapters. `TestLayers` in `internal/weir` fails the build when a port, the application or the domain imports an adapter, or the application or the domain a port, directly or through another package.
+Dependencies point inward: ports and adapters depend on the application and the domain, never the reverse, and only the composition roots wire concrete types together. The gateway reaches providers, prices, the catalog and quota sources only through the interfaces of `inference`, which `internal/weir` fills with the adapters. `TestLayers` in `internal/weir` fails the build when a port, the application, the domain or `internal/personal` imports an adapter, or the application or the domain a port, directly or through another package.
 
 A model call goes through admission, routing, reservation, execution and settlement. Authorization reads the current key, member, application and budget policies together on each admission, so revocations and disabled members take effect at the next admission against the committed database state. Budget is reserved before dispatch and no database transaction is held open during an upstream call. weir tells apart a request refused before dispatch, a confirmed failure and an outcome it cannot know: it never replays a call the upstream may have accepted, and once response bytes reach the client, a failed stream ends on that upstream. A change made through the admin API is written with its audit entry and a workspace revision in one transaction, and PostgreSQL notifies every instance on commit; instances also reread on startup, on reconnect and every `reload_interval`.
 
@@ -788,7 +797,11 @@ Not built yet: remote executors on users' machines bound to the accounts they ho
 make test          # unit tests
 make integration   # unit and integration tests against a disposable PostgreSQL in Docker
 make check         # formatting, tidiness, vet and coverage, integration tests included
+make console       # build the web console from web/ into internal/port/console/dist
+make console-check # lint and test the console, and check that its committed build is current
 ```
+
+The console needs Node.js 24 and pnpm 12 to build, not to run. After changing `web/`, run `make console` and commit `internal/port/console/dist` with the source; CI fails when they differ. For live reloading, run `pnpm dev` in `web/` against a running weir: `WEIR_SERVER=http://127.0.0.1:8080 pnpm dev`, with `WEIR_MODE=personal` for a personal gateway.
 
 Set `WEIR_TEST_DATABASE_URL` to use an existing database instead of Docker; each test gets its own schema.
 

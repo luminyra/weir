@@ -14,14 +14,14 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/luminyra/weir/internal/domain"
-	"github.com/luminyra/weir/internal/domain/alert"
-
 	"github.com/luminyra/hail"
 	"github.com/luminyra/hail/bot"
 	"github.com/luminyra/obs/otelhail"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/trans"
+
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/alert"
 )
 
 // Table is the hail queue table of the deliveries.

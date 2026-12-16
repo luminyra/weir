@@ -56,6 +56,11 @@ refresh = "10m"
 interval = "24h"
 # alert = true
 
+[console]
+# The web console at /console/ signs in with weir keys; turn it off to
+# serve only the APIs.
+disabled = false
+
 [log]
 level = "info"
 # format = "text"

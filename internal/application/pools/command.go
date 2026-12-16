@@ -7,7 +7,6 @@ import (
 
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
-
 	"github.com/luminyra/weir/internal/domain/pool"
 )
 

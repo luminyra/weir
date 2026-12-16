@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/luminyra/toll"
+	"github.com/luminyra/toll/budget"
+
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/upstream"
-
-	"github.com/luminyra/toll"
-	"github.com/luminyra/toll/budget"
 )
 
 // passUpstream answers /embeddings and /rerank.

@@ -18,17 +18,17 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/luminyra/weir/internal/domain"
-	"github.com/luminyra/weir/internal/domain/access"
-	"github.com/luminyra/weir/internal/domain/upstream"
-
 	"github.com/luminyra/lane"
 	"github.com/luminyra/memo"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll/budget"
-	"github.com/luminyra/weir/internal/application/inference"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 // KeyPrefix is the prefix of weir's API keys.

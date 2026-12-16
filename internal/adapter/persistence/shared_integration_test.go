@@ -9,14 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/access"
-	"github.com/luminyra/weir/internal/domain/upstream"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/luminyra/resil"
+
 	"github.com/luminyra/weir/internal/adapter/catalog"
-	store "github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
+	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 func TestCooldowns(t *testing.T) {
@@ -27,7 +27,7 @@ func TestCooldowns(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
-	if _, err := conn.Exec(ctx, "LISTEN "+store.HealthChannel); err != nil {
+	if _, err := conn.Exec(ctx, "LISTEN "+persistence.HealthChannel); err != nil {
 		t.Fatal(err)
 	}
 
@@ -42,7 +42,7 @@ func TestCooldowns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.ParseCooldown(n.Payload)
+	got, err := persistence.ParseCooldown(n.Payload)
 	if err != nil || got.Target != c.Target || !got.Until.Equal(until) || !got.RateLimit {
 		t.Errorf("notified %+v, %v", got, err)
 	}
@@ -60,7 +60,7 @@ func TestCooldowns(t *testing.T) {
 	quick, cancel2 := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel2()
 	if n, err := conn.WaitForNotification(quick); err == nil && n.Payload != "" {
-		if c, _ := store.ParseCooldown(n.Payload); c.Target == "a|m" {
+		if c, _ := persistence.ParseCooldown(n.Payload); c.Target == "a|m" {
 			t.Errorf("shorter cooldown notified: %s", n.Payload)
 		}
 	}
@@ -76,7 +76,7 @@ func TestCooldowns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c, _ := store.ParseCooldown(n.Payload); c.Clear {
+		if c, _ := persistence.ParseCooldown(n.Payload); c.Clear {
 			if c.Target != "a|m" {
 				t.Errorf("cleared %+v", c)
 			}
@@ -105,7 +105,7 @@ func TestCooldowns(t *testing.T) {
 	}
 
 	// The keys' rate counters live in the migrated table.
-	counters, err := resil.NewSQLCounterStore(db.Pool(), store.CounterTable)
+	counters, err := resil.NewSQLCounterStore(db.Pool(), persistence.CounterTable)
 	if err != nil {
 		t.Fatal(err)
 	}

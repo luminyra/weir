@@ -17,6 +17,8 @@ import (
 
 	"github.com/luminyra/lane"
 	"github.com/luminyra/toll"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/rewrite"
 	"github.com/luminyra/weir/internal/domain/routing"
@@ -24,7 +26,6 @@ import (
 	"github.com/luminyra/weir/internal/domain/usage"
 	"github.com/luminyra/weir/internal/port/gateway/audio"
 	"github.com/luminyra/weir/internal/port/gateway/translate"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // audioAPI is one of OpenAI's audio APIs, which weir passes through to

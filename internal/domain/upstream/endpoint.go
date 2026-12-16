@@ -1,6 +1,8 @@
 package upstream
 
-import "strings"
+import (
+	"strings"
+)
 
 // Op is an upstream operation.
 type Op uint8

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/luminyra/seal"
+
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/adapter/quota"

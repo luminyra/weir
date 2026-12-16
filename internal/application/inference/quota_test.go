@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/luminyra/resil"
+
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 )

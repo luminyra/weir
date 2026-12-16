@@ -1,6 +1,8 @@
 package inference
 
-import "cmp"
+import (
+	"cmp"
+)
 
 // Limits sets each candidate's context window and output limit: the
 // admin's model settings, then the synced catalog; zero is unknown.

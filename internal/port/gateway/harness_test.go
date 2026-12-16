@@ -14,21 +14,21 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/luminyra/weir/internal/domain"
-	"github.com/luminyra/weir/internal/domain/access"
-	"github.com/luminyra/weir/internal/domain/routing"
-	"github.com/luminyra/weir/internal/domain/spend"
-	"github.com/luminyra/weir/internal/domain/upstream"
-	"github.com/luminyra/weir/internal/domain/usage"
-
 	"github.com/luminyra/seal"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
+
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/adapter/quota"
 	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/domain"
+	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/app"
+	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/spend"
+	"github.com/luminyra/weir/internal/domain/upstream"
+	"github.com/luminyra/weir/internal/domain/usage"
 )
 
 // fake is a scripted upstream.

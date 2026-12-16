@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luminyra/weir/internal/domain/alert"
-
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/luminyra/hail"
 	"github.com/luminyra/hail/bot"
 	"github.com/luminyra/toll"
+
+	"github.com/luminyra/weir/internal/domain/alert"
 )
 
 func TestRender(t *testing.T) {

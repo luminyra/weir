@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/luminyra/obs/telemetry"
+
 	"github.com/luminyra/weir/internal/config"
 )
 
