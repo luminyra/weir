@@ -8,9 +8,12 @@ import (
 	"uuid"
 
 	"github.com/luminyra/cask"
+	"github.com/luminyra/disc"
+	discovery "github.com/luminyra/disc/consul"
 	"github.com/luminyra/ioc"
 	"github.com/luminyra/obs/otelcask"
 	"github.com/luminyra/obs/otelresil"
+	"github.com/luminyra/obs/oteltrans"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/srv"
@@ -149,12 +152,22 @@ func registerAdapters(c *ioc.Container) {
 		}
 		return verifier{v}, nil
 	})
+	c.Provide(func(c *ioc.Container) (membership, error) {
+		d, a, err := discovery.Join(c.Need[*config.Config]().Discovery, "weir", nil, c.Need[*slog.Logger]())
+		if err != nil {
+			return membership{}, srv.UsageError(fmt.Errorf("discovery: %w", err))
+		}
+		return membership{discoverer: d, announcer: a}, nil
+	})
 	c.Provide(func(c *ioc.Container) (directory, error) {
 		cfg := c.Need[*config.Config]().Ward
 		if cfg.Address == "" {
 			return directory{}, nil
 		}
-		d, err := ward.Dial(cfg.Issuer, wardsdk.ClientConfig{Address: cfg.Address, SecretKeys: cfg.SecretKeys, Insecure: cfg.Insecure})
+		opts := oteltrans.Client(c.Need[*telemetry.Instruments](), oteltrans.ClientConfig{
+			Name: "ward", Discoverer: c.Need[membership]().discoverer, Metrics: c.Need[*otelresil.Metrics](),
+		})
+		d, err := ward.Connect(cfg.Issuer, wardsdk.ClientConfig{Address: cfg.Address, SecretKeys: cfg.SecretKeys, Insecure: cfg.Insecure}, opts)
 		if err != nil {
 			return directory{}, srv.UsageError(fmt.Errorf("ward: %w", err))
 		}
@@ -175,4 +188,12 @@ func (l leases) claim(ctx context.Context, ttl time.Duration) (bool, error) {
 
 func (l leases) release(ctx context.Context) error {
 	return l.st.ReleaseLease(ctx, l.name, string(l.instance))
+}
+
+// membership is weir's place in service discovery: the discoverer of the
+// disc:/// addresses it calls, and the announcer of its own, each nil
+// without discovery.
+type membership struct {
+	discoverer disc.Discoverer
+	announcer  *disc.Announcer
 }

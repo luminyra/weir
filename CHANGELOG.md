@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-16
+
+Released as `v0.7.0`.
+
+### Added
+
+- `[discovery]` registers weir's listen address in Consul while it is ready and withdraws it before draining, and lets `ward.address` be `disc:///ward`.
+
+### Changed
+
+- Calls to ward go through `obs/oteltrans.Client`: they carry the trace, have a deadline, retry idempotent methods and open a breaker while ward keeps failing.
+- Requires ward sdk v0.7.0, disc consul/v0.5.0 and obs oteltrans/v0.2.0.
+
 ## [0.6.0] - 2026-12-16
 
 Released as `v0.6.0`.

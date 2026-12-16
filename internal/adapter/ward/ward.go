@@ -14,6 +14,7 @@ import (
 	"uuid"
 
 	"github.com/luminyra/seal"
+	"github.com/luminyra/trans/rpc"
 	userv1 "github.com/luminyra/ward/api/gen/go/ward/user/v1"
 	wardsdk "github.com/luminyra/ward/sdk"
 	"github.com/luminyra/weir/internal/domain"
@@ -87,7 +88,13 @@ type Directory struct {
 
 // Dial returns a directory of the ward at issuer, reached at cfg.Address.
 func Dial(issuer string, cfg wardsdk.ClientConfig) (*Directory, error) {
-	c, err := wardsdk.Dial(cfg)
+	return Connect(issuer, cfg, rpc.ClientOptions{TrustStatus: true})
+}
+
+// Connect returns a directory of the ward at issuer, reached at cfg.Address
+// over a connection with opts.
+func Connect(issuer string, cfg wardsdk.ClientConfig, opts rpc.ClientOptions) (*Directory, error) {
+	c, err := wardsdk.Connect(cfg, opts)
 	if err != nil {
 		return nil, err
 	}

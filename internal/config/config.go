@@ -20,6 +20,7 @@ import (
 
 	"github.com/luminyra/cask"
 	"github.com/luminyra/codec/toml"
+	discovery "github.com/luminyra/disc/consul"
 	"github.com/luminyra/hail"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/seal/safe"
@@ -53,6 +54,9 @@ type Config struct {
 	AccessLog bool             `toml:"access_log" env:"ACCESS_LOG" default:"true" reload:"restart" usage:"log every request"`
 	Telemetry telemetry.Config `toml:"telemetry" env:"TELEMETRY" reload:"restart"`
 	Lifecycle srv.Config       `toml:"lifecycle" env:"LIFECYCLE" reload:"restart"`
+	// Discovery registers weir's listen address in Consul while it is
+	// ready, and resolves a ward.address of disc:///ward.
+	Discovery discovery.ServiceConfig `toml:"discovery" env:"DISCOVERY" reload:"restart"`
 	// ReloadInterval is how often the database configuration is read again
 	// in case a notification was missed.
 	ReloadInterval time.Duration `toml:"reload_interval" env:"RELOAD_INTERVAL" default:"1m" reload:"restart" usage:"how often to read members, keys and routes again"`
@@ -417,8 +421,9 @@ type Ward struct {
 	// MemberRoles, when set, are the roles a user needs to be let in at
 	// all; empty lets every user of Apps in as a member.
 	MemberRoles []string `toml:"member_roles" env:"MEMBER_ROLES" usage:"ward app roles that let a user in; empty lets every user in"`
-	// Address is ward's gRPC address, host:port, with which weir checks the
-	// ward apps that applications link to, using SecretKeys.
+	// Address is ward's gRPC address, host:port or disc:///ward with
+	// discovery, with which weir checks the ward apps that applications
+	// link to, using SecretKeys.
 	Address string `toml:"address" env:"ADDRESS" usage:"ward's gRPC address, which checks the apps that applications link to"`
 	// SecretKeys are the ward secret keys (sk_...) of the apps that weir
 	// may link applications to, by app ID.

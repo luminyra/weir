@@ -1,6 +1,7 @@
 package weir
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -116,6 +117,12 @@ func registerService(c *ioc.Container) {
 		cfg, logger, a := c.Need[*config.Config](), c.Need[*slog.Logger](), c.Need[*runtime]()
 		life := cfg.Lifecycle
 		life.Logger = logger
+		announcer := c.Need[membership]().announcer
+		if announcer != nil && life.WithdrawTimeout == 0 {
+			// The announcer withdraws the registration before the service
+			// drains, within its own timeout.
+			life.WithdrawTimeout = cmp.Or(cfg.Discovery.Announce.Timeout, 5*time.Second)
+		}
 		lifecycle := srv.New(life)
 		s := &Service{lifecycle: lifecycle, runtime: a, logger: logger}
 		db := c.Need[*cask.DB]()
@@ -152,6 +159,9 @@ func registerService(c *ioc.Container) {
 			// No ReadTimeout or WriteTimeout: they would cut streams short.
 		})
 		lifecycle.Add(srv.Serve("public", servers["public"]))
+		if announcer != nil {
+			lifecycle.Add(srv.Serve("announce", announcer))
+		}
 		addWorkers(c, lifecycle, a)
 		if started := c.Need[Options]().Started; started != nil {
 			lifecycle.Add(srv.Hook("started", func(context.Context) error {
