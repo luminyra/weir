@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-16
+
+Released as `v0.8.0`.
+
 ### Added
 
 - A web console at `/console/`, embedded in the binary. With an admin key it covers the whole gateway: overview, usage and recent requests, providers and credential pools, quotas and test requests, routes and their live status, model prices, members, keys, applications, projects, budgets, alert endpoints and the audit log. Other keys see their own keys, budgets and usage. `console.disabled` turns it off.
