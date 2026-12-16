@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-16
+
+Released as `v0.12.0`.
+
 ### Added
 
 - Built-in models for every provider preset and cloud platform: context windows, output limits, modalities and prices, with cache, long-context and service-tier rates, each with the vendor's pricing page and the day it was checked (2026-12-16). They price models after the synced LiteLLM list and before `pricing.litellm_file`, so an offline gateway prices them too. `make catalog` regenerates the list from LiteLLM and models.dev.
@@ -19,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - The console's route form said a lower `priority` goes first; the higher one does.
+- The console image installs with `pnpm-workspace.yaml`, whose release-age exception it ignored.
 
 ## [0.11.0] - 2026-12-16
 
