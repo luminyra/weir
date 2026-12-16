@@ -23,6 +23,7 @@ import (
 
 	"github.com/luminyra/weir/internal/adapter/alerts"
 	"github.com/luminyra/weir/internal/adapter/catalog"
+	"github.com/luminyra/weir/internal/adapter/catalog/presets"
 	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/adapter/provider"
@@ -132,7 +133,16 @@ func registerAdapters(c *ioc.Container) {
 		prices := pricing.New()
 		return prices, loadPrices(prices, c.Need[*config.Config]().Pricing, c.Need[*slog.Logger]())
 	})
-	c.Provide(func(*ioc.Container) (*catalog.Catalog, error) { return &catalog.Catalog{}, nil })
+	c.Provide(func(*ioc.Container) (*catalog.Catalog, error) {
+		// The presets' metadata does not depend on the yuan rate.
+		models, err := presets.Load(0)
+		if err != nil {
+			return nil, err
+		}
+		cat := &catalog.Catalog{}
+		cat.SetPresets(presets.Info(models))
+		return cat, nil
+	})
 	c.Provide(func(*ioc.Container) (*provider.Wire, error) { return provider.NewWire(), nil })
 	c.Provide(func(c *ioc.Container) (*catalog.Syncer, error) {
 		return newSyncer(c.Need[*config.Config]().Catalog, c.Need[*persistence.Store](), c.Need[*telemetry.Instruments](), c.Need[*otelresil.Metrics]()), nil

@@ -158,9 +158,14 @@ func (w *world) Spread(context.Context) error {
 // prices prices models in the world.
 type prices struct{ w *world }
 
-func (p prices) Lookup(model, preset string, _ time.Time) (toll.Price, bool) {
-	price, ok := p.w.prices[preset+"|"+model]
+func (p prices) Lookup(model, preset string, at time.Time) (toll.Price, bool) {
+	price, _, ok := p.Find(model, preset, at)
 	return price, ok
+}
+
+func (p prices) Find(model, preset string, _ time.Time) (toll.Price, string, bool) {
+	price, ok := p.w.prices[preset+"|"+model]
+	return price, PricePreset, ok
 }
 
 func newService() (*Service, *world) {

@@ -262,4 +262,18 @@ func TestCatalog(t *testing.T) {
 	if _, ok := c.Lookup("openai/none"); ok || c.Len() != 1 {
 		t.Error("unknown model found")
 	}
+	// The presets fill in what the synced metadata lacks.
+	c.SetPresets(map[string]Info{"gpt-y": {Context: 9}, "zhipu/glm-x": {Context: 3}, "glm-x": {Context: 2}})
+	if i, _ := c.Lookup("gpt-y"); i.Context != 1 {
+		t.Error("a preset beat the synced metadata")
+	}
+	if i, ok := c.Lookup("zhipu/glm-x"); !ok || i.Context != 3 {
+		t.Error("preset by vendor", i, ok)
+	}
+	if i, ok := c.Lookup("other/glm-x"); !ok || i.Context != 2 {
+		t.Error("preset by bare name", i, ok)
+	}
+	if c.Len() != 2 {
+		t.Errorf("len %d", c.Len())
+	}
 }

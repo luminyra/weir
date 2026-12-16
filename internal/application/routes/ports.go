@@ -62,6 +62,24 @@ type Catalog interface {
 // Prices prices models. *pricing.Prices implements it.
 type Prices interface {
 	Lookup(model, preset string, at time.Time) (toll.Price, bool)
+	// Find is Lookup that names the source of the price: PriceCustom,
+	// PriceCatalogFile, PriceSynced, PricePreset or PriceLiteLLM.
+	Find(model, preset string, at time.Time) (toll.Price, string, bool)
+}
+
+// The sources of a price, from the first weir asks to the last.
+const (
+	PriceCustom      = "custom"       // set by an admin, kept in the database
+	PriceCatalogFile = "catalog_file" // pricing.catalog_file
+	PriceSynced      = "synced"       // the synced LiteLLM price list
+	PricePreset      = "preset"       // the built-in model presets
+	PriceLiteLLM     = "litellm_file" // pricing.litellm_file
+)
+
+// Presets are the built-in models of the provider presets.
+// *presets.Catalog implements it.
+type Presets interface {
+	Models() []PresetModel
 }
 
 // Syncer syncs the public model catalogs. *catalog.Syncer implements it.

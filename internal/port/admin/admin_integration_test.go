@@ -23,6 +23,7 @@ import (
 	"github.com/luminyra/toll/budget"
 
 	"github.com/luminyra/weir/internal/adapter/catalog"
+	"github.com/luminyra/weir/internal/adapter/catalog/presets"
 	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/adapter/pricing"
@@ -1499,4 +1500,42 @@ func (trustedWard) VerifyApp(_ context.Context, issuer, id string) error {
 		return domain.ErrInvalid
 	}
 	return nil
+}
+
+func TestPresetModels(t *testing.T) {
+	h := newHarness(t)
+	models, err := presets.Load(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.prices.SetPresets(models); err != nil {
+		t.Fatal(err)
+	}
+	r := h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/presets/models?preset=zhipu", ""))
+	got := list(r.v, "models")
+	if len(got) == 0 || str(got[0], "preset") != "zhipu" || str(got[0], "currency") != "CNY" || str(got[0], "price_source") != "preset" ||
+		got[0].(map[string]any)["listed_price"] == nil || str(got[0], "source") == "" {
+		t.Fatalf("models: %s", r.body)
+	}
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers", `{"name":"glm-cn","preset":"zhipu","credential":"sk-z"}`))
+	r = h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/presets/routes", `{"provider":"glm-cn","models":["glm-5.4"]}`))
+	if c := list(r.v, "created"); len(c) != 1 || str(c[0], "name") != "glm" {
+		t.Errorf("apply: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "POST", "/weir/v1/admin/presets/routes", `{"provider":"glm-cn","models":["glm-5.4"]}`))
+	if len(list(r.v, "created")) != 0 || len(list(r.v, "skipped")) != 1 {
+		t.Errorf("apply again: %s", r.body)
+	}
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/presets/models?preset=zhipu", ""))
+	if rts := got[0].(map[string]any); str(rts, "model") == "glm-5.4" {
+		if l := list(list(r.v, "models")[0].(map[string]any), "routes"); len(l) != 1 {
+			t.Errorf("routes of the model: %s", r.body)
+		}
+	}
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/presets/routes", `{"provider":"nope"}`))
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/presets/routes", `{`))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/catalog/models/zhipu%2Fglm-5.4", ""))
+	if r.v["price"] == nil {
+		t.Errorf("preset price in the catalog: %s", r.body)
+	}
 }

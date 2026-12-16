@@ -18,6 +18,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/luminyra/weir/internal/adapter/catalog"
+	"github.com/luminyra/weir/internal/adapter/catalog/presets"
 	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/application/inference"
@@ -61,6 +62,13 @@ func loadPrices(prices *pricing.Prices, p config.Pricing, logger *slog.Logger) e
 		return fmt.Errorf("pricing.catalog_file: %w", err)
 	}
 	prices.SetFallback(p.Fallback.Price())
+	models, err := presets.Load(p.CNYPerUSD)
+	if err != nil {
+		return err
+	}
+	if err := prices.SetPresets(models); err != nil {
+		return err
+	}
 	if p.LiteLLMFile != "" {
 		n, err := prices.LoadLiteLLM(p.LiteLLMFile)
 		if err != nil {

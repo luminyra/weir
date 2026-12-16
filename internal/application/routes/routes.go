@@ -32,6 +32,8 @@ type Service struct {
 	Catalog Catalog
 	Prices  Prices
 	Syncer  Syncer
+	// Presets may be nil: then weir offers no built-in models.
+	Presets Presets
 	Alerts  Alerts
 	Changes Changes
 	// AlertCatalog alerts when a sync changes a catalog.

@@ -1,6 +1,7 @@
 // Package pricing prices requests with toll: from the model prices kept in
 // the database, then the configured catalog, then the synced LiteLLM price
-// list, then an imported LiteLLM price list file.
+// list, then the built-in model presets, then an imported LiteLLM price
+// list file.
 package pricing
 
 import (
@@ -12,6 +13,8 @@ import (
 
 	"github.com/luminyra/toll"
 
+	"github.com/luminyra/weir/internal/adapter/catalog/presets"
+	"github.com/luminyra/weir/internal/application/routes"
 	"github.com/luminyra/weir/internal/domain/routing"
 )
 
@@ -21,6 +24,8 @@ type Prices struct {
 	overrides atomic.Pointer[map[string]toll.Price]
 	config    atomic.Pointer[toll.Catalog]
 	synced    atomic.Pointer[toll.Catalog]
+	presets   atomic.Pointer[toll.Catalog]
+	models    atomic.Pointer[[]routes.PresetModel]
 	litellm   atomic.Pointer[toll.Catalog]
 	fallback  atomic.Pointer[toll.Price]
 }
@@ -65,6 +70,26 @@ func (p *Prices) SetSynced(entries []toll.Entry) error {
 		return err
 	}
 	p.synced.Store(c)
+	return nil
+}
+
+// SetPresets replaces the built-in models of the provider presets,
+// whose prices are in US dollars.
+func (p *Prices) SetPresets(models []routes.PresetModel) error {
+	c, err := toll.NewCatalog(presets.Entries(models))
+	if err != nil {
+		return fmt.Errorf("model presets: %w", err)
+	}
+	p.presets.Store(c)
+	p.models.Store(&models)
+	return nil
+}
+
+// Models returns the built-in models of the provider presets.
+func (p *Prices) Models() []routes.PresetModel {
+	if m := p.models.Load(); m != nil {
+		return *m
+	}
 	return nil
 }
 
@@ -114,23 +139,44 @@ func (p *Prices) Resolve(model, preset string, at time.Time) (price toll.Price, 
 
 // Lookup returns the price of an upstream model of a provider preset. It
 // tries the model's name, then "<preset>/<model>" for price lists that
-// prefix names with the provider.
+// prefix names with the provider; the built-in presets, which may price
+// one model differently per vendor, try "<preset>/<model>" first.
 func (p *Prices) Lookup(model, preset string, at time.Time) (toll.Price, bool) {
+	price, _, ok := p.Find(model, preset, at)
+	return price, ok
+}
+
+// Find is Lookup that names the source of the price, one of the
+// routes.Price* names.
+func (p *Prices) Find(model, preset string, at time.Time) (toll.Price, string, bool) {
 	if price, ok := (*p.overrides.Load())[strings.ToLower(model)]; ok {
-		return price, true
+		return price, routes.PriceCustom, true
 	}
-	for _, c := range []*toll.Catalog{p.config.Load(), p.synced.Load(), p.litellm.Load()} {
-		if c == nil {
+	for _, src := range []struct {
+		name    string
+		c       *toll.Catalog
+		vendor1 bool
+	}{
+		{routes.PriceCatalogFile, p.config.Load(), false},
+		{routes.PriceSynced, p.synced.Load(), false},
+		{routes.PricePreset, p.presets.Load(), true},
+		{routes.PriceLiteLLM, p.litellm.Load(), false},
+	} {
+		if src.c == nil {
 			continue
 		}
-		if price, ok := c.Lookup(model, at); ok {
-			return price, true
-		}
+		names := []string{model}
 		if preset != "" {
-			if price, ok := c.Lookup(preset+"/"+model, at); ok {
-				return price, true
+			names = append(names, preset+"/"+model)
+			if src.vendor1 {
+				names[0], names[1] = names[1], names[0]
+			}
+		}
+		for _, name := range names {
+			if price, ok := src.c.Lookup(name, at); ok {
+				return price, src.name, true
 			}
 		}
 	}
-	return toll.Price{}, false
+	return toll.Price{}, "", false
 }

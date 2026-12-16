@@ -29,7 +29,9 @@ const adminUsage = `usage: weir admin <resource> <command> [flags]
   alerts                                  list | get | create | update | delete, as above; test <id>
   budgets                                 list | get <subject> | set <subject> <window>=<usd>... | delete <subject>
   catalog                                 status | sync | get <model>: the synced models.dev and LiteLLM catalogs
-  usage | audit | status | presets        read; usage recent lists requests, -trace keeps the
+  presets                                 the provider presets; models [<preset>] lists the built-in models
+                                          and prices; routes <provider> [<model>...] creates their routes
+  usage | audit | status                  read; usage recent lists requests, -trace keeps the
                                           one of a trace ID
 
   Lists come in pages: -limit sets the page size, -after the cursor a previous
@@ -83,7 +85,22 @@ func Admin(ctx context.Context, args []string, env Env) error {
 	var method, path string
 	var payload []byte
 	switch resource {
-	case "status", "presets", "audit":
+	case "presets":
+		switch {
+		case verb == "list" && len(pos) == 0:
+			method, path = http.MethodGet, base
+		case verb == "models" && len(pos) <= 1:
+			method, path = http.MethodGet, base+"/models"
+			if len(pos) == 1 {
+				path += "?preset=" + url.QueryEscape(pos[0])
+			}
+		case verb == "routes" && len(pos) >= 1:
+			payload, _ = json.Marshal(map[string]any{"provider": pos[0], "models": pos[1:]})
+			method, path = http.MethodPost, base+"/routes"
+		default:
+			return usageErr("weir admin presets [models [<preset>] | routes <provider> [<model>...]]")
+		}
+	case "status", "audit":
 		method, path = http.MethodGet, base
 		if verb != "list" {
 			return usageErr("weir admin %s takes no command", resource)

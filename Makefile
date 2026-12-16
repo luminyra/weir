@@ -11,7 +11,7 @@ WORKSPACE := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))../go.work)
 export GOWORK ?= $(if $(wildcard $(WORKSPACE)),$(WORKSPACE),off)
 
 .DEFAULT_GOAL := help
-.PHONY: help fmt fmt-check tidy vet fix test integration cover check vuln bench build run image web web-check
+.PHONY: help fmt fmt-check tidy vet fix test integration cover check vuln bench build run image web web-check catalog
 
 help: ## List targets
 	@awk 'BEGIN { FS = ":.*## " } /^[a-z-]+:.*## / { printf "  %-12s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -52,6 +52,9 @@ vuln: ## Scan for reachable vulnerabilities
 	govulncheck ./...
 
 check: fmt-check tidy vet fix cover ## Run the repository checks
+
+catalog: ## Regenerate the built-in model presets from LiteLLM and models.dev; review the diff
+	GOWORK=off $(GO) run scripts/catalog.go
 
 bench: ## Benchmark the hot paths
 	$(GO) test -run='^$$' -bench=. -benchmem -count=$(COUNT) ./internal/...

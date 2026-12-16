@@ -312,17 +312,26 @@ func DecodeEntries(data jsontext.Value) ([]toll.Entry, error) {
 	return out, err
 }
 
-// Catalog holds the synced metadata in memory. It is safe for concurrent
-// use.
+// Catalog holds the synced metadata in memory, over the built-in
+// presets' metadata. It is safe for concurrent use.
 type Catalog struct {
-	mu   sync.RWMutex
-	info map[string]Info
+	mu      sync.RWMutex
+	info    map[string]Info
+	presets map[string]Info
 }
 
-// Set replaces the metadata.
+// Set replaces the synced metadata.
 func (c *Catalog) Set(info map[string]Info) {
 	c.mu.Lock()
 	c.info = info
+	c.mu.Unlock()
+}
+
+// SetPresets replaces the built-in presets' metadata, which Lookup
+// returns for the models the synced metadata lacks.
+func (c *Catalog) SetPresets(info map[string]Info) {
+	c.mu.Lock()
+	c.presets = info
 	c.mu.Unlock()
 }
 
@@ -332,19 +341,30 @@ func (c *Catalog) Lookup(model string) (Info, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	key := strings.ToLower(model)
-	if i, ok := c.info[key]; ok {
-		return i, true
-	}
-	if _, rest, ok := strings.Cut(key, "/"); ok {
-		i, ok := c.info[rest]
-		return i, ok
+	_, rest, cut := strings.Cut(key, "/")
+	for _, m := range []map[string]Info{c.info, c.presets} {
+		if i, ok := m[key]; ok {
+			return i, true
+		}
+		if cut {
+			if i, ok := m[rest]; ok {
+				return i, true
+			}
+		}
 	}
 	return Info{}, false
 }
 
-// Len returns how many models the catalog knows.
+// Len returns how many models the catalog knows: the synced ones and
+// the presets' others.
 func (c *Catalog) Len() int {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return len(c.info)
+	n := len(c.info)
+	for k := range c.presets {
+		if _, ok := c.info[k]; !ok && !strings.Contains(k, "/") {
+			n++
+		}
+	}
+	return n
 }

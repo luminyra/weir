@@ -110,6 +110,10 @@ func TestAdminCommands(t *testing.T) {
 		{[]string{"catalog", "status"}, "GET", "/weir/v1/admin/catalog", ""},
 		{[]string{"catalog", "sync"}, "POST", "/weir/v1/admin/catalog/sync", ""},
 		{[]string{"catalog", "get", "openai/gpt-x"}, "GET", "/weir/v1/admin/catalog/models/openai/gpt-x", ""},
+		{[]string{"presets"}, "GET", "/weir/v1/admin/presets", ""},
+		{[]string{"presets", "models"}, "GET", "/weir/v1/admin/presets/models", ""},
+		{[]string{"presets", "models", "zhipu"}, "GET", "/weir/v1/admin/presets/models", ""},
+		{[]string{"presets", "routes", "glm", "glm-5.4"}, "POST", "/weir/v1/admin/presets/routes", `{"provider":"glm","models":["glm-5.4"]}`},
 	} {
 		if err := Admin(t.Context(), tc.args, env); err != nil {
 			t.Errorf("%v: %v", tc.args, err)
@@ -171,6 +175,7 @@ func TestAdminUsageErrors(t *testing.T) {
 		{"members", "create", "-data", "{"}, {"members", "create", "-data", "{}", "a=b"}, {"members", "create", "novalue"},
 		{"members", "create", "-f", "/no/such/file"},
 		{"catalog", "get"}, {"catalog", "sync", "now"}, {"catalog", "fly"}, {"routes", "status"}, {"providers", "quota", "a", "b"},
+		{"presets", "routes"}, {"presets", "models", "a", "b"}, {"presets", "fly"},
 		{"members", "-trace", "4bf92f3577b34da6a3ce929d0e0e4736"},
 	} {
 		if err := Admin(t.Context(), args, env); err == nil {

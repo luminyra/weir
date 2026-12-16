@@ -8,6 +8,7 @@ import (
 
 	"github.com/luminyra/toll"
 
+	"github.com/luminyra/weir/internal/application/routes"
 	"github.com/luminyra/weir/internal/domain/routing"
 )
 
@@ -88,5 +89,70 @@ func TestLookupOrder(t *testing.T) {
 	_ = p.SetSynced(nil)
 	if _, ok := p.Lookup("synced", "", now); ok {
 		t.Error("removed synced list still prices")
+	}
+}
+
+func TestPresets(t *testing.T) {
+	p := New()
+	now := time.Now()
+	usd := func(r toll.Rate) *toll.Price { pr := rates(r, r); return &pr }
+	models := []routes.PresetModel{
+		{Preset: "zhipu", Model: "glm-x", Price: usd(toll.DollarPerMillion)},
+		{Preset: "siliconflow", Model: "glm-x", Price: usd(2 * toll.DollarPerMillion)},
+		{Preset: "openai", Model: "gpt-x", Price: usd(3 * toll.DollarPerMillion)},
+		{Preset: "openai", Model: "free-meta"},
+	}
+	if err := p.SetPresets(models); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Models()) != 4 {
+		t.Errorf("models %d", len(p.Models()))
+	}
+	for _, tc := range []struct {
+		model, preset string
+		want          toll.Rate
+		source        string
+	}{
+		{"glm-x", "siliconflow", 2 * toll.DollarPerMillion, routes.PricePreset}, // the vendor's own price first
+		{"glm-x", "zhipu", toll.DollarPerMillion, routes.PricePreset},
+		{"glm-x", "", toll.DollarPerMillion, routes.PricePreset}, // the first vendor prices the bare name
+		{"glm-x", "other", toll.DollarPerMillion, routes.PricePreset},
+	} {
+		price, src, ok := p.Find(tc.model, tc.preset, now)
+		if !ok || src != tc.source || price.Rates[toll.InputTokens] != tc.want {
+			t.Errorf("%s %s: %v %s %v", tc.preset, tc.model, price.Rates, src, ok)
+		}
+	}
+	// Synced prices beat the presets; the LiteLLM file comes after them.
+	if err := p.SetSynced([]toll.Entry{{Model: "gpt-x", Price: rates(9*toll.DollarPerMillion, 9*toll.DollarPerMillion)}}); err != nil {
+		t.Fatal(err)
+	}
+	if price, src, ok := p.Find("gpt-x", "openai", now); !ok || src != routes.PriceSynced || price.Rates[toll.InputTokens] != 9*toll.DollarPerMillion {
+		t.Errorf("synced over preset: %v %s", price.Rates, src)
+	}
+	file := filepath.Join(t.TempDir(), "litellm.json")
+	_ = os.WriteFile(file, []byte(`{"glm-x": {"input_cost_per_token": 0.000008, "output_cost_per_token": 0.000008, "litellm_provider": "zhipu", "mode": "chat"},
+		"lite": {"input_cost_per_token": 0.000008, "output_cost_per_token": 0.000008, "litellm_provider": "x", "mode": "chat"}}`), 0o600)
+	if _, err := p.LoadLiteLLM(file); err != nil {
+		t.Fatal(err)
+	}
+	if _, src, _ := p.Find("glm-x", "zhipu", now); src != routes.PricePreset {
+		t.Errorf("preset over the LiteLLM file: %s", src)
+	}
+	if _, src, _ := p.Find("lite", "", now); src != routes.PriceLiteLLM {
+		t.Errorf("LiteLLM file: %s", src)
+	}
+	p.SetModels([]routing.Model{{Name: "glm-x", Price: usd(5 * toll.DollarPerMillion)}})
+	if _, src, _ := p.Find("glm-x", "zhipu", now); src != routes.PriceCustom {
+		t.Errorf("custom over preset: %s", src)
+	}
+	if err := p.SetCatalog([]toll.Entry{{Model: "gpt-x", Price: rates(1, 1)}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, src, _ := p.Find("gpt-x", "openai", now); src != routes.PriceCatalogFile {
+		t.Errorf("catalog file: %s", src)
+	}
+	if err := p.SetPresets([]routes.PresetModel{{Preset: "a", Model: "m", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: -1}}}}); err == nil {
+		t.Error("bad preset price accepted")
 	}
 }

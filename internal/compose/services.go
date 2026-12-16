@@ -95,7 +95,7 @@ func NewServices(d Deps) *Services {
 	s.Routes = &routes.Service{Repo: st, Endpoints: provider.Resolver{}, Syncer: d.Syncer, Alerts: sender, Changes: s.Changes,
 		AlertCatalog: d.Alerts.Catalog, Logger: d.Logger}
 	if d.Prices != nil {
-		s.Routes.Prices = d.Prices
+		s.Routes.Prices, s.Routes.Presets = d.Prices, d.Prices
 	}
 	if d.Catalog != nil {
 		s.Routes.Catalog = d.Catalog

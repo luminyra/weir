@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Built-in models for every provider preset and cloud platform: context windows, output limits, modalities and prices, with cache, long-context and service-tier rates, each with the vendor's pricing page and the day it was checked (2026-12-16). They price models after the synced LiteLLM list and before `pricing.litellm_file`, so an offline gateway prices them too. `make catalog` regenerates the list from LiteLLM and models.dev.
+- `pricing.cny_per_usd`, default `6.68`: the yuan per dollar that converts the built-in prices of Moonshot, Zhipu, Bailian, Volcengine, MiniMax and SiliconFlow, which stay in yuan in the list.
+- `GET /weir/v1/admin/presets/models` and `weir admin presets models`: the built-in models with the price weir charges and where it comes from; `POST /weir/v1/admin/presets/routes` and `weir admin presets routes`: a route for each chosen model of a provider in one step.
+- `split` on `GET /weir/v1/admin/usage`, which divides each row by a second dimension, and the median time to first token and median and 95th percentile duration of each row.
+- Console charts, with Recharts and a palette checked for color-vision deficiency in light and dark: requests, errors and cost per day, cost by model, latency and the busiest routes on the overview; usage per day by any dimension and tokens per day; routing reasons on Capacity; budget stats.
+- The console's Models & prices page lists the built-in models by provider with search, price source and one-click routes or overrides; the route form suggests known models with their price and context window.
+- The console uses weir's logo and cover art, as its icon, in the sidebar and on the sign-in page, and shows times relative with the exact time on hover.
+
 ### Fixed
 
 - The console's route form said a lower `priority` goes first; the higher one does.

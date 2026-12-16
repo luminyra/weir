@@ -39,3 +39,30 @@ func (a *API) catalogModel(w http.ResponseWriter, r *http.Request, _ *inference.
 	}
 	return reply(w, http.StatusOK, m)
 }
+
+// presetModels lists the built-in models of the provider presets, of one
+// when the preset parameter names it, with the price weir charges.
+func (a *API) presetModels(w http.ResponseWriter, r *http.Request, _ *inference.Principal) error {
+	list, err := a.svc.Routes.PresetModels(r.Context(), r.URL.Query().Get("preset"))
+	if err != nil {
+		return fail(err)
+	}
+	return reply(w, http.StatusOK, map[string]any{"models": list})
+}
+
+// applyPresets creates the preset routes of a provider.
+func (a *API) applyPresets(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {
+	var req routes.ApplyPresets
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	out, err := a.svc.Routes.ApplyPresets(r.Context(), actorOf(p), req)
+	if err != nil {
+		return fail(err)
+	}
+	status := http.StatusOK
+	if len(out.Created) > 0 {
+		status = http.StatusCreated
+	}
+	return reply(w, status, out)
+}

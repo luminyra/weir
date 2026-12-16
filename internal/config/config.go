@@ -389,6 +389,10 @@ type Pricing struct {
 	CatalogFile string `toml:"catalog_file" env:"CATALOG_FILE" usage:"JSON price catalog"`
 	// LiteLLMFile is a copy of LiteLLM's model_prices_and_context_window.json.
 	LiteLLMFile string `toml:"litellm_file" env:"LITELLM_FILE" usage:"LiteLLM price list"`
+	// CNYPerUSD is the yuan per US dollar that converts the built-in
+	// prices of vendors that bill in yuan; zero uses
+	// presets.DefaultCNYPerUSD.
+	CNYPerUSD float64 `toml:"cny_per_usd" env:"CNY_PER_USD" usage:"yuan per US dollar for the built-in yuan prices"`
 	// Fallback prices the models no source prices. Without it a model with
 	// no price is refused to keys under a budget.
 	Fallback *Price `toml:"fallback"`
@@ -410,6 +414,9 @@ func (p *Price) Price() *toll.Price {
 
 // Validate checks the fallback price.
 func (p Pricing) Validate() error {
+	if p.CNYPerUSD < 0 {
+		return fmt.Errorf("pricing.cny_per_usd: must not be negative, got %v", p.CNYPerUSD)
+	}
 	if p.Fallback != nil {
 		if err := p.Fallback.Price().Validate(); err != nil {
 			return fmt.Errorf("pricing.fallback: %w", err)

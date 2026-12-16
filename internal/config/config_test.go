@@ -22,6 +22,7 @@ database.url = "postgres://weir@db/weir"
 gateway.max_attempts = 2
 budgets.time_zone = "Asia/Shanghai"
 pricing.fallback.rates = { input_tokens = "3", output_tokens = "15" }
+pricing.cny_per_usd = 6.9
 `), &c)
 	if err != nil || c.Listen != ":9000" || c.Database.URL != "postgres://weir@db/weir" || c.Gateway.MaxAttempts != 2 {
 		t.Errorf("%+v %v", c, err)
@@ -38,6 +39,12 @@ pricing.fallback.rates = { input_tokens = "3", output_tokens = "15" }
 	}
 	if err := (Pricing{Fallback: &Price{Rates: map[toll.Meter]toll.Rate{"input_tokens": -1}}}).Validate(); err == nil {
 		t.Error("negative fallback accepted")
+	}
+	if c.Pricing.CNYPerUSD != 6.9 {
+		t.Errorf("cny_per_usd = %v", c.Pricing.CNYPerUSD)
+	}
+	if err := (Pricing{CNYPerUSD: -1}).Validate(); err == nil {
+		t.Error("negative yuan rate accepted")
 	}
 	loc, err := c.Budgets.Location()
 	if err != nil || loc.String() != "Asia/Shanghai" {
