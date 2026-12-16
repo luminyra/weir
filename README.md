@@ -217,7 +217,7 @@ Commands that call the API read `WEIR_SERVER` (default `http://localhost:8080`) 
 
 `weir serve` serves a web console at `/console/` on the listen address; `console.disabled = true` turns it off. Sign in with a weir key or, when ward signs members in, a ward access token. An admin key manages the whole gateway: an overview of the last 30 days, usage by any dimension with the recent requests, providers and their credential pools, quotas and test requests, routes with their live status, model prices, members, keys, applications, projects, budgets, alert endpoints and the audit log. Any other key sees its own keys, budgets and usage. The token stays in the tab's session storage unless you ask the console to remember it on that device.
 
-The console is a single-page application in `web/`, built into `internal/port/console/dist` and embedded in the binary, so weir still ships as one file and needs no Node.js to run. It holds no authority of its own: it calls the [admin API](#admin-api) with the key you give it, and settings without a form of their own, such as rewrite rules, quota sources and price tiers, are edited as JSON. It is served with a strict Content Security Policy, no framing and no referrer. It is in English and Chinese, and follows the system's light or dark scheme unless you pick one.
+The console is a single-page application in `internal/port/console/web`, built into `internal/port/console/dist` beside it and embedded in the binary, so weir still ships as one file and needs no Node.js to run. It holds no authority of its own: it calls the [admin API](#admin-api) with the key you give it, and settings without a form of their own, such as rewrite rules, quota sources and price tiers, are edited as JSON. It is served with a strict Content Security Policy, no framing and no referrer. It is in English and Chinese, and follows the system's light or dark scheme unless you pick one.
 
 ## Configuration
 
@@ -797,11 +797,11 @@ Not built yet: remote executors on users' machines bound to the accounts they ho
 make test          # unit tests
 make integration   # unit and integration tests against a disposable PostgreSQL in Docker
 make check         # formatting, tidiness, vet and coverage, integration tests included
-make console       # build the web console from web/ into internal/port/console/dist
+make console       # build the web console from internal/port/console/web into internal/port/console/dist
 make console-check # lint and test the console, and check that its committed build is current
 ```
 
-The console needs Node.js 24 and pnpm 12 to build, not to run. After changing `web/`, run `make console` and commit `internal/port/console/dist` with the source; CI fails when they differ. For live reloading, run `pnpm dev` in `web/` against a running weir: `WEIR_SERVER=http://127.0.0.1:8080 pnpm dev`, with `WEIR_MODE=personal` for a personal gateway.
+The console needs Node.js 24 and pnpm 12 to build, not to run. After changing `internal/port/console/web`, run `make console` and commit `internal/port/console/dist` with the source; CI fails when they differ. For live reloading, run `pnpm dev` in `internal/port/console/web` against a running weir: `WEIR_SERVER=http://127.0.0.1:8080 pnpm dev`, with `WEIR_MODE=personal` for a personal gateway.
 
 Set `WEIR_TEST_DATABASE_URL` to use an existing database instead of Docker; each test gets its own schema.
 

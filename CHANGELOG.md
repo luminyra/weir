@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The console's source moved from `web/` to `internal/port/console/web`, beside the build it produces and the Go package that embeds it.
+
 ## [0.8.0] - 2026-12-16
 
 Released as `v0.8.0`.

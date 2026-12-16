@@ -56,11 +56,11 @@ check: fmt-check tidy vet fix cover ## Run the repository checks
 bench: ## Benchmark the hot paths
 	$(GO) test -run='^$$' -bench=. -benchmem -count=$(COUNT) ./internal/...
 
-console: ## Build the web console from web/ into internal/port/console/dist
-	cd web && pnpm install --frozen-lockfile && pnpm build
+console: ## Build the web console from internal/port/console/web into internal/port/console/dist
+	cd internal/port/console/web && pnpm install --frozen-lockfile && pnpm build
 
 console-check: ## Lint and test the console, and fail if its committed build is stale
-	cd web && pnpm install --frozen-lockfile && pnpm lint && pnpm test && pnpm build
+	cd internal/port/console/web && pnpm install --frozen-lockfile && pnpm lint && pnpm test && pnpm build
 	@test -z "$$(git status --porcelain -- internal/port/console/dist)" || \
 		{ git status --short -- internal/port/console/dist; echo "internal/port/console/dist is stale: run make console and commit it"; exit 1; }
 

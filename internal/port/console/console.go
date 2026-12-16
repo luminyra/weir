@@ -1,6 +1,7 @@
-// Package console serves weir's web console: a single-page application,
-// built from web/ into dist/ and embedded in the binary, so that serving
-// it needs neither Node.js nor files on disk. The console holds no
+// Package console serves weir's web console: a single-page application
+// whose source is in web/ and whose build is in dist/, both in this
+// package. The build is embedded in the binary, so that serving it needs
+// neither Node.js nor files on disk. The console holds no
 // authority of its own. It signs in with a key the admin API already
 // takes, or in personal mode with the control key, and calls the same
 // APIs the command line does.

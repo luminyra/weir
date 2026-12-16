@@ -2,7 +2,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, type Plugin } from "vite";
 
-// The build lands in the Go package that embeds it, so `go build` needs
+// The build lands beside this directory, in the Go package that embeds it, so `go build` needs
 // no Node.js. `pnpm dev` proxies the API to the weir at WEIR_SERVER and
 // answers the console's configuration itself, with WEIR_MODE=personal
 // for a personal gateway.
@@ -24,7 +24,7 @@ export default defineConfig({
   base: "./",
   plugins: [react(), tailwindcss(), devConfig()],
   build: {
-    outDir: "../internal/port/console/dist",
+    outDir: "../dist",
     emptyOutDir: true,
     assetsDir: "assets",
   },
