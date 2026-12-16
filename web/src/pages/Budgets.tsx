@@ -1,11 +1,11 @@
-import { Pencil, Plus, Trash2, X } from "lucide-react";
+import { Gauge, Pencil, Plus, ShieldCheck, Trash2, Wallet, X } from "lucide-react";
 import { useState } from "react";
 
 import { type Application, api, type Budget, enc, type Key, type Limit, type Member, type Project } from "../lib/api";
-import { money } from "../lib/format";
+import { money, percent } from "../lib/format";
 import { type T, useT } from "../lib/lang";
 import { listAll, useLoad } from "../lib/use";
-import { Badge, Button, Card, type Column, Combo, Confirm, ErrorNote, Field, FormModal, IconButton, Input, Meter, PageHeader, Select, Table } from "../ui/kit";
+import { Badge, Button, Card, type Column, Combo, Confirm, ErrorNote, Field, FormModal, IconButton, Input, Meter, PageHeader, Select, Stat, Table } from "../ui/kit";
 
 export function windows(t: T): [string, string][] {
   return [
@@ -86,6 +86,11 @@ export function Budgets() {
       ),
     },
   ];
+  const limits = (list.data ?? []).flatMap((b) =>
+    b.limits.map((l) => ({ name: b.name ?? b.subject.split(":")[1], window: l.window, used: Number(l.spent ?? 0) + Number(l.reserved ?? 0), max: Number(l.max) })),
+  );
+  const near = limits.filter((l) => l.max > 0 && l.used / l.max >= 0.8).length;
+  const fullest = limits.filter((l) => l.max > 0).sort((a, b) => b.used / b.max - a.used / a.max)[0];
   return (
     <>
       <PageHeader
@@ -98,6 +103,13 @@ export function Budgets() {
         }
       />
       <ErrorNote error={list.error} />
+      {(list.data?.length ?? 0) > 0 && (
+        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3">
+          <Stat icon={ShieldCheck} label={t("Budgets", "预算")} value={list.data?.length ?? 0} sub={t(`${limits.length} limits`, `共 ${limits.length} 条限额`)} />
+          <Stat icon={Gauge} label={t("Near their limit", "接近上限")} value={near} sub={t("at 80% or more", "已用 80% 及以上")} />
+          <Stat icon={Wallet} label={t("Fullest", "使用率最高")} value={fullest ? percent(fullest.used, fullest.max) : "—"} sub={fullest ? `${fullest.name} · ${windows(t).find(([w]) => w === fullest.window)?.[1] ?? fullest.window}` : undefined} />
+        </div>
+      )}
       <Card>
         <Table rows={list.data ?? []} loading={list.loading} columns={columns} rowKey={(b) => b.subject} empty={t("No budgets: spending is unlimited.", "没有预算：花费不受限制。")} />
       </Card>

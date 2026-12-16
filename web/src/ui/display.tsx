@@ -198,15 +198,22 @@ export function Meter({ used, limit, label }: { used: number; limit: number; lab
   );
 }
 
-export function Stat({ label, value, sub, icon: Icon, loading }: { label: string; value: ReactNode; sub?: ReactNode; icon?: LucideIcon; loading?: boolean }) {
+// Stat is a headline number, with a line under it and, optionally, a
+// small trend beside it.
+export function Stat({ label, value, sub, icon: Icon, loading, trend }: { label: string; value: ReactNode; sub?: ReactNode; icon?: LucideIcon; loading?: boolean; trend?: ReactNode }) {
   return (
     <div className="material-small flex flex-col gap-1 bg-surface px-4 py-3.5">
       <span className="flex items-center justify-between gap-2 text-label-12 text-muted">
         {label}
         {Icon && <Icon size={15} aria-hidden="true" />}
       </span>
-      {loading ? <Skeleton className="my-1 h-6 w-24" /> : <FadeIn as="span" className="text-heading-24 tabular-nums">{value}</FadeIn>}
-      {sub && <span className="text-label-12 text-muted">{sub}</span>}
+      <div className="flex items-end justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          {loading ? <Skeleton className="my-1 h-6 w-24" /> : <FadeIn as="span" className="text-heading-24 tabular-nums">{value}</FadeIn>}
+          {sub && <span className="truncate text-label-12 text-muted">{sub}</span>}
+        </div>
+        {trend && !loading && <div className="hidden shrink-0 sm:block">{trend}</div>}
+      </div>
     </div>
   );
 }
@@ -223,4 +230,9 @@ export function BackLink({ href, children }: { href: string; children: ReactNode
       {children}
     </a>
   );
+}
+
+// Logo is weir's mark, the same art as its README and the Luminyra site.
+export function Logo({ className = "" }: { className?: string }) {
+  return <img src={`${import.meta.env.BASE_URL}logo.webp`} alt="" width={64} height={64} className={`rounded-[22%] shadow-base ${className}`} />;
 }

@@ -2,11 +2,10 @@ import { Plus, Power, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { api, enc, type Member } from "../lib/api";
-import { time } from "../lib/format";
 import { useT } from "../lib/lang";
 import { useSession } from "../lib/session";
 import { listAll, useLoad } from "../lib/use";
-import { Badge, Button, Card, type Column, InlineNumber, Confirm, ErrorNote, Field, FormModal, Input, NumberInput, PageHeader, Select, Table } from "../ui/kit";
+import { Badge, Button, Card, type Column, InlineNumber, Confirm, ErrorNote, Field, FormModal, Input, NumberInput, PageHeader, Select, Table, When } from "../ui/kit";
 
 export function Members() {
   const t = useT();
@@ -40,7 +39,7 @@ export function Members() {
       head: t("Concurrency", "并发上限"),
       cell: (m) => <InlineNumber label={t("Concurrency limit", "并发上限")} value={m.max_concurrency} save={(max_concurrency) => patch(m, { max_concurrency })} />,
     },
-    { head: t("Created", "创建于"), cell: (m) => <span className="text-muted">{time(m.created_at)}</span> },
+    { head: t("Created", "创建于"), cell: (m) => <When value={m.created_at} ago /> },
     {
       head: "",
       align: "right",

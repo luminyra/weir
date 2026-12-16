@@ -1,0 +1,39 @@
+import type { PresetModel, Price } from "./api";
+
+// The built-in models of the provider presets, as the admin API lists them.
+export const presetModelsPath = "/weir/v1/admin/presets/models";
+
+// rate reads one meter's rate of a price as a number, or undefined.
+export function rate(p: Price | undefined, meter: string): number | undefined {
+  const v = p?.rates?.[meter];
+  if (v === undefined || v === "") return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+// perMillion writes a rate in dollars per million briefly: $3, $0.15, $0.0028.
+export function perMillion(n: number | undefined, symbol = "$"): string {
+  if (n === undefined) return "—";
+  if (n === 0) return symbol + "0";
+  const digits = n >= 10 ? 1 : n >= 0.1 ? 2 : 4;
+  return symbol + Number(n.toFixed(digits)).toString();
+}
+
+// brief describes a model in a line: input and output per million and
+// the context window.
+export function brief(m: PresetModel): string {
+  const p = m.charged ?? m.price;
+  const parts: string[] = [];
+  const input = rate(p, "input_tokens");
+  const output = rate(p, "output_tokens");
+  if (input !== undefined) parts.push(output ? `${perMillion(input)} / ${perMillion(output)}` : perMillion(input));
+  if (m.info.context) parts.push(tokens(m.info.context));
+  return parts.join(" · ");
+}
+
+// tokens writes a token count briefly: 128k, 1M, 1.05M.
+export function tokens(n: number): string {
+  if (n >= 1e6) return `${Number((n / 1e6).toFixed(2))}M`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
+  return String(n);
+}

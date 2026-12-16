@@ -1,12 +1,13 @@
 import { Braces, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { useState } from "react";
 
-import { api, enc, type Provider, type Route, type Target, type TargetStatus } from "../lib/api";
+import { api, enc, type PresetModel, type Provider, type Route, type Target, type TargetStatus } from "../lib/api";
 import { relative } from "../lib/format";
 import { type T, useT } from "../lib/lang";
+import { brief, presetModelsPath } from "../lib/presets";
 import { go } from "../lib/router";
 import { listAll, useLoad } from "../lib/use";
-import { BackLink, Badge, Button, Card, Combo, type Column, Confirm, ErrorNote, Field, FormModal, IconButton, Input, Mono, NumberInput, PageHeader, Select, Table, TextArea, useJSON } from "../ui/kit";
+import { BackLink, Badge, Button, Card, Combo, type Column, Confirm, ErrorNote, Field, FormModal, IconButton, Input, Mono, NumberInput, PageHeader, Select, Suggest, type Suggestion, Table, TextArea, useJSON } from "../ui/kit";
 
 const kinds = ["chat", "embedding", "rerank", "transcription", "speech"];
 
@@ -203,6 +204,7 @@ function RouteEditor({ open, route, onClose, onSaved }: { open: boolean; route?:
   const t = useT();
   const providers = useLoad(() => (open ? listAll<Provider>("/weir/v1/admin/providers", "providers") : Promise.resolve([])), [open]);
   const routes = useLoad(() => (open ? listAll<Route>("/weir/v1/admin/routes", "routes") : Promise.resolve([])), [open]);
+  const known = useLoad(() => (open ? api.get<{ models: PresetModel[] }>(presetModelsPath).then((r) => r.models ?? []) : Promise.resolve([])), [open]);
   const blank = (): Route => ({ id: "", name: "", kind: "chat", strategy: "priority", stickiness: "auto", targets: [{ provider: "", model: "" }] });
   const [form, setForm] = useState<Route>(route ?? blank());
   const [lastOpen, setLastOpen] = useState(false);
@@ -214,6 +216,16 @@ function RouteEditor({ open, route, onClose, onSaved }: { open: boolean; route?:
   const setTarget = (i: number, patch: Partial<Target>) => set({ targets: form.targets.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
   const providerNames = (providers.data ?? []).map((p) => p.name);
   const routeNames = (routes.data ?? []).map((r) => r.name).filter((n) => n !== form.name);
+  // The known models of a target's provider, of the route's kind, with
+  // their price and context; any provider's when its preset has none.
+  const suggestions = (provider?: string): Suggestion[] => {
+    const preset = (providers.data ?? []).find((p) => p.name === provider)?.preset;
+    const kind = (m: PresetModel) => (m.kind ?? "chat") === form.kind;
+    let list = (known.data ?? []).filter((m) => kind(m) && m.preset === preset);
+    if (list.length === 0) list = (known.data ?? []).filter(kind);
+    const seen = new Set<string>();
+    return list.filter((m) => !seen.has(m.model) && seen.add(m.model)).map((m) => ({ value: m.model, detail: brief(m) }));
+  };
 
   return (
     <FormModal
@@ -277,7 +289,7 @@ function RouteEditor({ open, route, onClose, onSaved }: { open: boolean; route?:
               ) : (
                 <>
                   <Combo aria-label={t("Provider", "供应商")} value={x.provider ?? ""} onValueChange={(v) => setTarget(i, { provider: v })} options={[["", t("provider", "供应商")], ...providerNames.map((n): [string, string] => [n, n])]} />
-                  <Input aria-label={t("Model", "模型")} value={x.model ?? ""} placeholder={t("upstream model", "上游模型")} onChange={(e) => setTarget(i, { model: e.target.value })} />
+                  <Suggest aria-label={t("Model", "模型")} value={x.model ?? ""} placeholder={t("upstream model", "上游模型")} items={suggestions(x.provider)} onValueChange={(v) => setTarget(i, { model: v })} />
                 </>
               )}
               <NumberInput aria-label={t("Priority", "优先级")} min={0} placeholder="P" value={x.priority ?? ""} onValueChange={(n) => setTarget(i, { priority: n ?? undefined })} />

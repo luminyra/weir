@@ -237,6 +237,9 @@ export interface Budget {
 export interface UsageRow {
   group: string;
   name?: string;
+  // split and split_name are the second dimension of a split summary.
+  split?: string;
+  split_name?: string;
   requests: number;
   errors: number;
   input_tokens: number;
@@ -244,6 +247,9 @@ export interface UsageRow {
   cache_write_tokens: number;
   output_tokens: number;
   cost: string;
+  ttft_p50_ms: number;
+  duration_p50_ms: number;
+  duration_p95_ms: number;
 }
 
 export interface Summary {
@@ -341,3 +347,28 @@ export interface Alert {
   has_secret?: boolean;
 }
 
+
+// Price is a toll price: rates in USD per million of each meter.
+export interface Price {
+  rates?: Record<string, string>;
+  tiers?: { above: number; on?: string[]; rates: Record<string, string> }[];
+  service_tiers?: Record<string, unknown>;
+}
+
+// PresetModel is a built-in model of a provider preset, with the price
+// weir charges for it now and where that price comes from.
+export interface PresetModel {
+  preset: string;
+  model: string;
+  route: string;
+  kind?: string;
+  info: { name?: string; context?: number; output?: number; input_modalities?: string[]; reasoning?: boolean; tool_call?: boolean };
+  price?: Price;
+  currency: string;
+  listed_price?: Price;
+  source: string;
+  checked: string;
+  charged?: Price;
+  price_source?: "custom" | "catalog_file" | "synced" | "preset" | "litellm_file";
+  routes?: string[];
+}

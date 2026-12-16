@@ -3,30 +3,43 @@ import { motion } from "motion/react";
 import { useState } from "react";
 
 import { useT } from "../lib/lang";
-import { Button, ErrorNote, Field, Input, Switch } from "../ui/kit";
+import { Button, ErrorNote, Field, Input, Logo, Switch } from "../ui/kit";
 
 export function Login({ error, onSubmit }: { error?: string; onSubmit: (token: string, remember: boolean) => void }) {
   const t = useT();
   const [token, setToken] = useState("");
   const [remember, setRemember] = useState(false);
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden px-4">
-      <div className="pointer-events-none absolute -top-40 left-1/2 size-[36rem] -translate-x-1/2 rounded-full bg-accent-200 opacity-60 blur-3xl" aria-hidden="true" />
+    <div className="grid min-h-screen lg:grid-cols-[1.1fr_1fr]">
+      <aside className="relative hidden overflow-hidden bg-[#f6ead7] lg:block" aria-hidden="true">
+        <motion.img
+          src={`${import.meta.env.BASE_URL}cover.webp`}
+          alt=""
+          className="absolute inset-0 size-full object-cover"
+          initial={{ opacity: 0, scale: 1.04 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
+        />
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#3b2a1a]/55 to-transparent p-10 pt-24 text-white">
+          <p className="text-heading-24">weir</p>
+          <p className="mt-1 max-w-sm text-copy-14 text-white/85">
+            {t("One endpoint for every model your team uses, with routes, budgets and a record of each request.", "团队用到的所有模型，一个入口：路由、预算，每个请求都有记录。")}
+          </p>
+        </div>
+      </aside>
+      <div className="relative flex items-center justify-center px-4 py-10">
       <motion.form
-        initial={{ opacity: 0, y: 8, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.24 }}
-        className="material-medium relative flex w-full max-w-sm flex-col gap-5 bg-surface p-7"
+        className="relative flex w-full max-w-sm flex-col gap-5"
         onSubmit={(e) => {
           e.preventDefault();
           if (token.trim()) onSubmit(token.trim(), remember);
         }}
       >
-        <div className="flex flex-col items-start gap-3">
-          <svg viewBox="0 0 32 32" className="size-10" aria-hidden="true">
-            <rect width="32" height="32" rx="8" className="fill-accent" />
-            <path d="M6 12h20M6 12c3 0 3 8 6 8s3-8 6-8 3 8 6 8" className="stroke-on-accent" strokeWidth="2.5" fill="none" strokeLinecap="round" />
-          </svg>
+        <div className="flex flex-col items-start gap-4">
+          <Logo className="size-12" />
           <div>
             <h1 className="text-heading-24">{t("Sign in to weir", "登录 weir")}</h1>
             <p className="mt-1 text-copy-14 text-muted">
@@ -43,6 +56,7 @@ export function Login({ error, onSubmit }: { error?: string; onSubmit: (token: s
           {t("Sign in", "登录")}
         </Button>
       </motion.form>
+      </div>
     </div>
   );
 }

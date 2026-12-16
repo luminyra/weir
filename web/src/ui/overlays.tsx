@@ -6,6 +6,7 @@ import { Check, CircleAlert, Copy, TriangleAlert, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { type ReactNode, useEffect, useState } from "react";
 
+import { relative, time, when } from "../lib/format";
 import { useT } from "../lib/lang";
 import { Button, ErrorNote, IconButton, focus } from "./display";
 import { backdrop as fade, dialog, enter, leave, popup } from "./motion";
@@ -290,4 +291,15 @@ function Toasts() {
       </Toast.Root>
     );
   });
+}
+
+// When shows a moment briefly, how long ago or the time, with the full
+// date and time on hover.
+export function When({ value, ago }: { value?: string; ago?: boolean }) {
+  if (!value) return <span className="text-muted">—</span>;
+  return (
+    <Tip content={time(value)}>
+      <span className="whitespace-nowrap text-muted tabular-nums">{ago ? relative(value) : when(value)}</span>
+    </Tip>
+  );
 }

@@ -70,3 +70,24 @@ body,
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Chart series, in a fixed order that passed the data-viz palette checks
+   in both schemes (adjacent pairs: CVD ΔE ≥ 11.1, normal vision ≥ 19.4):
+   the brand rose, then blue, aqua, yellow, violet and green. "Other" is
+   gray. Dark steps sit in the dark band and clear 3:1 on the surface; in
+   light, aqua and yellow fall under 3:1, so every chart ships a legend and
+   a table beside it. */
+@layer theme {
+  :root,
+  .light,
+  .dark {
+    --chart-1: light-dark(#c2506a, #d07c8b);
+    --chart-2: light-dark(#257de0, #338ced);
+    --chart-3: light-dark(#00b894, #00a888);
+    --chart-4: light-dark(#f2a600, #d28e05);
+    --chart-5: light-dark(#6a4ce2, #9887ef);
+    --chart-6: light-dark(#008a17, #0aac23);
+    --chart-other: light-dark(oklch(0.741 0 0), oklch(0.482 0 0));
+    --chart-grid: light-dark(oklch(0.946 0 0), oklch(0.27 0 0));
+  }
+}

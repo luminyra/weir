@@ -46,3 +46,43 @@ export function dayAfter(day: string): string {
   d.setUTCDate(d.getUTCDate() + 1);
   return d.toISOString().slice(0, 10);
 }
+
+// compactMoney writes an axis tick: $0, $12, $1.2k.
+export function compactMoney(n: number): string {
+  if (n === 0) return "$0";
+  if (Math.abs(n) >= 1000) return "$" + (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "k";
+  if (Math.abs(n) < 1) return "$" + n.toFixed(2);
+  return "$" + Math.round(n).toLocaleString();
+}
+
+// millis writes a duration: 850 ms, 1.2 s, 2.5 min.
+export function millis(ms: number | undefined): string {
+  if (!ms) return "—";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
+  return `${(ms / 60_000).toFixed(1)} min`;
+}
+
+// percent writes a share: 0%, 0.4%, 12%.
+export function percent(part: number, whole: number): string {
+  if (!whole) return "—";
+  const p = (part / whole) * 100;
+  return p === 0 ? "0%" : p < 1 ? `${p.toFixed(1)}%` : `${Math.round(p)}%`;
+}
+
+// when writes a moment briefly: the time today, else the date and time,
+// with the year only when it differs.
+export function when(v: string | undefined, now = new Date()): string {
+  if (!v) return "—";
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return v;
+  const sameDay = d.toDateString() === now.toDateString();
+  if (sameDay) return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+}

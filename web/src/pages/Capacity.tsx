@@ -1,12 +1,13 @@
-import { RefreshCw } from "lucide-react";
+import { Cable, Hourglass, RefreshCw, Split } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { api, type CredentialCapacity, enc, type Route, type TargetStatus, type UsageRecord } from "../lib/api";
-import { relative, time } from "../lib/format";
+import { percent, relative, time, when } from "../lib/format";
 import { useT } from "../lib/lang";
 import { routingReason } from "../lib/routing-reasons";
 import { listAll, useLoad } from "../lib/use";
-import { Badge, Button, Card, type Column, Combo, ErrorNote, Meter, Mono, PageHeader, Table, Tip } from "../ui/kit";
+import { BarList, color } from "../ui/charts";
+import { Badge, Button, Card, type Column, Combo, ErrorNote, Meter, Mono, PageHeader, Stat, Table, Tip, When } from "../ui/kit";
 
 export function Capacity() {
   const t = useT();
@@ -68,7 +69,7 @@ export function Capacity() {
     { head: t("Wait until", "等待至"), cell: (r) => r.cooling_until ? <Tip content={time(r.cooling_until)}>{relative(r.cooling_until)}</Tip> : "—" },
   ];
   const activityColumns: Column<UsageRecord>[] = [
-    { head: t("Time", "时间"), cell: (r) => <span className="whitespace-nowrap">{time(r.created_at)}</span> },
+    { head: t("Time", "时间"), cell: (r) => <When value={r.created_at} /> },
     { head: t("Route", "路由"), cell: (r) => <Mono>{r.route || "—"}</Mono> },
     { head: t("Status", "状态"), cell: (r) => <Badge tone={r.status >= 400 ? "danger" : "success"}>{r.status} {r.error_kind && routingReason(r.error_kind, t)}</Badge> },
     {
@@ -89,6 +90,16 @@ export function Capacity() {
     { head: t("Last selected upstream", "最后选中的上游"), cell: (r) => [r.provider, r.credential].filter(Boolean).join(" / ") || "—" },
   ];
 
+  const tracked = (capacity.data?.credentials ?? []).filter((c) => c.in_flight !== undefined && !c.disabled);
+  const inFlight = tracked.reduce((n, c) => n + (c.in_flight ?? 0), 0);
+  const limit = tracked.reduce((n, c) => n + c.max_concurrency, 0);
+  const full = tracked.filter((c) => (c.in_flight ?? 0) >= c.max_concurrency).length;
+  const events = (activity.data?.route === route ? activity.data.rows : []).flatMap((r) => r.routing_events ?? []);
+  const reasons = [...events.reduce((m, e) => m.set(e.reason, (m.get(e.reason) ?? 0) + 1), new Map<string, number>()).entries()]
+    .sort((a, b) => b[1] - a[1]);
+  const reasonShares = reasons.slice(0, 5).map(([k, n], i) => ({ key: k, label: routingReason(k, t), value: n, color: color(i) }));
+  if (reasons.length > 5) reasonShares.push({ key: "__other", label: t("Other", "其他"), value: reasons.slice(5).reduce((n, [, v]) => n + v, 0), color: color(-1) });
+
   return (
     <>
       <PageHeader
@@ -96,10 +107,15 @@ export function Capacity() {
         actions={<Button disabled={refreshing} onClick={() => { loadCapacity(); loadTargets(); loadActivity(); routes.reload(); }} icon={RefreshCw}>{t("Refresh", "刷新")}</Button>}
       />
       <ErrorNote error={capacity.error ?? routes.error ?? targets.error ?? activity.error} />
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat icon={Cable} loading={!capacity.data && capacity.loading} label={t("In flight", "在途请求")} value={limit ? `${inFlight} / ${limit}` : "—"} sub={limit ? t(`${percent(inFlight, limit)} of capped capacity`, `占已设上限的 ${percent(inFlight, limit)}`) : t("No capped credentials", "没有设上限的凭据")} />
+        <Stat icon={Hourglass} loading={!capacity.data && capacity.loading} label={t("Full credentials", "已满的凭据")} value={tracked.length ? `${full} / ${tracked.length}` : "—"} />
+        <Stat icon={Split} loading={!activity.data && activity.loading} label={t("Routing events", "路由事件")} value={events.length} sub={t("past hour", "过去一小时")} />
+        <Stat icon={RefreshCw} label={t("As of", "更新时间")} value={capacity.data?.as_of ? when(capacity.data.as_of) : "—"} sub={t("refreshes every 15 s", "每 15 秒刷新")} />
+      </div>
       <Card title={t("Upstream capacity", "上游容量")}>
         <p className="px-4 py-2.5 text-copy-14 text-muted">
           {t("In-flight counts cover capped credentials across all replicas.", "在途数统计所有网关副本中设了并发上限的凭据。")}
-          {capacity.data?.as_of ? ` · ${time(capacity.data.as_of)}` : ""}
         </p>
         <Table rows={capacity.data?.credentials ?? []} columns={capacityColumns} rowKey={(c) => c.credential_id ?? c.provider_id}
           empty={capacity.loading ? t("Loading capacity…", "正在读取容量…") : t("No credential has a concurrency limit.", "还没有设置并发上限的凭据。")} />
@@ -118,6 +134,11 @@ export function Capacity() {
           <Table rows={targets.data?.route === route ? targets.data.data?.status ?? [] : []} columns={targetColumns}
             rowKey={(r) => [r.provider, r.model, r.credential, ...(r.via ?? [])].join("/")}
             empty={targets.loading ? t("Loading targets…", "正在读取目标…") : t("No targets.", "没有路由目标。")} />
+        </Card>
+      )}
+      {reasonShares.length > 0 && (
+        <Card title={t("Why targets were passed over", "目标被跳过的原因")} className="mb-4">
+          <BarList items={reasonShares} format={(v) => String(v)} />
         </Card>
       )}
       <Card title={t("Recent routing activity", "最近路由事件")}>

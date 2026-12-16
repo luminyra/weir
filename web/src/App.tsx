@@ -11,7 +11,7 @@ import { go, useRoute } from "./lib/router";
 import { forgetToken, saveToken, savedToken, type Session, SessionContext, useSession } from "./lib/session";
 import { Login } from "./pages/Login";
 import { pages, type PageDef } from "./pages";
-import { ErrorNote, IconButton, Skeleton, TipProvider, Toaster, focus } from "./ui/kit";
+import { ErrorNote, IconButton, Logo, Skeleton, TipProvider, Toaster, focus } from "./ui/kit";
 import { backdrop, drawer, MotionProvider, popup } from "./ui/motion";
 
 type State =
@@ -180,20 +180,15 @@ function Shell() {
 }
 
 function Brand() {
+  const t = useT();
   return (
     <a href="#/" className={`${focus} flex items-center gap-2.5 rounded-sm`}>
-      <WeirMark />
-      <span className="text-label-16">weir</span>
+      <Logo className="size-8" />
+      <span className="flex flex-col leading-none">
+        <span className="text-label-16">weir</span>
+        <span className="mt-0.5 text-[11px] text-muted">{t("model gateway", "模型网关")}</span>
+      </span>
     </a>
-  );
-}
-
-function WeirMark() {
-  return (
-    <svg viewBox="0 0 32 32" className="size-7" aria-hidden="true">
-      <rect width="32" height="32" rx="8" className="fill-accent" />
-      <path d="M6 12h20M6 12c3 0 3 8 6 8s3-8 6-8 3 8 6 8" className="stroke-on-accent" strokeWidth="2.5" fill="none" strokeLinecap="round" />
-    </svg>
   );
 }
 

@@ -2,10 +2,9 @@ import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { type Application, api, enc, type Project, type Provider } from "../lib/api";
-import { time } from "../lib/format";
 import { useT } from "../lib/lang";
 import { listAll, useLoad } from "../lib/use";
-import { Badge, Button, Card, Check, type Column, Confirm, ErrorNote, Field, FormModal, Input, NumberInput, PageHeader, Table } from "../ui/kit";
+import { Badge, Button, Card, Check, type Column, Confirm, ErrorNote, Field, FormModal, Input, NumberInput, PageHeader, Table, When } from "../ui/kit";
 
 const defaultApp = "00000000-0000-4000-8000-000000000001";
 
@@ -57,7 +56,7 @@ function Apps() {
     },
     { head: t("Concurrency", "并发上限"), cell: (a) => a.max_concurrency || t("Unlimited", "不限") },
     { head: t("State", "状态"), cell: (a) => (a.disabled ? <Badge tone="danger">{t("disabled", "已禁用")}</Badge> : <Badge tone="success">{t("active", "正常")}</Badge>) },
-    { head: t("Created", "创建于"), cell: (a) => <span className="text-muted">{time(a.created_at)}</span> },
+    { head: t("Created", "创建于"), cell: (a) => <When value={a.created_at} ago /> },
     {
       head: "",
       align: "right",
@@ -154,7 +153,7 @@ function Projects() {
   const [name, setName] = useState("");
   const columns: Column<Project>[] = [
     { head: t("Name", "名称"), cell: (p) => <span className="text-label-14">{p.name}</span> },
-    { head: t("Created", "创建于"), cell: (p) => <span className="text-muted">{time(p.created_at)}</span> },
+    { head: t("Created", "创建于"), cell: (p) => <When value={p.created_at} ago /> },
     {
       head: "",
       align: "right",

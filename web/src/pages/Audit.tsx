@@ -1,8 +1,7 @@
 import { type AuditEntry, type Member } from "../lib/api";
-import { time } from "../lib/format";
 import { useT } from "../lib/lang";
 import { listAll, useLoad, usePaged } from "../lib/use";
-import { Badge, Button, Card, type Column, ErrorNote, Mono, PageHeader, Table, Tip } from "../ui/kit";
+import { Badge, Button, Card, type Column, ErrorNote, Mono, PageHeader, Table, Tip, When } from "../ui/kit";
 
 export function Audit() {
   const t = useT();
@@ -10,7 +9,7 @@ export function Audit() {
   const members = useLoad(() => listAll<Member>("/weir/v1/admin/members", "members"), []);
   const who = (e: AuditEntry) => members.data?.find((m) => m.id === e.actor_member_id)?.name ?? e.actor_key_id ?? "weir";
   const columns: Column<AuditEntry>[] = [
-    { head: t("Time", "时间"), cell: (e) => <span className="whitespace-nowrap">{time(e.created_at)}</span> },
+    { head: t("Time", "时间"), cell: (e) => <When value={e.created_at} /> },
     { head: t("Who", "操作者"), cell: who },
     { head: t("Action", "操作"), cell: (e) => <Badge tone={e.action === "delete" ? "danger" : e.action === "create" ? "success" : "neutral"}>{e.action}</Badge> },
     { head: t("Resource", "资源"), cell: (e) => <span>{e.resource} <Mono>{e.resource_id ?? ""}</Mono></span> },

@@ -1,15 +1,18 @@
+import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Checkbox } from "@base-ui/react/checkbox";
 import { Combobox } from "@base-ui/react/combobox";
 import { NumberField } from "@base-ui/react/number-field";
 import { Popover } from "@base-ui/react/popover";
 import { Select as BaseSelect } from "@base-ui/react/select";
 import { Switch as BaseSwitch } from "@base-ui/react/switch";
+import { Toggle } from "@base-ui/react/toggle";
+import { ToggleGroup } from "@base-ui/react/toggle-group";
 import { DayPicker } from "@daypicker/react";
 import { enUS } from "@daypicker/react/locale/en-US";
 import { zhCN } from "@daypicker/react/locale/zh-CN";
 import { CalendarDays, Check as CheckIcon, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { type ReactNode, useCallback, useContext, useState } from "react";
+import { type ReactNode, useCallback, useContext, useId, useState } from "react";
 
 import { LangContext, useT } from "../lib/lang";
 import { ErrorNote, focus } from "./display";
@@ -34,8 +37,8 @@ const surface = "rounded-sm bg-sunk text-ink shadow-base transition-shadow";
 const control = `w-full ${surface} px-3 placeholder:text-muted ${focus} disabled:opacity-60`;
 const height = (compact?: boolean) => (compact ? "h-7 text-label-12" : "h-9 text-copy-14");
 
-export function Input({ compact, ...props }: React.InputHTMLAttributes<HTMLInputElement> & { compact?: boolean }) {
-  return <input {...props} className={`${control} ${height(compact)}`} />;
+export function Input({ compact, className = "", ...props }: React.InputHTMLAttributes<HTMLInputElement> & { compact?: boolean }) {
+  return <input {...props} className={`${control} ${height(compact)} ${className}`} />;
 }
 
 export function TextArea({ tall, ...props }: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { tall?: boolean }) {
@@ -157,6 +160,43 @@ export function Combo({ options, value, onValueChange, disabled, required, compa
         )}
       </AnimatePresence>
     </Combobox.Root>
+  );
+}
+
+// Suggestion is a value Suggest offers, with a detail shown beside it.
+export interface Suggestion {
+  value: string;
+  detail?: ReactNode;
+}
+
+// Suggest is a text input that offers values as you type, such as the
+// upstream models weir knows; any other text is kept as typed.
+export function Suggest({ items, value, onValueChange, required, compact, placeholder, "aria-label": label }: { items: Suggestion[]; value: string; onValueChange: (value: string) => void; required?: boolean; compact?: boolean; placeholder?: string; "aria-label"?: string }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  return (
+    <Autocomplete.Root items={items} value={value} onValueChange={(v) => onValueChange(v)} itemToStringValue={(s: Suggestion) => s.value} openOnInputClick open={open} onOpenChange={setOpen} limit={50}>
+      <Autocomplete.Input aria-label={label} required={required} placeholder={placeholder} spellCheck={false} className={`${control} ${height(compact)} font-mono text-[13px]`} />
+      <AnimatePresence>
+        {open && items.length > 0 && (
+          <Autocomplete.Portal keepMounted>
+            <Autocomplete.Positioner sideOffset={4} align="start" className="z-50 outline-none">
+              <Autocomplete.Popup render={animated} className={`${popup} w-max min-w-(--anchor-width) max-w-[min(32rem,var(--available-width))] max-h-[min(20rem,var(--available-height))]`}>
+                <Autocomplete.Empty className="px-2 py-3 text-copy-14 text-muted empty:hidden">{t("No known model matches; the text is kept as typed.", "没有匹配的已知模型，将按输入原样使用。")}</Autocomplete.Empty>
+                <Autocomplete.List>
+                  {(s: Suggestion) => (
+                    <Autocomplete.Item key={s.value} value={s} className={`${row} justify-between gap-4`}>
+                      <span className="truncate font-mono text-[13px]">{s.value}</span>
+                      {s.detail && <span className="shrink-0 text-label-12 text-muted tabular-nums">{s.detail}</span>}
+                    </Autocomplete.Item>
+                  )}
+                </Autocomplete.List>
+              </Autocomplete.Popup>
+            </Autocomplete.Positioner>
+          </Autocomplete.Portal>
+        )}
+      </AnimatePresence>
+    </Autocomplete.Root>
   );
 }
 
@@ -351,4 +391,25 @@ function toDay(d: Date): string {
 
 function format(day: string, lang: string): string {
   return fromDay(day).toLocaleDateString(lang === "zh" ? "zh-CN" : "en", { year: "numeric", month: "short", day: "numeric" });
+}
+
+// Segmented picks one of a few views, such as a chart's measure; the
+// highlight slides to the chosen one.
+export function Segmented<K extends string>({ value, onValueChange, options, "aria-label": label }: { value: K; onValueChange: (k: K) => void; options: [K, ReactNode][]; "aria-label"?: string }) {
+  const id = useId();
+  return (
+    <ToggleGroup
+      aria-label={label}
+      value={[value]}
+      onValueChange={(v) => v[0] && onValueChange(v[0] as K)}
+      className="inline-flex gap-0.5 rounded-sm bg-neutral-200 p-0.5"
+    >
+      {options.map(([k, text]) => (
+        <Toggle key={k} value={k} className={`${focus} relative h-7 cursor-pointer rounded-[6px] px-2.5 text-label-12 text-muted transition-colors hover:text-ink data-[pressed]:text-ink`}>
+          {value === k && <motion.span layoutId={`seg-${id}`} className="absolute inset-0 rounded-[6px] bg-surface shadow-base" transition={{ type: "spring", bounce: 0.15, duration: 0.3 }} />}
+          <span className="relative">{text}</span>
+        </Toggle>
+      ))}
+    </ToggleGroup>
+  );
 }

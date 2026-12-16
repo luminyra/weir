@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { count, dayAfter, money, utcDay } from "./format.ts";
+import { compactMoney, count, dayAfter, millis, money, percent, utcDay } from "./format.ts";
 
 test("money shows dollars, with more digits below one", () => {
   assert.equal(money("12.5"), "$12.50");
@@ -21,4 +21,17 @@ test("days are UTC, as weir groups usage", () => {
   assert.equal(utcDay(0, now), "2026-03-01");
   assert.equal(utcDay(1, now), "2026-02-28");
   assert.equal(dayAfter("2026-12-31"), "2027-01-01");
+});
+
+test("axis money, durations and shares stay short", () => {
+  assert.equal(compactMoney(0), "$0");
+  assert.equal(compactMoney(0.5), "$0.50");
+  assert.equal(compactMoney(42.4), "$42");
+  assert.equal(compactMoney(1250), "$1.3k");
+  assert.equal(millis(0), "—");
+  assert.equal(millis(850), "850 ms");
+  assert.equal(millis(1234), "1.2 s");
+  assert.equal(percent(1, 0), "—");
+  assert.equal(percent(1, 400), "0.3%");
+  assert.equal(percent(1, 4), "25%");
 });
