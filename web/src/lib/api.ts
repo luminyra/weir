@@ -1,7 +1,11 @@
-// The console talks to the same weir that serves it. Paths resolve
-// against the console's own URL, so a weir behind a path prefix works:
-// /prefix/console/ calls /prefix/weir/v1/....
-const root = new URL("../", window.location.href);
+import { serverURL } from "./server";
+
+// The console is deployed apart from weir. config.json, beside
+// index.html, names the weir it talks to; without it, or without a
+// server in it, the console calls its own origin, as when one reverse
+// proxy serves both. A server with a path, such as
+// https://example.com/weir/, prefixes the API's paths.
+let root = new URL("/", window.location.href);
 
 export class ApiError extends Error {
   constructor(
@@ -12,11 +16,8 @@ export class ApiError extends Error {
   }
 }
 
-export type Mode = "team" | "personal";
-
 export interface ConsoleConfig {
-  mode: Mode;
-  version: string;
+  server: string;
 }
 
 let token = "";
@@ -25,10 +26,14 @@ export function setToken(value: string) {
   token = value;
 }
 
+// config reads config.json and points the API at its server.
 export async function config(): Promise<ConsoleConfig> {
-  const res = await fetch(new URL("console/config.json", root));
+  const res = await fetch(new URL("config.json", document.baseURI), { cache: "no-store" });
+  if (res.status === 404) return { server: root.href };
   if (!res.ok) throw new ApiError(res.status, res.statusText);
-  return res.json();
+  const cfg: Partial<ConsoleConfig> = await res.json();
+  if (cfg.server) root = serverURL(cfg.server, window.location.href);
+  return { server: root.href };
 }
 
 type Query = Record<string, string | number | boolean | undefined>;
@@ -55,8 +60,7 @@ export async function request<T>(method: string, path: string, body?: unknown, q
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
-// weir answers errors as problem details ({title, status, detail}); the
-// personal control endpoints answer in plain text.
+// weir answers errors as problem details ({title, status, detail}).
 export function errorMessage(text: string): string {
   try {
     const v = JSON.parse(text);
@@ -303,14 +307,3 @@ export interface Alert {
   has_secret?: boolean;
 }
 
-
-// A subscription account's allowance in personal mode. Percentages:
-// used and remaining of limit 100.
-export interface AccountQuota {
-  account: string;
-  plan?: string;
-  windows?: (QuotaWindow & { model?: string; remaining: number; span?: number })[];
-  read_at?: string;
-  error?: string;
-  unsupported?: boolean;
-}

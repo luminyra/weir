@@ -106,6 +106,7 @@ func TestServe(t *testing.T) {
 		"WEIR_PROBE_MIN_BACKOFF":             "100ms",
 		"WEIR_CATALOG_ALERT":                 "true",
 		"WEIR_QUOTA_INTERVAL":                "100ms",
+		"WEIR_ADMIN_CORS_ORIGINS":            "https://console.example.com",
 	}
 	var priceMu sync.Mutex
 	inputCost := "0.000002"
@@ -213,9 +214,21 @@ func TestServe(t *testing.T) {
 		return status == 200
 	})
 
-	// The console is served beside the APIs and needs no key to load.
-	if status, body := call(t, "", "GET", public+"/console/config.json", ""); status != 200 || !strings.Contains(body, `"mode":"team"`) {
-		t.Errorf("console config: %d %s", status, body)
+	// The console, deployed elsewhere, may call the admin API from its
+	// origin; other origins get no CORS headers.
+	for origin, want := range map[string]string{"https://console.example.com": "https://console.example.com", "https://evil.example.com": ""} {
+		req, _ := http.NewRequest("OPTIONS", public+"/weir/v1/me", nil)
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Access-Control-Request-Method", "GET")
+		req.Header.Set("Access-Control-Request-Headers", "authorization")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("Access-Control-Allow-Origin"); got != want {
+			t.Errorf("preflight from %s: Access-Control-Allow-Origin %q, want %q", origin, got, want)
+		}
 	}
 
 	for _, path := range []string{"/weir/v1/me", "/v1/models"} {

@@ -3,7 +3,7 @@ import { type ReactNode, useCallback, useContext, useEffect, useMemo, useState }
 import { api, ApiError, config as loadConfig, type ConsoleConfig, type Me, setToken } from "./lib/api";
 import { type Lang, LangContext, initialLang, useT } from "./lib/lang";
 import { go, useRoute } from "./lib/router";
-import { forgetToken, saveToken, savedToken, type Session, SessionContext, tokenFromFragment, useSession } from "./lib/session";
+import { forgetToken, saveToken, savedToken, type Session, SessionContext, useSession } from "./lib/session";
 import { Login } from "./pages/Login";
 import { pages, type PageDef } from "./pages";
 import { Button, ErrorNote } from "./ui/kit";
@@ -12,7 +12,7 @@ type State =
   | { kind: "loading" }
   | { kind: "failed"; error: Error }
   | { kind: "signed-out"; config: ConsoleConfig; error?: string }
-  | { kind: "signed-in"; config: ConsoleConfig; me?: Me };
+  | { kind: "signed-in"; config: ConsoleConfig; me: Me };
 
 export function App() {
   const [lang, setLangState] = useState<Lang>(initialLang);
@@ -30,14 +30,9 @@ export function App() {
   );
 }
 
-// signIn checks a token and returns who it belongs to. A personal
-// console's control key has no member: reading the accounts proves it.
-async function signIn(cfg: ConsoleConfig, token: string): Promise<Me | undefined> {
+// signIn checks a token and returns who it belongs to.
+async function signIn(token: string): Promise<Me> {
   setToken(token);
-  if (cfg.mode === "personal") {
-    await api.get("/personal/accounts");
-    return undefined;
-  }
   return api.get<Me>("/weir/v1/me");
 }
 
@@ -47,7 +42,7 @@ function Root() {
 
   const attempt = useCallback(async (cfg: ConsoleConfig, token: string, remember: boolean) => {
     try {
-      const me = await signIn(cfg, token);
+      const me = await signIn(token);
       saveToken(token, remember);
       setState({ kind: "signed-in", config: cfg, me });
     } catch (e) {
@@ -61,8 +56,7 @@ function Root() {
   useEffect(() => {
     loadConfig().then(
       (cfg) => {
-        const fragment = tokenFromFragment();
-        const token = fragment || savedToken();
+        const token = savedToken();
         if (token) attempt(cfg, token, false);
         else setState({ kind: "signed-out", config: cfg });
       },
@@ -78,12 +72,12 @@ function Root() {
       </div>
     );
   if (state.kind === "signed-out")
-    return <Login config={state.config} error={state.error} onSubmit={(token, remember) => attempt(state.config, token, remember)} />;
+    return <Login error={state.error} onSubmit={(token, remember) => attempt(state.config, token, remember)} />;
 
   const session: Session = {
     config: state.config,
     me: state.me,
-    admin: state.config.mode === "personal" || state.me?.member.role === "admin",
+    admin: state.me.member.role === "admin",
     signOut: () => {
       forgetToken();
       setToken("");
@@ -129,13 +123,10 @@ function Shell() {
 }
 
 function Brand() {
-  const { config } = useSession();
-  const t = useT();
   return (
     <a href="#/" className="flex items-center gap-2.5">
       <WeirMark />
       <span className="text-label-16">weir</span>
-      <span className="rounded-full bg-neutral-200 px-2 text-label-12 text-muted">{config.mode === "personal" ? t("personal", "个人") : t("team", "团队")}</span>
     </a>
   );
 }
@@ -176,17 +167,17 @@ function Sidebar({ pages, current }: { pages: PageDef[]; current?: string }) {
         </div>
       ))}
       <div className="mt-auto flex flex-col gap-2 border-t border-line px-2 pt-4">
-        {session.me && (
-          <p className="truncate text-label-12 text-muted">
-            {session.me.member.name}
-            {session.me.key ? ` · ${session.me.key.name || session.me.key.id}` : ""}
-          </p>
-        )}
+        <p className="truncate text-label-12 text-muted">
+          {session.me.member.name}
+          {session.me.key ? ` · ${session.me.key.name || session.me.key.id}` : ""}
+        </p>
         <Preferences />
         <Button tone="ghost" small className="justify-start" onClick={session.signOut}>
           {t("Sign out", "退出")}
         </Button>
-        <p className="text-label-12 text-muted">weir {session.config.version}</p>
+        <p className="truncate text-label-12 text-muted" title={session.config.server}>
+          {new URL(session.config.server).host}
+        </p>
       </div>
     </nav>
   );

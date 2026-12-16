@@ -83,7 +83,7 @@ export function SelfService() {
         <Table rows={keys.data ?? []} columns={columns} rowKey={(k) => k.id} />
       </Card>
       <div className="h-6" />
-      <UsageView path="/weir/v1/me/usage" groups={groupings(t, true).filter(([k]) => !["credential", "application"].includes(k))} />
+      <UsageView path="/weir/v1/me/usage" groups={groupings(t).filter(([k]) => !["member", "project", "provider", "credential", "application"].includes(k))} />
       <FormModal
         title={t("Create key", "创建密钥")}
         open={creating}

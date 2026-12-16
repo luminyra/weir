@@ -16,10 +16,9 @@ export function keyState(k: Key, t: (en: string, zh: string) => string) {
 
 export function Keys() {
   const t = useT();
-  const { config, me } = useSession();
-  const personal = config.mode === "personal";
+  const { me } = useSession();
   const [member, setMember] = useState(() => sessionStorage.getItem("weir.keys.member") ?? "");
-  const members = useLoad(() => (personal ? Promise.resolve([] as Member[]) : listAll<Member>("/weir/v1/admin/members", "members")), []);
+  const members = useLoad(() => listAll<Member>("/weir/v1/admin/members", "members"), []);
   const apps = useLoad(() => listAll<Application>("/weir/v1/admin/apps", "apps"), []);
   const keys = useLoad(() => listAll<Key>("/weir/v1/admin/keys", "keys", member ? { member } : {}), [member]);
   const [creating, setCreating] = useState(false);
@@ -30,7 +29,7 @@ export function Keys() {
   const columns: Column<Key>[] = [
     { head: t("Name", "名称"), cell: (k) => <span className="text-label-14">{k.name || "—"}</span> },
     { head: "ID", cell: (k) => <Mono>{k.id}</Mono> },
-    ...(personal ? [] : [{ head: t("Member", "成员"), cell: (k: Key) => memberName(k.member_id) }]),
+    { head: t("Member", "成员"), cell: (k) => memberName(k.member_id) },
     { head: t("Application", "应用"), cell: (k) => appName(k.application_id) },
     {
       head: t("Scope", "范围"),
@@ -74,8 +73,7 @@ export function Keys() {
         description={t("API keys for clients. Each belongs to a member and an application; weir stores only a hash.", "客户端使用的 API 密钥。每个密钥属于一个成员和一个应用，weir 只保存哈希。")}
         actions={
           <>
-            {!personal && (
-              <div className="w-44">
+            <div className="w-44">
               <Select
                 aria-label={t("Member", "成员")}
                 value={member}
@@ -85,8 +83,7 @@ export function Keys() {
                 }}
                 options={[["", t("All members", "全部成员")], ...(members.data ?? []).map((m): [string, string] => [m.id, m.name])]}
               />
-              </div>
-            )}
+            </div>
             <Button tone="primary" onClick={() => setCreating(true)}>
               {t("Create key", "创建密钥")}
             </Button>
@@ -97,7 +94,7 @@ export function Keys() {
       <Card>
         <Table rows={keys.data ?? []} columns={columns} rowKey={(k) => k.id} empty={t("No keys.", "没有密钥。")} />
       </Card>
-      <CreateKey open={creating} personal={personal} members={members.data ?? []} apps={apps.data ?? []} defaultMember={member} onClose={() => setCreating(false)} onCreated={(raw) => {
+      <CreateKey open={creating} members={members.data ?? []} apps={apps.data ?? []} defaultMember={member} onClose={() => setCreating(false)} onCreated={(raw) => {
         setSecret(raw);
         keys.reload();
       }} />
@@ -106,9 +103,9 @@ export function Keys() {
   );
 }
 
-function CreateKey({ open, personal, members, apps, defaultMember, onClose, onCreated }: { open: boolean; personal: boolean; members: Member[]; apps: Application[]; defaultMember: string; onClose: () => void; onCreated: (raw: string) => void }) {
+function CreateKey({ open, members, apps, defaultMember, onClose, onCreated }: { open: boolean; members: Member[]; apps: Application[]; defaultMember: string; onClose: () => void; onCreated: (raw: string) => void }) {
   const t = useT();
-  const projects = useLoad(() => (open && !personal ? listAll<Project>("/weir/v1/admin/projects", "projects") : Promise.resolve([] as Project[])), [open]);
+  const projects = useLoad(() => (open ? listAll<Project>("/weir/v1/admin/projects", "projects") : Promise.resolve([] as Project[])), [open]);
   const [form, setForm] = useState({ name: "", member: "", application: "", project: "", allowed: "", rpm: "", tpm: "", expires: "", admin: false });
   const [lastOpen, setLastOpen] = useState(false);
   if (open !== lastOpen) {
@@ -140,19 +137,15 @@ function CreateKey({ open, personal, members, apps, defaultMember, onClose, onCr
         <Input value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="laptop" />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        {!personal && (
-          <Field label={t("Member", "成员")}>
-            <Select value={form.member} required onChange={(e) => set({ member: e.target.value })} options={[["", "—"], ...members.map((m): [string, string] => [m.id, m.name])]} />
-          </Field>
-        )}
+        <Field label={t("Member", "成员")}>
+          <Select value={form.member} required onChange={(e) => set({ member: e.target.value })} options={[["", "—"], ...members.map((m): [string, string] => [m.id, m.name])]} />
+        </Field>
         <Field label={t("Application", "应用")}>
           <Select value={form.application} onChange={(e) => set({ application: e.target.value })} options={[["", t("default", "默认")], ...apps.map((a): [string, string] => [a.id, a.name])]} />
         </Field>
-        {!personal && (
-          <Field label={t("Project", "项目")}>
-            <Select value={form.project} onChange={(e) => set({ project: e.target.value })} options={[["", t("none", "无")], ...(projects.data ?? []).map((p): [string, string] => [p.id, p.name])]} />
-          </Field>
-        )}
+        <Field label={t("Project", "项目")}>
+          <Select value={form.project} onChange={(e) => set({ project: e.target.value })} options={[["", t("none", "无")], ...(projects.data ?? []).map((p): [string, string] => [p.id, p.name])]} />
+        </Field>
         <Field label={t("Expires", "过期时间")}>
           <Input type="date" value={form.expires} onChange={(e) => set({ expires: e.target.value })} />
         </Field>
@@ -168,7 +161,7 @@ function CreateKey({ open, personal, members, apps, defaultMember, onClose, onCr
           <Input type="number" min={0} value={form.tpm} onChange={(e) => set({ tpm: e.target.value })} />
         </Field>
       </div>
-      {!personal && <Check label={t("Admin key — may use the admin API and this console", "管理员密钥：可使用管理 API 和本控制台")} checked={form.admin} onChange={(e) => set({ admin: e.target.checked })} />}
+      <Check label={t("Admin key — may use the admin API and this console", "管理员密钥：可使用管理 API 和本控制台")} checked={form.admin} onChange={(e) => set({ admin: e.target.checked })} />
     </FormModal>
   );
 }

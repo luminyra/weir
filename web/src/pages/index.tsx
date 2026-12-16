@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 
 import type { T } from "../lib/lang";
 import type { Session } from "../lib/session";
-import { Accounts } from "./Accounts";
 import { Alerts } from "./Alerts";
 import { Applications } from "./Applications";
 import { Audit } from "./Audit";
@@ -23,21 +22,9 @@ export interface PageDef {
   render: (route: string) => ReactNode;
 }
 
-// pages lists what the signed-in key may see: the whole team console for
-// an admin key, its own keys, usage and budgets for a member's, and the
-// subscription accounts for a personal gateway's control key.
+// pages lists what the signed-in key may see: the whole console for an
+// admin key, and its own keys, usage and budgets for a member's.
 export function pages(t: T, s: Session): PageDef[] {
-  if (s.config.mode === "personal") {
-    const g = t("Subscriptions", "订阅");
-    const a = t("Access", "访问");
-    return [
-      { path: "", label: t("Accounts", "账号池"), group: g, render: () => <Accounts /> },
-      { path: "usage", label: t("Usage", "用量"), group: g, render: () => <Usage /> },
-      { path: "keys", label: t("Keys", "密钥"), group: a, render: () => <Keys /> },
-      { path: "applications", label: t("Applications", "应用"), group: a, render: () => <Applications /> },
-      { path: "audit", label: t("Audit log", "审计日志"), group: a, render: () => <Audit /> },
-    ];
-  }
   if (!s.admin) {
     return [{ path: "", label: t("My account", "我的账户"), group: "", render: () => <SelfService /> }];
   }

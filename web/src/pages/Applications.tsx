@@ -3,7 +3,6 @@ import { useState } from "react";
 import { type Application, api, enc, type Project } from "../lib/api";
 import { time } from "../lib/format";
 import { useT } from "../lib/lang";
-import { useSession } from "../lib/session";
 import { listAll, useLoad } from "../lib/use";
 import { Badge, Button, Card, type Column, Confirm, ErrorNote, Field, FormModal, Input, PageHeader, Table } from "../ui/kit";
 
@@ -11,20 +10,15 @@ const defaultApp = "00000000-0000-4000-8000-000000000001";
 
 export function Applications() {
   const t = useT();
-  const { config } = useSession();
   return (
     <>
       <PageHeader
-        title={config.mode === "personal" ? t("Applications", "应用") : t("Applications & projects", "应用与项目")}
+        title={t("Applications & projects", "应用与项目")}
         description={t("Applications grant models to their keys. Projects group keys for usage and budgets.", "应用决定其密钥可以使用哪些模型；项目用于按组统计用量和设置预算。")}
       />
       <Apps />
-      {config.mode === "team" && (
-        <>
-          <div className="h-6" />
-          <Projects />
-        </>
-      )}
+      <div className="h-6" />
+      <Projects />
     </>
   );
 }

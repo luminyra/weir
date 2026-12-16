@@ -78,6 +78,14 @@ func TestValidate(t *testing.T) {
 	if err := (Quota{Interval: time.Minute, Refresh: time.Minute, Timeout: time.Second}).Validate(); err != nil {
 		t.Error(err)
 	}
+	if err := (Admin{CORSOrigins: []string{"https://console.example.com", "http://localhost:5173"}}).Validate(); err != nil {
+		t.Error(err)
+	}
+	for _, bad := range [][]string{{"*"}, {"https://console.example.com/path"}} {
+		if err := (Admin{CORSOrigins: bad}).Validate(); err == nil {
+			t.Errorf("cors_origins %q accepted", bad)
+		}
+	}
 	if err := (Quota{}).Validate(); err == nil {
 		t.Error("empty quota settings accepted")
 	}

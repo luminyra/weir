@@ -3,13 +3,12 @@ import { useState } from "react";
 import { api, type Summary, type UsageRecord } from "../lib/api";
 import { count, dayAfter, money, time, utcDay } from "../lib/format";
 import { type T, useT } from "../lib/lang";
-import { useSession } from "../lib/session";
 import { useLoad, usePaged } from "../lib/use";
 import { Bars, fillDays } from "../ui/charts";
 import { Badge, Button, Card, type Column, ErrorNote, Field, Input, Mono, PageHeader, Select, Stat, Table } from "../ui/kit";
 
-export function groupings(t: T, personal: boolean): [string, string][] {
-  const all: [string, string][] = [
+export function groupings(t: T): [string, string][] {
+  return [
     ["model", t("Model", "模型")],
     ["route", t("Route", "路由")],
     ["provider", t("Provider", "供应商")],
@@ -21,16 +20,14 @@ export function groupings(t: T, personal: boolean): [string, string][] {
     ["day", t("Day", "日期")],
     ["session", t("Session", "会话")],
   ];
-  return personal ? all.filter(([k]) => !["member", "project", "provider"].includes(k)) : all;
 }
 
 export function Usage() {
   const t = useT();
-  const { config } = useSession();
   return (
     <>
       <PageHeader title={t("Usage", "用量")} description={t("Requests, tokens and cost from the usage log. Days are UTC.", "来自用量日志的请求数、token 和费用，按 UTC 日期统计。")} />
-      <UsageView path="/weir/v1/admin/usage" groups={groupings(t, config.mode === "personal")} />
+      <UsageView path="/weir/v1/admin/usage" groups={groupings(t)} />
       <div className="h-6" />
       <RecentRequests />
     </>

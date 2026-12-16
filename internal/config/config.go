@@ -26,6 +26,7 @@ import (
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll"
+	"github.com/luminyra/trans"
 
 	"github.com/luminyra/weir/internal/domain/alert"
 )
@@ -51,7 +52,7 @@ type Config struct {
 	Probe     Probe            `toml:"probe" env:"PROBE" reload:"restart"`
 	Catalog   Catalog          `toml:"catalog" env:"CATALOG" reload:"restart"`
 	Quota     Quota            `toml:"quota" env:"QUOTA" reload:"restart"`
-	Console   Console          `toml:"console" env:"CONSOLE" reload:"restart"`
+	Admin     Admin            `toml:"admin" env:"ADMIN" reload:"restart"`
 	Log       sl.Config        `toml:"log" env:"LOG" reload:"restart"`
 	AccessLog bool             `toml:"access_log" env:"ACCESS_LOG" default:"true" reload:"restart" usage:"log every request"`
 	Telemetry telemetry.Config `toml:"telemetry" env:"TELEMETRY" reload:"restart"`
@@ -67,10 +68,34 @@ type Config struct {
 	ReloadInterval time.Duration `toml:"reload_interval" env:"RELOAD_INTERVAL" default:"1m" reload:"restart" usage:"how often to read members, keys and routes again"`
 }
 
-// Console configures the web console at /console/ on the listen
-// address. It signs in with the keys the admin API takes.
-type Console struct {
-	Disabled bool `toml:"disabled" env:"DISABLED" usage:"serve no web console at /console/"`
+// Admin configures the admin API under /weir/v1.
+type Admin struct {
+	// CORSOrigins are the origins of web pages that may call the admin
+	// API, such as the web console's, "https://console.example.com". A
+	// console that a reverse proxy serves on weir's origin needs none.
+	CORSOrigins []string `toml:"cors_origins" env:"CORS_ORIGINS" usage:"origins of web pages, such as the console's, that may call the admin API"`
+}
+
+// CORS is the admin API's cross-origin policy: its methods and the
+// bearer token in Authorization, without cookies.
+func (a Admin) CORS() trans.CORSConfig {
+	return trans.CORSConfig{
+		AllowedOrigins: a.CORSOrigins,
+		AllowedMethods: []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"},
+		AllowedHeaders: []string{"Authorization", "Content-Type"},
+		MaxAge:         time.Hour,
+	}
+}
+
+// Validate checks the origins.
+func (a Admin) Validate() error {
+	if slices.Contains(a.CORSOrigins, "*") {
+		return errors.New("admin: cors_origins must name origins, not *")
+	}
+	if err := a.CORS().Validate(); err != nil {
+		return fmt.Errorf("admin: %w", err)
+	}
+	return nil
 }
 
 // Probe configures the prober, which tests the providers weir turned off

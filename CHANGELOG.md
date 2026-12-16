@@ -6,9 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `admin.cors_origins`: origins of web pages, such as the console's, that may call the admin API, with the token in `Authorization` and no cookies.
+- The web console in `web/` is a static site deployed on its own, on any static host or in the nginx image of `web/Dockerfile`. `config.json` beside its `index.html` names the weir it calls; without it the console calls its own origin. `make web` and `make web-check` build and check it.
+
 ### Removed
 
 - **Breaking:** personal mode: `weir personal`, `weir auth`, the `/personal/*` control API, OpenCode provider plugins and the subscription account pools. weir is a team gateway over API keys and enterprise endpoints.
+- **Breaking:** the console embedded at `/console/`, and `console.disabled`; weir serves no pages.
 
 ### Changed
 

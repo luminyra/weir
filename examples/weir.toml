@@ -56,10 +56,10 @@ refresh = "10m"
 interval = "24h"
 # alert = true
 
-[console]
-# The web console at /console/ signs in with weir keys; turn it off to
-# serve only the APIs.
-disabled = false
+[admin]
+# Origins of web pages that may call the admin API, such as the web
+# console's when it is deployed on another origin.
+# cors_origins = ["https://console.example.com"]
 
 [log]
 level = "info"

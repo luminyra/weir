@@ -5,8 +5,7 @@
 **/*.out
 **/bin
 **/dist
-# ...except the web console, which the binary embeds.
-!weir/internal/port/console/dist
+weir/web
 site
 theme
 *.md

@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/luminyra/cask"
@@ -20,6 +19,7 @@ import (
 	"github.com/luminyra/resil"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
+	"github.com/luminyra/trans"
 
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	"github.com/luminyra/weir/internal/adapter/persistence"
@@ -31,7 +31,6 @@ import (
 	"github.com/luminyra/weir/internal/compose"
 	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/port/admin"
-	"github.com/luminyra/weir/internal/port/console"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
 
@@ -214,8 +213,7 @@ func setUp(ctx context.Context, cfg *config.Config, db *cask.DB, a *runtime) err
 	return a.reload(ctx)
 }
 
-// publicHandler serves the model APIs, the admin API, the web console
-// and, with ward, ward's webhooks, with the access log and the server
+// publicHandler serves the model APIs, the admin API and, with ward, ward's webhooks, with the access log and the server
 // spans.
 func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 	cfg, logger := c.Need[*config.Config](), c.Need[*slog.Logger]()
@@ -231,10 +229,11 @@ func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 			mux.Handle("POST "+w.Path, h)
 		}
 	}
-	mux.Handle(admin.Prefix, admin.New(opts))
-	if !cfg.Console.Disabled {
-		mountConsole(mux, console.Team)
+	var api http.Handler = admin.New(opts)
+	if len(cfg.Admin.CORSOrigins) > 0 {
+		api = trans.CORS(cfg.Admin.CORS())(api)
 	}
+	mux.Handle(admin.Prefix, api)
 	mux.Handle("/", a.gw)
 	handler := http.Handler(mux)
 	if cfg.AccessLog {
@@ -287,12 +286,4 @@ func addWorkers(c *ioc.Container, lifecycle *srv.App, a *runtime) {
 			id, c.Need[*slog.Logger](), oteldove.Middleware(c.Need[*telemetry.Instruments]()))
 		lifecycle.Add(srv.Worker("ward-events", consumer.Run))
 	}
-}
-
-// mountConsole serves the web console at /console/, and redirects
-// /console there.
-func mountConsole(mux *http.ServeMux, mode console.Mode) {
-	h := console.Handler(mode)
-	mux.Handle(console.Prefix, h)
-	mux.Handle(strings.TrimSuffix(console.Prefix, "/"), h)
 }

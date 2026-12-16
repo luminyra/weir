@@ -93,9 +93,9 @@ Commands that call the API read `WEIR_SERVER` (default `http://localhost:8080`) 
 
 ## Web console
 
-`weir serve` serves a web console at `/console/` on the listen address; `console.disabled = true` turns it off. Sign in with a weir key or, when ward signs members in, a ward access token. An admin key manages the whole gateway: an overview of the last 30 days, usage by any dimension with the recent requests, providers and their credential pools, quotas and test requests, routes with their live status, model prices, members, keys, applications, projects, budgets, alert endpoints and the audit log. Any other key sees its own keys, budgets and usage. The token stays in the tab's session storage unless you ask the console to remember it on that device.
+The web console is a single-page application in [web/](web), built and deployed on its own: any static host, a CDN, or the nginx image that [web/Dockerfile](web/Dockerfile) builds. weir serves no pages. Sign in with a weir key or, when ward signs members in, a ward access token. An admin key manages the whole gateway: an overview of the last 30 days, usage by any dimension with the recent requests, providers and their credential pools, quotas and test requests, routes with their live status, model prices, members, keys, applications, projects, budgets, alert endpoints and the audit log. Any other key sees its own keys, budgets and usage. The token stays in the tab's session storage unless you ask the console to remember it on that device.
 
-The console is a single-page application in `internal/port/console/web`, built into `internal/port/console/dist` beside it and embedded in the binary, so weir still ships as one file and needs no Node.js to run. It holds no authority of its own: it calls the [admin API](#admin-api) with the key you give it, and settings without a form of their own, such as rewrite rules, quota sources and price tiers, are edited as JSON. It is served with a strict Content Security Policy, no framing and no referrer. It is in English and Chinese, and follows the system's light or dark scheme unless you pick one.
+The console holds no authority of its own: it calls the [admin API](#admin-api) with the key you give it, in the `Authorization` header and never in a cookie, and settings without a form of their own, such as rewrite rules, quota sources and price tiers, are edited as JSON. `config.json` beside its `index.html` names the weir it calls, `{"server": "https://weir.example.com"}`; without it the console calls its own origin, as when one reverse proxy serves the console and weir's `/weir/v1/`. A console on another origin needs that origin in `admin.cors_origins`. [web/README.md](web/README.md) covers building, configuring and the headers to serve it with. It is in English and Chinese, and follows the system's light or dark scheme unless you pick one.
 
 ## Configuration
 
@@ -103,8 +103,8 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `listen` | `:8080` | the model APIs, the admin API and the web console |
-| `console.disabled` | `false` | serve no [web console](#web-console) at `/console/` |
+| `listen` | `:8080` | the model APIs and the admin API |
+| `admin.cors_origins` | none | origins of web pages, such as the [web console](#web-console)'s, that may call the admin API |
 | `internal.address` | `127.0.0.1:9902` | `/livez`, `/readyz` and `/metrics`; `internal.disabled` turns it off |
 | `database.url` | required | PostgreSQL connection URL; `database.password` adds the password to it; pool sizes as in cask |
 | `migrate` | `true` | apply the schema at startup |
@@ -643,10 +643,11 @@ weir is a modular Go monolith over one PostgreSQL schema, laid out in hexagonal 
 | --- | --- |
 | `internal/domain/...` | aggregates and their rules: `access` (members, projects, keys, ward identities), `app` (applications and grants), `upstream` (providers, their endpoints, credentials, quotas), `routing`, `spend`, `alert`, `audit`, `usage` |
 | `internal/application/...` | use cases, one package per capability, with the ports they need: `members`, `apps`, `providers`, `routes`, `budgets`, `alerting`, `reports`, `identity`, and `inference`, which admits and charges a model call and routes it: the served snapshot, candidate targets and credentials, strategies and stickiness, cooldowns and outlier ejection, context windows, and the quota view and its poller |
-| `internal/port/...` | inbound adapters: `gateway` (the model APIs and their dialects, translated by its `translate` package over [loom](https://github.com/luminyra/loom), the upstream relay with failover on [lane](https://github.com/luminyra/lane)'s Forwarder, and probing), `admin` (the admin API, over the application services only), `console` (the embedded web console) and `cli` |
+| `internal/port/...` | inbound adapters: `gateway` (the model APIs and their dialects, translated by its `translate` package over [loom](https://github.com/luminyra/loom), the upstream relay with failover on [lane](https://github.com/luminyra/lane)'s Forwarder, and probing), `admin` (the admin API, over the application services only) and `cli` |
 | `internal/adapter/...` | outbound adapters: `persistence` (cask over PostgreSQL), `provider` (endpoints, request shapes and credentials, with `cloud` for Vertex AI tokens, AWS signatures and Bedrock event streams), `quota`, `catalog`, `pricing`, `alerts` and `ward` (token verification, app checks and user events) |
 | `internal/compose` | the application services built over the adapters, for the composition root and the admin API's tests |
 | `internal/weir` | the composition root: an [ioc](https://github.com/luminyra/ioc) container of adapters, use cases and the process, run by [srv](https://github.com/luminyra/srv) |
+| `web` | the web console, a static site that calls the admin API; not part of the Go module's build |
 
 Dependencies point inward: ports and adapters depend on the application and the domain, never the reverse, and only the composition root wires concrete types together. The gateway reaches providers, prices, the catalog and quota sources only through the interfaces of `inference`, which `internal/weir` fills with the adapters. `TestLayers` in `internal/weir` fails the build when a port, the application or the domain imports an adapter, or the application or the domain a port, directly or through another package.
 
@@ -662,11 +663,11 @@ Not built yet: several gateways in one schema and a management gRPC API.
 make test          # unit tests
 make integration   # unit and integration tests against a disposable PostgreSQL in Docker
 make check         # formatting, tidiness, vet and coverage, integration tests included
-make console       # build the web console from internal/port/console/web into internal/port/console/dist
-make console-check # lint and test the console, and check that its committed build is current
+make web          # build the web console into web/dist
+make web-check    # lint, type check, test and build the web console
 ```
 
-The console needs Node.js 24 and pnpm 12 to build, not to run. After changing `internal/port/console/web`, run `make console` and commit `internal/port/console/dist` with the source; CI fails when they differ. For live reloading, run `pnpm dev` in `internal/port/console/web` against a running weir: `WEIR_SERVER=http://127.0.0.1:8080 pnpm dev`.
+The console needs Node.js 24 and pnpm 12. For live reloading, run `pnpm dev` in `web` against a running weir: `WEIR_SERVER=http://127.0.0.1:8080 pnpm dev` proxies the admin API, so no CORS setting is needed.
 
 Set `WEIR_TEST_DATABASE_URL` to use an existing database instead of Docker; each test gets its own schema.
 

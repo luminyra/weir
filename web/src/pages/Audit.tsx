@@ -1,15 +1,13 @@
 import { type AuditEntry, type Member } from "../lib/api";
 import { time } from "../lib/format";
 import { useT } from "../lib/lang";
-import { useSession } from "../lib/session";
 import { listAll, useLoad, usePaged } from "../lib/use";
 import { Badge, Button, Card, type Column, ErrorNote, Mono, PageHeader, Table } from "../ui/kit";
 
 export function Audit() {
   const t = useT();
-  const { config } = useSession();
   const list = usePaged<AuditEntry>("/weir/v1/admin/audit", "entries", {});
-  const members = useLoad(() => (config.mode === "team" ? listAll<Member>("/weir/v1/admin/members", "members") : Promise.resolve([] as Member[])), []);
+  const members = useLoad(() => listAll<Member>("/weir/v1/admin/members", "members"), []);
   const who = (e: AuditEntry) => members.data?.find((m) => m.id === e.actor_member_id)?.name ?? e.actor_key_id ?? "weir";
   const columns: Column<AuditEntry>[] = [
     { head: t("Time", "时间"), cell: (e) => <span className="whitespace-nowrap">{time(e.created_at)}</span> },

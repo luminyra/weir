@@ -1,7 +1,7 @@
 {
   "name": "weir-console",
   "private": true,
-  "description": "weir's web console, built into the weir binary.",
+  "description": "weir's web console, a static site deployed apart from weir.",
   "license": "MIT",
   "type": "module",
   "scripts": {
