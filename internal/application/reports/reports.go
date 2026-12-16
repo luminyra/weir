@@ -34,6 +34,7 @@ type Service struct {
 type SummaryRequest struct {
 	From, To    time.Time
 	By          GroupBy
+	Split       GroupBy
 	Member      string
 	Application string
 	Project     string
@@ -52,7 +53,7 @@ type Summary struct {
 // Summary totals the usage req selects, by member unless it says
 // otherwise.
 func (s *Service) Summary(ctx context.Context, req SummaryRequest) (Summary, error) {
-	q := UsageQuery{From: req.From, To: req.To, By: req.By, Session: req.Session}
+	q := UsageQuery{From: req.From, To: req.To, By: req.By, Split: req.Split, Session: req.Session}
 	if q.By == "" {
 		q.By = ByMember
 	}
@@ -77,7 +78,7 @@ func (s *Service) Summary(ctx context.Context, req SummaryRequest) (Summary, err
 // zero application, by day unless req says otherwise; req's member and
 // application are ignored.
 func (s *Service) OwnSummary(ctx context.Context, member, application uuid.UUID, req SummaryRequest) (Summary, error) {
-	q := UsageQuery{From: req.From, To: req.To, By: req.By, Session: req.Session, Member: &member}
+	q := UsageQuery{From: req.From, To: req.To, By: req.By, Split: req.Split, Session: req.Session, Member: &member}
 	if application != (uuid.UUID{}) {
 		q.Application = &application
 	}
@@ -97,12 +98,13 @@ func (s *Service) summarize(ctx context.Context, q UsageQuery, project string) (
 	}
 	rows, err := s.Repo.SummarizeUsage(ctx, q)
 	if errors.Is(err, ErrBadGroup) {
-		return Summary{}, domain.Violation("by must be member, application, project, key, route, provider, credential, model, day or session")
+		return Summary{}, domain.Violation("by and split must be member, application, project, key, route, provider, credential, model, day or session")
 	}
 	if err != nil {
 		return Summary{}, err
 	}
-	s.name(rows, q.By)
+	s.name(rows, q.By, func(r *UsageRow) (string, *string) { return r.Group, &r.Name })
+	s.name(rows, q.Split, func(r *UsageRow) (string, *string) { return r.Split, &r.SplitName })
 	out := Summary{From: q.From, To: q.To, Rows: rows}
 	for _, row := range rows {
 		out.TotalCost += row.Cost
@@ -111,15 +113,17 @@ func (s *Service) summarize(ctx context.Context, q UsageQuery, project string) (
 	return out, nil
 }
 
-// name names the member and project groups the gateway knows.
-func (s *Service) name(rows []UsageRow, by GroupBy) {
+// name names the members and projects the gateway knows in one
+// dimension of rows, which field picks.
+func (s *Service) name(rows []UsageRow, by GroupBy, field func(*UsageRow) (string, *string)) {
 	kind := map[GroupBy]string{ByMember: spend.SubjectMember, ByProject: spend.SubjectProject}[by]
 	if kind == "" || s.Runtime == nil {
 		return
 	}
 	for i := range rows {
-		if _, err := uuid.Parse(rows[i].Group); err == nil {
-			rows[i].Name = s.Runtime.SubjectName(spend.Subject(kind, rows[i].Group))
+		id, name := field(&rows[i])
+		if _, err := uuid.Parse(id); err == nil {
+			*name = s.Runtime.SubjectName(spend.Subject(kind, id))
 		}
 	}
 }

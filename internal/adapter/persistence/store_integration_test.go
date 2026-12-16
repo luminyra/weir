@@ -354,8 +354,8 @@ func TestUsage(t *testing.T) {
 	alice, bob := uuid.NewV7(), uuid.NewV7()
 	now := time.Now().UTC()
 	recs := []persistence.Usage{
-		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &alice, KeyID: "k1", Route: "claude", Provider: "a", UpstreamModel: "m1", Status: 200, InputTokens: 10, OutputTokens: 5, Cost: 300},
-		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &alice, KeyID: "k1", Route: "claude", Provider: "a", UpstreamModel: "m1", Status: 429, ErrorKind: "rate_limit"},
+		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &alice, KeyID: "k1", Route: "claude", Provider: "a", UpstreamModel: "m1", Status: 200, InputTokens: 10, OutputTokens: 5, Cost: 300, TTFTMillis: 120, DurationMillis: 900},
+		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &alice, KeyID: "k1", Route: "claude", Provider: "a", UpstreamModel: "m1", Status: 429, ErrorKind: "rate_limit", DurationMillis: 5000},
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &bob, KeyID: "k2", Route: "gpt", Provider: "b", UpstreamModel: "m2", Status: 200, InputTokens: 1, OutputTokens: 1, Cost: 100, CacheWrite5m: 2, CacheWrite1h: 3},
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &bob, KeyID: "k2", Route: "stt", Provider: "b", UpstreamModel: "whisper-1", ClientDialect: "transcription", Status: 200, AudioSeconds: 95, Cost: 9_500_000},
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &bob, KeyID: "k2", Route: "tts", Provider: "b", UpstreamModel: "gpt-4o-mini-tts", ClientDialect: "speech", Status: 200, Characters: 40, InputTokens: 12, AudioOutputTokens: 300, AudioSeconds: 4, Cost: 50},
@@ -380,6 +380,16 @@ func TestUsage(t *testing.T) {
 		rows[2].Characters != 40 || rows[2].AudioTokens != 300 || rows[2].AudioSeconds != 4 {
 		t.Errorf("bob by model %+v %v", rows, err)
 	}
+	q.By, q.Split, q.Member = reports.ByMember, reports.ByRoute, &alice
+	rows, err = st.SummarizeUsage(ctx, q)
+	if err != nil || len(rows) != 1 || rows[0].Split != "claude" || rows[0].Requests != 2 ||
+		rows[0].TTFTP50 != 120 || rows[0].DurationP50 != 900 || rows[0].DurationP95 != 900 {
+		t.Errorf("alice by route %+v %v", rows, err)
+	}
+	if _, err := st.SummarizeUsage(ctx, reports.UsageQuery{By: reports.ByDay, Split: reports.ByDay}); !errors.Is(err, reports.ErrBadGroup) {
+		t.Errorf("split by the same dimension: %v", err)
+	}
+	q.Split = ""
 	q.By, q.Member = reports.ByDay, nil
 	pid := uuid.NewV7()
 	q.Project = &pid

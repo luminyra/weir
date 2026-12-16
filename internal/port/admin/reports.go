@@ -17,7 +17,7 @@ func (a *API) summaryRequest(r *http.Request) (reports.SummaryRequest, error) {
 		return reports.SummaryRequest{}, err
 	}
 	q := r.URL.Query()
-	return reports.SummaryRequest{From: from, To: to, By: reports.GroupBy(q.Get("by")), Member: q.Get("member"),
+	return reports.SummaryRequest{From: from, To: to, By: reports.GroupBy(q.Get("by")), Split: reports.GroupBy(q.Get("split")), Member: q.Get("member"),
 		Application: q.Get("application"), Project: q.Get("project"), Session: q.Get("session")}, nil
 }
 

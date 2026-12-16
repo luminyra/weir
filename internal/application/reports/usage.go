@@ -37,6 +37,9 @@ type UsageQuery struct {
 	Application *uuid.UUID
 	From, To    time.Time
 	By          GroupBy
+	// Split, when set, divides each group by a second dimension, such as
+	// each day by model.
+	Split GroupBy
 	// Member and Project, when set, keep only their requests.
 	Member  *uuid.UUID
 	Project *uuid.UUID
@@ -46,8 +49,12 @@ type UsageQuery struct {
 
 // UsageRow is one group of a summary.
 type UsageRow struct {
-	Group           string `json:"group" db:"grp"`
-	Name            string `json:"name,omitempty" db:"-"`
+	Group string `json:"group" db:"grp"`
+	Name  string `json:"name,omitempty" db:"-"`
+	// Split and SplitName are the second dimension's value and name when
+	// the summary is split.
+	Split           string `json:"split,omitempty" db:"split"`
+	SplitName       string `json:"split_name,omitempty" db:"-"`
 	Requests        int64  `json:"requests" db:"requests"`
 	Errors          int64  `json:"errors" db:"errors"`
 	InputTokens     int64  `json:"input_tokens" db:"input_tokens"`
@@ -62,6 +69,12 @@ type UsageRow struct {
 	// Characters are the characters of text spoken.
 	Characters int64       `json:"characters" db:"characters"`
 	Cost       toll.Amount `json:"cost" db:"cost"`
+	// The median time to the first token of the requests that streamed
+	// one, and the median and 95th percentile durations of the successful
+	// requests, in milliseconds; 0 without such requests.
+	TTFTP50     int64 `json:"ttft_p50_ms" db:"ttft_p50_ms"`
+	DurationP50 int64 `json:"duration_p50_ms" db:"duration_p50_ms"`
+	DurationP95 int64 `json:"duration_p95_ms" db:"duration_p95_ms"`
 }
 
 // UsageFilter selects usage records; its zero value selects all.

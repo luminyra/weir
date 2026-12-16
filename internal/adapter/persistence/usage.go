@@ -146,7 +146,14 @@ func (s *Store) SummarizeUsage(ctx context.Context, q reports.UsageQuery) ([]rep
 	if !ok {
 		return nil, fmt.Errorf("%w %q", reports.ErrBadGroup, q.By)
 	}
-	query := "SELECT " + col + ` AS grp, count(*) AS requests,
+	split, group := "''", "1"
+	if q.Split != "" {
+		if split, ok = groupColumns[q.Split]; !ok || q.Split == q.By {
+			return nil, fmt.Errorf("%w %q", reports.ErrBadGroup, q.Split)
+		}
+		group = "1, 2"
+	}
+	query := "SELECT " + col + " AS grp, " + split + ` AS split, count(*) AS requests,
 		count(*) FILTER (WHERE status >= 400) AS errors,
 		COALESCE(sum(input_tokens), 0) AS input_tokens,
 		COALESCE(sum(cache_read_tokens), 0) AS cache_read_tokens,
@@ -155,7 +162,10 @@ func (s *Store) SummarizeUsage(ctx context.Context, q reports.UsageQuery) ([]rep
 		COALESCE(sum(audio_input_tokens + audio_output_tokens), 0) AS audio_tokens,
 		COALESCE(sum(audio_seconds), 0) AS audio_seconds,
 		COALESCE(sum(characters), 0) AS characters,
-		COALESCE(sum(cost), 0) AS cost
+		COALESCE(sum(cost), 0) AS cost,
+		COALESCE(percentile_disc(0.5) WITHIN GROUP (ORDER BY ttft_ms) FILTER (WHERE ttft_ms > 0), 0) AS ttft_p50_ms,
+		COALESCE(percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE status < 400), 0) AS duration_p50_ms,
+		COALESCE(percentile_disc(0.95) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE status < 400), 0) AS duration_p95_ms
 		FROM usage_logs WHERE created_at >= @from AND created_at < @to`
 	args := cask.Args{"from": q.From, "to": q.To}
 	if q.Application != nil {
@@ -174,7 +184,7 @@ func (s *Store) SummarizeUsage(ctx context.Context, q reports.UsageQuery) ([]rep
 		query += " AND session = @session"
 		args["session"] = q.Session
 	}
-	query += " GROUP BY 1 ORDER BY cost DESC, requests DESC, 1"
+	query += " GROUP BY " + group + " ORDER BY cost DESC, requests DESC, " + group
 	return s.db.List[reports.UsageRow](ctx, query, args)
 }
 
