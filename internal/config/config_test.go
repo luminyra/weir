@@ -224,6 +224,15 @@ func TestWard(t *testing.T) {
 	if err := local.Validate(); err != nil || !local.Webhook.Configured() {
 		t.Fatal(err)
 	}
+	sub := ok
+	sub.Issuer = "http://auth.localhost:8080"
+	if err := sub.Validate(); err != nil {
+		t.Errorf("an issuer on a subdomain of localhost: %v", err)
+	}
+	sub.Issuer = "http://auth.localhost.example:8080"
+	if err := sub.Validate(); err == nil {
+		t.Error("plain http issuer outside loopback accepted")
+	}
 	cluster := ok
 	cluster.JWKSURL = "http://ward.ward.svc:8080/.well-known/jwks.json"
 	cluster.JWKS.AllowHTTP = true

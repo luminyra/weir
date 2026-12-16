@@ -17,6 +17,7 @@ Released as `v0.7.0`.
 ### Changed
 
 - Calls to ward go through `obs/oteltrans.Client`: they carry the trace, have a deadline, retry idempotent methods and open a breaker while ward keeps failing.
+- A plain `http` `ward.issuer` or `ward.jwks_url` may name a subdomain of `localhost`, such as `auth.localhost`, which stays on loopback.
 - Requires ward sdk v0.7.0, disc consul/v0.5.0 and obs oteltrans/v0.2.0.
 
 ## [0.6.0] - 2026-12-16

@@ -508,8 +508,10 @@ func (w Ward) Validate() error {
 	return errors.Join(errs...)
 }
 
+// isLoopback reports localhost, its subdomains, which RFC 6761 keeps on
+// loopback, and loopback addresses.
 func isLoopback(host string) bool {
-	if host == "localhost" {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
 	}
 	ip, err := netip.ParseAddr(host)
