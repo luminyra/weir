@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-16
+
+Released as `v0.11.0`.
+
 ### Added
 
 - `max_concurrency` on provider credentials, in the admin API, the CLI and the console: slots in PostgreSQL, shared by every instance and held to the end of a stream, cap a credential's requests in flight. Routing skips a full credential and answers 429 with `Retry-After` when every one is full.
@@ -14,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The `least_loaded` strategy, which ranks targets and credentials by their share of slots in use, then by recent time to first byte; and `queue_limit` and `queue_wait_ms` on routes, which let requests wait briefly, in order, for a slot.
 - Routing events in each usage record: up to 12 targets skipped, refused for capacity or retried on the way, with `GET /weir/v1/admin/routing/recent` and `GET /weir/v1/admin/capacity`, and the console's Capacity & routing page.
 
-- A reworked console: accessible selects, searchable pickers, checkboxes, switches, number fields, date pickers, dialogs, tooltips and menus from Base UI; icons; toasts; skeletons while loading; a user menu for language and appearance; and short CSS transitions that respect reduced motion.
+- A reworked console: accessible selects, searchable pickers, checkboxes, switches, number fields, date pickers, dialogs, tooltips and menus from Base UI; icons; toasts; skeletons while loading; a user menu for language and appearance; and short animations with Motion that respect reduced motion.
 
 ### Fixed
 
