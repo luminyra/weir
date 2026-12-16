@@ -1,3 +1,4 @@
+import { motion } from "motion/react";
 import { useState } from "react";
 
 export interface Point {
@@ -29,9 +30,11 @@ export function Bars({ points, height = 140, empty }: { points: Point[]; height?
             onMouseEnter={() => setHover(i)}
             aria-label={p.title}
           >
-            <div
-              className={`w-full origin-bottom rounded-t-[3px] transition-[height,background-color] duration-300 ease-out ${hover === i ? "bg-accent-hover" : "bg-accent"}`}
-              style={{ height: `${Math.max(2, (p.value / max) * 100)}%` }}
+            <motion.div
+              className={`w-full rounded-t-[3px] transition-colors ${hover === i ? "bg-accent-hover" : "bg-accent"}`}
+              initial={{ height: 0 }}
+              animate={{ height: `${Math.max(2, (p.value / max) * 100)}%` }}
+              transition={{ duration: 0.4, ease: "easeOut", delay: Math.min(i * 0.008, 0.25) }}
             />
           </div>
         ))}

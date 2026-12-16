@@ -3,22 +3,26 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Toast } from "@base-ui/react/toast";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { Check, CircleAlert, Copy, TriangleAlert, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { useT } from "../lib/lang";
 import { Button, ErrorNote, IconButton, focus } from "./display";
+import { backdrop as fade, dialog, enter, leave, popup } from "./motion";
 
-const backdrop = "backdrop fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px]";
+const backdrop = "fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px]";
 const viewport = "fixed inset-0 z-40 flex items-center justify-center p-4";
 
 export function Modal({ title, open, onClose, children, footer, wide }: { title: string; open: boolean; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const t = useT();
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Backdrop className={backdrop} />
+      <AnimatePresence>
+        {open && (
+      <Dialog.Portal keepMounted>
+        <Dialog.Backdrop className={backdrop} render={fade} />
         <Dialog.Viewport className={viewport}>
-          <Dialog.Popup className={`dialog material-modal flex max-h-[85vh] w-full flex-col bg-surface text-ink outline-none ${wide ? "max-w-3xl" : "max-w-lg"}`}>
+          <Dialog.Popup render={dialog} className={`material-modal flex max-h-[85vh] w-full flex-col bg-surface text-ink outline-none ${wide ? "max-w-3xl" : "max-w-lg"}`}>
             <div className="flex items-center justify-between gap-3 border-b border-line py-3 pr-3 pl-5">
               <Dialog.Title className="text-heading-20">{title}</Dialog.Title>
               <Dialog.Close render={<IconButton icon={X} label={t("Close", "关闭")} small />} />
@@ -28,6 +32,8 @@ export function Modal({ title, open, onClose, children, footer, wide }: { title:
           </Dialog.Popup>
         </Dialog.Viewport>
       </Dialog.Portal>
+        )}
+      </AnimatePresence>
     </Dialog.Root>
   );
 }
@@ -118,10 +124,12 @@ export function Confirm({ text, onConfirm, label, children }: { text: string; on
         setOpen(true);
       })}
       <AlertDialog.Root open={open} onOpenChange={setOpen}>
-        <AlertDialog.Portal>
-          <AlertDialog.Backdrop className={backdrop} />
+        <AnimatePresence>
+          {open && (
+        <AlertDialog.Portal keepMounted>
+          <AlertDialog.Backdrop className={backdrop} render={fade} />
           <AlertDialog.Viewport className={viewport}>
-            <AlertDialog.Popup className="dialog material-modal flex w-full max-w-md flex-col gap-4 bg-surface p-5 text-ink outline-none">
+            <AlertDialog.Popup render={dialog} className="material-modal flex w-full max-w-md flex-col gap-4 bg-surface p-5 text-ink outline-none">
               <div className="flex gap-3">
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-danger/12 text-danger">
                   <TriangleAlert size={18} aria-hidden="true" />
@@ -157,6 +165,8 @@ export function Confirm({ text, onConfirm, label, children }: { text: string; on
             </AlertDialog.Popup>
           </AlertDialog.Viewport>
         </AlertDialog.Portal>
+          )}
+        </AnimatePresence>
       </AlertDialog.Root>
     </>
   );
@@ -203,15 +213,20 @@ export function CopyButton({ value }: { value: string }) {
 // Tip shows a short note on hover or keyboard focus, in place of the
 // browser's title attribute.
 export function Tip({ content, children }: { content: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
   if (!content) return <>{children}</>;
   return (
-    <Tooltip.Root>
+    <Tooltip.Root open={open} onOpenChange={setOpen}>
       <Tooltip.Trigger render={<span tabIndex={0} className={`cursor-help rounded-[3px] ${focus}`} />}>{children}</Tooltip.Trigger>
-      <Tooltip.Portal>
-        <Tooltip.Positioner sideOffset={6} className="z-60">
-          <Tooltip.Popup className="pop max-w-sm rounded-sm bg-neutral-1000 px-2.5 py-1.5 text-label-12 break-words whitespace-pre-wrap text-neutral-100 shadow-medium">{content}</Tooltip.Popup>
-        </Tooltip.Positioner>
-      </Tooltip.Portal>
+      <AnimatePresence>
+        {open && (
+          <Tooltip.Portal keepMounted>
+            <Tooltip.Positioner sideOffset={6} className="z-60">
+              <Tooltip.Popup render={popup} className="origin-(--transform-origin) max-w-sm rounded-sm bg-neutral-1000 px-2.5 py-1.5 text-label-12 break-words whitespace-pre-wrap text-neutral-100 shadow-medium">{content}</Tooltip.Popup>
+            </Tooltip.Positioner>
+          </Tooltip.Portal>
+        )}
+      </AnimatePresence>
     </Tooltip.Root>
   );
 }
@@ -251,7 +266,18 @@ function Toasts() {
     const tone = (toast.type as Tone | undefined) ?? "success";
     const Icon = tone === "error" ? CircleAlert : Check;
     return (
-      <Toast.Root key={toast.id} toast={toast} className="toast material-menu w-full bg-surface">
+      <Toast.Root
+        key={toast.id}
+        toast={toast}
+        className="material-menu w-full bg-surface"
+        render={
+          <motion.div
+            layout
+            initial={{ opacity: 0, y: 16 }}
+            animate={toast.transitionStatus === "ending" || toast.limited ? { opacity: 0, x: 48, transition: leave } : { opacity: 1, x: 0, y: 0, transition: enter }}
+          />
+        }
+      >
         <Toast.Content className="flex items-center gap-2.5 px-3.5 py-3">
           <span className={`flex size-5 shrink-0 items-center justify-center rounded-full ${tone === "error" ? "bg-danger/12 text-danger" : "bg-success/12 text-success"}`}>
             <Icon size={13} strokeWidth={2.5} aria-hidden="true" />

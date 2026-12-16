@@ -8,10 +8,12 @@ import { DayPicker } from "@daypicker/react";
 import { enUS } from "@daypicker/react/locale/en-US";
 import { zhCN } from "@daypicker/react/locale/zh-CN";
 import { CalendarDays, Check as CheckIcon, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, X } from "lucide-react";
-import { type ReactNode, useContext, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { type ReactNode, useCallback, useContext, useState } from "react";
 
 import { LangContext, useT } from "../lib/lang";
 import { ErrorNote, focus } from "./display";
+import { keptPopup, popup as animated } from "./motion";
 
 // Field labels a control. The hint sits outside the label, so the
 // control's accessible name is the label alone.
@@ -65,23 +67,31 @@ interface ChoiceProps {
   "aria-label"?: string;
 }
 
-const popup = "pop material-menu max-h-(--available-height) overflow-y-auto p-1 outline-none";
+const popup = "origin-(--transform-origin) material-menu max-h-(--available-height) overflow-y-auto p-1 outline-none";
 const row = "flex h-8 cursor-default items-center gap-2 rounded-[6px] px-2 text-copy-14 outline-none select-none data-highlighted:bg-neutral-200 data-disabled:opacity-50";
 
 // Select picks one of a few options.
 export function Select({ options, value, onValueChange, disabled, required, compact, placeholder, "aria-label": label }: ChoiceProps) {
   const items = options.map(item);
+  // A select's popup stays mounted after it first opens: it enters through
+  // AnimatePresence the first time and animates on open state after that,
+  // as Base UI's Motion guide shows.
+  const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const positioner = useCallback(() => setMounted(true), []);
   return (
-    <BaseSelect.Root items={items} value={value} onValueChange={(v) => onValueChange(String(v ?? ""))} disabled={disabled} required={required}>
+    <BaseSelect.Root items={items} value={value} onValueChange={(v) => onValueChange(String(v ?? ""))} disabled={disabled} required={required} open={open} onOpenChange={setOpen}>
       <BaseSelect.Trigger aria-label={label} className={`${control} ${height(compact)} flex cursor-pointer items-center justify-between gap-2 text-left data-popup-open:bg-neutral-200`}>
         <BaseSelect.Value placeholder={placeholder ?? "—"} className="truncate data-placeholder:text-muted" />
         <BaseSelect.Icon className="shrink-0 text-muted">
           <ChevronsUpDown size={14} aria-hidden="true" />
         </BaseSelect.Icon>
       </BaseSelect.Trigger>
+      <AnimatePresence>
+        {(open || mounted) && (
       <BaseSelect.Portal>
-        <BaseSelect.Positioner alignItemWithTrigger={false} sideOffset={4} className="z-50 outline-none">
-          <BaseSelect.Popup className={`${popup} min-w-(--anchor-width)`}>
+        <BaseSelect.Positioner ref={positioner} alignItemWithTrigger={false} sideOffset={4} className="z-50 outline-none">
+          <BaseSelect.Popup render={mounted ? keptPopup : animated} className={`${popup} min-w-(--anchor-width)`}>
             <BaseSelect.List>
               {items.map((o) => (
                 <BaseSelect.Item key={o.value} value={o.value} className={`${row} justify-between`}>
@@ -95,6 +105,8 @@ export function Select({ options, value, onValueChange, disabled, required, comp
           </BaseSelect.Popup>
         </BaseSelect.Positioner>
       </BaseSelect.Portal>
+        )}
+      </AnimatePresence>
     </BaseSelect.Root>
   );
 }
@@ -107,8 +119,9 @@ export function Combo({ options, value, onValueChange, disabled, required, compa
   const blank = all.find((o) => o.value === "");
   const items = all.filter((o) => o.value !== "");
   const selected = items.find((o) => o.value === value) ?? null;
+  const [open, setOpen] = useState(false);
   return (
-    <Combobox.Root items={items} value={selected} onValueChange={(v: Item | null) => onValueChange(v?.value ?? "")} disabled={disabled} required={required} autoHighlight>
+    <Combobox.Root items={items} value={selected} onValueChange={(v: Item | null) => onValueChange(v?.value ?? "")} disabled={disabled} required={required} autoHighlight open={open} onOpenChange={setOpen}>
       <Combobox.InputGroup className={`${surface} ${height(compact)} relative flex w-full items-center focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus`}>
         <Combobox.Input aria-label={label} placeholder={placeholder ?? blank?.label} className="h-full min-w-0 flex-1 bg-transparent pr-14 pl-3 outline-none placeholder:text-muted" />
         <div className="absolute right-1 flex items-center">
@@ -122,9 +135,11 @@ export function Combo({ options, value, onValueChange, disabled, required, compa
           </Combobox.Trigger>
         </div>
       </Combobox.InputGroup>
-      <Combobox.Portal>
+      <AnimatePresence>
+        {open && (
+      <Combobox.Portal keepMounted>
         <Combobox.Positioner sideOffset={4} className="z-50 outline-none">
-          <Combobox.Popup className={`${popup} w-(--anchor-width) max-h-[min(20rem,var(--available-height))]`}>
+          <Combobox.Popup render={animated} className={`${popup} w-(--anchor-width) max-h-[min(20rem,var(--available-height))]`}>
             <Combobox.Empty className="px-2 py-3 text-copy-14 text-muted empty:hidden">{t("No matches.", "没有匹配项。")}</Combobox.Empty>
             <Combobox.List>
               {(o: Item) => (
@@ -139,6 +154,8 @@ export function Combo({ options, value, onValueChange, disabled, required, compa
           </Combobox.Popup>
         </Combobox.Positioner>
       </Combobox.Portal>
+        )}
+      </AnimatePresence>
     </Combobox.Root>
   );
 }
@@ -152,7 +169,7 @@ export function Check({ label, checked, onCheckedChange, disabled }: { label: Re
         disabled={disabled}
         className={`${focus} flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-sunk shadow-base transition-colors data-checked:bg-accent data-checked:text-on-accent`}
       >
-        <Checkbox.Indicator className="flex transition-transform duration-150 ease-out data-starting-style:scale-50 data-ending-style:scale-50">
+        <Checkbox.Indicator keepMounted className="flex" render={(props, state) => <motion.span {...(props as object)} initial={false} animate={{ scale: state.checked ? 1 : 0.4, opacity: state.checked ? 1 : 0 }} transition={{ duration: 0.14 }} />}>
           <CheckIcon size={12} strokeWidth={3} aria-hidden="true" />
         </Checkbox.Indicator>
       </Checkbox.Root>
@@ -171,7 +188,7 @@ export function Switch({ label, checked, onCheckedChange, disabled }: { label: R
         disabled={disabled}
         className={`${focus} relative flex h-5 w-9 shrink-0 items-center rounded-full bg-neutral-400 p-0.5 transition-colors duration-150 data-checked:bg-accent`}
       >
-        <BaseSwitch.Thumb className="size-4 rounded-full bg-white shadow-base transition-transform duration-150 ease-out data-checked:translate-x-4" />
+        <BaseSwitch.Thumb className="size-4 rounded-full bg-white shadow-base" render={(props, state) => <motion.span {...(props as object)} initial={false} animate={{ x: state.checked ? 16 : 0 }} transition={{ type: "spring", stiffness: 700, damping: 40 }} />} />
       </BaseSwitch.Root>
       {label}
     </label>
@@ -279,9 +296,11 @@ export function DateInput({ value, onValueChange, min, max, placeholder, clearab
           </button>
         )}
       </div>
-      <Popover.Portal>
+      <AnimatePresence>
+        {open && (
+      <Popover.Portal keepMounted>
         <Popover.Positioner sideOffset={4} align="start" className="z-50">
-          <Popover.Popup className="pop material-menu p-3 outline-none">
+          <Popover.Popup render={animated} className="origin-(--transform-origin) material-menu p-3 outline-none">
             <DayPicker
               mode="single"
               locale={lang === "zh" ? zhCN : enUS}
@@ -313,6 +332,8 @@ export function DateInput({ value, onValueChange, min, max, placeholder, clearab
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
+        )}
+      </AnimatePresence>
     </Popover.Root>
   );
 }

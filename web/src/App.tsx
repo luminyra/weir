@@ -2,6 +2,7 @@ import { CSPProvider } from "@base-ui/react/csp-provider";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { Check, ChevronsUpDown, Languages, LogOut, Menu as MenuIcon, Monitor, Moon, Sun, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
 import { api, ApiError, config as loadConfig, type ConsoleConfig, type Me, setToken } from "./lib/api";
@@ -11,6 +12,7 @@ import { forgetToken, saveToken, savedToken, type Session, SessionContext, useSe
 import { Login } from "./pages/Login";
 import { pages, type PageDef } from "./pages";
 import { ErrorNote, IconButton, Skeleton, TipProvider, Toaster, focus } from "./ui/kit";
+import { backdrop, drawer, MotionProvider, popup } from "./ui/motion";
 
 type State =
   | { kind: "loading" }
@@ -31,13 +33,15 @@ export function App() {
   // the one rule Base UI would inject.
   return (
     <CSPProvider disableStyleElements>
-      <LangContext.Provider value={{ lang, setLang }}>
-        <TipProvider>
-          <Toaster>
-            <Root />
-          </Toaster>
-        </TipProvider>
-      </LangContext.Provider>
+      <MotionProvider>
+        <LangContext.Provider value={{ lang, setLang }}>
+          <TipProvider>
+            <Toaster>
+              <Root />
+            </Toaster>
+          </TipProvider>
+        </LangContext.Provider>
+      </MotionProvider>
     </CSPProvider>
   );
 }
@@ -147,14 +151,18 @@ function Shell() {
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-background/85 px-3 backdrop-blur lg:hidden">
         <Dialog.Root open={menu} onOpenChange={setMenu}>
           <Dialog.Trigger render={<IconButton icon={MenuIcon} label={t("Menu", "菜单")} />} />
-          <Dialog.Portal>
-            <Dialog.Backdrop className="backdrop fixed inset-0 z-40 bg-black/40" />
-            <Dialog.Popup className="drawer fixed inset-y-0 left-0 z-40 w-72 max-w-[85vw] bg-surface shadow-modal outline-none">
+          <AnimatePresence>
+            {menu && (
+          <Dialog.Portal keepMounted>
+            <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/40" render={backdrop} />
+            <Dialog.Popup render={drawer} className="fixed inset-y-0 left-0 z-40 w-72 max-w-[85vw] bg-surface shadow-modal outline-none">
               <Dialog.Title className="sr-only">{t("Menu", "菜单")}</Dialog.Title>
               <Dialog.Close render={<IconButton icon={X} label={t("Close", "关闭")} className="absolute top-3 right-3" />} />
               <Sidebar pages={visible} current={page?.path} />
             </Dialog.Popup>
           </Dialog.Portal>
+            )}
+          </AnimatePresence>
         </Dialog.Root>
         <Brand />
         <span className="size-9" />
@@ -163,9 +171,9 @@ function Shell() {
         <Sidebar pages={visible} current={page?.path} />
       </aside>
       <div className="min-w-0">
-        <main key={route} className="enter mx-auto max-w-6xl px-4 py-6 sm:px-8 sm:py-8">
+        <motion.main key={route} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }} className="mx-auto max-w-6xl px-4 py-6 sm:px-8 sm:py-8">
           {page ? page.render(route) : null}
-        </main>
+        </motion.main>
       </div>
     </div>
   );
@@ -260,8 +268,9 @@ function UserMenu() {
     </Menu.RadioItem>
   );
   const heading = "px-2 pt-1.5 pb-1 text-label-12 text-muted";
+  const [open, setOpen] = useState(false);
   return (
-    <Menu.Root>
+    <Menu.Root open={open} onOpenChange={setOpen}>
       <Menu.Trigger className={`${focus} flex w-full cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-left transition-colors hover:bg-neutral-200 data-popup-open:bg-neutral-200`}>
         <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent-200 text-label-14 text-accent-ink uppercase">{member.name.slice(0, 1)}</span>
         <span className="flex min-w-0 flex-1 flex-col">
@@ -270,9 +279,11 @@ function UserMenu() {
         </span>
         <ChevronsUpDown size={14} className="shrink-0 text-muted" aria-hidden="true" />
       </Menu.Trigger>
-      <Menu.Portal>
+      <AnimatePresence>
+        {open && (
+      <Menu.Portal keepMounted>
         <Menu.Positioner side="top" align="start" sideOffset={6} className="z-50 outline-none">
-          <Menu.Popup className="pop material-menu w-60 p-1 outline-none">
+          <Menu.Popup render={popup} className="origin-(--transform-origin) material-menu w-60 p-1 outline-none">
             <div className="px-2 py-1.5">
               <p className="truncate text-label-14">{member.name}</p>
               <p className="truncate text-label-12 text-muted">{host}</p>
@@ -302,6 +313,8 @@ function UserMenu() {
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
+        )}
+      </AnimatePresence>
     </Menu.Root>
   );
 }

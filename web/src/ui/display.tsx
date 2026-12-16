@@ -1,8 +1,9 @@
-import { Tabs as BaseTabs } from "@base-ui/react/tabs";
 import { ArrowLeft, CircleAlert, Inbox, LoaderCircle, type LucideIcon } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import type { ReactNode } from "react";
 
 import { useT } from "../lib/lang";
+import { FadeIn, leave } from "./motion";
 
 export const focus = "outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
 
@@ -101,7 +102,7 @@ export function Table<T>({ rows, columns, rowKey, empty, loading }: { rows: T[];
   if (rows.length === 0 && loading) return <SkeletonRows columns={columns.length} />;
   if (rows.length === 0) return <Empty>{empty ?? t("Nothing here yet.", "暂无数据。")}</Empty>;
   return (
-    <div className="enter overflow-x-auto">
+    <FadeIn className="overflow-x-auto">
       <table className="w-full border-collapse text-copy-14">
         <thead>
           <tr className="border-b border-line bg-neutral-100 text-left">
@@ -113,18 +114,20 @@ export function Table<T>({ rows, columns, rowKey, empty, loading }: { rows: T[];
           </tr>
         </thead>
         <tbody>
+          <AnimatePresence initial={false}>
           {rows.map((r) => (
-            <tr key={rowKey(r)} className="border-b border-line transition-colors last:border-0 hover:bg-neutral-100">
+            <motion.tr key={rowKey(r)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: leave }} className="border-b border-line transition-colors last:border-0 hover:bg-neutral-100">
               {columns.map((c, i) => (
                 <td key={i} className={`px-4 py-2.5 align-middle ${c.align === "right" ? "text-right tabular-nums" : ""} ${c.className ?? ""}`}>
                   {c.cell(r)}
                 </td>
               ))}
-            </tr>
+            </motion.tr>
           ))}
+          </AnimatePresence>
         </tbody>
       </table>
-    </div>
+    </FadeIn>
   );
 }
 
@@ -149,12 +152,12 @@ function SkeletonRows({ columns, rows = 4 }: { columns: number; rows?: number })
 
 export function Empty({ children, icon: Icon = Inbox }: { children: ReactNode; icon?: LucideIcon }) {
   return (
-    <div className="enter flex flex-col items-center gap-2 px-4 py-12 text-center">
+    <FadeIn className="flex flex-col items-center gap-2 px-4 py-12 text-center">
       <span className="flex size-10 items-center justify-center rounded-full bg-neutral-200 text-muted">
         <Icon size={18} aria-hidden="true" />
       </span>
       <p className="max-w-sm text-copy-14 text-muted">{children}</p>
-    </div>
+    </FadeIn>
   );
 }
 
@@ -162,10 +165,10 @@ export function ErrorNote({ error }: { error?: Error | string | null }) {
   if (!error) return null;
   const text = typeof error === "string" ? error : error.message;
   return (
-    <p role="alert" className="enter flex items-start gap-2 rounded-sm bg-danger/10 px-3 py-2 text-copy-14 text-danger">
+    <motion.p role="alert" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} className="flex items-start gap-2 rounded-sm bg-danger/10 px-3 py-2 text-copy-14 text-danger">
       <CircleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
       <span className="min-w-0 break-words">{text}</span>
-    </p>
+    </motion.p>
   );
 }
 
@@ -189,7 +192,7 @@ export function Meter({ used, limit, label }: { used: number; limit: number; lab
     <div className="flex min-w-40 flex-col gap-1">
       {label && <div className="flex justify-between gap-3 text-label-12 text-muted tabular-nums">{label}</div>}
       <div className="h-1.5 overflow-hidden rounded-full bg-neutral-300" role="meter" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
-        <div className={`h-full rounded-full transition-[width,background-color] duration-300 ease-out ${tone}`} style={{ width: `${pct}%` }} />
+        <motion.div className={`h-full rounded-full transition-colors ${tone}`} initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={{ duration: 0.4, ease: "easeOut" }} />
       </div>
     </div>
   );
@@ -202,29 +205,9 @@ export function Stat({ label, value, sub, icon: Icon, loading }: { label: string
         {label}
         {Icon && <Icon size={15} aria-hidden="true" />}
       </span>
-      {loading ? <Skeleton className="my-1 h-6 w-24" /> : <span className="enter text-heading-24 tabular-nums">{value}</span>}
+      {loading ? <Skeleton className="my-1 h-6 w-24" /> : <FadeIn as="span" className="text-heading-24 tabular-nums">{value}</FadeIn>}
       {sub && <span className="text-label-12 text-muted">{sub}</span>}
     </div>
-  );
-}
-
-// Tabs is a segmented control; the highlight slides to the chosen tab.
-export function Tabs<K extends string>({ value, onChange, items }: { value: K; onChange: (k: K) => void; items: [K, string][] }) {
-  return (
-    <BaseTabs.Root value={value} onValueChange={(v) => onChange(v as K)}>
-      <BaseTabs.List className="relative z-0 inline-flex gap-1 rounded-sm bg-neutral-200 p-1">
-        {items.map(([k, label]) => (
-          <BaseTabs.Tab
-            key={k}
-            value={k}
-            className={`${focus} h-7 cursor-pointer rounded-[6px] px-3 text-label-12 text-muted transition-colors hover:text-ink data-active:text-ink`}
-          >
-            {label}
-          </BaseTabs.Tab>
-        ))}
-        <BaseTabs.Indicator className="absolute top-1/2 left-0 -z-1 h-7 w-(--active-tab-width) translate-x-(--active-tab-left) -translate-y-1/2 rounded-[6px] bg-surface shadow-base transition-[translate,width] duration-200 ease-out" />
-      </BaseTabs.List>
-    </BaseTabs.Root>
   );
 }
 

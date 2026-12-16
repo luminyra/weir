@@ -44,6 +44,6 @@ The image writes `config.json` from `WEIR_SERVER` at start and serves the consol
 - `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`;
 - `Cache-Control: no-cache` for `index.html`, `no-store` for `config.json`, and a long immutable lifetime for `assets/`, whose names carry their content hash.
 
-The console needs no `'unsafe-inline'`: its components, built on [Base UI](https://base-ui.com), inject no `<style>` elements, and the positions they compute are set through the DOM, which `style-src` allows. Its animations are CSS transitions, turned off when the system asks for reduced motion.
+The console needs no `'unsafe-inline'`: its components, built on [Base UI](https://base-ui.com), inject no `<style>` elements, and the positions they compute and the animations [Motion](https://motion.dev) plays are set through the DOM, which `style-src 'self'` allows. Motion moves nothing when the system asks for reduced motion.
 
 Serve it over HTTPS: the token you sign in with travels in every request's `Authorization` header.

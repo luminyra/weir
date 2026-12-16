@@ -14,9 +14,9 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     assetsDir: "assets",
-    // One chunk for the whole console, about 220 kB gzipped; it is loaded
-    // once and cached, so splitting it buys little.
-    chunkSizeWarningLimit: 800,
+    // The console is one main chunk, about 260 kB gzipped with Base UI and
+    // Motion; it is loaded once and cached, so splitting it buys little.
+    chunkSizeWarningLimit: 900,
   },
   server: {
     proxy: {

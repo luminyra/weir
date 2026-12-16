@@ -1,4 +1,5 @@
 import { LogIn } from "lucide-react";
+import { motion } from "motion/react";
 import { useState } from "react";
 
 import { useT } from "../lib/lang";
@@ -11,8 +12,11 @@ export function Login({ error, onSubmit }: { error?: string; onSubmit: (token: s
   return (
     <div className="relative flex min-h-screen items-center justify-center overflow-hidden px-4">
       <div className="pointer-events-none absolute -top-40 left-1/2 size-[36rem] -translate-x-1/2 rounded-full bg-accent-200 opacity-60 blur-3xl" aria-hidden="true" />
-      <form
-        className="enter material-medium relative flex w-full max-w-sm flex-col gap-5 bg-surface p-7"
+      <motion.form
+        initial={{ opacity: 0, y: 8, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.24 }}
+        className="material-medium relative flex w-full max-w-sm flex-col gap-5 bg-surface p-7"
         onSubmit={(e) => {
           e.preventDefault();
           if (token.trim()) onSubmit(token.trim(), remember);
@@ -38,7 +42,7 @@ export function Login({ error, onSubmit }: { error?: string; onSubmit: (token: s
         <Button tone="primary" type="submit" icon={LogIn} disabled={!token.trim()}>
           {t("Sign in", "登录")}
         </Button>
-      </form>
+      </motion.form>
     </div>
   );
 }
