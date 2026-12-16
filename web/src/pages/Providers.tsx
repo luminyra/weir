@@ -1,3 +1,4 @@
+import { Ban, FlaskConical, KeyRound, Pencil, Plus, Power, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { api, type Credential, enc, type Preset, type Provider, type Quota } from "../lib/api";
@@ -5,7 +6,7 @@ import { relative, time } from "../lib/format";
 import { useT } from "../lib/lang";
 import { go } from "../lib/router";
 import { listAll, useLoad } from "../lib/use";
-import { Badge, Button, Card, type Column, ConcurrencyLimit, Confirm, ErrorNote, Field, FormModal, Input, Meter, Mono, PageHeader, Select, Table, TextArea, useJSON } from "../ui/kit";
+import { BackLink, Badge, Button, Card, Combo, type Column, Confirm, ErrorNote, Field, FormModal, InlineNumber, Input, Meter, Mono, NumberInput, PageHeader, Select, Table, TextArea, useJSON } from "../ui/kit";
 
 export function Providers({ route }: { route: string }) {
   const name = route.split("/")[1];
@@ -43,14 +44,14 @@ function ProviderList() {
         title={t("Providers", "供应商")}
         description={t("Upstream APIs and their credential pools. Secrets are write-only: weir seals them and never shows them again.", "上游 API 及其凭据池。密钥只写不读：weir 加密保存，之后不再显示。")}
         actions={
-          <Button tone="primary" onClick={() => setCreating(true)}>
+          <Button tone="primary" icon={Plus} onClick={() => setCreating(true)}>
             {t("Add provider", "添加供应商")}
           </Button>
         }
       />
       <ErrorNote error={list.error} />
       <Card>
-        <Table rows={list.data ?? []} columns={columns} rowKey={(p) => p.id} empty={t("No providers yet. Add one to start routing.", "还没有供应商，添加一个后才能配置路由。")} />
+        <Table rows={list.data ?? []} loading={list.loading} columns={columns} rowKey={(p) => p.id} empty={t("No providers yet. Add one to start routing.", "还没有供应商，添加一个后才能配置路由。")} />
       </Card>
       <CreateProvider open={creating} onClose={() => setCreating(false)} onCreated={(p) => go(`providers/${enc(p.name)}`)} />
     </>
@@ -95,10 +96,10 @@ function CreateProvider({ open, onClose, onCreated }: { open: boolean; onClose: 
       }}
     >
       <Field label={t("Preset", "预设")}>
-        <Select
+        <Combo
           value={preset}
-          onChange={(e) => {
-            setPreset(e.target.value);
+          onValueChange={(v) => {
+            setPreset(v);
             setOptions({});
           }}
           options={[...(presets.data ?? []).map((p): [string, string] => [p.id, p.name]), ["", t("Custom endpoint", "自定义接口")]]}
@@ -110,7 +111,7 @@ function CreateProvider({ open, onClose, onCreated }: { open: boolean; onClose: 
       {custom && (
         <div className="grid grid-cols-[10rem_1fr] gap-3">
           <Field label={t("API", "接口")}>
-            <Select value={dialect} onChange={(e) => setDialect(e.target.value)} options={["openai", "responses", "anthropic", "gemini"]} />
+            <Select value={dialect} onValueChange={(v) => setDialect(v)} options={["openai", "responses", "anthropic", "gemini"]} />
           </Field>
           <Field label={t("Base URL", "基础 URL")}>
             <Input value={endpoint} placeholder="https://example.com/v1" onChange={(e) => setEndpoint(e.target.value)} />
@@ -148,15 +149,14 @@ function ProviderDetail({ name }: { name: string }) {
       <PageHeader
         title={name}
         description={
-          <a href="#/providers" className="hover:underline">
-            ← {t("All providers", "全部供应商")}
-          </a>
+          <BackLink href="#/providers">{t("All providers", "全部供应商")}</BackLink>
         }
         actions={
           v && (
             <>
-              <Button onClick={() => setEditing(true)}>{t("Edit settings", "编辑设置")}</Button>
+              <Button icon={Pencil} onClick={() => setEditing(true)}>{t("Edit settings", "编辑设置")}</Button>
               <Button
+                icon={Power}
                 onClick={async () => {
                   await api.patch(path, { disabled: !v.disabled });
                   p.reload();
@@ -172,7 +172,7 @@ function ProviderDetail({ name }: { name: string }) {
                 }}
               >
                 {(open) => (
-                  <Button tone="danger" onClick={open}>
+                  <Button tone="danger" icon={Trash2} onClick={open}>
                     {t("Delete", "删除")}
                   </Button>
                 )}
@@ -231,23 +231,16 @@ function Credentials({ provider, reload }: { provider: Provider; reload: () => v
     reload();
   };
   const columns: Column<Credential>[] = [
-    { head: t("Label", "标签"), cell: (c) => <span className="text-label-14">{c.label}</span> },
+    { head: t("Label", "标签"), cell: (c) => <span className="text-label-14 whitespace-nowrap">{c.label}</span> },
     {
       head: t("Weight", "权重"),
       cell: (c) => (
-        <input
-          type="number"
-          min={0}
-          defaultValue={c.weight ?? 0}
-          aria-label={t("Weight", "权重")}
-          className="h-7 w-20 rounded-sm bg-sunk px-2 text-copy-14 tabular-nums shadow-base"
-          onBlur={(e) => Number(e.target.value) !== (c.weight ?? 0) && update(c, { weight: Number(e.target.value) })}
-        />
+        <InlineNumber label={t("Weight", "权重")} value={c.weight ?? 0} save={(weight) => update(c, { weight })} />
       ),
     },
     {
       head: t("Concurrency", "并发上限"),
-      cell: (c) => <ConcurrencyLimit value={c.max_concurrency} save={(max_concurrency) => update(c, { max_concurrency })} />,
+      cell: (c) => <InlineNumber label={t("Concurrency limit", "并发上限")} value={c.max_concurrency} save={(max_concurrency) => update(c, { max_concurrency })} />,
     },
     {
       head: t("State", "状态"),
@@ -266,10 +259,10 @@ function Credentials({ provider, reload }: { provider: Provider; reload: () => v
       align: "right",
       cell: (c) => (
         <div className="flex justify-end gap-1.5">
-          <Button small onClick={() => update(c, { disabled: !c.disabled })}>
+          <Button small icon={c.disabled ? Power : Ban} onClick={() => update(c, { disabled: !c.disabled })}>
             {c.disabled ? t("Turn on", "启用") : t("Turn off", "停用")}
           </Button>
-          <Button small onClick={() => setRotating(c)}>
+          <Button small icon={KeyRound} onClick={() => setRotating(c)}>
             {t("Replace secret", "更换密钥")}
           </Button>
           <Confirm
@@ -280,7 +273,7 @@ function Credentials({ provider, reload }: { provider: Provider; reload: () => v
             }}
           >
             {(open) => (
-              <Button small tone="danger" onClick={open}>
+              <Button small tone="danger" icon={Trash2} onClick={open}>
                 {t("Remove", "移除")}
               </Button>
             )}
@@ -293,7 +286,7 @@ function Credentials({ provider, reload }: { provider: Provider; reload: () => v
     <Card
       title={t("Credential pool", "凭据池")}
       actions={
-        <Button small tone="primary" onClick={() => setAdding(true)}>
+        <Button small tone="primary" icon={Plus} onClick={() => setAdding(true)}>
           {t("Add credential", "添加凭据")}
         </Button>
       }
@@ -326,10 +319,10 @@ function Credentials({ provider, reload }: { provider: Provider; reload: () => v
           <Input type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
         </Field>
         <Field label={t("Weight", "权重")} hint={t("Optional; credentials share requests in proportion to their weights.", "可选；凭据按权重比例分摊请求。")}>
-          <Input type="number" min={0} value={weight} onChange={(e) => setWeight(e.target.value)} />
+          <NumberInput min={0} value={weight} onValueChange={(n) => setWeight(n === null ? "" : String(n))} />
         </Field>
         <Field label={t("Concurrency", "并发上限")} hint={t("Across all gateway instances. Zero allows unlimited concurrent requests.", "所有网关实例共享该上限，0 表示不限并发。")}>
-          <Input type="number" min={0} value={concurrency} onChange={(e) => setConcurrency(e.target.value)} />
+          <NumberInput min={0} value={concurrency} placeholder="0" onValueChange={(n) => setConcurrency(n === null ? "" : String(n))} />
         </Field>
       </FormModal>
       <FormModal
@@ -382,7 +375,8 @@ function Quotas({ path, quotas, reload }: { path: string; quotas: Quota[]; reloa
       actions={
         <Button
           small
-          disabled={busy}
+          icon={RefreshCw}
+          busy={busy}
           onClick={async () => {
             setBusy(true);
             try {
@@ -445,11 +439,11 @@ function TestPanel({ path, credentials }: { path: string; credentials: Credentia
         {credentials.length > 1 && (
           <div className="w-48">
             <Field label={t("Credential", "凭据")}>
-              <Select value={credential} onChange={(e) => setCredential(e.target.value)} options={[["", t("any", "任意")], ...credentials.map((c): [string, string] => [c.label, c.label])]} />
+              <Select value={credential} onValueChange={(v) => setCredential(v)} options={[["", t("any", "任意")], ...credentials.map((c): [string, string] => [c.label, c.label])]} />
             </Field>
           </div>
         )}
-        <Button type="submit" tone="primary" disabled={busy || !model}>
+        <Button type="submit" tone="primary" icon={FlaskConical} busy={busy} disabled={!model}>
           {busy ? t("Testing…", "测试中…") : t("Send a test request", "发送测试请求")}
         </Button>
       </form>

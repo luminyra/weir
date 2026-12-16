@@ -28,10 +28,9 @@ export function Bars({ points, height = 140, empty }: { points: Point[]; height?
             className="flex h-full flex-1 items-end"
             onMouseEnter={() => setHover(i)}
             aria-label={p.title}
-            title={p.title}
           >
             <div
-              className={`w-full rounded-t-[3px] transition-colors ${hover === i ? "bg-accent-hover" : "bg-accent"}`}
+              className={`w-full origin-bottom rounded-t-[3px] transition-[height,background-color] duration-300 ease-out ${hover === i ? "bg-accent-hover" : "bg-accent"}`}
               style={{ height: `${Math.max(2, (p.value / max) * 100)}%` }}
             />
           </div>

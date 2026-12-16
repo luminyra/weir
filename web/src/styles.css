@@ -13,4 +13,153 @@ body,
    system's own interface font. */
 @theme {
   --font-sans: "Noto Sans SC Variable", "Noto Sans SC", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Base UI runs under a CSP without inline <style> (CSPProvider
+   disableStyleElements), so the one rule it would inject lives here. */
+.base-ui-disable-scrollbar {
+  scrollbar-width: none;
+}
+.base-ui-disable-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Motion. Base UI marks a popup's first and last frame with
+   data-starting-style and data-ending-style; transitions run between them
+   and the resting style, so a popup closed midway turns back smoothly. */
+@layer components {
+  /* Menus, selects, popovers and tooltips: fade and a short slide from the
+     side they open on. */
+  .pop {
+    transform-origin: var(--transform-origin);
+    transition:
+      opacity 140ms var(--ease-out-soft),
+      transform 160ms var(--ease-out-soft);
+  }
+  .pop[data-starting-style],
+  .pop[data-ending-style] {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  .pop[data-side="bottom"][data-starting-style],
+  .pop[data-side="bottom"][data-ending-style] {
+    transform: translateY(-4px) scale(0.97);
+  }
+  .pop[data-side="top"][data-starting-style],
+  .pop[data-side="top"][data-ending-style] {
+    transform: translateY(4px) scale(0.97);
+  }
+  .pop[data-side="left"][data-starting-style],
+  .pop[data-side="left"][data-ending-style] {
+    transform: translateX(4px) scale(0.97);
+  }
+  .pop[data-side="right"][data-starting-style],
+  .pop[data-side="right"][data-ending-style] {
+    transform: translateX(-4px) scale(0.97);
+  }
+  .pop[data-ending-style] {
+    transition-duration: 110ms;
+  }
+
+  /* Dialogs: the backdrop fades, the dialog fades and grows a little. */
+  .backdrop {
+    transition: opacity 180ms var(--ease-out-soft);
+  }
+  .backdrop[data-starting-style],
+  .backdrop[data-ending-style] {
+    opacity: 0;
+  }
+  .dialog {
+    transition:
+      opacity 180ms var(--ease-out-soft),
+      transform 200ms var(--ease-out-soft);
+  }
+  .dialog[data-starting-style],
+  .dialog[data-ending-style] {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  .dialog[data-ending-style] {
+    transition-duration: 140ms;
+  }
+
+  /* The mobile navigation slides in from the left. */
+  .drawer {
+    transition: transform 200ms var(--ease-out-soft);
+  }
+  .drawer[data-starting-style],
+  .drawer[data-ending-style] {
+    transform: translateX(-100%);
+  }
+
+  /* Toasts rise into the corner and slide out to the right. */
+  .toast {
+    transition:
+      opacity 180ms var(--ease-out-soft),
+      transform 200ms var(--ease-out-soft);
+  }
+  .toast[data-starting-style] {
+    opacity: 0;
+    transform: translateY(0.75rem);
+  }
+  .toast[data-ending-style],
+  .toast[data-limited] {
+    opacity: 0;
+    transform: translateX(110%);
+  }
+
+  /* Pressing a button gives a little. */
+  .press {
+    transition:
+      background-color var(--lm-duration) ease-out,
+      color var(--lm-duration) ease-out,
+      transform 90ms ease-out;
+  }
+  .press:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  /* Placeholders shimmer while data loads. */
+  .skeleton {
+    background: linear-gradient(
+      90deg,
+      var(--lm-neutral-200) 0%,
+      var(--lm-neutral-300) 45%,
+      var(--lm-neutral-200) 90%
+    );
+    background-size: 300% 100%;
+    animation: shimmer 1.4s ease-in-out infinite;
+  }
+
+  /* A new page or a page's freshly loaded content fades in. */
+  .enter {
+    animation: enter 200ms var(--ease-out-soft) both;
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

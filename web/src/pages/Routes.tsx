@@ -1,3 +1,4 @@
+import { Braces, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { useState } from "react";
 
 import { api, enc, type Provider, type Route, type Target, type TargetStatus } from "../lib/api";
@@ -5,7 +6,7 @@ import { relative } from "../lib/format";
 import { type T, useT } from "../lib/lang";
 import { go } from "../lib/router";
 import { listAll, useLoad } from "../lib/use";
-import { Badge, Button, Card, type Column, Confirm, ErrorNote, Field, FormModal, Input, Mono, PageHeader, Select, Table, TextArea, useJSON } from "../ui/kit";
+import { BackLink, Badge, Button, Card, Combo, type Column, Confirm, ErrorNote, Field, FormModal, IconButton, Input, Mono, NumberInput, PageHeader, Select, Table, TextArea, useJSON } from "../ui/kit";
 
 const kinds = ["chat", "embedding", "rerank", "transcription", "speech"];
 
@@ -67,14 +68,14 @@ function RouteList() {
         title={t("Routes", "路由")}
         description={t("A route is a model name that clients ask for, served by provider models or other routes.", "路由就是客户端请求的模型名，由一个或多个供应商模型或其他路由来提供服务。")}
         actions={
-          <Button tone="primary" onClick={() => setCreating(true)}>
+          <Button tone="primary" icon={Plus} onClick={() => setCreating(true)}>
             {t("Add route", "添加路由")}
           </Button>
         }
       />
       <ErrorNote error={list.error} />
       <Card>
-        <Table rows={list.data ?? []} columns={columns} rowKey={(r) => r.id} empty={t("No routes yet.", "还没有路由。")} />
+        <Table rows={list.data ?? []} loading={list.loading} columns={columns} rowKey={(r) => r.id} empty={t("No routes yet.", "还没有路由。")} />
       </Card>
       <RouteEditor
         open={creating}
@@ -96,7 +97,7 @@ function RouteDetail({ name }: { name: string }) {
 
   const columns: Column<TargetStatus>[] = [
     { head: t("Provider model", "供应商模型"), cell: (s) => <Mono>{`${s.provider}/${s.model}`}</Mono> },
-    { head: t("Credential", "凭据"), cell: (s) => s.credential ?? "—" },
+    { head: t("Credential", "凭据"), cell: (s) => <span className="whitespace-nowrap">{s.credential ?? "—"}</span> },
     { head: t("Via", "经由"), cell: (s) => <span className="text-muted">{s.via?.join(" → ") ?? ""}</span> },
     { head: t("Priority", "优先级"), align: "right", cell: (s) => s.priority ?? 0 },
     { head: t("Weight", "权重"), align: "right", cell: (s) => s.weight ?? "—" },
@@ -123,15 +124,13 @@ function RouteDetail({ name }: { name: string }) {
       <PageHeader
         title={name}
         description={
-          <a href="#/routes" className="hover:underline">
-            ← {t("All routes", "全部路由")}
-          </a>
+          <BackLink href="#/routes">{t("All routes", "全部路由")}</BackLink>
         }
         actions={
           v && (
             <>
-              <Button onClick={() => setEditing(true)}>{t("Edit", "编辑")}</Button>
-              <Button onClick={() => setJson(true)}>{t("Edit as JSON", "以 JSON 编辑")}</Button>
+              <Button icon={Pencil} onClick={() => setEditing(true)}>{t("Edit", "编辑")}</Button>
+              <Button icon={Braces} onClick={() => setJson(true)}>{t("Edit as JSON", "以 JSON 编辑")}</Button>
               <Confirm
                 text={t(`Delete route ${name}? Clients asking for it get an error.`, `删除路由 ${name}？请求它的客户端会收到错误。`)}
                 onConfirm={async () => {
@@ -140,7 +139,7 @@ function RouteDetail({ name }: { name: string }) {
                 }}
               >
                 {(open) => (
-                  <Button tone="danger" onClick={open}>
+                  <Button tone="danger" icon={Trash2} onClick={open}>
                     {t("Delete", "删除")}
                   </Button>
                 )}
@@ -175,12 +174,12 @@ function RouteDetail({ name }: { name: string }) {
           <Card
             title={t("Live status", "实时状态")}
             actions={
-              <Button small onClick={status.reload}>
+              <Button small icon={RefreshCw} onClick={status.reload}>
                 {t("Refresh", "刷新")}
               </Button>
             }
           >
-            <Table rows={status.data ?? []} columns={columns} rowKey={(s) => `${s.provider}/${s.model}/${s.credential ?? ""}/${s.via?.join(">") ?? ""}`} />
+            <Table rows={status.data ?? []} loading={status.loading} columns={columns} rowKey={(s) => `${s.provider}/${s.model}/${s.credential ?? ""}/${s.via?.join(">") ?? ""}`} />
           </Card>
           <RouteEditor
             open={editing}
@@ -236,21 +235,21 @@ function RouteEditor({ open, route, onClose, onSaved }: { open: boolean; route?:
           <Input value={form.name} required onChange={(e) => set({ name: e.target.value })} placeholder="sonnet" />
         </Field>
         <Field label={t("Kind", "类型")}>
-          <Select value={form.kind} disabled={!!route} onChange={(e) => set({ kind: e.target.value })} options={kinds} />
+          <Select value={form.kind} disabled={!!route} onValueChange={(v) => set({ kind: v })} options={kinds} />
         </Field>
         <Field label={t("Strategy", "策略")}>
-          <Select value={form.strategy} onChange={(e) => set({ strategy: e.target.value })} options={strategies(t)} />
+          <Select value={form.strategy} onValueChange={(v) => set({ strategy: v })} options={strategies(t)} />
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t("Queue limit", "最大排队数")} hint={t("Per gateway instance. Set both queue fields to zero to turn it off.", "每个网关副本独立计数。两项都填 0 可关闭。")}>
-            <Input type="number" min={0} max={128} value={form.queue_limit ?? 0} onChange={(e) => set({ queue_limit: Number(e.target.value) })} />
+            <NumberInput min={0} max={128} value={form.queue_limit ?? 0} onValueChange={(n) => set({ queue_limit: n ?? 0 })} />
           </Field>
           <Field label={t("Maximum wait (ms)", "最长等待（毫秒）")}>
-            <Input type="number" min={0} max={10000} value={form.queue_wait_ms ?? 0} onChange={(e) => set({ queue_wait_ms: Number(e.target.value) })} />
+            <NumberInput min={0} max={10000} step={100} value={form.queue_wait_ms ?? 0} onValueChange={(n) => set({ queue_wait_ms: n ?? 0 })} />
           </Field>
         </div>
         <Field label={t("Stickiness", "会话保持")}>
-          <Select value={form.stickiness} onChange={(e) => set({ stickiness: e.target.value })} options={stickiness(t)} />
+          <Select value={form.stickiness} onValueChange={(v) => set({ stickiness: v })} options={stickiness(t)} />
         </Field>
       </div>
       <Field label={t("Description", "描述")}>
@@ -261,11 +260,11 @@ function RouteEditor({ open, route, onClose, onSaved }: { open: boolean; route?:
         {form.targets.map((x, i) => {
           const nested = x.route !== undefined;
           return (
-            <div key={i} className="grid grid-cols-[7rem_1fr_1fr_4.5rem_4.5rem_auto] items-center gap-2">
+            <div key={i} className="grid grid-cols-[7rem_1fr_1fr_5.5rem_5.5rem_auto] items-center gap-2">
               <Select
                 aria-label={t("Target type", "目标类型")}
                 value={nested ? "route" : "model"}
-                onChange={(e) => setTarget(i, e.target.value === "route" ? { route: "", provider: undefined, model: undefined } : { route: undefined, provider: "", model: "" })}
+                onValueChange={(v) => setTarget(i, v === "route" ? { route: "", provider: undefined, model: undefined } : { route: undefined, provider: "", model: "" })}
                 options={[
                   ["model", t("model", "模型")],
                   ["route", t("route", "路由")],
@@ -273,24 +272,22 @@ function RouteEditor({ open, route, onClose, onSaved }: { open: boolean; route?:
               />
               {nested ? (
                 <div className="col-span-2">
-                  <Select aria-label={t("Route", "路由")} value={x.route} onChange={(e) => setTarget(i, { route: e.target.value })} options={[["", "—"], ...routeNames.map((n): [string, string] => [n, n])]} />
+                  <Combo aria-label={t("Route", "路由")} value={x.route ?? ""} onValueChange={(v) => setTarget(i, { route: v })} options={[["", t("route", "路由")], ...routeNames.map((n): [string, string] => [n, n])]} />
                 </div>
               ) : (
                 <>
-                  <Select aria-label={t("Provider", "供应商")} value={x.provider ?? ""} onChange={(e) => setTarget(i, { provider: e.target.value })} options={[["", t("provider", "供应商")], ...providerNames.map((n): [string, string] => [n, n])]} />
+                  <Combo aria-label={t("Provider", "供应商")} value={x.provider ?? ""} onValueChange={(v) => setTarget(i, { provider: v })} options={[["", t("provider", "供应商")], ...providerNames.map((n): [string, string] => [n, n])]} />
                   <Input aria-label={t("Model", "模型")} value={x.model ?? ""} placeholder={t("upstream model", "上游模型")} onChange={(e) => setTarget(i, { model: e.target.value })} />
                 </>
               )}
-              <Input aria-label={t("Priority", "优先级")} type="number" min={0} title={t("Priority", "优先级")} placeholder="P" value={x.priority ?? ""} onChange={(e) => setTarget(i, { priority: e.target.value === "" ? undefined : Number(e.target.value) })} />
-              <Input aria-label={t("Weight", "权重")} type="number" min={0} title={t("Weight", "权重")} placeholder="W" value={x.weight ?? ""} onChange={(e) => setTarget(i, { weight: e.target.value === "" ? undefined : Number(e.target.value) })} />
-              <Button tone="ghost" small aria-label={t("Remove target", "移除目标")} onClick={() => set({ targets: form.targets.filter((_, j) => j !== i) })}>
-                ✕
-              </Button>
+              <NumberInput aria-label={t("Priority", "优先级")} min={0} placeholder="P" value={x.priority ?? ""} onValueChange={(n) => setTarget(i, { priority: n ?? undefined })} />
+              <NumberInput aria-label={t("Weight", "权重")} min={0} placeholder="W" value={x.weight ?? ""} onValueChange={(n) => setTarget(i, { weight: n ?? undefined })} />
+              <IconButton icon={X} small label={t("Remove target", "移除目标")} onClick={() => set({ targets: form.targets.filter((_, j) => j !== i) })} />
             </div>
           );
         })}
         <div>
-          <Button small onClick={() => set({ targets: [...form.targets, { provider: "", model: "" }] })}>
+          <Button small icon={Plus} onClick={() => set({ targets: [...form.targets, { provider: "", model: "" }] })}>
             {t("Add target", "添加目标")}
           </Button>
         </div>

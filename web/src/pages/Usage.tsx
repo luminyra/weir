@@ -1,3 +1,4 @@
+import { Activity, CircleDollarSign, Coins, RefreshCw, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 
 import { api, type Summary, type UsageRecord } from "../lib/api";
@@ -6,7 +7,7 @@ import { type T, useT } from "../lib/lang";
 import { routingReason } from "../lib/routing-reasons";
 import { useLoad, usePaged } from "../lib/use";
 import { Bars, fillDays } from "../ui/charts";
-import { Badge, Button, Card, type Column, ErrorNote, Field, Input, Mono, PageHeader, Select, Stat, Table } from "../ui/kit";
+import { Badge, Button, Card, type Column, DateInput, ErrorNote, Field, Input, Mono, PageHeader, Select, Stat, Table, Tip } from "../ui/kit";
 
 export function groupings(t: T): [string, string][] {
   return [
@@ -56,7 +57,7 @@ export function UsageView({ path, groups }: { path: string; groups: [string, str
     : fillDays(from, to, requestsByDay, (d, v) => `${d} · ${v} ${t("requests", "次请求")}`);
 
   const columns: Column<Summary["rows"][number]>[] = [
-    { head: groups.find(([k]) => k === by)?.[1] ?? by, cell: (r) => (r.name ? <span title={r.group}>{r.name}</span> : <Mono>{r.group || "—"}</Mono>) },
+    { head: groups.find(([k]) => k === by)?.[1] ?? by, cell: (r) => (r.name ? <Tip content={r.group}>{r.name}</Tip> : <Mono>{r.group || "—"}</Mono>) },
     { head: t("Requests", "请求"), align: "right", cell: (r) => count(r.requests) },
     { head: t("Errors", "错误"), align: "right", cell: (r) => (r.errors ? <span className="text-danger">{count(r.errors)}</span> : "0") },
     { head: t("Input", "输入"), align: "right", cell: (r) => count(r.input_tokens) },
@@ -69,28 +70,28 @@ export function UsageView({ path, groups }: { path: string; groups: [string, str
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end gap-3">
-        <div className="w-40">
+        <div className="w-44">
           <Field label={t("From", "开始")}>
-            <Input type="date" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} />
+            <DateInput value={from} max={to} onValueChange={(d) => d && setFrom(d)} />
           </Field>
         </div>
-        <div className="w-40">
+        <div className="w-44">
           <Field label={t("To", "结束")}>
-            <Input type="date" value={to} min={from} onChange={(e) => e.target.value && setTo(e.target.value)} />
+            <DateInput value={to} min={from} onValueChange={(d) => d && setTo(d)} />
           </Field>
         </div>
         <div className="w-44">
           <Field label={t("Group by", "分组")}>
-            <Select value={by} onChange={(e) => setBy(e.target.value)} options={groups} />
+            <Select value={by} onValueChange={(v) => setBy(v)} options={groups} />
           </Field>
         </div>
       </div>
       <ErrorNote error={summary.error ?? daily.error} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label={t("Requests", "请求")} value={count(summary.data?.total_requests ?? 0)} />
-        <Stat label={t("Cost", "费用")} value={money(summary.data?.total_cost ?? "0")} />
-        <Stat label={t("Tokens", "Token")} value={count(tokens)} />
-        <Stat label={t("Errors", "错误")} value={count(errors)} />
+        <Stat icon={Activity} loading={!summary.data && summary.loading} label={t("Requests", "请求")} value={count(summary.data?.total_requests ?? 0)} />
+        <Stat icon={CircleDollarSign} loading={!summary.data && summary.loading} label={t("Cost", "费用")} value={money(summary.data?.total_cost ?? "0")} />
+        <Stat icon={Coins} loading={!summary.data && summary.loading} label={t("Tokens", "Token")} value={count(tokens)} />
+        <Stat icon={TriangleAlert} loading={!summary.data && summary.loading} label={t("Errors", "错误")} value={count(errors)} />
       </div>
       <Card title={anyCost ? t("Cost per day", "每日费用") : t("Requests per day", "每日请求")}>
         <div className="p-4">
@@ -98,7 +99,7 @@ export function UsageView({ path, groups }: { path: string; groups: [string, str
         </div>
       </Card>
       <Card>
-        <Table rows={rows} columns={columns} rowKey={(r) => r.group} empty={t("No requests in this range.", "这段时间没有请求。")} />
+        <Table rows={rows} loading={summary.loading} columns={columns} rowKey={(r) => r.group} empty={t("No requests in this range.", "这段时间没有请求。")} />
       </Card>
     </div>
   );
@@ -126,17 +127,17 @@ function RecentRequests() {
           <div className="w-44">
             <Input compact placeholder={t("Filter by session", "按会话筛选")} value={session} onChange={(e) => setSession(e.target.value)} />
           </div>
-          <Button small onClick={list.reload}>
+          <Button small icon={RefreshCw} onClick={list.reload}>
             {t("Refresh", "刷新")}
           </Button>
         </>
       }
     >
       <ErrorNote error={list.error} />
-      <Table rows={list.items} columns={columns} rowKey={(r) => r.id} empty={t("No requests yet.", "还没有请求。")} />
+      <Table rows={list.items} loading={list.loading} columns={columns} rowKey={(r) => r.id} empty={t("No requests yet.", "还没有请求。")} />
       {list.more && (
         <div className="border-t border-line p-3 text-center">
-          <Button small disabled={list.loading} onClick={list.more}>
+          <Button small busy={list.loading} onClick={list.more}>
             {t("Load more", "加载更多")}
           </Button>
         </div>

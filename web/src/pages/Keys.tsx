@@ -1,3 +1,4 @@
+import { Ban, Plus } from "lucide-react";
 import { useState } from "react";
 
 import { type Application, api, enc, type Key, type Member, type Project } from "../lib/api";
@@ -5,7 +6,7 @@ import { relative } from "../lib/format";
 import { useT } from "../lib/lang";
 import { useSession } from "../lib/session";
 import { listAll, useLoad } from "../lib/use";
-import { Badge, Button, Card, Check, type Column, ConcurrencyLimit, Confirm, ErrorNote, Field, FormModal, Input, Mono, PageHeader, SecretOnce, Select, Table } from "../ui/kit";
+import { Badge, Button, Card, Combo, type Column, Confirm, DateInput, ErrorNote, Field, FormModal, InlineNumber, Input, Mono, NumberInput, PageHeader, SecretOnce, Select, Switch, Table } from "../ui/kit";
 
 export function keyState(k: Key, t: (en: string, zh: string) => string) {
   if (k.revoked_at) return <Badge tone="danger">{t("revoked", "已吊销")}</Badge>;
@@ -53,7 +54,7 @@ export function Keys() {
     {
       head: t("Concurrency", "并发上限"),
       cell: (k) => (
-        <ConcurrencyLimit value={k.max_concurrency} save={async (max_concurrency) => {
+        <InlineNumber label={t("Concurrency limit", "并发上限")} value={k.max_concurrency} save={async (max_concurrency) => {
           await api.patch(`/weir/v1/admin/keys/${enc(k.id)}`, { max_concurrency });
           keys.reload();
         }} />
@@ -75,7 +76,7 @@ export function Keys() {
             }}
           >
             {(open) => (
-              <Button small tone="danger" onClick={open}>
+              <Button small tone="danger" icon={Ban} onClick={open}>
                 {t("Revoke", "吊销")}
               </Button>
             )}
@@ -90,18 +91,18 @@ export function Keys() {
         description={t("API keys for clients. Each belongs to a member and an application; weir stores only a hash.", "客户端使用的 API 密钥。每个密钥属于一个成员和一个应用，weir 只保存哈希。")}
         actions={
           <>
-            <div className="w-44">
-              <Select
+            <div className="w-48">
+              <Combo
                 aria-label={t("Member", "成员")}
                 value={member}
-                onChange={(e) => {
-                  setMember(e.target.value);
-                  sessionStorage.setItem("weir.keys.member", e.target.value);
+                onValueChange={(v) => {
+                  setMember(v);
+                  sessionStorage.setItem("weir.keys.member", v);
                 }}
                 options={[["", t("All members", "全部成员")], ...(members.data ?? []).map((m): [string, string] => [m.id, m.name])]}
               />
             </div>
-            <Button tone="primary" onClick={() => setCreating(true)}>
+            <Button tone="primary" icon={Plus} onClick={() => setCreating(true)}>
               {t("Create key", "创建密钥")}
             </Button>
           </>
@@ -109,7 +110,7 @@ export function Keys() {
       />
       <ErrorNote error={keys.error} />
       <Card>
-        <Table rows={keys.data ?? []} columns={columns} rowKey={(k) => k.id} empty={t("No keys.", "没有密钥。")} />
+        <Table rows={keys.data ?? []} loading={keys.loading} columns={columns} rowKey={(k) => k.id} empty={t("No keys.", "没有密钥。")} />
       </Card>
       <CreateKey open={creating} members={members.data ?? []} apps={apps.data ?? []} defaultMember={member} onClose={() => setCreating(false)} onCreated={(raw) => {
         setSecret(raw);
@@ -156,16 +157,16 @@ function CreateKey({ open, members, apps, defaultMember, onClose, onCreated }: {
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label={t("Member", "成员")}>
-          <Select value={form.member} required onChange={(e) => set({ member: e.target.value })} options={[["", "—"], ...members.map((m): [string, string] => [m.id, m.name])]} />
+          <Combo value={form.member} required onValueChange={(v) => set({ member: v })} options={[["", t("Choose a member", "选择成员")], ...members.map((m): [string, string] => [m.id, m.name])]} />
         </Field>
         <Field label={t("Application", "应用")}>
-          <Select value={form.application} onChange={(e) => set({ application: e.target.value })} options={[["", t("default", "默认")], ...apps.map((a): [string, string] => [a.id, a.name])]} />
+          <Select value={form.application} onValueChange={(v) => set({ application: v })} options={[["", t("default", "默认")], ...apps.map((a): [string, string] => [a.id, a.name])]} />
         </Field>
         <Field label={t("Project", "项目")}>
-          <Select value={form.project} onChange={(e) => set({ project: e.target.value })} options={[["", t("none", "无")], ...(projects.data ?? []).map((p): [string, string] => [p.id, p.name])]} />
+          <Select value={form.project} onValueChange={(v) => set({ project: v })} options={[["", t("none", "无")], ...(projects.data ?? []).map((p): [string, string] => [p.id, p.name])]} />
         </Field>
         <Field label={t("Expires", "过期时间")}>
-          <Input type="date" value={form.expires} onChange={(e) => set({ expires: e.target.value })} />
+          <DateInput value={form.expires} min={today()} clearable placeholder={t("Never", "永不过期")} onValueChange={(d) => set({ expires: d })} />
         </Field>
       </div>
       <Field label={t("Allowed models", "允许的模型")} hint={t("Comma-separated route names; empty allows what the application allows.", "逗号分隔的路由名；留空则沿用应用的授权。")}>
@@ -173,17 +174,21 @@ function CreateKey({ open, members, apps, defaultMember, onClose, onCreated }: {
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label={t("Requests per minute", "每分钟请求数")}>
-          <Input type="number" min={0} value={form.rpm} onChange={(e) => set({ rpm: e.target.value })} />
+          <NumberInput min={0} value={form.rpm} onValueChange={(n) => set({ rpm: n === null ? "" : String(n) })} />
         </Field>
         <Field label={t("Tokens per minute", "每分钟 token 数")}>
-          <Input type="number" min={0} value={form.tpm} onChange={(e) => set({ tpm: e.target.value })} />
+          <NumberInput min={0} value={form.tpm} onValueChange={(n) => set({ tpm: n === null ? "" : String(n) })} />
         </Field>
       </div>
       <Field label={t("Concurrency limit", "并发上限")} hint={t("Zero leaves this key subject to its application and member limits.", "填 0 时仍受应用和成员的并发上限约束。")}>
-        <Input type="number" min={0} max={2147483647} value={form.concurrency} onChange={(e) => set({ concurrency: e.target.value })} />
+        <NumberInput min={0} max={2147483647} value={form.concurrency} onValueChange={(n) => set({ concurrency: n === null ? "" : String(n) })} />
       </Field>
-      <Check label={t("Admin key — may use the admin API and this console", "管理员密钥：可使用管理 API 和本控制台")} checked={form.admin} onChange={(e) => set({ admin: e.target.checked })} />
+      <Switch label={t("Admin key — may use the admin API and this console", "管理员密钥：可使用管理 API 和本控制台")} checked={form.admin} onCheckedChange={(checked) => set({ admin: checked })} />
     </FormModal>
   );
 }
 
+function today(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}

@@ -14,6 +14,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The `least_loaded` strategy, which ranks targets and credentials by their share of slots in use, then by recent time to first byte; and `queue_limit` and `queue_wait_ms` on routes, which let requests wait briefly, in order, for a slot.
 - Routing events in each usage record: up to 12 targets skipped, refused for capacity or retried on the way, with `GET /weir/v1/admin/routing/recent` and `GET /weir/v1/admin/capacity`, and the console's Capacity & routing page.
 
+- A reworked console: accessible selects, searchable pickers, checkboxes, switches, number fields, date pickers, dialogs, tooltips and menus from Base UI; icons; toasts; skeletons while loading; a user menu for language and appearance; and short CSS transitions that respect reduced motion.
+
+### Fixed
+
+- The console treated an HTML answer for `config.json`, as hosts that send `index.html` for every path give, as a broken config; it now calls its own origin.
+
 ### Changed
 
 - **Breaking:** `0001_init` gains the slot tables and the new columns: drop and recreate the database.

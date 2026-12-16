@@ -1,9 +1,10 @@
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { type Alert, api, enc } from "../lib/api";
 import { useT } from "../lib/lang";
 import { listAll, useLoad } from "../lib/use";
-import { Badge, Button, Card, Check, type Column, Confirm, ErrorNote, Field, FormModal, Input, Mono, PageHeader, Select, Table } from "../ui/kit";
+import { Badge, Button, Card, Check, type Column, Confirm, ErrorNote, Field, FormModal, Input, Mono, PageHeader, Select, Switch, Table } from "../ui/kit";
 
 const events = [
   "budget.threshold",
@@ -49,7 +50,7 @@ export function Alerts() {
           >
             {t("Send test", "发送测试")}
           </Button>
-          <Button small onClick={() => setEditing(a)}>
+          <Button small onClick={() => setEditing(a)} icon={Pencil}>
             {t("Edit", "编辑")}
           </Button>
           <Confirm
@@ -60,7 +61,7 @@ export function Alerts() {
             }}
           >
             {(o) => (
-              <Button small tone="danger" onClick={o}>
+              <Button small tone="danger" onClick={o} icon={Trash2}>
                 {t("Delete", "删除")}
               </Button>
             )}
@@ -75,14 +76,14 @@ export function Alerts() {
         title={t("Alerts", "告警")}
         description={t("Webhooks weir calls when a provider or credential turns off, a budget or allowance runs low, or a key is about to expire.", "当供应商或凭据停用、预算或额度不足、密钥即将过期时，weir 调用的 Webhook。")}
         actions={
-          <Button tone="primary" onClick={() => setEditing("new")}>
+          <Button tone="primary" onClick={() => setEditing("new")} icon={Plus}>
             {t("Add endpoint", "添加端点")}
           </Button>
         }
       />
       <ErrorNote error={list.error} />
       <Card>
-        <Table rows={list.data ?? []} columns={columns} rowKey={(a) => a.id} empty={t("No alert endpoints.", "没有告警端点。")} />
+        <Table rows={list.data ?? []} loading={list.loading} columns={columns} rowKey={(a) => a.id} empty={t("No alert endpoints.", "没有告警端点。")} />
       </Card>
       <AlertEditor alert={editing} onClose={() => setEditing(null)} onSaved={list.reload} />
     </>
@@ -120,7 +121,7 @@ function AlertEditor({ alert, onClose, onSaved }: { alert: Alert | "new" | null;
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label={t("Format", "格式")}>
-          <Select value={form.format} onChange={(e) => set({ format: e.target.value })} options={formats} />
+          <Select value={form.format} onValueChange={(v) => set({ format: v })} options={formats} />
         </Field>
         <Field label={t("Signing secret", "签名密钥")} hint={isNew ? undefined : t("Leave empty to keep the current one.", "留空则保持不变。")}>
           <Input type="password" autoComplete="off" value={form.secret} onChange={(e) => set({ secret: e.target.value })} />
@@ -130,11 +131,11 @@ function AlertEditor({ alert, onClose, onSaved }: { alert: Alert | "new" | null;
         <legend className="mb-1 text-label-12 text-muted">{t("Events (none checked means all)", "事件（都不勾选表示全部）")}</legend>
         <div className="grid gap-2 sm:grid-cols-2">
           {events.map((ev) => (
-            <Check key={ev} label={ev} checked={form.events.includes(ev)} onChange={(e) => set({ events: e.target.checked ? [...form.events, ev] : form.events.filter((x) => x !== ev) })} />
+            <Check key={ev} label={ev} checked={form.events.includes(ev)} onCheckedChange={(checked) => set({ events: checked ? [...form.events, ev] : form.events.filter((x) => x !== ev) })} />
           ))}
         </div>
       </fieldset>
-      <Check label={t("Turned off", "停用")} checked={form.disabled} onChange={(e) => set({ disabled: e.target.checked })} />
+      <Switch label={t("Turned off", "停用")} checked={form.disabled} onCheckedChange={(checked) => set({ disabled: checked })} />
     </FormModal>
   );
 }

@@ -1,3 +1,4 @@
+import { Ban, Plus } from "lucide-react";
 import { useState } from "react";
 
 import { api, type Budget, enc, type Key } from "../lib/api";
@@ -49,7 +50,7 @@ export function SelfService() {
             }}
           >
             {(o) => (
-              <Button small tone="danger" onClick={o}>
+              <Button small tone="danger" onClick={o} icon={Ban}>
                 {t("Revoke", "吊销")}
               </Button>
             )}
@@ -74,13 +75,13 @@ export function SelfService() {
       <Card
         title={t("My keys", "我的密钥")}
         actions={
-          <Button small tone="primary" onClick={() => setCreating(true)}>
+          <Button small tone="primary" onClick={() => setCreating(true)} icon={Plus}>
             {t("Create key", "创建密钥")}
           </Button>
         }
       >
         <ErrorNote error={keys.error} />
-        <Table rows={keys.data ?? []} columns={columns} rowKey={(k) => k.id} />
+        <Table rows={keys.data ?? []} loading={keys.loading} columns={columns} rowKey={(k) => k.id} />
       </Card>
       <div className="h-6" />
       <UsageView path="/weir/v1/me/usage" groups={groupings(t).filter(([k]) => !["member", "project", "provider", "credential", "application"].includes(k))} />

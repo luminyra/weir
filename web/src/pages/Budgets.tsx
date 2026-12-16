@@ -1,10 +1,11 @@
+import { Pencil, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 
 import { type Application, api, type Budget, enc, type Key, type Limit, type Member, type Project } from "../lib/api";
 import { money } from "../lib/format";
 import { type T, useT } from "../lib/lang";
 import { listAll, useLoad } from "../lib/use";
-import { Badge, Button, Card, type Column, Confirm, ErrorNote, Field, FormModal, Input, Meter, PageHeader, Select, Table } from "../ui/kit";
+import { Badge, Button, Card, type Column, Combo, Confirm, ErrorNote, Field, FormModal, IconButton, Input, Meter, PageHeader, Select, Table } from "../ui/kit";
 
 export function windows(t: T): [string, string][] {
   return [
@@ -65,7 +66,7 @@ export function Budgets() {
       align: "right",
       cell: (b) => (
         <div className="flex justify-end gap-1.5">
-          <Button small onClick={() => setEditing(b)}>
+          <Button small onClick={() => setEditing(b)} icon={Pencil}>
             {t("Edit", "编辑")}
           </Button>
           <Confirm
@@ -76,7 +77,7 @@ export function Budgets() {
             }}
           >
             {(o) => (
-              <Button small tone="danger" onClick={o}>
+              <Button small tone="danger" onClick={o} icon={Trash2}>
                 {t("Remove", "移除")}
               </Button>
             )}
@@ -91,14 +92,14 @@ export function Budgets() {
         title={t("Budgets", "预算")}
         description={t("Spending limits per member, key, application or project. weir reserves a request's cost before sending it and settles the real cost after.", "按成员、密钥、应用或项目设置花费上限。weir 在发出请求前预留费用，结束后按实际费用结算。")}
         actions={
-          <Button tone="primary" onClick={() => setEditing("new")}>
+          <Button tone="primary" onClick={() => setEditing("new")} icon={Plus}>
             {t("Set a budget", "设置预算")}
           </Button>
         }
       />
       <ErrorNote error={list.error} />
       <Card>
-        <Table rows={list.data ?? []} columns={columns} rowKey={(b) => b.subject} empty={t("No budgets: spending is unlimited.", "没有预算：花费不受限制。")} />
+        <Table rows={list.data ?? []} loading={list.loading} columns={columns} rowKey={(b) => b.subject} empty={t("No budgets: spending is unlimited.", "没有预算：花费不受限制。")} />
       </Card>
       <BudgetEditor budget={editing} onClose={() => setEditing(null)} onSaved={list.reload} />
     </>
@@ -150,8 +151,8 @@ function BudgetEditor({ budget, onClose, onSaved }: { budget: Budget | "new" | n
           <Field label={t("For a", "对象类型")}>
             <Select
               value={kind}
-              onChange={(e) => {
-                setKind(e.target.value);
+              onValueChange={(v) => {
+                setKind(v);
                 setWho("");
               }}
               options={[
@@ -163,7 +164,7 @@ function BudgetEditor({ budget, onClose, onSaved }: { budget: Budget | "new" | n
             />
           </Field>
           <Field label={t("Which", "具体对象")}>
-            <Select value={who} required onChange={(e) => setWho(e.target.value)} options={[["", "—"], ...(options.data ?? [])]} />
+            <Combo value={who} required onValueChange={(v) => setWho(v)} options={[["", t("Choose…", "请选择…")], ...(options.data ?? [])]} />
           </Field>
         </div>
       )}
@@ -171,7 +172,7 @@ function BudgetEditor({ budget, onClose, onSaved }: { budget: Budget | "new" | n
         <span className="text-label-12 text-muted">{t("Limits in USD", "限额（美元）")}</span>
         {limits.map((l, i) => (
           <div key={i} className="grid grid-cols-[1fr_1fr_auto] gap-2">
-            <Select aria-label={t("Window", "周期")} value={windows(t).some(([w]) => w === l.window) ? l.window : "custom"} onChange={(e) => setLimit(i, { window: e.target.value === "custom" ? "12h" : e.target.value })} options={[...windows(t), ["custom", t("other duration…", "其他时长…")]]} />
+            <Select aria-label={t("Window", "周期")} value={windows(t).some(([w]) => w === l.window) ? l.window : "custom"} onValueChange={(v) => setLimit(i, { window: v === "custom" ? "12h" : v })} options={[...windows(t), ["custom", t("other duration…", "其他时长…")]]} />
             {windows(t).some(([w]) => w === l.window) ? (
               <Input aria-label={t("Maximum", "上限")} inputMode="decimal" placeholder="100" value={l.max} onChange={(e) => setLimit(i, { max: e.target.value })} />
             ) : (
@@ -180,13 +181,11 @@ function BudgetEditor({ budget, onClose, onSaved }: { budget: Budget | "new" | n
                 <Input aria-label={t("Maximum", "上限")} inputMode="decimal" placeholder="100" value={l.max} onChange={(e) => setLimit(i, { max: e.target.value })} />
               </div>
             )}
-            <Button tone="ghost" small aria-label={t("Remove limit", "移除限额")} onClick={() => setLimits(limits.filter((_, j) => j !== i))}>
-              ✕
-            </Button>
+            <IconButton icon={X} small label={t("Remove limit", "移除限额")} onClick={() => setLimits(limits.filter((_, j) => j !== i))} />
           </div>
         ))}
         <div>
-          <Button small onClick={() => setLimits([...limits, { window: "day", max: "" }])}>
+          <Button small onClick={() => setLimits([...limits, { window: "day", max: "" }])} icon={Plus}>
             {t("Add limit", "添加限额")}
           </Button>
         </div>

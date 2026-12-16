@@ -1,3 +1,4 @@
+import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { api, type CredentialCapacity, enc, type Route, type TargetStatus, type UsageRecord } from "../lib/api";
@@ -5,7 +6,7 @@ import { relative, time } from "../lib/format";
 import { useT } from "../lib/lang";
 import { routingReason } from "../lib/routing-reasons";
 import { listAll, useLoad } from "../lib/use";
-import { Badge, Button, Card, type Column, ErrorNote, Meter, Mono, PageHeader, Select, Table } from "../ui/kit";
+import { Badge, Button, Card, type Column, Combo, ErrorNote, Meter, Mono, PageHeader, Table, Tip } from "../ui/kit";
 
 export function Capacity() {
   const t = useT();
@@ -37,10 +38,10 @@ export function Capacity() {
 
   const capacityColumns: Column<CredentialCapacity>[] = [
     {
-      head: t("Upstream", "上游池"),
+      head: t("Upstream", "上游"),
       cell: (c) => <a className="text-label-14 text-accent-ink hover:underline" href={`#/providers/${enc(c.provider)}`}>{c.provider}</a>,
     },
-    { head: t("Credential", "凭据"), cell: (c) => c.credential || "—" },
+    { head: t("Credential", "凭据"), cell: (c) => <span className="whitespace-nowrap">{c.credential || "—"}</span> },
     {
       head: t("In flight / limit", "在途 / 上限"),
       cell: (c) => c.in_flight === undefined
@@ -59,12 +60,12 @@ export function Capacity() {
     },
   ];
   const targetColumns: Column<TargetStatus>[] = [
-    { head: t("Upstream", "上游池"), cell: (r) => [r.provider, r.credential].filter(Boolean).join(" / ") },
+    { head: t("Upstream", "上游"), cell: (r) => [r.provider, r.credential].filter(Boolean).join(" / ") },
     { head: t("Model", "模型"), cell: (r) => <Mono>{r.model}</Mono> },
     { head: t("Routing status", "路由状态"), cell: (r) => r.available
       ? <Badge tone="success">{t("Eligible", "可参与调度")}</Badge>
       : <Badge tone="warning">{r.unavailable_reason ? routingReason(r.unavailable_reason, t) : t("Unavailable", "不可用")}</Badge> },
-    { head: t("Wait until", "等待至"), cell: (r) => r.cooling_until ? <span title={time(r.cooling_until)}>{relative(r.cooling_until)}</span> : "—" },
+    { head: t("Wait until", "等待至"), cell: (r) => r.cooling_until ? <Tip content={time(r.cooling_until)}>{relative(r.cooling_until)}</Tip> : "—" },
   ];
   const activityColumns: Column<UsageRecord>[] = [
     { head: t("Time", "时间"), cell: (r) => <span className="whitespace-nowrap">{time(r.created_at)}</span> },
@@ -73,7 +74,7 @@ export function Capacity() {
     {
       head: t("Skipped or retried", "跳过或重试"),
       cell: (r) => r.routing_events?.length ? (
-        <ol className="grid gap-1.5">
+        <ol className="grid min-w-96 gap-1.5">
           {r.routing_events.map((e, i) => (
             <li key={i} className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <Badge>{e.action === "wait" ? t("Waited", "已等待") : e.action === "retry" ? t("Retryable", "可重试") : t("Skipped", "已跳过")}</Badge>
@@ -92,7 +93,7 @@ export function Capacity() {
     <>
       <PageHeader
         title={t("Capacity & routing", "容量与切换")}
-        actions={<Button disabled={refreshing} onClick={() => { loadCapacity(); loadTargets(); loadActivity(); routes.reload(); }}>{t("Refresh", "刷新")}</Button>}
+        actions={<Button disabled={refreshing} onClick={() => { loadCapacity(); loadTargets(); loadActivity(); routes.reload(); }} icon={RefreshCw}>{t("Refresh", "刷新")}</Button>}
       />
       <ErrorNote error={capacity.error ?? routes.error ?? targets.error ?? activity.error} />
       <Card title={t("Upstream capacity", "上游容量")}>
@@ -101,10 +102,10 @@ export function Capacity() {
           {capacity.data?.as_of ? ` · ${time(capacity.data.as_of)}` : ""}
         </p>
         <Table rows={capacity.data?.credentials ?? []} columns={capacityColumns} rowKey={(c) => c.credential_id ?? c.provider_id}
-          empty={capacity.loading ? t("Loading capacity…", "正在读取容量…") : t("No upstream pools configured.", "还没有配置上游池。")} />
+          empty={capacity.loading ? t("Loading capacity…", "正在读取容量…") : t("No credential has a concurrency limit.", "还没有设置并发上限的凭据。")} />
       </Card>
       <div className="my-4 max-w-sm">
-        <Select aria-label={t("Filter by route", "按路由筛选")} value={route} onChange={(e) => setRoute(e.target.value)}
+        <Combo aria-label={t("Filter by route", "按路由筛选")} value={route} onValueChange={(v) => setRoute(v)}
           options={[["", t("All routes", "全部路由")], ...(routes.data ?? []).map((r): [string, string] => [r.name, r.name])]} />
       </div>
       {route && (

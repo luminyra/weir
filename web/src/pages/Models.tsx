@@ -1,10 +1,11 @@
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { api, enc, type Model } from "../lib/api";
 import { count, money } from "../lib/format";
 import { useT } from "../lib/lang";
 import { listAll, useLoad } from "../lib/use";
-import { Badge, Button, Card, type Column, Confirm, ErrorNote, Field, FormModal, Input, Mono, PageHeader, Table, TextArea, useJSON } from "../ui/kit";
+import { Badge, Button, Card, type Column, Confirm, ErrorNote, Field, FormModal, Input, Mono, NumberInput, PageHeader, Table, TextArea, useJSON } from "../ui/kit";
 
 interface Unpriced {
   route: string;
@@ -42,7 +43,7 @@ export function Models() {
       align: "right",
       cell: (m) => (
         <div className="flex justify-end gap-1.5">
-          <Button small onClick={() => setEditing(m)}>
+          <Button small onClick={() => setEditing(m)} icon={Pencil}>
             {t("Edit", "编辑")}
           </Button>
           <Confirm
@@ -53,7 +54,7 @@ export function Models() {
             }}
           >
             {(open) => (
-              <Button small tone="danger" onClick={open}>
+              <Button small tone="danger" onClick={open} icon={Trash2}>
                 {t("Remove", "移除")}
               </Button>
             )}
@@ -82,7 +83,7 @@ export function Models() {
         title={t("Models & prices", "模型与价格")}
         description={t("Your own prices and limits win over the synced catalogs. Rates are USD per million.", "这里设置的价格和上限优先于同步的公共目录。单价为每百万 token 的美元价格。")}
         actions={
-          <Button tone="primary" onClick={() => setEditing({ name: "" })}>
+          <Button tone="primary" onClick={() => setEditing({ name: "" })} icon={Plus}>
             {t("Add model", "添加模型")}
           </Button>
         }
@@ -94,7 +95,7 @@ export function Models() {
         </Card>
       )}
       <Card>
-        <Table rows={models.data ?? []} columns={columns} rowKey={(m) => m.name} empty={t("No model settings of your own; prices come from the catalogs.", "还没有自定义模型设置，价格来自公共目录。")} />
+        <Table rows={models.data ?? []} loading={models.loading} columns={columns} rowKey={(m) => m.name} empty={t("No model settings of your own; prices come from the catalogs.", "还没有自定义模型设置，价格来自公共目录。")} />
       </Card>
       <ModelEditor model={editing} onClose={() => setEditing(null)} onSaved={reload} />
     </>
@@ -160,10 +161,10 @@ function ModelEditor({ model, onClose, onSaved }: { model: Model | null; onClose
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={t("Context window", "上下文窗口")}>
-              <Input type="number" min={0} value={context} onChange={(e) => setContext(e.target.value)} />
+              <NumberInput min={0} value={context} onValueChange={(n) => setContext(n === null ? "" : String(n))} />
             </Field>
             <Field label={t("Max output tokens", "最大输出 token")}>
-              <Input type="number" min={0} value={maxOut} onChange={(e) => setMaxOut(e.target.value)} />
+              <NumberInput min={0} value={maxOut} onValueChange={(n) => setMaxOut(n === null ? "" : String(n))} />
             </Field>
           </div>
         </>

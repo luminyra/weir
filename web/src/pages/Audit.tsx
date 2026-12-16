@@ -2,7 +2,7 @@ import { type AuditEntry, type Member } from "../lib/api";
 import { time } from "../lib/format";
 import { useT } from "../lib/lang";
 import { listAll, useLoad, usePaged } from "../lib/use";
-import { Badge, Button, Card, type Column, ErrorNote, Mono, PageHeader, Table } from "../ui/kit";
+import { Badge, Button, Card, type Column, ErrorNote, Mono, PageHeader, Table, Tip } from "../ui/kit";
 
 export function Audit() {
   const t = useT();
@@ -17,7 +17,7 @@ export function Audit() {
     {
       head: t("Detail", "详情"),
       className: "max-w-md",
-      cell: (e) => (e.detail ? <code className="line-clamp-2 font-mono text-[12px] break-all text-muted" title={JSON.stringify(e.detail, null, 2)}>{JSON.stringify(e.detail)}</code> : null),
+      cell: (e) => (e.detail ? <Tip content={<pre className="font-mono text-[12px]">{JSON.stringify(e.detail, null, 2)}</pre>}><code className="line-clamp-2 font-mono text-[12px] break-all text-muted">{JSON.stringify(e.detail)}</code></Tip> : null),
     },
   ];
   return (
@@ -25,10 +25,10 @@ export function Audit() {
       <PageHeader title={t("Audit log", "审计日志")} description={t("Every change made through the admin API, newest first. Secrets never appear here.", "通过管理 API 做的每一次变更，按时间倒序。密钥不会出现在这里。")} />
       <ErrorNote error={list.error} />
       <Card>
-        <Table rows={list.items} columns={columns} rowKey={(e) => e.id} empty={t("No changes yet.", "还没有变更。")} />
+        <Table rows={list.items} loading={list.loading} columns={columns} rowKey={(e) => e.id} empty={t("No changes yet.", "还没有变更。")} />
         {list.more && (
           <div className="border-t border-line p-3 text-center">
-            <Button small disabled={list.loading} onClick={list.more}>
+            <Button small busy={list.loading} onClick={list.more}>
               {t("Load more", "加载更多")}
             </Button>
           </div>

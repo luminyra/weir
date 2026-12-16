@@ -29,7 +29,11 @@ export function setToken(value: string) {
 // config reads config.json and points the API at its server.
 export async function config(): Promise<ConsoleConfig> {
   const res = await fetch(new URL("config.json", document.baseURI), { cache: "no-store" });
-  if (res.status === 404) return { server: root.href };
+  // No config.json means the console's own origin. A host that answers
+  // every path with index.html, as single-page hosts and the dev server
+  // do, says so with an HTML page rather than a 404.
+  const json = res.headers.get("content-type")?.includes("json") ?? false;
+  if (res.status === 404 || (res.ok && !json)) return { server: root.href };
   if (!res.ok) throw new ApiError(res.status, res.statusText);
   const cfg: Partial<ConsoleConfig> = await res.json();
   if (cfg.server) root = serverURL(cfg.server, window.location.href);

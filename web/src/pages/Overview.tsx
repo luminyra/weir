@@ -1,9 +1,11 @@
+import { Activity, CircleCheck, CircleDollarSign, HeartPulse, Route as RouteIcon } from "lucide-react";
+
 import { api, type Budget, type Provider, type Quota, type Summary } from "../lib/api";
 import { count, dayAfter, money, relative, utcDay } from "../lib/format";
 import { useT } from "../lib/lang";
 import { listAll, useLoad } from "../lib/use";
 import { Bars, fillDays } from "../ui/charts";
-import { Badge, Card, type Column, ErrorNote, Meter, Mono, PageHeader, Stat, Table } from "../ui/kit";
+import { Badge, Card, type Column, Empty, ErrorNote, Meter, Mono, PageHeader, Stat, Table } from "../ui/kit";
 
 interface Status {
   routes: number;
@@ -46,10 +48,12 @@ export function Overview() {
       <PageHeader title={t("Overview", "概览")} description={t("The last 30 days of the gateway at a glance.", "网关最近 30 天的整体情况。")} />
       <ErrorNote error={status.error ?? byDay.error} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label={t("Requests, 30 days", "30 天请求")} value={count(byDay.data?.total_requests ?? 0)} sub={`${t("today", "今天")} ${count(today?.requests ?? 0)}`} />
-        <Stat label={t("Cost, 30 days", "30 天费用")} value={money(byDay.data?.total_cost ?? "0")} sub={`${t("today", "今天")} ${money(today?.cost ?? "0")}`} />
-        <Stat label={t("Routes", "路由")} value={status.data?.routes ?? "—"} sub={t(`${providers.data?.length ?? 0} providers`, `${providers.data?.length ?? 0} 个供应商`)} />
+        <Stat icon={Activity} loading={!byDay.data && byDay.loading} label={t("Requests, 30 days", "30 天请求")} value={count(byDay.data?.total_requests ?? 0)} sub={`${t("today", "今天")} ${count(today?.requests ?? 0)}`} />
+        <Stat icon={CircleDollarSign} loading={!byDay.data && byDay.loading} label={t("Cost, 30 days", "30 天费用")} value={money(byDay.data?.total_cost ?? "0")} sub={`${t("today", "今天")} ${money(today?.cost ?? "0")}`} />
+        <Stat icon={RouteIcon} loading={!status.data && status.loading} label={t("Routes", "路由")} value={status.data?.routes ?? "—"} sub={t(`${providers.data?.length ?? 0} providers`, `${providers.data?.length ?? 0} 个供应商`)} />
         <Stat
+          icon={HeartPulse}
+          loading={!status.data && status.loading}
           label={t("Health", "健康")}
           value={status.data ? (status.data.problems.length + off.length === 0 ? t("Good", "正常") : status.data.problems.length + off.length) : "—"}
           sub={status.data && status.data.problems.length + off.length > 0 ? t("problems need a look", "个问题需要处理") : t("no problems", "没有问题")}
@@ -89,11 +93,11 @@ export function Overview() {
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <Card title={t("Busiest routes", "最忙的路由")}>
-          <Table rows={(byRoute.data?.rows ?? []).slice(0, 8)} columns={routeColumns} rowKey={(r) => r.group} empty={t("No requests yet.", "还没有请求。")} />
+          <Table rows={(byRoute.data?.rows ?? []).slice(0, 8)} loading={byRoute.loading} columns={routeColumns} rowKey={(r) => r.group} empty={t("No requests yet.", "还没有请求。")} />
         </Card>
         <Card title={t("Budgets and allowances", "预算与额度")}>
           {tight.length === 0 && quotaLow.length === 0 ? (
-            <p className="px-4 py-10 text-center text-copy-14 text-muted">{t("Every budget and allowance has room.", "所有预算和额度都还充足。")}</p>
+            <Empty icon={CircleCheck}>{t("Every budget and allowance has room.", "所有预算和额度都还充足。")}</Empty>
           ) : (
             <ul className="divide-y divide-line">
               {tight.slice(0, 6).map(({ b, l, used, max }) => (

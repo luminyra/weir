@@ -1,3 +1,4 @@
+import { Plus, Power, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { api, enc, type Member } from "../lib/api";
@@ -5,7 +6,7 @@ import { time } from "../lib/format";
 import { useT } from "../lib/lang";
 import { useSession } from "../lib/session";
 import { listAll, useLoad } from "../lib/use";
-import { Badge, Button, Card, type Column, ConcurrencyLimit, Confirm, ErrorNote, Field, FormModal, Input, PageHeader, Select, Table } from "../ui/kit";
+import { Badge, Button, Card, type Column, InlineNumber, Confirm, ErrorNote, Field, FormModal, Input, NumberInput, PageHeader, Select, Table } from "../ui/kit";
 
 export function Members() {
   const t = useT();
@@ -37,7 +38,7 @@ export function Members() {
     { head: t("State", "状态"), cell: (m) => (m.disabled ? <Badge tone="danger">{t("disabled", "已禁用")}</Badge> : <Badge tone="success">{t("active", "正常")}</Badge>) },
     {
       head: t("Concurrency", "并发上限"),
-      cell: (m) => <ConcurrencyLimit value={m.max_concurrency} save={(max_concurrency) => patch(m, { max_concurrency })} />,
+      cell: (m) => <InlineNumber label={t("Concurrency limit", "并发上限")} value={m.max_concurrency} save={(max_concurrency) => patch(m, { max_concurrency })} />,
     },
     { head: t("Created", "创建于"), cell: (m) => <span className="text-muted">{time(m.created_at)}</span> },
     {
@@ -49,7 +50,7 @@ export function Members() {
             <Button small onClick={() => patch(m, { role: m.role === "admin" ? "member" : "admin" })}>
               {m.role === "admin" ? t("Make member", "设为成员") : t("Make admin", "设为管理员")}
             </Button>
-            <Button small onClick={() => patch(m, { disabled: !m.disabled })}>
+            <Button small onClick={() => patch(m, { disabled: !m.disabled })} icon={Power}>
               {m.disabled ? t("Enable", "启用") : t("Disable", "禁用")}
             </Button>
             <Confirm
@@ -60,7 +61,7 @@ export function Members() {
               }}
             >
               {(open) => (
-                <Button small tone="danger" onClick={open}>
+                <Button small tone="danger" onClick={open} icon={Trash2}>
                   {t("Delete", "删除")}
                 </Button>
               )}
@@ -75,14 +76,14 @@ export function Members() {
         title={t("Members", "成员")}
         description={t("The people who use the gateway. Usage, budgets and keys belong to members.", "使用网关的人。用量、预算和密钥都归属于成员。")}
         actions={
-          <Button tone="primary" onClick={() => setCreating(true)}>
+          <Button tone="primary" onClick={() => setCreating(true)} icon={Plus}>
             {t("Add member", "添加成员")}
           </Button>
         }
       />
       <ErrorNote error={list.error} />
       <Card>
-        <Table rows={list.data ?? []} columns={columns} rowKey={(m) => m.id} />
+        <Table rows={list.data ?? []} loading={list.loading} columns={columns} rowKey={(m) => m.id} />
       </Card>
       <FormModal
         title={t("Add member", "添加成员")}
@@ -104,10 +105,10 @@ export function Members() {
           <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
         <Field label={t("Concurrency limit", "并发上限")} hint={t("Shared by all keys belonging to this member. Zero is unlimited.", "该成员的所有 Key 共享上限。填 0 为不限。")}>
-          <Input type="number" min={0} max={2147483647} value={concurrency} onChange={(e) => setConcurrency(e.target.value)} />
+          <NumberInput min={0} max={2147483647} value={concurrency} onValueChange={(n) => setConcurrency(n === null ? "" : String(n))} />
         </Field>
         <Field label={t("Role", "角色")}>
-          <Select value={role} onChange={(e) => setRole(e.target.value)} options={[["member", t("member", "成员")], ["admin", t("admin — manages the gateway", "管理员：可管理网关")]]} />
+          <Select value={role} onValueChange={(v) => setRole(v)} options={[["member", t("member", "成员")], ["admin", t("admin — manages the gateway", "管理员：可管理网关")]]} />
         </Field>
       </FormModal>
     </>

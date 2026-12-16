@@ -10,7 +10,7 @@ export function routingReason(reason: string, t: T): string {
     rate_limit_cooldown: t("Rate-limit cooldown", "限流冷却中"),
     quota_exhausted: t("Quota exhausted", "额度用尽"),
     outlier_ejected: t("Temporarily ejected", "已临时摘除"),
-    credential_concurrency: t("Upstream pool at capacity", "上游凭据并发已满"),
+    credential_concurrency: t("Credentials at capacity", "上游凭据并发已满"),
     application_concurrency: t("Application at capacity", "应用并发已满"),
     member_concurrency: t("Member at capacity", "成员并发已满"),
     key_concurrency: t("Key at capacity", "Key 并发已满"),
@@ -30,7 +30,7 @@ export function routingReason(reason: string, t: T): string {
     unrewritable: t("Request rewrite failed", "请求改写失败"),
     credential: t("Credential could not be used", "凭据无法使用"),
     context_window: t("Context window exceeded", "超出上下文窗口"),
-    provider_scope: t("Upstream pool access denied", "无上游池权限"),
+    provider_scope: t("Provider not granted to the application", "应用无该供应商权限"),
     budget: t("Budget exhausted", "预算已满"),
   };
   return labels[reason] ?? reason;
