@@ -22,6 +22,7 @@ import (
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/seal/safe"
+	"github.com/luminyra/seal/workload"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll"
@@ -58,6 +59,9 @@ type Config struct {
 	// Discovery registers weir's listen address in Consul while it is
 	// ready, and resolves a ward.address of disc:///ward.
 	Discovery consul.ServiceConfig `toml:"discovery" env:"DISCOVERY" reload:"restart"`
+	// Identity is weir's identity among the platform's services: the
+	// listener serves mutual TLS with it, and weir calls ward with it.
+	Identity workload.Config `toml:"identity" env:"IDENTITY" reload:"restart"`
 	// ReloadInterval is how often the database configuration is read again
 	// in case a notification was missed.
 	ReloadInterval time.Duration `toml:"reload_interval" env:"RELOAD_INTERVAL" default:"1m" reload:"restart" usage:"how often to read members, keys and routes again"`

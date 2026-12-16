@@ -120,7 +120,7 @@ func registerService(c *ioc.Container) {
 		cfg, logger, a := c.Need[*config.Config](), c.Need[*slog.Logger](), c.Need[*runtime]()
 		life := cfg.Lifecycle
 		life.Logger = logger
-		announcer := c.Need[membership]().announcer
+		announcer, id := c.Need[membership]().announcer, c.Need[membership]().identity
 		if announcer != nil && life.WithdrawTimeout == 0 {
 			// The announcer withdraws the registration before the service
 			// drains, within its own timeout.
@@ -155,8 +155,16 @@ func registerService(c *ioc.Container) {
 		protocols := new(http.Protocols)
 		protocols.SetHTTP1(true)
 		protocols.SetUnencryptedHTTP2(true)
+		if id != nil {
+			// Mutual TLS, with HTTP/2 by ALPN; the calling service, such
+			// as the gateway, by its certificate or service token.
+			protocols.SetUnencryptedHTTP2(false)
+			protocols.SetHTTP2(true)
+			public = id.HTTP(public)
+			lifecycle.Add(srv.Worker("identity", id.Run))
+		}
 		servers["public"] = srv.HTTP(cfg.Listen, &http.Server{
-			Handler: public, Protocols: protocols,
+			Handler: public, Protocols: protocols, TLSConfig: id.ServerTLS(),
 			ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout,
 			ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelDebug),
 			// No ReadTimeout or WriteTimeout: they would cut streams short.

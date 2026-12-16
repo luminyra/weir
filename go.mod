@@ -8,7 +8,7 @@ require (
 	github.com/luminyra/codec v0.5.0
 	github.com/luminyra/conc v0.4.0
 	github.com/luminyra/conf v0.5.0
-	github.com/luminyra/disc v0.4.0
+	github.com/luminyra/disc v0.5.0
 	github.com/luminyra/disc/consul v0.5.0
 	github.com/luminyra/dove v0.5.0
 	github.com/luminyra/dove/nats v0.7.0
@@ -23,10 +23,10 @@ require (
 	github.com/luminyra/obs/otelhail v0.1.0
 	github.com/luminyra/obs/otelmemo v0.4.0
 	github.com/luminyra/obs/otelresil v0.2.0
-	github.com/luminyra/obs/oteltrans v0.2.0
+	github.com/luminyra/obs/oteltrans v0.3.0
 	github.com/luminyra/obs/telemetry v0.7.0
 	github.com/luminyra/resil v0.6.1
-	github.com/luminyra/seal v0.7.0
+	github.com/luminyra/seal v0.8.0
 	github.com/luminyra/sl v0.7.0
 	github.com/luminyra/srv v0.7.0
 	github.com/luminyra/tick v0.3.0
@@ -59,6 +59,7 @@ require (
 	github.com/klauspost/compress v1.20.0 // indirect
 	github.com/luminyra/coll v0.1.2 // indirect
 	github.com/luminyra/fp v0.3.0 // indirect
+	github.com/luminyra/mint v0.2.0 // indirect
 	github.com/luminyra/obs v0.1.3 // indirect
 	github.com/luminyra/rx v0.3.0 // indirect
 	github.com/luminyra/trans/proto v0.3.3 // indirect

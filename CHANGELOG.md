@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-16
+
+Released as `v0.9.0`.
+
+### Added
+
+- `[identity]`: the listener serves mutual TLS with weir's seal/workload identity and learns the calling service, and weir calls ward and reads its keys with it, adding a service token when it has a secret.
+
 ### Changed
 
 - The console's source moved from `web/` to `internal/port/console/web`, beside the build it produces and the Go package that embeds it.

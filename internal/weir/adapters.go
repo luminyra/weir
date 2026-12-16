@@ -16,6 +16,7 @@ import (
 	"github.com/luminyra/obs/oteltrans"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/resil"
+	"github.com/luminyra/seal/workload"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll/budget"
 	wardsdk "github.com/luminyra/ward/sdk"
@@ -147,18 +148,28 @@ func registerAdapters(c *ioc.Container) {
 		if !cfg.Enabled() {
 			return verifier{}, nil
 		}
-		v, err := ward.NewVerifier(wardsdk.VerifierConfig{Issuer: cfg.Issuer, Apps: cfg.Apps, JWKSURL: cfg.JWKSURL, JWKS: cfg.JWKS, Leeway: cfg.Leeway})
+		jwks := cfg.JWKS
+		if id := c.Need[membership]().identity; id != nil {
+			// ward's keys come from ward itself, over mutual TLS.
+			jwks.Client = id.HTTPClient("ward")
+		}
+		v, err := ward.NewVerifier(wardsdk.VerifierConfig{Issuer: cfg.Issuer, Apps: cfg.Apps, JWKSURL: cfg.JWKSURL, JWKS: jwks, Leeway: cfg.Leeway})
 		if err != nil {
 			return verifier{}, srv.UsageError(fmt.Errorf("ward: %w", err))
 		}
 		return verifier{v}, nil
 	})
 	c.Provide(func(c *ioc.Container) (membership, error) {
-		d, a, err := consul.Join(c.Need[*config.Config]().Discovery, "weir", nil, c.Need[*slog.Logger]())
+		cfg, logger := c.Need[*config.Config](), c.Need[*slog.Logger]()
+		d, a, err := consul.Join(cfg.Discovery, "weir", nil, logger)
 		if err != nil {
 			return membership{}, srv.UsageError(fmt.Errorf("discovery: %w", err))
 		}
-		return membership{discoverer: d, announcer: a}, nil
+		id, err := workload.New(cfg.Identity, "weir", logger)
+		if err != nil {
+			return membership{}, srv.UsageError(fmt.Errorf("identity: %w", err))
+		}
+		return membership{discoverer: d, announcer: a, identity: id}, nil
 	})
 	c.Provide(func(c *ioc.Container) (directory, error) {
 		cfg := c.Need[*config.Config]().Ward
@@ -167,6 +178,7 @@ func registerAdapters(c *ioc.Container) {
 		}
 		opts := oteltrans.Client(c.Need[*telemetry.Instruments](), oteltrans.ClientConfig{
 			Name: "ward", Discoverer: c.Need[membership]().discoverer, Metrics: c.Need[*otelresil.Metrics](),
+			Identity: c.Need[membership]().identity,
 		})
 		d, err := ward.Connect(cfg.Issuer, wardsdk.ClientConfig{Address: cfg.Address, SecretKeys: cfg.SecretKeys, Insecure: cfg.Insecure}, opts)
 		if err != nil {
@@ -191,10 +203,11 @@ func (l leases) release(ctx context.Context) error {
 	return l.st.ReleaseLease(ctx, l.name, string(l.instance))
 }
 
-// membership is weir's place in service discovery: the discoverer of the
+// membership is weir's place among the services: the discoverer of the
 // disc:/// addresses it calls, and the announcer of its own, each nil
-// without discovery.
+// without discovery, and its identity, nil without one.
 type membership struct {
 	discoverer disc.Discoverer
 	announcer  *disc.Announcer
+	identity   *workload.Identity
 }

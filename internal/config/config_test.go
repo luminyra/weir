@@ -279,3 +279,21 @@ func TestAlertSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestIdentity(t *testing.T) {
+	var c Config
+	if err := Decode([]byte(`
+[identity]
+enabled = true
+cert_file = "/certs/weir.pem"
+key_file = "/certs/weir-key.pem"
+ca_file = "/certs/ca.pem"
+callers = ["quay"]
+trust_domain = "luminyra.internal"
+`), &c); err != nil || !c.Identity.Enabled || c.Identity.Callers[0] != "quay" {
+		t.Fatal(c.Identity, err)
+	}
+	if err := c.Identity.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
