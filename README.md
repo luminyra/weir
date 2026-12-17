@@ -612,6 +612,8 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/catalog/sync` | POST: syncs the catalogs at once and reports what changed |
 | `/admin/catalog/models/{name}` | GET: a model's synced metadata, the admin's override, and the context window, output limit and price weir uses |
 | `/admin/status`, `/admin/presets` | GET |
+| `/admin/presets/models` | GET `?preset=`: the built-in models, with `price` in dollars, `listed_price` in yuan for vendors billing in yuan, `source`, `checked`, the price weir charges (`charged`, `price_source`) and the `routes` using them |
+| `/admin/presets/routes` | POST `{"provider": NAME, "models": [...]}`: creates the routes of a provider's built-in models, all of them when `models` is empty; 201 with `created` and `skipped` |
 
 Lists take `?limit=` (default 50, at most 500) and `?after=`, and answer with `next`, the cursor of the following page, until the last one.
 
@@ -680,8 +682,6 @@ Logs are JSON or text on standard error (`log.level`, `log.format`), with creden
 
 `/metrics` on `internal.address` serves the metrics in Prometheus form, and `telemetry.otlp_endpoint` exports them every `telemetry.metric_interval` too. obs records the standard `http_server_request_duration_seconds` and `http_server_active_requests` by `http_route`, and `http_client_request_duration_seconds` for the requests to providers, catalogs and webhooks. weir's own:
 
-| `/admin/presets/models` | GET `?preset=`: the built-in models, with `price` in dollars, `listed_price` in yuan for vendors billing in yuan, `source`, `checked`, the price weir charges (`charged`, `price_source`) and the `routes` using them |
-| `/admin/presets/routes` | POST `{"provider": NAME, "models": [...]}`: creates the routes of a provider's built-in models, all of them when `models` is empty; 201 with `created` and `skipped` |
 | Metric | Labels | Meaning |
 | --- | --- | --- |
 | `weir_token_counts_total` | none | authenticated token counting requests, including rate-limited requests |
