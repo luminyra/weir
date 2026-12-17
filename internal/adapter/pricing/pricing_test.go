@@ -123,12 +123,18 @@ func TestPresets(t *testing.T) {
 			t.Errorf("%s %s: %v %s %v", tc.preset, tc.model, price.Rates, src, ok)
 		}
 	}
-	// Synced prices beat the presets; the LiteLLM file comes after them.
+	// The vendor's own preset beats the synced list, which beats the
+	// presets of other vendors; the LiteLLM file comes after them.
 	if err := p.SetSynced([]toll.Entry{{Model: "gpt-x", Price: rates(9*toll.DollarPerMillion, 9*toll.DollarPerMillion)}}); err != nil {
 		t.Fatal(err)
 	}
-	if price, src, ok := p.Find("gpt-x", "openai", now); !ok || src != routes.PriceSynced || price.Rates[toll.InputTokens] != 9*toll.DollarPerMillion {
-		t.Errorf("synced over preset: %v %s", price.Rates, src)
+	if price, src, ok := p.Find("gpt-x", "openai", now); !ok || src != routes.PricePreset || price.Rates[toll.InputTokens] != 3*toll.DollarPerMillion {
+		t.Errorf("preset over synced: %v %s", price.Rates, src)
+	}
+	for _, preset := range []string{"azure-openai", ""} {
+		if price, src, ok := p.Find("gpt-x", preset, now); !ok || src != routes.PriceSynced || price.Rates[toll.InputTokens] != 9*toll.DollarPerMillion {
+			t.Errorf("%q: synced over another vendor's preset: %v %s", preset, price.Rates, src)
+		}
 	}
 	file := filepath.Join(t.TempDir(), "litellm.json")
 	_ = os.WriteFile(file, []byte(`{"glm-x": {"input_cost_per_token": 0.000008, "output_cost_per_token": 0.000008, "litellm_provider": "zhipu", "mode": "chat"},

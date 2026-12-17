@@ -1,7 +1,8 @@
 // Package pricing prices requests with toll: from the model prices kept in
-// the database, then the configured catalog, then the synced LiteLLM price
-// list, then the built-in model presets, then an imported LiteLLM price
-// list file.
+// the database, then the configured catalog, then the built-in model
+// presets of the provider's own preset, then the synced LiteLLM price list,
+// then the other built-in presets, then an imported LiteLLM price list
+// file.
 package pricing
 
 import (
@@ -139,8 +140,9 @@ func (p *Prices) Resolve(model, preset string, at time.Time) (price toll.Price, 
 
 // Lookup returns the price of an upstream model of a provider preset. It
 // tries the model's name, then "<preset>/<model>" for price lists that
-// prefix names with the provider; the built-in presets, which may price
-// one model differently per vendor, try "<preset>/<model>" first.
+// prefix names with the provider. The built-in presets, checked against
+// the vendors' pages, price the vendor's own models before the synced
+// list; their other models come after it.
 func (p *Prices) Lookup(model, preset string, at time.Time) (toll.Price, bool) {
 	price, _, ok := p.Find(model, preset, at)
 	return price, ok
@@ -152,27 +154,26 @@ func (p *Prices) Find(model, preset string, at time.Time) (toll.Price, string, b
 	if price, ok := (*p.overrides.Load())[strings.ToLower(model)]; ok {
 		return price, routes.PriceCustom, true
 	}
+	names, own := []string{model}, []string(nil)
+	if preset != "" {
+		own = []string{preset + "/" + model}
+		names = append(names, own[0])
+	}
 	for _, src := range []struct {
-		name    string
-		c       *toll.Catalog
-		vendor1 bool
+		name  string
+		c     *toll.Catalog
+		names []string
 	}{
-		{routes.PriceCatalogFile, p.config.Load(), false},
-		{routes.PriceSynced, p.synced.Load(), false},
-		{routes.PricePreset, p.presets.Load(), true},
-		{routes.PriceLiteLLM, p.litellm.Load(), false},
+		{routes.PriceCatalogFile, p.config.Load(), names},
+		{routes.PricePreset, p.presets.Load(), own},
+		{routes.PriceSynced, p.synced.Load(), names},
+		{routes.PricePreset, p.presets.Load(), names[:1]},
+		{routes.PriceLiteLLM, p.litellm.Load(), names},
 	} {
 		if src.c == nil {
 			continue
 		}
-		names := []string{model}
-		if preset != "" {
-			names = append(names, preset+"/"+model)
-			if src.vendor1 {
-				names[0], names[1] = names[1], names[0]
-			}
-		}
-		for _, name := range names {
+		for _, name := range src.names {
 			if price, ok := src.c.Lookup(name, at); ok {
 				return price, src.name, true
 			}

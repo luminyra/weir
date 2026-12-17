@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- A provider's own built-in models are priced before the synced LiteLLM list; the built-ins of other presets still come after it.
 - Built-in prices checked against every vendor's pricing page on 2026-12-17. DeepSeek is billed at its off-peak price, the one most hours pay. Kimi gains one-hour cache writes and Kimi, Qwen, Mistral and Voyage batch prices; xAI, MiniMax and the OpenRouter models gain web search; Doubao gains audio input; Claude on OpenRouter gains one-hour cache writes. Pricing pages that moved are updated.
 - Volcengine's DeepSeek V4.1 Flash is `deepseek-v4-1-flash-261214`.
 
