@@ -200,8 +200,7 @@ function FlowTable({ flow }: { flow: Flow }) {
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="pl-0">{t("overview.flow.from")}</TableHead>
-                <TableHead>{t("overview.flow.to")}</TableHead>
+                <TableHead className="pl-0">{t("overview.flow.band")}</TableHead>
                 <TableHead className="text-right">{t("common.requests")}</TableHead>
                 <TableHead className="pr-0 text-right">{t("overview.flow.failedShare")}</TableHead>
               </TableRow>
@@ -209,10 +208,13 @@ function FlowTable({ flow }: { flow: Flow }) {
             <TableBody>
               {shown(links, all).map((l) => (
                   <TableRow key={l.id}>
-                    <TableCell className="max-w-28 truncate pl-0">{l.source.label}</TableCell>
-                    <TableCell className={cn("max-w-28 truncate", (l.target.state === "off" || l.target.state === "unserved") && "text-destructive")}>
-                      {l.target.label}
-                      {l.target.state === "off" && ` (${t("common.off")})`}
+                    <TableCell className="w-full max-w-0 pl-0">
+                      <span className="block truncate">{l.source.label}</span>
+                      <span className={cn("block truncate text-muted-foreground", (l.target.state === "off" || l.target.state === "unserved") && "text-destructive")}>
+                        <span className="sr-only">{t("overview.flow.to")} </span>
+                        {l.target.label}
+                        {l.target.state === "off" && ` (${t("common.off")})`}
+                      </span>
                     </TableCell>
                     <TableCell className="text-right">{count(l.requests)}</TableCell>
                     <TableCell className={cn("pr-0 text-right", isFailing(l) && "font-medium text-destructive")}>{percent(l.errors, l.requests)}</TableCell>

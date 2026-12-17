@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Plus, Power, Trash2 } from "lucide-react";
+import { Ban, Ellipsis, Plus, Power, Shield, Trash2, User } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -21,6 +21,7 @@ import { When } from "@/components/when";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { useSession } from "@/context/session";
 import { api, enc, type Member } from "@/lib/api";
@@ -32,56 +33,68 @@ export function Members() {
   const { t } = useTranslation();
   const { me } = useSession();
   const list = useQuery(membersQuery);
+  const [removing, setRemoving] = useState<Member | null>(null);
   const patch = useMutation({ mutationFn: ({ m, body }: { m: Member; body: Partial<Member> }) => api.patch(`/weir/v1/admin/members/${enc(m.id)}`, body) });
   const col = columns<Member>();
   const cols = col.columns([
     col.accessor("name", {
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.name")} />,
       cell: ({ row: { original: m } }) => (
-        <span className="flex items-center gap-2">
-          <Link to="/keys" search={{ member: m.id }} className="font-medium text-link hover:underline">
-            {m.name}
-          </Link>
-          {m.id === me.member.id && <Badge variant="outline">{t("members.you")}</Badge>}
-        </span>
+        <>
+          <span className="flex items-center gap-2">
+            <Link to="/keys" search={{ member: m.id }} className="font-medium text-link hover:underline">
+              {m.name}
+            </Link>
+            {m.id === me.member.id && <Badge variant="outline">{t("members.you")}</Badge>}
+          </span>
+          {m.email && <span className="block text-xs text-muted-foreground sm:hidden">{m.email}</span>}
+        </>
       ),
     }),
-    col.accessor((m) => m.email ?? "", { id: "email", header: ({ column }) => <DataTableColumnHeader column={column} title={t("members.email")} />, cell: ({ getValue }) => <span className="text-muted-foreground">{getValue() || "—"}</span> }),
+    col.accessor((m) => m.email ?? "", { id: "email", meta: { className: "max-sm:hidden" }, header: ({ column }) => <DataTableColumnHeader column={column} title={t("members.email")} />, cell: ({ getValue }) => <span className="text-muted-foreground">{getValue() || "—"}</span> }),
     col.accessor("role", {
+      meta: { className: "max-md:hidden" },
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("members.role")} />,
       cell: ({ getValue }) => getValue() === "admin" ? <Badge variant="outline">{t("members.roles.admin")}</Badge> : <span className="text-muted-foreground">{t("members.roles.member")}</span>,
     }),
     col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: m } }) => (m.disabled ? <Badge variant="destructive">{t("members.disabled")}</Badge> : <span className="text-muted-foreground">{t("members.active")}</span>) }),
     col.display({
       id: "concurrency",
+      meta: { className: "max-lg:hidden" },
       header: t("common.concurrency"),
       cell: ({ row: { original: m } }) => <InlineNumber label={t("common.concurrencyLimit")} value={m.max_concurrency} save={(max_concurrency) => patch.mutateAsync({ m, body: { max_concurrency } })} />,
     }),
-    col.accessor("created_at", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.created")} />, sortFn: "datetime", cell: ({ getValue }) => <When value={getValue()} ago /> }),
+    col.accessor("created_at", { meta: { className: "max-lg:hidden" }, header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.created")} />, sortFn: "datetime", cell: ({ getValue }) => <When value={getValue()} ago /> }),
     col.display({
       id: "actions",
+      header: () => <span className="sr-only">{t("common.actions")}</span>,
       meta: { align: "right" },
       cell: ({ row: { original: m } }) =>
         m.id === me.member.id ? null : (
-          <div className="flex justify-end gap-1.5">
-            <Button size="sm" variant="outline" onClick={() => patch.mutate({ m, body: { role: m.role === "admin" ? "member" : "admin" } })}>
-              {m.role === "admin" ? t("members.makeMember") : t("members.makeAdmin")}
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => patch.mutate({ m, body: { disabled: !m.disabled } })}>
-              <Power />
-              {m.disabled ? t("common.enable") : t("common.disable")}
-            </Button>
-            <ConfirmDialog
-              trigger={
-                <Button size="sm" variant="destructive">
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("members.actions", { name: m.name })} />}>
+              <Ellipsis />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-44">
+              <DropdownMenuGroup>
+                <DropdownMenuItem onClick={() => patch.mutate({ m, body: { role: m.role === "admin" ? "member" : "admin" } })}>
+                  {m.role === "admin" ? <User /> : <Shield />}
+                  {m.role === "admin" ? t("members.makeMember") : t("members.makeAdmin")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => patch.mutate({ m, body: { disabled: !m.disabled } })}>
+                  {m.disabled ? <Power /> : <Ban />}
+                  {m.disabled ? t("common.enable") : t("common.disable")}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuItem variant="destructive" onClick={() => setRemoving(m)}>
                   <Trash2 />
                   {t("common.delete")}
-                </Button>
-              }
-              description={t("members.deleteConfirm", { name: m.name })}
-              onConfirm={() => api.del(`/weir/v1/admin/members/${enc(m.id)}`)}
-            />
-          </div>
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         ),
     }),
   ]);
@@ -92,6 +105,13 @@ export function Members() {
       <Card className="py-0">
         <DataTable columns={cols} rowId={(m) => m.id} data={list.data} loading={list.isPending} search={t("common.search")} sorting={[{ id: "name", desc: false }]} />
       </Card>
+      <ConfirmDialog
+        open={removing !== null}
+        onOpenChange={(next) => !next && setRemoving(null)}
+        description={t("members.deleteConfirm", { name: removing?.name ?? "" })}
+        confirmLabel={t("common.delete")}
+        onConfirm={() => api.del(`/weir/v1/admin/members/${enc(removing?.id ?? "")}`)}
+      />
     </>
   );
 }

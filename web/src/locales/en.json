@@ -180,7 +180,7 @@
       "failedShare": "Failed",
       "appsToRoutes": "Applications to routes",
       "routesToProviders": "Routes to providers",
-      "from": "From",
+      "band": "Flow",
       "to": "To",
       "showAll_one": "Show the {{count}} band",
       "showAll_other": "Show all {{count}} bands"
@@ -450,6 +450,7 @@
     "asJSON": "Tiers and service tiers as JSON"
   },
   "members": {
+    "actions": "Actions for {{name}}",
     "description": "The people who use the gateway. Usage, budgets and keys belong to members.",
     "you": "You",
     "email": "Email",

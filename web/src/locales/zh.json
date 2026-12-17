@@ -177,7 +177,7 @@
       "failedShare": "失败率",
       "appsToRoutes": "应用到路由",
       "routesToProviders": "路由到供应商",
-      "from": "来源",
+      "band": "流向",
       "to": "去向",
       "showAll_other": "显示全部 {{count}} 条"
     }
@@ -442,6 +442,7 @@
     "asJSON": "阶梯价和服务等级（JSON）"
   },
   "members": {
+    "actions": "{{name}} 的操作",
     "description": "使用网关的人。用量、预算和密钥都归属于成员。",
     "you": "你",
     "email": "邮箱",
