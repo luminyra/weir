@@ -98,6 +98,9 @@ func (s *Service) CreateCredential(ctx context.Context, actor access.Actor, ref 
 	if p.Preset == upstream.PresetCodex {
 		return upstream.Credential{}, domain.Invalid("credential", "Codex uses the caller's ChatGPT sign-in")
 	}
+	if p.Preset == upstream.PresetChatGPT {
+		return upstream.Credential{}, domain.Invalid("credential", "use browser authorization to link your ChatGPT account")
+	}
 	c := upstream.Credential{ProviderID: p.ID}
 	if ch.Label == nil {
 		c.Label = fmt.Sprintf("key-%d", len(p.Credentials)+1)
@@ -119,6 +122,9 @@ func (s *Service) UpdateCredential(ctx context.Context, actor access.Actor, ref,
 		return upstream.Credential{}, err
 	}
 	wasDisabled := c.Disabled
+	if p.Preset == upstream.PresetChatGPT && ch.Secret != nil {
+		return upstream.Credential{}, domain.Invalid("credential", "use browser authorization to link your ChatGPT account")
+	}
 	ch.apply(&c, actor)
 	if err := s.Repo.UpdateCredential(ctx, &c); err != nil {
 		return upstream.Credential{}, err

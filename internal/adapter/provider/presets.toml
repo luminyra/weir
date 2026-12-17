@@ -26,6 +26,11 @@ name = "OpenAI Codex (ChatGPT sign-in)"
 endpoints.responses = "https://chatgpt.com/backend-api/codex"
 
 [[presets]]
+id = "chatgpt-plan"
+name = "ChatGPT Plan (browser authorization)"
+endpoints.responses = "https://api.openai.com/v1"
+
+[[presets]]
 id = "gemini"
 name = "Google Gemini (AI Studio)"
 endpoints.gemini = "https://generativelanguage.googleapis.com/v1beta"

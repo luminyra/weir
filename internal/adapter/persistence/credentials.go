@@ -97,6 +97,10 @@ func (s *Store) UpdateCredential(ctx context.Context, c *upstream.Credential) er
 	}
 	c.UpdatedAt = s.stamp()
 	po := s.credentialRow(c)
+	if _, linked := upstream.ParseChatGPTGrant(c.Secret); linked {
+		return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Weight, &po.MaxConcurrency, &po.Disabled,
+			&po.DisabledReason, &po.DisabledBy, &po.UpdatedAt))
+	}
 	return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Secret, &po.Weight, &po.MaxConcurrency, &po.Disabled,
 		&po.DisabledReason, &po.DisabledBy, &po.UpdatedAt))
 }
@@ -140,11 +144,12 @@ func (s *Store) ResealCredentials(ctx context.Context) (int, error) {
 		if err != nil {
 			return n, err
 		}
-		po.Secret = s.keys.SealString(c.Secret, po.ID.String())
-		if err := s.credentials.Update(ctx, &po, &po.Secret); err != nil {
+		changed, err := s.credentials.UpdateWhere(ctx, cask.Args{"id": po.ID, "secret": po.Secret},
+			cask.Args{"secret": s.keys.SealString(c.Secret, po.ID.String())})
+		if err != nil {
 			return n, err
 		}
-		n++
+		n += int(changed)
 	}
 	alerts, err := s.db.List[alertEndpointPO](ctx, "SELECT * FROM alert_endpoints")
 	if err != nil {

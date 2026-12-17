@@ -36,6 +36,9 @@ func (g *Gateway) Probe(ctx context.Context, p upstream.Provider, credential, di
 	if p.Preset == upstream.PresetCodex {
 		return nil, domain.Invalid("provider", "test this provider with a signed-in Codex client")
 	}
+	if p.Preset == upstream.PresetChatGPT {
+		return nil, domain.Invalid("provider", "test this provider through a ChatGPT Plan route using the linked member's key")
+	}
 	eps, err := g.o.Wire.Endpoints(&p)
 	if err != nil {
 		return nil, err

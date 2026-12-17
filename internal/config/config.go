@@ -298,6 +298,7 @@ func (s Secrets) Keyring() (*safe.Keyring, error) {
 
 // Gateway tunes request handling.
 type Gateway struct {
+	ChatGPTPlan       bool          `toml:"chatgpt_plan" env:"CHATGPT_PLAN" usage:"enable browser linking for personal self-hosted ChatGPT Plan authorization"`
 	StreamIdleTimeout time.Duration `toml:"stream_idle_timeout" env:"STREAM_IDLE_TIMEOUT" default:"3m" usage:"maximum wait between response reads and per stream write"`
 	MaxBodyBytes      int64         `toml:"max_body_bytes" env:"MAX_BODY_BYTES" default:"33554432" usage:"largest request body"`
 	MaxAttempts       int           `toml:"max_attempts" env:"MAX_ATTEMPTS" default:"3" usage:"most targets one request tries"`

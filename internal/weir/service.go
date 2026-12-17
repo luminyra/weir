@@ -22,6 +22,7 @@ import (
 	"github.com/luminyra/trans"
 
 	"github.com/luminyra/weir/internal/adapter/catalog"
+	"github.com/luminyra/weir/internal/adapter/chatgpt"
 	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/adapter/provider"
@@ -98,6 +99,9 @@ func registerService(c *ioc.Container) {
 			if c.Need[notifier]().Notifier != nil {
 				opts.OnSpend = services.Watch.Spent
 			}
+		}
+		if g.ChatGPTPlan {
+			opts.ChatGPTToken = st.ChatGPTToken
 		}
 		if a.gw, err = gateway.New(a.router, opts); err != nil {
 			return nil, err
@@ -218,6 +222,9 @@ func setUp(ctx context.Context, cfg *config.Config, db *cask.DB, a *runtime) err
 func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 	cfg, logger := c.Need[*config.Config](), c.Need[*slog.Logger]()
 	opts := admin.Options{Services: a.services.Admin(), Auth: a.gw}
+	if cfg.Gateway.ChatGPTPlan {
+		opts.ChatGPT = &chatgpt.Flow{}
+	}
 	mux := http.NewServeMux()
 	if id := c.Need[*identity.Service](); id != nil {
 		opts.Tokens = id

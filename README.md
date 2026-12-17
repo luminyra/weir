@@ -224,6 +224,30 @@ This path supports HTTP Responses streaming. Normal model APIs keep their
 provider credentials. A ChatGPT login failure or usage limit applies to that
 request and leaves other callers' access available.
 
+### Linking a ChatGPT plan in the browser
+
+For a personal self-hosted instance, enable `gateway.chatgpt_plan = true`
+and create a provider with the **ChatGPT Plan (browser authorization)**
+preset. In its detail page choose **Link ChatGPT account**, generate the
+authorization link, and open it. After approving in ChatGPT, paste the
+complete `http://127.0.0.1:1455/auth/callback?…` address into the Weir form,
+even if the browser cannot load the local page. Finish the flow within ten
+minutes on the replica that generated the link.
+
+Create a chat route pointing to that provider. Use your own member's Weir
+key at `/v1/chatgpt/responses` with `stream: true`. Weir uses the linked
+account only for keys owned by the member who authorized it, keeps its
+tokens in the sealed credential store and renews them server-side. Weir
+sends these requests to the official Responses API with `store: false`.
+If several linked accounts can serve a route, select one with
+`X-Weir-Account: provider:label`.
+There is no fallback from this endpoint to an API key billed to another
+account. Use ChatGPT settings to revoke the application's authorization
+when disconnecting it.
+
+For Claude, add a Claude Console API key in the Anthropic preset, or
+configure Claude through a supported cloud provider.
+
 | Path | API |
 | --- | --- |
 | `POST /v1/chat/completions` | OpenAI Chat Completions |

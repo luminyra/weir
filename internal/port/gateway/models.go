@@ -8,12 +8,21 @@ import (
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
+	"github.com/luminyra/weir/internal/port/gateway/translate"
 )
 
 // models serves GET /v1/models and GET /v1beta/models: the routes the
 // caller's key may use, in the format of the API the client speaks.
 func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 	client := clientOpenAI
+	chatGPT := r.URL.Path == chatGPTModelsPath
+	if chatGPT {
+		w.Header().Set("Cache-Control", "no-store")
+		if g.o.ChatGPTToken == nil {
+			g.fail(w, client.dialect, translate.KindNotFound, http.StatusNotFound, "ChatGPT Plan is not enabled", 0)
+			return
+		}
+	}
 	switch {
 	case r.URL.Path == "/v1beta/models":
 		client = clientGemini
@@ -31,7 +40,13 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 		if !rt.Is(routing.KindChat) || !p.Allows(rt.Name) {
 			continue
 		}
-		if len(p.FilterProviders(inference.Candidates(st, rt, client.name, false))) > 0 {
+		var cands []inference.Candidate
+		if chatGPT {
+			cands = chatGPTCandidates(st, rt, p)
+		} else {
+			cands = p.FilterProviders(inference.Candidates(st, rt, client.name, false))
+		}
+		if len(cands) > 0 {
 			names = append(names, rt.Name)
 			created = append(created, rt.CreatedAt)
 		}

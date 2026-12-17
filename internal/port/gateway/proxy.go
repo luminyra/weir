@@ -142,6 +142,14 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	var metricRoute *routing.Route
 	defer func() { g.finish(ctx, call, metricRoute) }()
 	codex := isCodex(r)
+	chatGPT := r.URL.Path == chatGPTResponsesPath
+	if chatGPT {
+		w.Header().Set("Cache-Control", "no-store")
+		if g.o.ChatGPTToken == nil {
+			rec.Status = g.fail(w, c.dialect, translate.KindNotFound, http.StatusNotFound, "ChatGPT Plan is not enabled", 0)
+			return
+		}
+	}
 	if codex {
 		w.Header().Set("Cache-Control", "no-store")
 		if !g.requireCodexLogin(w, r) {
@@ -161,6 +169,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		return
 	}
 	model, stream := info.Model, info.Stream
+	if chatGPT && !stream {
+		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, "ChatGPT Plan requires stream=true", 0)
+		return
+	}
 	if c.name == upstream.DialectGemini {
 		model, stream = pathModel, pathStream
 	}
@@ -207,6 +219,13 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	var cands []inference.Candidate
 	if codex {
 		cands = codexCandidates(st, rt, p)
+	} else if chatGPT {
+		cands, ok = selectChatGPTAccount(chatGPTCandidates(st, rt, p), r.Header.Get("X-Weir-Account"))
+		if !ok {
+			rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest,
+				"select a linked provider:label with X-Weir-Account", 0)
+			return
+		}
 	} else {
 		cands = p.FilterProviders(inference.Candidates(st, rt, c.name, info.Stateful))
 	}
@@ -271,6 +290,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	if codex {
 		x.send = func(ctx context.Context, _ inference.Candidate, rw rewritten) (*http.Request, error) {
 			return codexRequest(ctx, r, http.MethodPost, "/responses", rw.body, stream)
+		}
+	}
+	if chatGPT {
+		x.send = func(ctx context.Context, cand inference.Candidate, rw rewritten) (*http.Request, error) {
+			return g.chatGPTRequest(ctx, p.Member.ID, cand, rw.body)
 		}
 	}
 	x.body = func(cand inference.Candidate) ([]byte, error) {

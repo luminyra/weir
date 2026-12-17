@@ -57,6 +57,8 @@ type Budget = inference.Budget
 // Options configure a [Gateway].
 type Options struct {
 	Keys KeyStore
+	// ChatGPTToken reads an account's current access token, refreshing it when needed.
+	ChatGPTToken func(context.Context, uuid.UUID, uuid.UUID) (string, error)
 	// Wire reaches the providers; it is required.
 	Wire     inference.Wire
 	Recorder Recorder
@@ -261,6 +263,8 @@ func New(r *inference.Router, o Options) (*Gateway, error) {
 		"POST /v1/chat/completions":       g.generate(clientOpenAI),
 		"POST /v1/responses":              g.generate(clientResponses),
 		"POST " + codexResponsesPath:      g.generate(clientResponses),
+		"POST " + chatGPTResponsesPath:    g.generate(clientResponses),
+		"GET " + chatGPTModelsPath:        g.models,
 		"GET " + codexModelsPath:          g.codexModels,
 		"POST /v1/messages":               g.generate(clientAnthropic),
 		"POST /v1/messages/count_tokens":  g.counter(clientAnthropic),

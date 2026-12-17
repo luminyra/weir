@@ -77,6 +77,7 @@ function CreateProvider({ open, onClose, onCreated }: { open: boolean; onClose: 
   const chosen = presets.data?.find((p) => p.id === preset);
   const custom = preset === "";
   const codex = preset === "codex";
+  const chatGPT = preset === "chatgpt-plan";
   return (
     <FormModal
       title={t("Add provider", "添加供应商")}
@@ -87,7 +88,7 @@ function CreateProvider({ open, onClose, onCreated }: { open: boolean; onClose: 
         const body: Record<string, unknown> = { name: name || preset };
         if (!custom) body.preset = preset;
         else body.endpoints = { [dialect]: endpoint };
-        if (secret && !codex) body.credential = secret;
+        if (secret && !codex && !chatGPT) body.credential = secret;
         const opts = Object.fromEntries(Object.entries(options).filter(([, v]) => v));
         if (Object.keys(opts).length) body.options = opts;
         const p = await api.post<Provider>("/weir/v1/admin/providers", body);
@@ -126,6 +127,8 @@ function CreateProvider({ open, onClose, onCreated }: { open: boolean; onClose: 
       ))}
       {codex ? (
         <p className="text-copy-14 text-muted">{t("Users sign in with ChatGPT in their Codex client.", "用户在 Codex 客户端中使用 ChatGPT 登录。")}</p>
+      ) : chatGPT ? (
+        <p className="text-copy-14 text-muted">{t("After creating the provider, link your account with a browser authorization.", "创建供应商后，通过浏览器授权绑定账号。")}</p>
       ) : <Field
         label={t("Credential", "凭据")}
         hint={chosen?.platform ? t("See the README for the platform's credential format.", "平台凭据格式见 README。") : t("An API key. Leave empty for a provider that takes none, such as a local Ollama.", "API key。像本地 Ollama 这类不需要密钥的可以留空。")}
@@ -136,6 +139,11 @@ function CreateProvider({ open, onClose, onCreated }: { open: boolean; onClose: 
           <Input type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
         )}
       </Field>}
+      {preset === "anthropic" && (
+        <a className="text-copy-14 underline" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer">
+          {t("Open Claude Console to create an API key", "打开 Claude Console 创建 API Key")}
+        </a>
+      )}
     </FormModal>
   );
 }
@@ -210,13 +218,14 @@ function ProviderDetail({ name }: { name: string }) {
               )}
             </dl>
           </Card>
+          {v.preset === "chatgpt-plan" && <ChatGPTLink path={path} reload={p.reload} />}
           {v.preset !== "codex" && <Credentials provider={v} reload={p.reload} />}
           {(quota.data?.length ?? 0) > 0 && <Quotas path={path} quotas={quota.data!} reload={quota.reload} />}
           {v.preset === "codex" ? (
             <Card title={t("ChatGPT sign-in", "ChatGPT 登录")}>
               <p className="px-4 py-3 text-copy-14">{t("Test from a signed-in Codex client using /v1/codex as its gateway path.", "请在已登录的 Codex 客户端中测试，网关路径设为 /v1/codex。")}</p>
             </Card>
-          ) : <TestPanel path={path} credentials={v.credentials ?? []} />}
+          ) : v.preset !== "chatgpt-plan" && <TestPanel path={path} credentials={v.credentials ?? []} />}
           <EditProvider open={editing} provider={v} path={path} onClose={() => setEditing(false)} onSaved={p.reload} />
         </div>
       )}
@@ -224,8 +233,79 @@ function ProviderDetail({ name }: { name: string }) {
   );
 }
 
+function ChatGPTLink({ path, reload }: { path: string; reload: () => void }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [url, setURL] = useState("");
+  const [callback, setCallback] = useState("");
+  const [label, setLabel] = useState("");
+  const [starting, setStarting] = useState(false);
+  const [failure, setFailure] = useState<unknown>(null);
+  const close = () => {
+    setOpen(false);
+    setURL("");
+    setCallback("");
+    setLabel("");
+    setFailure(null);
+  };
+  return (
+    <Card title={t("ChatGPT account", "ChatGPT 账号")}>
+      <div className="px-4 py-3">
+        <Button onClick={() => setOpen(true)}>{t("Link ChatGPT account", "绑定 ChatGPT 账号")}</Button>
+        <FormModal
+          title={t("Link ChatGPT account", "绑定 ChatGPT 账号")}
+          open={open}
+          onClose={close}
+          submit={t("Complete authorization", "完成授权")}
+          onSubmit={async () => {
+            await api.post(`${path}/oauth/complete`, { label: label.trim(), callback: callback.trim() });
+            close();
+            reload();
+          }}
+        >
+          <Button
+            type="button"
+            disabled={starting}
+            onClick={async () => {
+              const popup = window.open("about:blank", "_blank");
+              if (popup) popup.opener = null;
+              setStarting(true);
+              setFailure(null);
+              setURL("");
+              setCallback("");
+              try {
+                const r = await api.post<{ authorization_url: string }>(`${path}/oauth/start`, {});
+                setURL(r.authorization_url);
+                popup?.location.replace(r.authorization_url);
+              } catch (error) {
+                popup?.close();
+                setFailure(error);
+              } finally {
+                setStarting(false);
+              }
+            }}
+          >
+            {url ? t("Generate a new link", "重新生成链接") : t("Generate sign-in link", "生成登录链接")}
+          </Button>
+          {failure != null && <ErrorNote error={String(failure)} />}
+          {url && (
+            <a className="text-copy-14 underline" href={url} target="_blank" rel="noreferrer">{t("Open ChatGPT authorization", "打开 ChatGPT 授权页")}</a>
+          )}
+          <Field label={t("Account label", "账号名称")}>
+            <Input required value={label} onChange={(e) => setLabel(e.target.value)} />
+          </Field>
+          <Field label={t("Callback URL", "回调地址")} hint={t("After signing in, copy the full loopback URL from the browser address bar, even if the page cannot open.", "登录后，从浏览器地址栏复制完整的本地回调地址。即使页面打不开，也可以复制地址。")}>
+            <TextArea required autoComplete="off" value={callback} onChange={(e) => setCallback(e.target.value)} />
+          </Field>
+        </FormModal>
+      </div>
+    </Card>
+  );
+}
+
 function Credentials({ provider, reload }: { provider: Provider; reload: () => void }) {
   const t = useT();
+  const chatGPT = provider.preset === "chatgpt-plan";
   const path = `/weir/v1/admin/providers/${enc(provider.name)}/credentials`;
   const [adding, setAdding] = useState(false);
   const [label, setLabel] = useState("");
@@ -269,9 +349,9 @@ function Credentials({ provider, reload }: { provider: Provider; reload: () => v
           <Button small icon={c.disabled ? Power : Ban} onClick={() => update(c, { disabled: !c.disabled })}>
             {c.disabled ? t("Turn on", "启用") : t("Turn off", "停用")}
           </Button>
-          <Button small icon={KeyRound} onClick={() => setRotating(c)}>
+          {!chatGPT && <Button small icon={KeyRound} onClick={() => setRotating(c)}>
             {t("Replace secret", "更换密钥")}
-          </Button>
+          </Button>}
           <Confirm
             text={t(`Remove credential ${c.label}?`, `移除凭据 ${c.label}？`)}
             onConfirm={async () => {
@@ -293,18 +373,18 @@ function Credentials({ provider, reload }: { provider: Provider; reload: () => v
     <Card
       title={t("Credential pool", "凭据池")}
       actions={
-        <Button small tone="primary" icon={Plus} onClick={() => setAdding(true)}>
+        !chatGPT && <Button small tone="primary" icon={Plus} onClick={() => setAdding(true)}>
           {t("Add credential", "添加凭据")}
         </Button>
       }
     >
       <p className="border-b border-line px-4 py-2.5 text-copy-14 text-muted">
-        {t(
+        {chatGPT ? t("A linked account is available to keys owned by the member who authorized it.", "仅绑定该账号的成员可用自己的 Weir Key 调用。") : t(
           "Each request takes an enabled credential by weight. A rate limit cools only the credential that got it; a refused key is turned off.",
           "每个请求按权重选择一个启用的凭据。限流只冷却触发它的凭据；被拒绝的密钥会自动停用。",
         )}
       </p>
-      <Table rows={provider.credentials ?? []} columns={columns} rowKey={(c) => c.id} empty={t("No credentials: requests go out without one.", "没有凭据：请求将不带密钥发出。")} />
+      <Table rows={provider.credentials ?? []} columns={columns} rowKey={(c) => c.id} empty={chatGPT ? t("No accounts linked.", "还没有绑定账号。") : t("No credentials: requests go out without one.", "没有凭据：请求将不带密钥发出。")} />
       <FormModal
         title={t("Add credential", "添加凭据")}
         open={adding}

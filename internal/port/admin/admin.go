@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/luminyra/errs"
 	"github.com/luminyra/obs/telemetry"
@@ -29,6 +30,7 @@ import (
 	"github.com/luminyra/weir/internal/application/routes"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 // Prefix is the path prefix of the API.
@@ -36,11 +38,12 @@ const Prefix = "/weir/v1/"
 
 // API serves the management API.
 type API struct {
-	svc    Services
-	auth   Authenticator
-	tokens Tokens
-	now    func() time.Time
-	mux    *http.ServeMux
+	chatGPT ChatGPTFlow
+	svc     Services
+	auth    Authenticator
+	tokens  Tokens
+	now     func() time.Time
+	mux     *http.ServeMux
 }
 
 // Authenticator checks the key a request carries. It returns
@@ -77,12 +80,18 @@ type Options struct {
 	Services
 	Auth Authenticator
 	// Tokens, when set, takes ward access tokens besides keys.
-	Tokens Tokens
+	Tokens  Tokens
+	ChatGPT ChatGPTFlow
+}
+
+type ChatGPTFlow interface {
+	Begin(owner, provider uuid.UUID) (string, error)
+	Complete(ctx context.Context, owner, provider uuid.UUID, callback string) (upstream.ChatGPTGrant, error)
 }
 
 // New returns the API.
 func New(o Options) *API {
-	a := &API{svc: o.Services, auth: o.Auth, tokens: o.Tokens, now: time.Now}
+	a := &API{svc: o.Services, auth: o.Auth, tokens: o.Tokens, now: time.Now, chatGPT: o.ChatGPT}
 	m := http.NewServeMux()
 	a.mux = m
 	admin := func(pattern string, h handler) { m.Handle(pattern, a.wrap(h, true)) }
@@ -140,6 +149,8 @@ func New(o Options) *API {
 	admin("GET /weir/v1/admin/quota", a.allQuotas)
 	admin("GET /weir/v1/admin/providers/{id}/credentials", a.listCredentials)
 	admin("POST /weir/v1/admin/providers/{id}/credentials", a.createCredential)
+	admin("POST /weir/v1/admin/providers/{id}/oauth/start", a.startChatGPT)
+	admin("POST /weir/v1/admin/providers/{id}/oauth/complete", a.completeChatGPT)
 	admin("GET /weir/v1/admin/providers/{id}/credentials/{cred}", a.getCredential)
 	admin("PATCH /weir/v1/admin/providers/{id}/credentials/{cred}", a.updateCredential)
 	admin("DELETE /weir/v1/admin/providers/{id}/credentials/{cred}", a.deleteCredential)
