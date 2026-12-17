@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-17
+
+Released as `v0.14.0`.
+
+### Changed
+
+- The web console is rebuilt on open-source parts in place of its hand-written ones: shadcn/ui components on Base UI in a shadcn-admin layout, TanStack Router with a chunk per page, TanStack Query, TanStack Table data tables, react-hook-form with zod for every form, i18next with English and Chinese catalogs, shadcn charts over Recharts, sonner toasts and React DayPicker. Every page and action is kept. Its first load is smaller (933 kB of JavaScript, 307 kB compressed, from 1,293 kB and 398 kB), charts load only on the pages that draw them, and it still runs under a CSP without `'unsafe-inline'` or `'unsafe-eval'`.
+- Usage, account and keys filters live in the console's URL, so a filtered page can be bookmarked or shared.
+
 ## [0.13.0] - 2026-12-17
 
 Released as `v0.13.0`.
