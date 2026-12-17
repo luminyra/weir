@@ -28,7 +28,7 @@ function Meter({
       >
         <MeterPrimitive.Indicator
           data-slot="meter-indicator"
-          className="h-full rounded-full bg-primary transition-all group-data-[level=full]/meter:bg-destructive group-data-[level=high]/meter:bg-warning"
+          className="h-full rounded-full bg-flow transition-all group-data-[level=full]/meter:bg-destructive group-data-[level=high]/meter:bg-warning"
         />
       </MeterPrimitive.Track>
     </MeterPrimitive.Root>

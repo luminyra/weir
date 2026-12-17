@@ -2,70 +2,111 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@luminyra/theme";
+@import "@fontsource-variable/ibm-plex-sans/wdth.css";
 
 @source "./";
 
-/* The console ships no font files: Noto Sans SC when installed, else the
-   system's own interface font. */
+/* Type: IBM Plex Sans, self-hosted (the width axis gives the condensed
+   figures of the overview), with Noto Sans SC or the system's CJK face
+   for Chinese. Monospace is kept for what is copied: keys and IDs. */
 @theme {
-  --font-sans: "Noto Sans SC Variable", "Noto Sans SC", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-sans: "IBM Plex Sans Variable", "Noto Sans SC Variable", "Noto Sans SC", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+
+  /* A scale of about 1.25: figures, page titles, section titles, body
+     and small print. */
+  --text-figure: 2.5rem;
+  --text-figure--line-height: 1;
+  --text-figure--letter-spacing: -0.02em;
+  --text-figure--font-weight: 500;
+  --text-title: 1.75rem;
+  --text-title--line-height: 2.125rem;
+  --text-title--letter-spacing: -0.015em;
+  --text-title--font-weight: 600;
+  --text-section: 1rem;
+  --text-section--line-height: 1.5rem;
+  --text-section--letter-spacing: -0.005em;
+  --text-section--font-weight: 600;
 }
 
-/* shadcn/ui's tokens, drawn from Luminyra's. Luminyra's tokens are
-   light-dark() pairs, so one set serves both schemes, and they are
-   declared on every scope the theme declares its own on. shadcn's accent
-   and muted are surfaces, where Luminyra's are its rose and its secondary
-   text: the console uses shadcn's meaning of both names, and Luminyra's
-   rose as the primary color. */
+/* The console's palette comes from weir's cover: the river over the weir,
+   its slate stones, paper and ink, and the maple leaf, kept for what is
+   broken. Luminyra's rose stays the brand's: the primary button and the
+   mark. Each color is a light-dark() pair, declared on every scope the
+   theme declares its own on.
+
+     light                         dark
+     paper   #f5f7f6               paper   #101a1c
+     surface #ffffff               surface #162326
+     ink     #17262a               ink     #e3eae8
+     slate   #56636a               slate   #95a3a6
+     river   #0e6f68               river   #4dbfb0
+     maple   #c2402b               maple   #f2715a
+
+   shadcn's accent and muted are surfaces; Luminyra's names for those
+   mean its rose and its secondary text, so the console uses shadcn's. */
 @layer theme {
   :root,
   .light,
   .dark {
+    --weir-paper: light-dark(#f5f7f6, #101a1c);
+    --weir-surface: light-dark(#ffffff, #162326);
+    --weir-raised: light-dark(#eef2f1, #1c2b2e);
+    --weir-ink: light-dark(#17262a, #e3eae8);
+    --weir-slate: light-dark(#56636a, #95a3a6);
+    --weir-stone: light-dark(#dce3e2, #2a393c);
+    --weir-stone-strong: light-dark(#b9c4c4, #3d5054);
+    --weir-river: light-dark(#0e6f68, #4dbfb0);
+    --weir-river-wash: light-dark(#e1efec, #183a3a);
+    --weir-maple: light-dark(#c2402b, #f2715a);
+    --weir-ochre: light-dark(#a15c07, #e0a04a);
+
     --radius: var(--lm-radius);
-    --background: var(--lm-background);
-    --foreground: var(--lm-ink);
-    --card: var(--lm-surface);
-    --card-foreground: var(--lm-ink);
-    --popover: var(--lm-surface);
-    --popover-foreground: var(--lm-ink);
+    --background: var(--weir-paper);
+    --foreground: var(--weir-ink);
+    --card: var(--weir-surface);
+    --card-foreground: var(--weir-ink);
+    --popover: var(--weir-surface);
+    --popover-foreground: var(--weir-ink);
     --primary: var(--lm-accent);
     --primary-foreground: var(--lm-on-accent);
-    --secondary: var(--lm-neutral-200);
-    --secondary-foreground: var(--lm-ink);
-    --muted: var(--lm-neutral-200);
-    --muted-foreground: var(--lm-muted);
-    --accent: var(--lm-neutral-300);
-    --accent-foreground: var(--lm-ink);
-    --destructive: var(--lm-danger);
-    --success: var(--lm-success);
-    --warning: var(--lm-warning);
-    --link: var(--lm-accent-ink);
-    --border: var(--lm-line);
-    --input: var(--lm-neutral-500);
-    --ring: var(--lm-focus);
-    --sidebar: var(--lm-surface);
-    --sidebar-foreground: var(--lm-ink);
-    --sidebar-primary: var(--lm-accent);
-    --sidebar-primary-foreground: var(--lm-on-accent);
-    --sidebar-accent: var(--lm-accent-200);
-    --sidebar-accent-foreground: var(--lm-accent-ink);
-    --sidebar-border: var(--lm-line);
-    --sidebar-ring: var(--lm-focus);
+    --secondary: var(--weir-raised);
+    --secondary-foreground: var(--weir-ink);
+    --muted: var(--weir-raised);
+    --muted-foreground: var(--weir-slate);
+    --accent: var(--weir-raised);
+    --accent-foreground: var(--weir-ink);
+    --destructive: var(--weir-maple);
+    --success: var(--weir-river);
+    --warning: var(--weir-ochre);
+    --link: var(--weir-river);
+    --flow: var(--weir-river);
+    --border: var(--weir-stone);
+    --input: var(--weir-stone-strong);
+    --ring: var(--weir-river);
+    --sidebar: var(--weir-paper);
+    --sidebar-foreground: var(--weir-ink);
+    --sidebar-primary: var(--weir-river);
+    --sidebar-primary-foreground: var(--weir-surface);
+    --sidebar-accent: var(--weir-raised);
+    --sidebar-accent-foreground: var(--weir-ink);
+    --sidebar-border: var(--weir-stone);
+    --sidebar-ring: var(--weir-river);
 
     /* Chart series, in a fixed order that passed the data-viz palette
-       checks in both schemes (adjacent pairs: CVD ΔE ≥ 11.1, normal vision
-       ≥ 19.4): the brand rose, then blue, aqua, yellow, violet and green.
-       "Other" is gray. Dark steps sit in the dark band and clear 3:1 on the
-       surface; in light, aqua and yellow fall under 3:1, so every chart
-       ships a legend and a table beside it. */
-    --chart-1: light-dark(#c2506a, #d07c8b);
-    --chart-2: light-dark(#257de0, #338ced);
-    --chart-3: light-dark(#00b894, #00a888);
-    --chart-4: light-dark(#f2a600, #d28e05);
-    --chart-5: light-dark(#6a4ce2, #9887ef);
-    --chart-6: light-dark(#008a17, #0aac23);
-    --chart-other: light-dark(oklch(0.741 0 0), oklch(0.482 0 0));
-    --chart-grid: light-dark(oklch(0.946 0 0), oklch(0.27 0 0));
+       checks in both schemes, against the surface (adjacent pairs: CVD
+       ΔE ≥ 8.1, normal vision ≥ 16.4, every slot ≥ 3:1): river, ochre,
+       blue, plum, moss and violet, drawn from the cover. "Other" is gray.
+       Maple is never a series: it marks failures. Quiet marks (cost bars)
+       are the stone's ink. */
+    --chart-1: light-dark(#008a7e, #22a596);
+    --chart-2: light-dark(#c27c12, #cf8f2e);
+    --chart-3: light-dark(#3d73c9, #5b8fe0);
+    --chart-4: light-dark(#a8558f, #c375ab);
+    --chart-5: light-dark(#5e8f22, #7fae3e);
+    --chart-6: light-dark(#7a62c4, #9583e0);
+    --chart-other: light-dark(#9aa5a8, #5d6d71);
+    --chart-quiet: light-dark(#b3c0c2, #3f5458);
+    --chart-grid: light-dark(#e8edec, #223134);
   }
 }
 
@@ -88,6 +129,7 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-link: var(--link);
+  --color-flow: var(--flow);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -106,6 +148,7 @@
   --color-chart-5: var(--chart-5);
   --color-chart-6: var(--chart-6);
   --color-chart-other: var(--chart-other);
+  --color-chart-quiet: var(--chart-quiet);
   --color-chart-grid: var(--chart-grid);
 }
 
@@ -119,7 +162,13 @@
     min-height: 100%;
   }
   body {
-    @apply bg-background font-sans text-foreground;
+    @apply bg-background font-sans text-foreground antialiased;
+    font-optical-sizing: auto;
+  }
+  /* Figures line up in columns everywhere the console shows numbers. */
+  table,
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
   }
   button:not(:disabled),
   [role="button"]:not(:disabled) {
