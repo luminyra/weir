@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-17
+
+Released as `v0.15.0`.
+
+### Changed
+
+- The web console has its own look, taken from weir's cover: river teal, slate and paper white, with maple red kept for failures and things that are off. Text is set in IBM Plex Sans (bundled, so the console loads no fonts from elsewhere) with large tabular figures for totals, and monospace is kept for identifiers you copy. The chart palette is checked for color-vision deficiency and contrast in both schemes, and every chart with more than one series has a legend.
+- The overview opens with what needs attention, four totals and a flow of the range's requests from applications through routes to the providers that served them, each band as wide as its traffic and failing or unserved bands in red; below 640 pixels, or on request, the flow is a table. Failed requests are charted on their own scale beneath the successful ones, the 95th percentile duration has its own chart so it no longer flattens the medians, and cost per day marks today and unusual days.
+- A top bar holds breadcrumbs, the 7, 30 or 90 day range of the overview, usage and account pages (kept in the URL), and a search that jumps to any page, provider or route and switches scheme or language (Ctrl K or ⌘K).
+- Provider and route pages put their settings on the left and their live status, 14 days of traffic, quotas and provider models on the right. Lists of providers and routes show each one's last 14 days of requests and failures, credentials have their actions in one menu, and tables are denser, with fewer badges.
+- The sign-in page and the search menu load only when needed, so the first load is 896 kB of JavaScript (295 kB compressed), down from 933 kB.
+
 ## [0.14.1] - 2026-12-17
 
 Released as `v0.14.1`.
