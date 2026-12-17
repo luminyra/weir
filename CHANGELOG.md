@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-17
+
+Released as `v0.15.1`.
+
+### Fixed
+
+- On phones the overview's flow table cut off its failed column, and the members and keys tables pushed their state and actions off screen. The flow table stacks each band's ends in one column, members' actions sit in a menu, and narrow screens move a member's email and a key's member and application under the name.
+
 ## [0.15.0] - 2026-12-17
 
 Released as `v0.15.0`.
