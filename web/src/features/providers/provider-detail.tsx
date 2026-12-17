@@ -242,7 +242,7 @@ function Credentials({ provider, path }: { provider: Provider; path: string }) {
             <span className="text-xs text-muted-foreground">{c.disabled_reason}</span>
           </span>
         ) : (
-          <Badge variant="success">{t("common.on")}</Badge>
+          <span className="text-muted-foreground">{t("common.on")}</span>
         ),
     }),
     col.display({

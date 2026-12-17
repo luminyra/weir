@@ -94,7 +94,7 @@ function FlowChart({ flow, width }: { flow: Flow; width: number }) {
                   strokeWidth={l.width}
                   initial={still ? false : { pathLength: 0, opacity: 0 }}
                   animate={{ pathLength: 1, opacity: active === null ? (bad ? 0.5 : 0.28) : lit ? (bad ? 0.75 : 0.55) : 0.08 }}
-                  transition={{ pathLength: { duration: 0.9, ease, delay: l.source.column * 0.45 + i * 0.015 }, opacity: { duration: active === null && !tip ? 0.6 : 0.15 } }}
+                  transition={{ pathLength: { duration: 0.7, ease, delay: l.source.column * 0.35 + i * 0.01 }, opacity: { duration: active === null && !tip ? 0.6 : 0.15 } }}
                   onPointerMove={(e) => {
                     const box = (e.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect();
                     setTip({ x: e.clientX - box.left, y: e.clientY - box.top, link: l });
@@ -133,7 +133,7 @@ function FlowChart({ flow, width }: { flow: Flow; width: number }) {
                   className={cn(off ? "fill-destructive" : n.state === "partial" ? "fill-warning" : "fill-foreground", active === n.id && "stroke-ring stroke-2")}
                   initial={still ? false : { scaleY: 0 }}
                   animate={{ scaleY: 1 }}
-                  transition={{ duration: 0.5, ease, delay: n.column * 0.45 }}
+                  transition={{ duration: 0.4, ease, delay: n.column * 0.35 }}
                   style={{ transformOrigin: `${x}px ${n.y + n.height / 2}px` }}
                 />
                 <text x={tx} y={n.y + n.height / 2} dy="0.35em" textAnchor={anchor} className="[paint-order:stroke] fill-foreground stroke-card stroke-[4px] text-[13px] [stroke-linejoin:round]">

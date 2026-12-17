@@ -27,7 +27,7 @@ export function Audit() {
   const cols = col.columns([
     col.display({ id: "time", header: t("common.time"), cell: ({ row }) => <When value={row.original.created_at} /> }),
     col.display({ id: "who", header: t("budgets.who"), cell: ({ row }) => who(row.original) }),
-    col.display({ id: "action", header: t("audit.action"), cell: ({ row: { original: e } }) => <Badge variant={e.action === "delete" ? "destructive" : e.action === "create" ? "success" : "secondary"}>{e.action}</Badge> }),
+    col.display({ id: "action", header: t("audit.action"), cell: ({ row: { original: e } }) => <Badge variant={e.action === "delete" ? "destructive" : "outline"}>{e.action}</Badge> }),
     col.display({
       id: "resource",
       header: t("audit.resource"),

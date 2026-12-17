@@ -78,7 +78,7 @@ function Apps() {
       { id: "providers", header: t("nav.pages.providers"), meta: { className: "min-w-40" } },
     ),
     col.accessor((a) => a.max_concurrency ?? 0, { id: "concurrency", header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.concurrency")} />, cell: ({ getValue }) => getValue() || t("applications.unlimited") }),
-    col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: a } }) => (a.disabled ? <Badge variant="destructive">{t("members.disabled")}</Badge> : <Badge variant="success">{t("members.active")}</Badge>) }),
+    col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: a } }) => (a.disabled ? <Badge variant="destructive">{t("members.disabled")}</Badge> : <span className="text-muted-foreground">{t("members.active")}</span>) }),
     col.accessor("created_at", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.created")} />, sortFn: "datetime", cell: ({ getValue }) => <When value={getValue()} ago /> }),
     col.display({
       id: "actions",

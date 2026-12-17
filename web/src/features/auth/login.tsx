@@ -29,19 +29,19 @@ export function Login({ error, pending, onSubmit }: { error?: string; pending: b
   return (
     <div className="grid min-h-svh lg:grid-cols-[1.1fr_1fr]">
       <title>{`${t("login.title")} · weir`}</title>
-      <aside className="relative hidden overflow-hidden bg-[#f6ead7] lg:block" aria-hidden="true">
+      <aside className="relative hidden overflow-hidden bg-muted lg:block" aria-hidden="true">
         <motion.img src={`${import.meta.env.BASE_URL}cover.webp`} alt="" className="absolute inset-0 size-full object-cover" initial={{ opacity: 0, scale: 1.04 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.9, ease }} />
-        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#3b2a1a]/55 to-transparent p-10 pt-24 text-white">
-          <p className="text-heading-24">weir</p>
-          <p className="mt-1 max-w-sm text-sm text-white/85">{t("login.pitch")}</p>
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#17262a]/65 to-transparent p-10 pt-32 text-white">
+          <p className="text-title">weir</p>
+          <p className="mt-1 max-w-sm text-[15px] text-white/90">{t("login.pitch")}</p>
         </div>
       </aside>
       <div className="flex items-center justify-center px-4 py-10">
         <motion.form initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.24 }} noValidate className="flex w-full max-w-sm flex-col gap-6" onSubmit={form.handleSubmit(onSubmit)}>
           <div className="flex flex-col items-start gap-4">
-            <Logo className="size-12" />
+            <Logo className="size-10" />
             <div>
-              <h1 className="text-heading-24">{t("login.title")}</h1>
+              <h1 className="text-title">{t("login.title")}</h1>
               <p className="mt-1 text-sm text-muted-foreground">{t("login.description")}</p>
             </div>
           </div>
@@ -59,7 +59,7 @@ export function Login({ error, pending, onSubmit }: { error?: string; pending: b
             </FormField>
             <ErrorAlert error={error} />
             <Button type="submit" disabled={pending}>
-              {pending ? <Spinner /> : <LogIn />}
+              {pending ? <Spinner data-icon="inline-start" /> : <LogIn data-icon="inline-start" />}
               {t("login.submit")}
             </Button>
           </FieldGroup>

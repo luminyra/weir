@@ -42,16 +42,16 @@ export function Members() {
           <Link to="/keys" search={{ member: m.id }} className="font-medium text-link hover:underline">
             {m.name}
           </Link>
-          {m.id === me.member.id && <Badge variant="secondary">{t("members.you")}</Badge>}
+          {m.id === me.member.id && <Badge variant="outline">{t("members.you")}</Badge>}
         </span>
       ),
     }),
     col.accessor((m) => m.email ?? "", { id: "email", header: ({ column }) => <DataTableColumnHeader column={column} title={t("members.email")} />, cell: ({ getValue }) => <span className="text-muted-foreground">{getValue() || "—"}</span> }),
     col.accessor("role", {
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("members.role")} />,
-      cell: ({ getValue }) => <Badge variant={getValue() === "admin" ? "default" : "secondary"}>{t(`members.roles.${getValue()}`)}</Badge>,
+      cell: ({ getValue }) => getValue() === "admin" ? <Badge variant="outline">{t("members.roles.admin")}</Badge> : <span className="text-muted-foreground">{t("members.roles.member")}</span>,
     }),
-    col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: m } }) => (m.disabled ? <Badge variant="destructive">{t("members.disabled")}</Badge> : <Badge variant="success">{t("members.active")}</Badge>) }),
+    col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: m } }) => (m.disabled ? <Badge variant="destructive">{t("members.disabled")}</Badge> : <span className="text-muted-foreground">{t("members.active")}</span>) }),
     col.display({
       id: "concurrency",
       header: t("common.concurrency"),

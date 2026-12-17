@@ -16,7 +16,6 @@ import { FormField } from "@/components/form-field";
 import { PageHeader } from "@/components/page-header";
 import { SelectDropdown } from "@/components/select-dropdown";
 import { Figure, Figures } from "@/components/section";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FieldLegend, FieldSet } from "@/components/ui/field";
@@ -56,7 +55,7 @@ export function Budgets() {
       header: t("budgets.who"),
       cell: ({ row: { original: b } }) => (
         <span className="flex items-center gap-2">
-          <Badge variant="secondary">{kindName(kindOf(b.subject))}</Badge>
+          <span className="text-muted-foreground">{kindName(kindOf(b.subject))}</span>
           <span className="font-medium">{nameOf(b)}</span>
         </span>
       ),

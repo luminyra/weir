@@ -167,7 +167,7 @@ export function RouteDetail() {
                             <span className="font-medium break-all">{s.model}</span>
                             <span className="block text-xs text-muted-foreground">{[s.provider, s.credential].filter(Boolean).join(" / ")}</span>
                           </span>
-                          {s.available ? <Badge variant="success">{t("routes.available")}</Badge> : <Badge variant="warning">{t("routes.resting")}</Badge>}
+                          {!s.available && <Badge variant="warning">{t("routes.resting")}</Badge>}
                         </div>
                         {(s.via?.length || s.ttft_ms || s.tokens_per_second || !s.available) && (
                           <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
