@@ -86,3 +86,34 @@ export function when(v: string | undefined, now = new Date()): string {
     ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
   });
 }
+
+// days lists the UTC days from from to to, inclusive, as YYYY-MM-DD, the
+// days weir groups usage by; quiet days stay as zeros rather than vanish.
+export function days(from: string, to: string): string[] {
+  const out: string[] = [];
+  const d = new Date(from + "T00:00:00Z");
+  const end = new Date(to + "T00:00:00Z");
+  for (let i = 0; d <= end && i < 400; i++) {
+    out.push(d.toISOString().slice(0, 10));
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return out;
+}
+
+// shortDay writes a UTC day as "Dec 3", or in full for a tooltip.
+export function shortDay(day: string, full = false): string {
+  const d = new Date(day + "T00:00:00Z");
+  if (Number.isNaN(d.getTime())) return day;
+  return d.toLocaleDateString(undefined, full ? { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" } : { month: "short", day: "numeric", timeZone: "UTC" });
+}
+
+// Days in a date picker are calendar dates without a zone: they go
+// through local midnight so the calendar shows the day the string names.
+export function fromDay(day: string): Date {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+export function toDay(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}

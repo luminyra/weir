@@ -11,11 +11,11 @@ const row = (day: string, split: string, requests: number): UsageRow => ({
 
 test("pivot keeps the busiest values and folds the rest into other", () => {
   const p = pivot([row("d1", "a", 5), row("d1", "b", 3), row("d2", "c", 1), row("d2", "a", 2)], ["d1", "d2", "d3"], (r) => r.requests, 2);
-  assert.deepEqual(p.keys.map((k) => k.key), ["s:a", "s:b"]);
+  assert.deepEqual(p.keys.map((k) => k.key), ["s0", "s1"]);
   assert.equal(p.other, true);
   assert.deepEqual(p.rows, [
-    { x: "d1", "s:a": 5, "s:b": 3, other: 0 },
-    { x: "d2", "s:a": 2, "s:b": 0, other: 1 },
-    { x: "d3", "s:a": 0, "s:b": 0, other: 0 },
+    { x: "d1", s0: 5, s1: 3, other: 0 },
+    { x: "d2", s0: 2, s1: 0, other: 1 },
+    { x: "d3", s0: 0, s1: 0, other: 0 },
   ]);
 });

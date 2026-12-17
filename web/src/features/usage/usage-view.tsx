@@ -1,0 +1,207 @@
+import { useQuery } from "@tanstack/react-query";
+import { Activity, CircleDollarSign, Coins, TriangleAlert } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { color } from "@/components/charts/colors";
+import { type Row, type Series, TimeChart } from "@/components/charts/time-chart";
+import { DataTableColumnHeader } from "@/components/data-table/column-header";
+import { DataTable } from "@/components/data-table/data-table";
+import { columns } from "@/components/data-table/features";
+import { DateRangePicker } from "@/components/date-picker";
+import { ErrorAlert } from "@/components/error-alert";
+import { type Option, SelectDropdown } from "@/components/select-dropdown";
+import { StatCard } from "@/components/stat-card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Hint } from "@/components/when";
+import { api, type Summary, type UsageRow } from "@/lib/api";
+import { compactMoney, count, dayAfter, days, millis, money, percent, utcDay } from "@/lib/format";
+import { pivot } from "@/lib/series";
+
+export type Grouping = "model" | "route" | "provider" | "credential" | "member" | "key" | "application" | "project" | "day" | "session";
+
+export const groupings: Grouping[] = ["model", "route", "provider", "credential", "member", "key", "application", "project", "day", "session"];
+
+type Measure = "requests" | "cost" | "tokens";
+
+function tokensOf(r: UsageRow): number {
+  return r.input_tokens + r.cache_read_tokens + r.cache_write_tokens + r.output_tokens;
+}
+
+const measures: Record<Measure, { of: (r: UsageRow) => number; format: (v: number) => string }> = {
+  requests: { of: (r) => r.requests, format: (v) => count(v) },
+  cost: { of: (r) => Number(r.cost), format: compactMoney },
+  tokens: { of: tokensOf, format: (v) => count(v) },
+};
+
+export interface UsageFilter {
+  from?: string;
+  to?: string;
+  by?: string;
+}
+
+// UsageView summarizes usage over a range, by one dimension, with charts
+// of it per day. The account page reuses it with the member's own path.
+// The filter lives in the page's URL.
+export function UsageView({ path, groups, filter, onFilter }: { path: string; groups: Grouping[]; filter: UsageFilter; onFilter: (f: UsageFilter) => void }) {
+  const { t } = useTranslation();
+  const from = filter.from ?? utcDay(29);
+  const to = filter.to ?? utcDay(0);
+  const by = groups.find((g) => g === filter.by) ?? groups[0];
+  const [measure, setMeasure] = useState<Measure>("requests");
+  const range = { from, to: dayAfter(to) };
+  const split = by !== "day";
+  const summary = useQuery({ queryKey: ["usage", path, { ...range, by }], queryFn: () => api.get<Summary>(path, { ...range, by }) });
+  const daily = useQuery({ queryKey: ["usage", path, { ...range, by: "day", split: split ? by : "" }], queryFn: () => api.get<Summary>(path, { ...range, by: "day", split: split ? by : undefined }) });
+  const rows = summary.data?.rows ?? [];
+  const xs = days(from, to);
+  const sum = (f: (r: UsageRow) => number) => rows.reduce((n, r) => n + f(r), 0);
+  const tokens = sum(tokensOf);
+  const errors = sum((r) => r.errors);
+  const m = measures[measure];
+  const byLabel = t(`usage.by.${by}`);
+
+  // The stacked chart: per day, one series per busiest value of the
+  // grouping, or the day's total when grouping by day.
+  const dayRows = daily.data?.rows ?? [];
+  let stack: { data: Row[]; series: Series[] };
+  if (split) {
+    const p = pivot(dayRows, xs, m.of, 5);
+    stack = {
+      data: p.rows,
+      series: [...p.keys.map((k, i) => ({ ...k, color: color(i) })), ...(p.other ? [{ key: "other", label: t("common.other"), color: color(-1) }] : [])],
+    };
+  } else {
+    const at = new Map(dayRows.map((r) => [r.group, r]));
+    stack = { data: xs.map((x) => ({ x, total: at.has(x) ? m.of(at.get(x)!) : 0 })), series: [{ key: "total", label: t(`usage.measure.${measure}`), color: color(0) }] };
+  }
+
+  // Tokens per day by kind, summed over the split.
+  const tokenDays = new Map<string, Row>(xs.map((x) => [x, { x, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }]));
+  for (const r of dayRows) {
+    const d = tokenDays.get(r.group);
+    if (!d) continue;
+    d.input = Number(d.input) + r.input_tokens;
+    d.cacheRead = Number(d.cacheRead) + r.cache_read_tokens;
+    d.cacheWrite = Number(d.cacheWrite) + r.cache_write_tokens;
+    d.output = Number(d.output) + r.output_tokens;
+  }
+
+  const totalCost = Number(summary.data?.total_cost ?? 0);
+  const col = columns<UsageRow>();
+  const number = (key: "requests" | "input_tokens" | "cache_read_tokens" | "cache_write_tokens" | "output_tokens", title: string) =>
+    col.accessor(key, { header: ({ column }) => <DataTableColumnHeader column={column} title={title} />, cell: ({ getValue }) => count(getValue()), meta: { align: "right" } });
+  const tableColumns = col.columns([
+    col.accessor((r) => r.name || r.group, {
+      id: "group",
+      header: ({ column }) => <DataTableColumnHeader column={column} title={byLabel} />,
+      cell: ({ row: { original: r } }) => (r.name ? <Hint content={r.group}>{r.name}</Hint> : <code className="font-mono text-[13px]">{r.group || "—"}</code>),
+    }),
+    number("requests", t("common.requests")),
+    col.accessor("errors", {
+      header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.errors")} />,
+      cell: ({ getValue }) => (getValue() ? <span className="text-destructive">{count(getValue())}</span> : <span className="text-muted-foreground">0</span>),
+      meta: { align: "right" },
+    }),
+    number("input_tokens", t("usage.input")),
+    number("cache_read_tokens", t("usage.cacheRead")),
+    number("cache_write_tokens", t("usage.cacheWrite")),
+    number("output_tokens", t("usage.output")),
+    col.accessor("duration_p50_ms", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("usage.median")} />, cell: ({ getValue }) => millis(getValue()), meta: { align: "right" } }),
+    col.accessor((r) => Number(r.cost), {
+      id: "cost",
+      header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.cost")} />,
+      cell: ({ row: { original: r } }) => (
+        <span className="inline-flex items-center justify-end gap-2">
+          <span className="hidden h-1 w-12 overflow-hidden rounded-full bg-muted sm:inline-block" aria-hidden="true">
+            <span className="block h-full w-(--share) rounded-full bg-primary" style={{ "--share": `${totalCost ? (Number(r.cost) / totalCost) * 100 : 0}%` } as React.CSSProperties} />
+          </span>
+          {money(r.cost)}
+        </span>
+      ),
+      meta: { align: "right" },
+    }),
+  ]);
+  const groupItems: Option[] = groups.map((g) => ({ value: g, label: t(`usage.by.${g}`) }));
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-end gap-3">
+        <Field className="w-auto">
+          <FieldLabel>{t("usage.range")}</FieldLabel>
+          <DateRangePicker label={t("usage.range")} from={from} to={to} last={utcDay(0)} onChange={(f, l) => onFilter({ ...filter, from: f, to: l })} />
+        </Field>
+        <Field className="w-44">
+          <FieldLabel htmlFor="usage-by">{t("usage.groupBy")}</FieldLabel>
+          <SelectDropdown id="usage-by" items={groupItems} value={by} onChange={(v) => onFilter({ ...filter, by: v })} />
+        </Field>
+      </div>
+      <ErrorAlert error={summary.error ?? daily.error} />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard icon={Activity} loading={summary.isPending} label={t("common.requests")} value={count(summary.data?.total_requests ?? 0)} />
+        <StatCard icon={CircleDollarSign} loading={summary.isPending} label={t("common.cost")} value={money(summary.data?.total_cost ?? "0")} />
+        <StatCard
+          icon={Coins}
+          loading={summary.isPending}
+          label={t("usage.measure.tokens")}
+          value={count(tokens)}
+          sub={
+            tokens
+              ? t("usage.fromCache", {
+                  share: percent(
+                    sum((r) => r.cache_read_tokens),
+                    tokens,
+                  ),
+                })
+              : undefined
+          }
+        />
+        <StatCard icon={TriangleAlert} loading={summary.isPending} label={t("common.errors")} value={count(errors)} sub={percent(errors, summary.data?.total_requests ?? 0)} />
+      </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>{split ? t("usage.perDayBy", { by: byLabel }) : t("usage.perDay")}</CardTitle>
+          <CardAction>
+            <ToggleGroup variant="outline" size="sm" spacing={0} aria-label={t("usage.measureLabel")} value={[measure]} onValueChange={(v) => v[0] && setMeasure(v[0] as Measure)}>
+              {(Object.keys(measures) as Measure[]).map((k) => (
+                <ToggleGroupItem key={k} value={k}>
+                  {t(`usage.measure.${k}`)}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          </CardAction>
+        </CardHeader>
+        <CardContent>
+          <TimeChart data={stack.data} series={stack.series} kind="bar" loading={daily.isPending} format={m.format} height={240} empty={t("usage.noRequests")} />
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>{t("usage.tokensPerDay")}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <TimeChart
+            data={[...tokenDays.values()]}
+            kind="area"
+            stacked
+            loading={daily.isPending}
+            series={[
+              { key: "input", label: t("usage.input"), color: color(0) },
+              { key: "cacheRead", label: t("usage.cacheRead"), color: color(1) },
+              { key: "cacheWrite", label: t("usage.cacheWrite"), color: color(2) },
+              { key: "output", label: t("usage.output"), color: color(3) },
+            ]}
+            format={(v) => count(v)}
+            height={200}
+            empty={t("usage.noTokens")}
+          />
+        </CardContent>
+      </Card>
+      <Card className="py-0">
+        <DataTable key={by} columns={tableColumns} data={rows} rowId={(r) => r.group} loading={summary.isPending} search={t("common.search")} sorting={[{ id: "requests", desc: true }]} empty={t("usage.noRequests")} />
+      </Card>
+    </div>
+  );
+}

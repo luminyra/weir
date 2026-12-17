@@ -1,0 +1,149 @@
+import type { QueryClient } from "@tanstack/react-query";
+import { createHashHistory, createRootRouteWithContext, createRoute, createRouter, lazyRouteComponent, redirect } from "@tanstack/react-router";
+import { z } from "zod";
+
+import { AuthenticatedLayout } from "@/components/layout/authenticated-layout";
+import type { Session } from "@/context/session";
+import { NotFound } from "@/features/errors/not-found";
+
+interface RouterContext {
+  session: Session;
+  queryClient: QueryClient;
+}
+
+// Routes live in the URL's hash, so any static host serves one file for
+// every page and a reload never reaches the API's paths. Each page is its
+// own chunk, loaded when the page is first opened.
+
+const rootRoute = createRootRouteWithContext<RouterContext>()({
+  component: AuthenticatedLayout,
+  notFoundComponent: NotFound,
+});
+
+// Everything but the account page is for admin keys; any other key lands
+// on its own account.
+const adminRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: "admin",
+  beforeLoad: ({ context }) => {
+    if (!context.session.admin) throw redirect({ to: "/me", replace: true });
+  },
+});
+
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+const overviewRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/",
+  component: lazyRouteComponent(() => import("@/features/overview"), "Overview"),
+});
+
+// A usage page's range and grouping live in the URL.
+const usageSearch = z.object({ from: day.optional().catch(undefined), to: day.optional().catch(undefined), by: z.string().optional().catch(undefined) });
+
+const usageRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/usage",
+  validateSearch: usageSearch,
+  component: lazyRouteComponent(() => import("@/features/usage"), "Usage"),
+});
+
+const providersRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/providers",
+  component: lazyRouteComponent(() => import("@/features/providers"), "Providers"),
+});
+
+const providerRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/providers/$name",
+  component: lazyRouteComponent(() => import("@/features/providers/provider-detail"), "ProviderDetail"),
+});
+
+const routesRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/routes",
+  component: lazyRouteComponent(() => import("@/features/routes"), "Routes"),
+});
+
+const routeRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/routes/$name",
+  component: lazyRouteComponent(() => import("@/features/routes/route-detail"), "RouteDetail"),
+});
+
+const modelsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/models",
+  validateSearch: z.object({ tab: z.enum(["known", "yours"]).optional().catch(undefined) }),
+  component: lazyRouteComponent(() => import("@/features/models"), "Models"),
+});
+
+const membersRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/members",
+  component: lazyRouteComponent(() => import("@/features/members"), "Members"),
+});
+
+const keysRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/keys",
+  validateSearch: z.object({ member: z.string().optional().catch(undefined) }),
+  component: lazyRouteComponent(() => import("@/features/keys"), "Keys"),
+});
+
+const applicationsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/applications",
+  component: lazyRouteComponent(() => import("@/features/applications"), "Applications"),
+});
+
+const budgetsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/budgets",
+  component: lazyRouteComponent(() => import("@/features/budgets"), "Budgets"),
+});
+
+const capacityRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/capacity",
+  component: lazyRouteComponent(() => import("@/features/capacity"), "Capacity"),
+});
+
+const alertsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/alerts",
+  component: lazyRouteComponent(() => import("@/features/alerts"), "Alerts"),
+});
+
+const auditRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/audit",
+  component: lazyRouteComponent(() => import("@/features/audit"), "Audit"),
+});
+
+const meRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/me",
+  validateSearch: usageSearch,
+  component: lazyRouteComponent(() => import("@/features/me"), "Me"),
+});
+
+const routeTree = rootRoute.addChildren([
+  adminRoute.addChildren([overviewRoute, usageRoute, providersRoute, providerRoute, routesRoute, routeRoute, modelsRoute, membersRoute, keysRoute, applicationsRoute, budgetsRoute, capacityRoute, alertsRoute, auditRoute]),
+  meRoute,
+]);
+
+export const router = createRouter({
+  routeTree,
+  history: createHashHistory(),
+  context: { session: undefined!, queryClient: undefined! },
+  defaultPreload: "intent",
+  scrollRestoration: true,
+});
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: typeof router;
+  }
+}

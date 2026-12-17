@@ -84,6 +84,36 @@ export const api = {
 
 export const enc = encodeURIComponent;
 
+// A page of a list: the items under their list's name and, when more
+// follow, the cursor of the next page.
+export type Page = Record<string, unknown> & { next?: string };
+
+// listAll reads every page of a list that stays small, such as members
+// or providers.
+export async function listAll<T>(path: string, name: string, query: Query = {}): Promise<T[]> {
+  const out: T[] = [];
+  let after = "";
+  for (let i = 0; i < 50; i++) {
+    const page = await api.get<Page>(path, { ...query, limit: 200, after });
+    out.push(...((page[name] as T[] | undefined) ?? []));
+    if (!page.next) break;
+    after = page.next;
+  }
+  return out;
+}
+
+// me checks a token and returns who it belongs to; every request after
+// it carries the token.
+export async function me(value: string): Promise<Me> {
+  setToken(value);
+  try {
+    return await api.get<Me>("/weir/v1/me");
+  } catch (e) {
+    setToken("");
+    throw e;
+  }
+}
+
 // --- shapes of weir's management API ---
 
 export interface Member {

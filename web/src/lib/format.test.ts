@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { compactMoney, count, dayAfter, millis, money, percent, utcDay } from "./format.ts";
+import { compactMoney, count, dayAfter, days, fromDay, millis, money, percent, toDay, utcDay } from "./format.ts";
 
 test("money shows dollars, with more digits below one", () => {
   assert.equal(money("12.5"), "$12.50");
@@ -34,4 +34,14 @@ test("axis money, durations and shares stay short", () => {
   assert.equal(percent(1, 0), "—");
   assert.equal(percent(1, 400), "0.3%");
   assert.equal(percent(1, 4), "25%");
+});
+
+test("days lists every UTC day of a range", () => {
+  assert.deepEqual(days("2026-02-27", "2026-03-02"), ["2026-02-27", "2026-02-28", "2026-03-01", "2026-03-02"]);
+  assert.deepEqual(days("2026-03-02", "2026-03-01"), []);
+});
+
+test("picker days round-trip through local dates", () => {
+  assert.equal(toDay(fromDay("2026-12-31")), "2026-12-31");
+  assert.equal(fromDay("2026-01-05").getDate(), 5);
 });

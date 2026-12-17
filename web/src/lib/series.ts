@@ -4,7 +4,9 @@ import type { UsageRow } from "./api";
 // model, into one row per day with a column per value of the dimension.
 // The busiest values by requests keep a column each, in that order, and
 // the rest fold into "other"; ranking by requests rather than by the
-// measure shown keeps each value's color when the measure changes.
+// measure shown keeps each value's color when the measure changes. A
+// column's key is its rank, s0 for the busiest, so it can name a CSS
+// variable whatever the value is.
 
 export interface Pivot {
   keys: { key: string; label: string }[];
@@ -21,16 +23,16 @@ export function pivot(rows: UsageRow[], xs: string[], measure: (r: UsageRow) => 
     totals.set(k, t);
   }
   const ranked = [...totals.entries()].sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]));
-  const kept = new Set(ranked.slice(0, top).map(([k]) => k));
+  const kept = new Map(ranked.slice(0, top).map(([k], i) => [k, `s${i}`]));
   const other = ranked.length > top;
   const byX = new Map(xs.map((x) => [x, { x } as Record<string, number> & { x: string }]));
   for (const r of rows) {
     const row = byX.get(r.group);
     if (!row) continue;
-    const k = kept.has(r.split ?? "") ? "s:" + (r.split ?? "") : "other";
+    const k = kept.get(r.split ?? "") ?? "other";
     row[k] = (row[k] ?? 0) + measure(r);
   }
-  const keys = ranked.slice(0, top).map(([k, t]) => ({ key: "s:" + k, label: t.label }));
+  const keys = ranked.slice(0, top).map(([, t], i) => ({ key: `s${i}`, label: t.label }));
   for (const row of byX.values()) {
     for (const { key } of keys) row[key] ??= 0;
     if (other) row.other ??= 0;

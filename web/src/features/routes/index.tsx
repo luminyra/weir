@@ -1,0 +1,70 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { Plus } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import { DataTableColumnHeader } from "@/components/data-table/column-header";
+import { DataTable } from "@/components/data-table/data-table";
+import { columns } from "@/components/data-table/features";
+import { ErrorAlert } from "@/components/error-alert";
+import { PageHeader } from "@/components/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import type { Route, Target } from "@/lib/api";
+import { routesQuery } from "@/lib/queries";
+
+import { RouteEditor } from "./route-editor";
+
+const describe = (x: Target) => (x.route ? `→ ${x.route}` : `${x.provider}/${x.model}`);
+
+// Routes lists the model names clients ask for.
+export function Routes() {
+  const { t } = useTranslation();
+  const list = useQuery(routesQuery);
+  const col = columns<Route>();
+  const cols = col.columns([
+    col.accessor("name", {
+      header: ({ column }) => <DataTableColumnHeader column={column} title={t("routes.modelName")} />,
+      cell: ({ getValue }) => (
+        <Link to="/routes/$name" params={{ name: getValue() }} className="font-medium text-link hover:underline">
+          {getValue()}
+        </Link>
+      ),
+    }),
+    col.accessor("kind", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("routes.kind")} />, cell: ({ getValue }) => <Badge variant="secondary">{getValue()}</Badge> }),
+    col.accessor("strategy", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("routes.strategy")} />, cell: ({ getValue }) => <code className="font-mono text-[13px]">{getValue()}</code> }),
+    col.accessor((r) => r.targets.map(describe).join(", "), {
+      id: "targets",
+      header: t("routes.targets"),
+      cell: ({ row: { original: r } }) => (
+        <span className="text-muted-foreground">
+          {r.targets.slice(0, 3).map(describe).join(", ")}
+          {r.targets.length > 3 ? ` +${r.targets.length - 3}` : ""}
+        </span>
+      ),
+    }),
+  ]);
+  return (
+    <>
+      <PageHeader
+        title={t("nav.pages.routes")}
+        description={t("routes.description")}
+        actions={
+          <RouteEditor
+            trigger={
+              <Button>
+                <Plus />
+                {t("routes.add")}
+              </Button>
+            }
+          />
+        }
+      />
+      <ErrorAlert error={list.error} className="mb-4" />
+      <Card className="py-0">
+        <DataTable columns={cols} rowId={(r) => r.id} data={list.data} loading={list.isPending} search={t("common.search")} empty={t("routes.empty")} sorting={[{ id: "name", desc: false }]} />
+      </Card>
+    </>
+  );
+}
