@@ -1,14 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "@/components/error-alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { forgetToken, saveToken, savedToken, type Session, SessionContext } from "@/context/session";
-import { type Credentials, Login } from "@/features/auth/login";
+import type { Credentials } from "@/features/auth/login";
 import { ApiError, config as loadConfig, me as signIn, setToken as setApiToken } from "@/lib/api";
 import { router } from "@/router";
+
+// The sign-in page is its own chunk, with the form library it needs; a
+// remembered token never loads it.
+const Login = lazy(() => import("@/features/auth/login").then((m) => ({ default: m.Login })));
 
 function rejected(e: Error): boolean {
   return e instanceof ApiError && (e.status === 401 || e.status === 403);
@@ -46,7 +50,11 @@ export function App() {
   if (config.isError) return <ErrorAlert error={config.error} className="mx-auto mt-24 max-w-md" />;
   const failure = login.error ?? (token ? me.error : null);
   if (token === "" || me.isError) {
-    return <Login pending={login.isPending} error={failure ? (rejected(failure) ? t("login.rejected") : failure.message) : undefined} onSubmit={(c) => login.mutate(c)} />;
+    return (
+      <Suspense fallback={null}>
+        <Login pending={login.isPending} error={failure ? (rejected(failure) ? t("login.rejected") : failure.message) : undefined} onSubmit={(c) => login.mutate(c)} />
+      </Suspense>
+    );
   }
   if (me.isPending) return <Booting />;
 

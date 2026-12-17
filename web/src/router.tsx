@@ -32,14 +32,18 @@ const adminRoute = createRoute({
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
+// A page's range lives in the URL; the top bar sets it.
+const rangeSearch = z.object({ from: day.optional().catch(undefined), to: day.optional().catch(undefined) });
+
 const overviewRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "/",
+  validateSearch: rangeSearch,
   component: lazyRouteComponent(() => import("@/features/overview"), "Overview"),
 });
 
 // A usage page's range and grouping live in the URL.
-const usageSearch = z.object({ from: day.optional().catch(undefined), to: day.optional().catch(undefined), by: z.string().optional().catch(undefined) });
+const usageSearch = rangeSearch.extend({ by: z.string().optional().catch(undefined) });
 
 const usageRoute = createRoute({
   getParentRoute: () => adminRoute,

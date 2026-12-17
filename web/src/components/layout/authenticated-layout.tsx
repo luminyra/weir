@@ -1,8 +1,9 @@
 import { Outlet, useLocation } from "@tanstack/react-router";
 import { motion } from "motion/react";
 
-import { AppSidebar, Brand } from "@/components/layout/app-sidebar";
-import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { AppSidebar } from "@/components/layout/app-sidebar";
+import { TopBar } from "@/components/layout/top-bar";
+import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 
 // The sidebar remembers whether it is open in a cookie, as shadcn's does.
 function sidebarOpen(): boolean {
@@ -10,21 +11,15 @@ function sidebarOpen(): boolean {
 }
 
 // AuthenticatedLayout is the shell of a signed-in console: the sidebar,
-// a header with its trigger, and the page, which comes in with a short
-// rise as the route changes.
+// the top bar and the page, which fades in as the route changes.
 export function AuthenticatedLayout() {
   const pathname = useLocation({ select: (l) => l.pathname });
   return (
     <SidebarProvider defaultOpen={sidebarOpen()}>
       <AppSidebar />
       <SidebarInset className="min-w-0">
-        <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b bg-background/85 px-3 backdrop-blur md:border-none md:bg-transparent md:backdrop-blur-none">
-          <SidebarTrigger />
-          <div className="md:hidden">
-            <Brand />
-          </div>
-        </header>
-        <motion.main key={pathname} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }} className="mx-auto w-full max-w-6xl px-4 pt-5 pb-10 sm:px-8 md:pt-0">
+        <TopBar />
+        <motion.main key={pathname} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }} className="mx-auto w-full max-w-[76rem] px-4 pt-6 pb-16 sm:px-8 md:pt-8">
           <Outlet />
         </motion.main>
       </SidebarInset>

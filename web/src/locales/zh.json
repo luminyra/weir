@@ -53,7 +53,8 @@
     "time": "时间",
     "turnOff": "停用",
     "turnOn": "启用",
-    "unpriced": "未定价"
+    "unpriced": "未定价",
+    "actions": "操作"
   },
   "forms": {
     "required": "必填。",
@@ -101,7 +102,8 @@
     "system": "跟随系统",
     "light": "浅色",
     "dark": "深色",
-    "signOut": "退出"
+    "signOut": "退出",
+    "breadcrumb": "当前位置"
   },
   "login": {
     "title": "登录 weir",
@@ -118,16 +120,12 @@
     "home": "返回概览"
   },
   "overview": {
-    "description": "网关最近 30 天的整体情况，按 UTC 日期统计。",
     "unrouted": "未路由",
     "moreModels_other": "其余 {{count}} 个模型",
-    "last14Days": "近 14 天",
-    "today": "今天 {{value}}",
-    "failed_other": "失败 {{value}} 次",
+    "failed_other": "共 {{value}} 次",
     "medianDuration": "耗时中位数",
     "medianDurationNote": "近 7 天成功请求",
     "attention": "需要处理",
-    "config": "配置",
     "offByWeir": "由 weir 自动停用",
     "offByAdmin": "由管理员停用",
     "requestsPerDay": "每日请求",
@@ -145,10 +143,47 @@
     "busiestRoutes": "最忙的路由",
     "budgetsAndAllowances": "预算与额度",
     "allRoom": "所有预算和额度都还充足。",
-    "readFailed": "读取失败"
+    "readFailed": "读取失败",
+    "range": "{{from}}至{{to}}，按 UTC 日期统计。",
+    "attention_other": "{{count}} 项需要处理",
+    "onDay": "{{day}} {{value}}",
+    "todayName": "今天",
+    "failedFigure": "失败率",
+    "failedShort": "失败率",
+    "trend": "趋势",
+    "requestsNote": "上方为成功请求，下方为失败请求，各用各的刻度。",
+    "noFailures": "没有失败的请求。",
+    "costNote": "最后一天已标出。",
+    "costNoteHigh": "最后一天和费用高于平常的日子已标出。",
+    "unusual": "高于平常",
+    "durationNote": "仅统计成功请求。P95 单独一张图，以免压平中位数。",
+    "budgetsNote": "已用超过 70% 的预算和超过 80% 的额度。",
+    "flow": {
+      "title": "请求的去向",
+      "note": "从应用经路由到实际处理请求的供应商。带宽代表请求数。",
+      "view": "视图",
+      "asFlow": "流向",
+      "asTable": "表格",
+      "legend": "图例",
+      "healthy": "正常",
+      "broken": "失败率 5% 以上、供应商已停用或未被处理",
+      "applications": "应用",
+      "routes": "路由",
+      "providers": "供应商",
+      "summary": "{{requests}} 个请求，来自 {{apps}} 个应用，经 {{routes}} 条路由，到 {{providers}} 个供应商。",
+      "node": "{{name}}：{{requests}} 个请求，失败率 {{failed}}",
+      "unserved": "未被处理",
+      "noApplication": "无应用",
+      "failedShare": "失败率",
+      "appsToRoutes": "应用到路由",
+      "routesToProviders": "路由到供应商",
+      "from": "来源",
+      "to": "去向",
+      "showAll_other": "显示全部 {{count}} 条"
+    }
   },
   "usage": {
-    "description": "来自用量日志的请求数、token 和费用，按 UTC 日期统计。",
+    "description": "来自用量日志的请求、token 和费用，按 UTC 日期统计。",
     "by": {
       "model": "模型",
       "route": "路由",
@@ -170,7 +205,7 @@
     "range": "时间范围",
     "groupBy": "分组",
     "fromCache": "{{share}} 来自缓存",
-    "perDayBy": "每日（按{{by}}）",
+    "perDayBy": "按{{by}}的每日分布",
     "perDay": "每日",
     "noRequests": "这段时间没有请求。",
     "tokensPerDay": "每日 token",
@@ -186,7 +221,9 @@
     "duration": "耗时",
     "recent": "最近请求",
     "filterSession": "按会话筛选",
-    "noRecent": "还没有请求。"
+    "noRecent": "还没有请求。",
+    "failed": "失败",
+    "failedShare": "占请求的 {{share}}"
   },
   "reasons": {
     "route_queue": "等待上游容量",
@@ -283,12 +320,19 @@
     "quotas": "额度",
     "readNow": "立即读取",
     "any": "任意",
-    "test": "测试",
+    "test": "测试请求",
     "testing": "测试中…",
     "sendTest": "发送测试请求",
     "editSettingsTitle": "编辑供应商设置",
     "editSettingsNote": "endpoints 会覆盖预设的地址。headers 对管理员可见，密钥请放在凭据里。额度来源和改写规则的写法见 README。",
-    "settings": "设置"
+    "settings": "设置",
+    "allOff": "没有启用的凭据",
+    "credentialActions": "{{label}} 的操作",
+    "credentialAdded": "已添加凭据",
+    "fromPreset": "使用 {{preset}} 预设",
+    "liveStatus": "实时状态",
+    "readAgo": "读取于",
+    "testNote": "通过该供应商的每个 API 发送一个小请求。"
   },
   "routes": {
     "description": "路由就是客户端请求的模型名，由一个或多个供应商模型或其他路由来提供服务。",
@@ -339,7 +383,17 @@
     "liveStatus": "实时状态",
     "editJSON": "以 JSON 编辑",
     "editJSONTitle": "以 JSON 编辑路由",
-    "editJSONNote": "改写规则可以对上游请求的字段做 set、default、cap、remove，写法见 README。"
+    "editJSONNote": "改写规则可以对上游请求的字段做 set、default、cap、remove，写法见 README。",
+    "allAvailable": "全部可用",
+    "providerModels": "当前的供应商模型",
+    "restingCount_other": "{{count}} 个冷却中",
+    "rules_other": "{{count}} 条",
+    "target": "目标",
+    "targetsNote": "路由配置中请求的去处。",
+    "toRoute": "路由 {{name}}",
+    "tpsValue": "{{value}} token/秒",
+    "ttftValue": "首 token {{value}} 毫秒",
+    "viaRoutes": "经由 {{via}}"
   },
   "models": {
     "description": "weir 内置了各供应商预设的常用模型。你设置的价格优先于同步的公共目录，公共目录又优先于内置价格。单价为每百万 token 的美元价格。",
@@ -556,5 +610,27 @@
     "budgets": "我的预算",
     "keys": "我的密钥",
     "revokeConfirm": "吊销密钥 {{name}}？"
+  },
+  "range": {
+    "label": "时间范围",
+    "last_other": "最近 {{count}} 天",
+    "short_other": "{{count}} 天"
+  },
+  "finder": {
+    "open": "搜索页面、供应商和路由",
+    "button": "搜索",
+    "title": "前往",
+    "description": "跳转到页面、供应商或路由，或更改偏好设置。",
+    "placeholder": "输入页面、供应商或路由…",
+    "empty": "没有匹配项。",
+    "pages": "页面",
+    "preferences": "偏好设置",
+    "scheme": "使用{{name}}配色",
+    "language": "切换到{{name}}"
+  },
+  "traffic": {
+    "requests_other": "最近 {{count}} 天的请求",
+    "failed": "失败率",
+    "last14": "最近 14 天"
   }
 }

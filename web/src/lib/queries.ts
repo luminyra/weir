@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 
-import { type Alert, type Application, api, type Budget, type Key, listAll, type Member, type Model, type Preset, type PresetModel, type Project, type Provider, type Route } from "@/lib/api";
+import { type Alert, type Application, api, type Budget, type Key, listAll, type Member, type Model, type Preset, type PresetModel, type Project, type Provider, type Route, type Summary } from "@/lib/api";
 
 // The lists several pages share, read whole and cached under one key each.
 // Every successful change invalidates the cache (see main.tsx), so a list
@@ -64,3 +64,10 @@ export const presetModelsQuery = queryOptions({
   queryKey: ["preset-models"],
   queryFn: () => api.get<{ models: PresetModel[] }>("/weir/v1/admin/presets/models").then((r) => r.models ?? []),
 });
+
+// usageQuery is an admin usage summary, cached by its query.
+export const usageQuery = (query: Record<string, string>) =>
+  queryOptions({
+    queryKey: ["usage", "/weir/v1/admin/usage", query],
+    queryFn: () => api.get<Summary>("/weir/v1/admin/usage", query),
+  });

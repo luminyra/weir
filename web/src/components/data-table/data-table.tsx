@@ -120,11 +120,11 @@ export function DataTable<T extends RowData>({ columns, rowId, data, cursor, loa
       ) : (
         <FadeIn>
           <Table>
-            <TableHeader className="bg-muted/50">
+            <TableHeader>
               {table.getHeaderGroups().map((group) => (
                 <TableRow key={group.id} className="hover:bg-transparent">
                   {group.headers.map((header) => (
-                    <TableHead key={header.id} className={cn("px-3 text-xs text-muted-foreground first:pl-4 last:pr-4", header.column.columnDef.meta?.align === "right" && "text-right")}>
+                    <TableHead key={header.id} className={cn("h-9 px-3 text-xs font-medium text-muted-foreground first:pl-4 last:pr-4", header.column.columnDef.meta?.align === "right" && "text-right", header.column.columnDef.meta?.className)}>
                       {header.isPlaceholder ? null : <table.FlexRender header={header} />}
                     </TableHead>
                   ))}
@@ -138,7 +138,7 @@ export function DataTable<T extends RowData>({ columns, rowId, data, cursor, loa
                     {row.getAllCells().map((cell) => {
                       const meta = cell.column.columnDef.meta;
                       return (
-                        <TableCell key={cell.id} className={cn("px-3 py-2.5 whitespace-normal first:pl-4 last:pr-4", meta?.align === "right" && "text-right tabular-nums", meta?.className)}>
+                        <TableCell key={cell.id} className={cn("px-3 py-2 whitespace-normal first:pl-4 last:pr-4", meta?.align === "right" && "text-right tabular-nums", meta?.className)}>
                           <table.FlexRender cell={cell} />
                         </TableCell>
                       );

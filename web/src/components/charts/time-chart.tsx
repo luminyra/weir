@@ -1,7 +1,7 @@
 import { motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useId } from "react";
 import { useTranslation } from "react-i18next";
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, XAxis, YAxis } from "recharts";
 
 import { ease } from "@/components/motion";
 import { type ChartConfig, ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
@@ -22,6 +22,9 @@ export interface Series {
   key: string;
   label: string;
   color: string;
+  // dashed draws a line series dashed, for a measure that sits apart
+  // from the others, such as a high percentile.
+  dashed?: boolean;
 }
 
 export type Row = { x: string } & Record<string, number | string>;
@@ -37,6 +40,10 @@ export function TimeChart({
   height = 220,
   loading,
   empty,
+  fill,
+  syncId,
+  axis = true,
+  legend = series.length > 1,
 }: {
   data: Row[];
   series: Series[];
@@ -46,6 +53,13 @@ export function TimeChart({
   height?: number;
   loading?: boolean;
   empty?: ReactNode;
+  // fill colors a single bar series per day, such as today's bar.
+  fill?: (row: Row, index: number) => string | undefined;
+  // syncId lines up the crosshairs of charts that share the days.
+  syncId?: string;
+  // axis shows the day axis; a band under another chart hides it.
+  axis?: boolean;
+  legend?: boolean;
 }) {
   const { t } = useTranslation();
   const still = useReducedMotion() ?? false;
@@ -66,8 +80,8 @@ export function TimeChart({
   const margin = { top: 4, right: 4, bottom: 0, left: 0 };
   const chrome = [
     <CartesianGrid key="grid" vertical={false} stroke="var(--chart-grid)" />,
-    <XAxis key="x" dataKey="x" tickFormatter={(v: string) => shortDay(v)} tickLine={false} axisLine={{ stroke: "var(--border)" }} minTickGap={24} tickMargin={8} />,
-    <YAxis key="y" tickFormatter={(v: number) => (v === 0 ? "0" : format(v))} tickLine={false} axisLine={false} width={56} allowDecimals={false} />,
+    <XAxis key="x" dataKey="x" hide={!axis} tickFormatter={(v: string) => shortDay(v)} tickLine={false} axisLine={{ stroke: "var(--border)" }} minTickGap={24} tickMargin={8} />,
+    <YAxis key="y" tickFormatter={(v: number) => (v === 0 ? "0" : format(v))} tickLine={false} axisLine={false} width={56} allowDecimals={false} tickCount={height < 120 ? 3 : 5} />,
     <ChartTooltip
       key="tip"
       cursor={kind === "bar" ? { fill: "var(--muted)", opacity: 0.6 } : { stroke: "var(--chart-other)", strokeWidth: 1 }}
@@ -75,7 +89,7 @@ export function TimeChart({
       itemSorter={(item) => order.indexOf(String(item.dataKey))}
       content={<ChartTooltipContent indicator={kind === "line" ? "line" : "dot"} labelFormatter={(label) => shortDay(String(label), true)} valueFormatter={format} />}
     />,
-    ...(series.length > 1
+    ...(legend
       ? [<ChartLegend key="legend" verticalAlign="top" itemSorter={(item) => order.indexOf(String(item.dataKey))} content={<ChartLegendContent verticalAlign="top" className="flex-wrap justify-start gap-x-4 gap-y-1.5" />} />]
       : []),
   ];
@@ -83,7 +97,7 @@ export function TimeChart({
     <motion.div initial={still ? false : { opacity: 0, clipPath: "inset(0 100% 0 0)" }} animate={{ opacity: 1, clipPath: "inset(0 0% 0 0)" }} transition={{ duration: 0.6, ease }}>
       <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
         {kind === "bar" ? (
-          <BarChart data={data} margin={margin} barCategoryGap="18%" accessibilityLayer>
+          <BarChart data={data} margin={margin} barCategoryGap="18%" syncId={syncId} accessibilityLayer>
             {chrome}
             {series.map((s, i) => (
               <Bar
@@ -91,23 +105,25 @@ export function TimeChart({
                 dataKey={s.key}
                 stackId={stacked ? "a" : undefined}
                 fill={`var(--color-${s.key})`}
-                stroke="var(--card)"
+                stroke="var(--chart-surface, var(--card))"
                 strokeWidth={stacked ? 1 : 0}
                 radius={!stacked || i === series.length - 1 ? [4, 4, 0, 0] : 0}
                 maxBarSize={28}
                 isAnimationActive={false}
-              />
+              >
+                {fill && data.map((row, n) => <Cell key={row.x} fill={fill(row, n) ?? `var(--color-${s.key})`} />)}
+              </Bar>
             ))}
           </BarChart>
         ) : kind === "line" ? (
-          <LineChart data={data} margin={margin} accessibilityLayer>
+          <LineChart data={data} margin={margin} syncId={syncId} accessibilityLayer>
             {chrome}
             {series.map((s) => (
-              <Line key={s.key} dataKey={s.key} type="monotone" stroke={`var(--color-${s.key})`} strokeWidth={2} dot={false} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }} isAnimationActive={false} />
+              <Line key={s.key} dataKey={s.key} type="monotone" stroke={`var(--color-${s.key})`} strokeWidth={2} strokeDasharray={s.dashed ? "5 4" : undefined} dot={false} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--chart-surface, var(--card))" }} isAnimationActive={false} />
             ))}
           </LineChart>
         ) : (
-          <AreaChart data={data} margin={margin} accessibilityLayer>
+          <AreaChart data={data} margin={margin} syncId={syncId} accessibilityLayer>
             <defs>
               {series.map((s) => (
                 <linearGradient key={s.key} id={`${id}-${s.key}`} x1="0" y1="0" x2="0" y2="1">
@@ -126,7 +142,7 @@ export function TimeChart({
                 stroke={`var(--color-${s.key})`}
                 strokeWidth={2}
                 fill={`url(#${id}-${s.key})`}
-                activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }}
+                activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--chart-surface, var(--card))" }}
                 isAnimationActive={false}
               />
             ))}
