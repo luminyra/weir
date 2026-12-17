@@ -30,7 +30,7 @@ export function InlineNumber({ value = 0, save, label, max = 2147483647 }: { val
         if (draft === "" || !Number.isInteger(n) || n < 0 || n > max) setDraft(String(value));
         else if (n !== value) saving.mutate(n);
       }}
-      className="h-7 w-20 tabular-nums"
+      className="h-7 w-16 tabular-nums sm:w-20"
     />
   );
 }

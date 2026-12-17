@@ -229,12 +229,25 @@ function Credentials({ provider, path }: { provider: Provider; path: string }) {
   const secretForm = useForm({ resolver: zodResolver(secretSchema), defaultValues: { secret: "" } });
   const col = columns<Credential>();
   const cols = col.columns([
-    col.accessor("label", { header: t("providers.label"), cell: ({ getValue }) => <span className="font-medium whitespace-nowrap">{getValue()}</span> }),
+    col.accessor("label", {
+      header: t("providers.label"),
+      cell: ({ row: { original: c } }) => (
+        <span className="flex flex-col items-start gap-1">
+          <span className="font-medium whitespace-nowrap">{c.label}</span>
+          {c.disabled && (
+            <Badge variant="destructive" className="sm:hidden">
+              {c.disabled_by === "auto" ? t("providers.refused") : t("common.off")}
+            </Badge>
+          )}
+        </span>
+      ),
+    }),
     col.display({ id: "weight", header: t("providers.weight"), cell: ({ row: { original: c } }) => <InlineNumber label={t("providers.weight")} value={c.weight ?? 0} save={(weight) => save(c, { weight })} /> }),
     col.display({ id: "concurrency", header: t("common.concurrency"), cell: ({ row: { original: c } }) => <InlineNumber label={t("common.concurrencyLimit")} value={c.max_concurrency} save={(max_concurrency) => save(c, { max_concurrency })} /> }),
     col.display({
       id: "state",
       header: t("common.state"),
+      meta: { className: "max-sm:hidden" },
       cell: ({ row: { original: c } }) =>
         c.disabled ? (
           <span className="flex flex-wrap items-center gap-2">
