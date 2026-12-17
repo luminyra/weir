@@ -10,13 +10,13 @@ import (
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
-// LinkChatGPT stores the grant using the provider's sealed credential storage.
-func (s *Service) LinkChatGPT(ctx context.Context, actor access.Actor, providerID uuid.UUID, label string, grant upstream.ChatGPTGrant) (upstream.Credential, error) {
+// LinkOAuth stores the grant using the provider's sealed credential storage.
+func (s *Service) LinkOAuth(ctx context.Context, actor access.Actor, providerID uuid.UUID, label string, grant upstream.OAuthGrant) (upstream.Credential, error) {
 	p, err := s.Repo.Provider(ctx, providerID)
 	if err != nil {
 		return upstream.Credential{}, err
 	}
-	if p.Preset != upstream.PresetChatGPT || actor.Member != grant.Owner {
+	if !upstream.BrowserLinked(p.Preset) || p.Preset != grant.ProviderPreset() || actor.Member != grant.Owner {
 		return upstream.Credential{}, domain.Invalid("provider", "authorization does not match the provider or member")
 	}
 	encoded, err := json.Marshal(grant)

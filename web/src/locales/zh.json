@@ -106,13 +106,25 @@
     "breadcrumb": "当前位置"
   },
   "login": {
+    "logoutError": "退出失败，请检查网络后重试。",
     "title": "登录 weir",
     "pitch": "团队用到的所有模型，一个入口：路由、预算，每个请求都有记录。",
     "description": "使用 weir 密钥或 ward 访问令牌。管理员密钥可管理整个网关，其他密钥只能查看自己的用量。",
     "token": "密钥或令牌",
     "remember": "在此设备上记住",
     "submit": "登录",
-    "rejected": "这个密钥无效。"
+    "rejected": "登录信息无效或已过期。",
+    "name": "成员名",
+    "password": "密码",
+    "accountHint": "使用成员名和密码登录。首次设置密码请先用管理员密钥登录。",
+    "byPassword": "使用账号密码登录",
+    "byKey": "使用密钥或 Ward 令牌登录",
+    "required": "请填写登录信息。",
+    "throttled": "尝试次数过多，请稍后再试。",
+    "setPassword": "设置密码",
+    "passwordHint": "为 {{name}} 设置至少 12 个字符的密码。已有的密码登录会话将失效。",
+    "confirm": "确认密码",
+    "mismatch": "两次输入的密码不一致。"
   },
   "notFound": {
     "title": "页面不存在",
@@ -291,7 +303,7 @@
     "completeAuthorization": "完成授权",
     "newLink": "重新生成链接",
     "makeLink": "生成登录链接",
-    "openAuthorization": "打开 ChatGPT 授权页",
+    "openAuthorization": "打开授权页",
     "accountLabel": "账号名称",
     "callbackURL": "回调地址",
     "callbackHint": "登录后，从浏览器地址栏复制完整的本地回调地址。即使页面打不开，也可以复制地址。",
@@ -332,7 +344,11 @@
     "fromPreset": "使用 {{preset}} 预设",
     "liveStatus": "实时状态",
     "readAgo": "读取于",
-    "testNote": "通过该供应商的每个 API 发送一个小请求。"
+    "testNote": "通过该供应商的每个 API 发送一个小请求。",
+    "claudeNote": "用 Claude 组织管理员或账单权限授权，按组织 API 计费，不使用个人订阅额度。",
+    "linkClaude": "授权 Claude 组织",
+    "claudeCallback": "批准后复制浏览器地址栏中的完整回调链接，粘贴到这里。",
+    "claudeAccount": "Claude 组织"
   },
   "routes": {
     "description": "路由就是客户端请求的模型名，由一个或多个供应商模型或其他路由来提供服务。",

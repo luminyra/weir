@@ -146,7 +146,7 @@ func kindOr(rt *routing.Route) string {
 // credential of its provider.
 func Candidates(st *State, rt *routing.Route, client string, stateful bool) []Candidate {
 	return Expand(st, rt, func(up *Upstream, t routing.Target) (upstream.Endpoint, bool) {
-		if up.Preset == upstream.PresetCodex || up.Preset == upstream.PresetChatGPT {
+		if up.Preset == upstream.PresetCodex || upstream.BrowserLinked(up.Preset) {
 			return upstream.Endpoint{}, false
 		}
 		return upstream.Choose(up.Endpoints, client, t.Model, stateful)

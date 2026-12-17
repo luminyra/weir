@@ -38,6 +38,8 @@ const Prefix = "/weir/v1/"
 
 // API serves the management API.
 type API struct {
+	console console
+	claude  ClaudeFlow
 	chatGPT ChatGPTFlow
 	svc     Services
 	auth    Authenticator
@@ -77,26 +79,37 @@ type Services struct {
 
 // Options configure an [API].
 type Options struct {
+	Console ConsoleStore
 	Services
 	Auth Authenticator
 	// Tokens, when set, takes ward access tokens besides keys.
 	Tokens  Tokens
+	Claude  ClaudeFlow
 	ChatGPT ChatGPTFlow
+}
+
+type ClaudeFlow interface {
+	Begin(context.Context, uuid.UUID, uuid.UUID, string) (string, error)
+	Complete(context.Context, uuid.UUID, uuid.UUID, string) (upstream.OAuthGrant, error)
 }
 
 type ChatGPTFlow interface {
 	Begin(owner, provider uuid.UUID) (string, error)
-	Complete(ctx context.Context, owner, provider uuid.UUID, callback string) (upstream.ChatGPTGrant, error)
+	Complete(ctx context.Context, owner, provider uuid.UUID, callback string) (upstream.OAuthGrant, error)
 }
 
 // New returns the API.
 func New(o Options) *API {
-	a := &API{svc: o.Services, auth: o.Auth, tokens: o.Tokens, now: time.Now, chatGPT: o.ChatGPT}
+	a := &API{svc: o.Services, auth: o.Auth, tokens: o.Tokens, now: time.Now, claude: o.Claude, chatGPT: o.ChatGPT}
 	m := http.NewServeMux()
 	a.mux = m
 	admin := func(pattern string, h handler) { m.Handle(pattern, a.wrap(h, true)) }
 	self := func(pattern string, h handler) { m.Handle(pattern, a.wrap(h, false)) }
 
+	if o.Console != nil {
+		a.console.ConsoleStore = o.Console
+		a.console.routes(m, admin)
+	}
 	self("GET /weir/v1/me", a.me)
 	self("GET /weir/v1/me/keys", a.myKeys)
 	self("POST /weir/v1/me/keys", a.createMyKey)
@@ -149,8 +162,8 @@ func New(o Options) *API {
 	admin("GET /weir/v1/admin/quota", a.allQuotas)
 	admin("GET /weir/v1/admin/providers/{id}/credentials", a.listCredentials)
 	admin("POST /weir/v1/admin/providers/{id}/credentials", a.createCredential)
-	admin("POST /weir/v1/admin/providers/{id}/oauth/start", a.startChatGPT)
-	admin("POST /weir/v1/admin/providers/{id}/oauth/complete", a.completeChatGPT)
+	admin("POST /weir/v1/admin/providers/{id}/oauth/start", a.startOAuth)
+	admin("POST /weir/v1/admin/providers/{id}/oauth/complete", a.completeOAuth)
 	admin("GET /weir/v1/admin/providers/{id}/credentials/{cred}", a.getCredential)
 	admin("PATCH /weir/v1/admin/providers/{id}/credentials/{cred}", a.updateCredential)
 	admin("DELETE /weir/v1/admin/providers/{id}/credentials/{cred}", a.deleteCredential)
@@ -216,6 +229,9 @@ func (a *API) wrap(h handler, adminOnly bool) http.Handler {
 // authenticate checks the request's key, or its ward access token when
 // ward signs members in: a bearer token that is a JWT.
 func (a *API) authenticate(r *http.Request) (*inference.Principal, error) {
+	if a.console.ConsoleStore != nil && r.Header.Get("X-Weir-Console") == "1" && r.Header.Get("Authorization") == "" {
+		return a.console.principal(r)
+	}
 	if a.tokens != nil {
 		if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && strings.Count(token, ".") == 2 {
 			return a.tokens.Authenticate(r.Context(), strings.TrimSpace(token))

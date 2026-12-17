@@ -122,7 +122,7 @@ function CreateProvider() {
   const form = useForm({ resolver: zodResolver(createSchema), defaultValues: blank });
   const preset = useWatch({ control: form.control, name: "preset" });
   const chosen = presets.data?.find((p) => p.id === preset);
-  const signIn = preset === "codex" || preset === "chatgpt-plan";
+  const signIn = preset === "codex" || preset === "chatgpt-plan" || preset === "claude-oauth";
   return (
     <FormDialog
       form={form}
@@ -184,7 +184,7 @@ function CreateProvider() {
         </FormField>
       ))}
       {signIn ? (
-        <p className="text-sm text-muted-foreground">{preset === "codex" ? t("providers.codexNote") : t("providers.chatGPTNote")}</p>
+        <p className="text-sm text-muted-foreground">{preset === "codex" ? t("providers.codexNote") : preset === "claude-oauth" ? t("providers.claudeNote") : t("providers.chatGPTNote")}</p>
       ) : (
         <FormField control={form.control} name="secret" label={t("providers.credential")} description={chosen?.platform ? t("providers.platformHint") : t("providers.secretHint")}>
           {(field) => (chosen?.platform === "vertex" ? <Textarea {...field} spellCheck={false} className="min-h-28 font-mono text-[13px]" placeholder='{"type": "service_account", ...}' /> : <Input {...field} type="password" autoComplete="off" />)}

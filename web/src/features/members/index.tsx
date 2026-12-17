@@ -33,6 +33,7 @@ export function Members() {
   const { t } = useTranslation();
   const { me } = useSession();
   const list = useQuery(membersQuery);
+  const [setting, setSetting] = useState<Member | null>(null);
   const [removing, setRemoving] = useState<Member | null>(null);
   const patch = useMutation({ mutationFn: ({ m, body }: { m: Member; body: Partial<Member> }) => api.patch(`/weir/v1/admin/members/${enc(m.id)}`, body) });
   const col = columns<Member>();
@@ -70,12 +71,14 @@ export function Members() {
       header: () => <span className="sr-only">{t("common.actions")}</span>,
       meta: { align: "right" },
       cell: ({ row: { original: m } }) =>
-        m.id === me.member.id ? null : (
+        m.id === me.member.id && m.ward_user_id ? null : (
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("members.actions", { name: m.name })} />}>
               <Ellipsis />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-44">
+              {!m.ward_user_id && <DropdownMenuItem onClick={() => setSetting(m)}>{t("login.setPassword")}</DropdownMenuItem>}
+              {m.id !== me.member.id && <>
               <DropdownMenuGroup>
                 <DropdownMenuItem onClick={() => patch.mutate({ m, body: { role: m.role === "admin" ? "member" : "admin" } })}>
                   {m.role === "admin" ? <User /> : <Shield />}
@@ -93,6 +96,7 @@ export function Members() {
                   {t("common.delete")}
                 </DropdownMenuItem>
               </DropdownMenuGroup>
+              </>}
             </DropdownMenuContent>
           </DropdownMenu>
         ),
@@ -105,6 +109,7 @@ export function Members() {
       <Card className="py-0">
         <DataTable columns={cols} rowId={(m) => m.id} data={list.data} loading={list.isPending} search={t("common.search")} sorting={[{ id: "name", desc: false }]} />
       </Card>
+      {setting && <PasswordDialog member={setting} close={() => setSetting(null)} />}
       <ConfirmDialog
         open={removing !== null}
         onOpenChange={(next) => !next && setRemoving(null)}
@@ -169,4 +174,25 @@ function AddMember() {
       </FormField>
     </FormDialog>
   );
+}
+
+function PasswordDialog({ member, close }: { member: Member; close: () => void }) {
+  const { t } = useTranslation();
+  const { me, signOut } = useSession();
+  const form = useForm({
+    resolver: zodResolver(z.object({ password: z.string().min(12), confirm: z.string().min(1) }).refine(v => v.password === v.confirm, { path: ["confirm"], message: t("login.mismatch") })),
+    defaultValues: { password: "", confirm: "" },
+  });
+  return <FormDialog form={form} open onOpenChange={close} title={t("login.setPassword")} description={t("login.passwordHint", { name: member.name })}
+    onSubmit={async ({ password }) => {
+      await api.put(`/weir/v1/admin/members/${enc(member.id)}/password`, { password });
+      if (member.id === me.member.id && !me.key) signOut();
+    }}>
+    <FormField control={form.control} name="password" label={t("login.password")}>
+      {(field) => <Input {...field} type="password" autoComplete="new-password" />}
+    </FormField>
+    <FormField control={form.control} name="confirm" label={t("login.confirm")}>
+      {(field) => <Input {...field} type="password" autoComplete="new-password" />}
+    </FormField>
+  </FormDialog>;
 }

@@ -298,20 +298,22 @@ func (s Secrets) Keyring() (*safe.Keyring, error) {
 
 // Gateway tunes request handling.
 type Gateway struct {
-	ChatGPTPlan       bool          `toml:"chatgpt_plan" env:"CHATGPT_PLAN" usage:"enable browser linking for personal self-hosted ChatGPT Plan authorization"`
-	StreamIdleTimeout time.Duration `toml:"stream_idle_timeout" env:"STREAM_IDLE_TIMEOUT" default:"3m" usage:"maximum wait between response reads and per stream write"`
-	MaxBodyBytes      int64         `toml:"max_body_bytes" env:"MAX_BODY_BYTES" default:"33554432" usage:"largest request body"`
-	MaxAttempts       int           `toml:"max_attempts" env:"MAX_ATTEMPTS" default:"3" usage:"most targets one request tries"`
-	DefaultMaxTokens  int           `toml:"default_max_tokens" env:"DEFAULT_MAX_TOKENS" default:"8192" usage:"output limit when a request sets none and the model's is unknown, and for budget estimates"`
-	MaxOutputTokens   int           `toml:"max_output_tokens" env:"MAX_OUTPUT_TOKENS" default:"32768" usage:"most output tokens weir asks for when a request sets none and the upstream needs a limit"`
-	DefaultRPM        int           `toml:"default_rpm" env:"DEFAULT_RPM" usage:"requests per minute per key when the key sets none; zero for no limit"`
-	DefaultTPM        int           `toml:"default_tpm" env:"DEFAULT_TPM" usage:"tokens per minute per key (uncached input, cache writes and output) when the key sets none; zero for no limit"`
-	AutoCache         bool          `toml:"auto_cache" env:"AUTO_CACHE" default:"true" usage:"mark prompt cache breakpoints on Anthropic requests that have none; rewrite rules can turn it off per route, provider or model"`
-	OverloadCooldown  time.Duration `toml:"overload_cooldown" env:"OVERLOAD_COOLDOWN" default:"10s" usage:"how long an overloaded target is skipped"`
-	RateLimitCooldown time.Duration `toml:"rate_limit_cooldown" env:"RATE_LIMIT_COOLDOWN" default:"30s" usage:"how long a rate-limited target is skipped when the provider does not say"`
-	MaxCooldown       time.Duration `toml:"max_cooldown" env:"MAX_COOLDOWN" default:"10m" usage:"longest cooldown"`
-	AllowDirect       bool          `toml:"allow_direct" env:"ALLOW_DIRECT" usage:"let every key call provider/model directly"`
-	KeyCacheTTL       time.Duration `toml:"key_cache_ttl" env:"KEY_CACHE_TTL" default:"30s" usage:"how long a key record is cached"`
+	ClaudeClientID     string        `toml:"claude_client_id" env:"CLAUDE_CLIENT_ID" usage:"Claude Platform OAuth client ID"`
+	ClaudeClientSecret string        `toml:"claude_client_secret" env:"CLAUDE_CLIENT_SECRET" secret:"true"`
+	ChatGPTPlan        bool          `toml:"chatgpt_plan" env:"CHATGPT_PLAN" usage:"enable browser linking for personal self-hosted ChatGPT Plan authorization"`
+	StreamIdleTimeout  time.Duration `toml:"stream_idle_timeout" env:"STREAM_IDLE_TIMEOUT" default:"3m" usage:"maximum wait between response reads and per stream write"`
+	MaxBodyBytes       int64         `toml:"max_body_bytes" env:"MAX_BODY_BYTES" default:"33554432" usage:"largest request body"`
+	MaxAttempts        int           `toml:"max_attempts" env:"MAX_ATTEMPTS" default:"3" usage:"most targets one request tries"`
+	DefaultMaxTokens   int           `toml:"default_max_tokens" env:"DEFAULT_MAX_TOKENS" default:"8192" usage:"output limit when a request sets none and the model's is unknown, and for budget estimates"`
+	MaxOutputTokens    int           `toml:"max_output_tokens" env:"MAX_OUTPUT_TOKENS" default:"32768" usage:"most output tokens weir asks for when a request sets none and the upstream needs a limit"`
+	DefaultRPM         int           `toml:"default_rpm" env:"DEFAULT_RPM" usage:"requests per minute per key when the key sets none; zero for no limit"`
+	DefaultTPM         int           `toml:"default_tpm" env:"DEFAULT_TPM" usage:"tokens per minute per key (uncached input, cache writes and output) when the key sets none; zero for no limit"`
+	AutoCache          bool          `toml:"auto_cache" env:"AUTO_CACHE" default:"true" usage:"mark prompt cache breakpoints on Anthropic requests that have none; rewrite rules can turn it off per route, provider or model"`
+	OverloadCooldown   time.Duration `toml:"overload_cooldown" env:"OVERLOAD_COOLDOWN" default:"10s" usage:"how long an overloaded target is skipped"`
+	RateLimitCooldown  time.Duration `toml:"rate_limit_cooldown" env:"RATE_LIMIT_COOLDOWN" default:"30s" usage:"how long a rate-limited target is skipped when the provider does not say"`
+	MaxCooldown        time.Duration `toml:"max_cooldown" env:"MAX_COOLDOWN" default:"10m" usage:"longest cooldown"`
+	AllowDirect        bool          `toml:"allow_direct" env:"ALLOW_DIRECT" usage:"let every key call provider/model directly"`
+	KeyCacheTTL        time.Duration `toml:"key_cache_ttl" env:"KEY_CACHE_TTL" default:"30s" usage:"how long a key record is cached"`
 	// Auto sticky routes.
 	CacheTTL      time.Duration `toml:"cache_ttl" env:"CACHE_TTL" default:"5m" usage:"how long an auto sticky route keeps a session on its target after a request; 1h for requests with a 1h cache breakpoint"`
 	MaxSessions   int           `toml:"max_sessions" env:"MAX_SESSIONS" default:"100000" usage:"most sessions of auto sticky routes each instance remembers"`
@@ -324,6 +326,9 @@ type Gateway struct {
 
 // Validate checks the settings.
 func (g Gateway) Validate() error {
+	if (g.ClaudeClientID == "") != (g.ClaudeClientSecret == "") {
+		return errors.New("configure both Claude client ID and secret")
+	}
 	var errs []error
 	if g.StreamIdleTimeout < 0 {
 		errs = append(errs, errors.New("gateway.stream_idle_timeout: must not be negative"))

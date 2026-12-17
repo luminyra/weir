@@ -20,6 +20,7 @@ export interface ConsoleConfig {
   server: string;
 }
 
+export const cookieSession = "@session";
 let token = "";
 
 export function setToken(value: string) {
@@ -51,11 +52,12 @@ function url(path: string, query?: Query): URL {
 }
 
 export async function request<T>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
-  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  const headers: Record<string, string> = token && token !== cookieSession ? { Authorization: `Bearer ${token}` } : { "X-Weir-Console": "1" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(url(path, query), {
     method,
     headers,
+    credentials: token && token !== cookieSession ? "omit" : "same-origin",
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (res.status === 204) return undefined as T;
@@ -117,6 +119,7 @@ export async function me(value: string): Promise<Me> {
 // --- shapes of weir's management API ---
 
 export interface Member {
+  ward_user_id?: string;
   id: string;
   max_concurrency?: number;
   name: string;

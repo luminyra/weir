@@ -315,14 +315,17 @@ func Authorize(e Endpoint, h http.Header, credential string) {
 // Endpoints resolves the endpoints of p: its preset's, overridden by its
 // own. It fails for an unknown preset or a provider with no endpoint.
 func Endpoints(p *upstream.Provider) (map[string]Endpoint, error) {
-	if p.Preset == upstream.PresetCodex || p.Preset == upstream.PresetChatGPT {
+	if p.Preset == upstream.PresetCodex || upstream.BrowserLinked(p.Preset) {
 		if len(p.Endpoints) != 0 || len(p.Options) != 0 || len(p.Headers) != 0 || p.Proxy != "" || p.Quota != nil {
-			return nil, domain.Invalid("preset", "Codex uses the fixed OpenAI endpoint without provider overrides")
+			return nil, domain.Invalid("preset", "this preset requires its fixed endpoint without provider overrides")
 		}
 		if p.Credential != "" || (p.Preset == upstream.PresetCodex && len(p.Credentials) != 0) {
 			return nil, domain.Invalid("credential", "Codex uses the caller's ChatGPT sign-in")
 		}
 		preset, _ := LookupPreset(p.Preset)
+		if p.Preset == upstream.PresetClaude {
+			return map[string]Endpoint{upstream.DialectAnthropic: {Dialect: upstream.DialectAnthropic, Base: preset.Endpoints[upstream.DialectAnthropic]}}, nil
+		}
 		return map[string]Endpoint{upstream.DialectResponses: {Dialect: upstream.DialectResponses, Base: preset.Endpoints[upstream.DialectResponses]}}, nil
 	}
 	var preset Preset

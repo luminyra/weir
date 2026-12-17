@@ -113,8 +113,8 @@ func (s *Service) check(p *upstream.Provider) error {
 // Create adds a provider with its credentials. What is disabled is
 // noted as disabled by an admin.
 func (s *Service) Create(ctx context.Context, actor access.Actor, p upstream.Provider) (View, error) {
-	if p.Preset == upstream.PresetChatGPT && (p.Credential != "" || len(p.Credentials) != 0) {
-		return View{}, domain.Invalid("credential", "use browser authorization to link your ChatGPT account")
+	if upstream.BrowserLinked(p.Preset) && (p.Credential != "" || len(p.Credentials) != 0) {
+		return View{}, domain.Invalid("credential", "use browser authorization to link this account")
 	}
 	p.DisabledBy = ""
 	if p.Disabled {
@@ -172,11 +172,11 @@ func (s *Service) Update(ctx context.Context, actor access.Actor, ref string, pa
 	if err := patch.Apply(&p); err != nil {
 		return View{}, err
 	}
-	if p.Preset != oldPreset && (p.Preset == upstream.PresetChatGPT || oldPreset == upstream.PresetChatGPT) {
-		return View{}, domain.Invalid("preset", "create a separate provider when changing ChatGPT Plan authentication")
+	if p.Preset != oldPreset && (upstream.BrowserLinked(p.Preset) || upstream.BrowserLinked(oldPreset)) {
+		return View{}, domain.Invalid("preset", "create a separate provider when changing browser authentication")
 	}
-	if p.Preset == upstream.PresetChatGPT && present["credential"] {
-		return View{}, domain.Invalid("credential", "use browser authorization to link your ChatGPT account")
+	if upstream.BrowserLinked(p.Preset) && present["credential"] {
+		return View{}, domain.Invalid("credential", "use browser authorization to link this account")
 	}
 	p.ID, p.CreatedAt = id, created
 	switch {

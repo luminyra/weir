@@ -112,7 +112,7 @@ export function ProviderDetail() {
               </dl>
             </Section>
             {p.preset !== "codex" && <Credentials provider={p} path={path} />}
-            {p.preset !== "codex" && p.preset !== "chatgpt-plan" && <TestPanel path={path} credentials={p.credentials ?? []} />}
+            {p.preset !== "codex" && p.preset !== "chatgpt-plan" && p.preset !== "claude-oauth" && <TestPanel path={path} credentials={p.credentials ?? []} />}
           </div>
           <aside className="order-first flex flex-col gap-6 lg:sticky lg:top-20 lg:order-none" aria-label={t("providers.liveStatus")}>
             <Card size="sm">
@@ -143,10 +143,11 @@ export function ProviderDetail() {
 
 const linkSchema = z.object({ label: required, callback: required });
 
-// ChatGPTLink links a ChatGPT account to a chatgpt-plan provider: weir
+// BrowserLink links a billing account to a provider. Weir
 // makes a sign-in link, and the admin pastes back the loopback URL the
 // browser lands on after signing in.
-function ChatGPTLink({ path }: { path: string }) {
+function BrowserLink({ path, claude }: { path: string; claude: boolean }) {
+  const [profile, setProfile] = useState("");
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const form = useForm({ resolver: zodResolver(linkSchema), defaultValues: { label: "", callback: "" } });
@@ -158,7 +159,7 @@ function ChatGPTLink({ path }: { path: string }) {
       const popup = window.open("about:blank", "_blank");
       if (popup) popup.opener = null;
       try {
-        const r = await api.post<{ authorization_url: string }>(`${path}/oauth/start`);
+        const r = await api.post<{ authorization_url: string }>(`${path}/oauth/start`, claude ? { profile: profile.trim() } : {});
         popup?.location.replace(r.authorization_url);
         return r.authorization_url;
       } catch (e) {
@@ -173,24 +174,29 @@ function ChatGPTLink({ path }: { path: string }) {
             trigger={
               <Button size="sm">
                 <Link2 data-icon="inline-start" />
-                {t("providers.linkChatGPT")}
+                {claude ? t("providers.linkClaude") : t("providers.linkChatGPT")}
               </Button>
             }
             open={open}
             onOpenChange={(next) => {
               if (next) {
+                setProfile("");
                 form.reset({ label: "", callback: "" });
                 start.reset();
               }
               setOpen(next);
             }}
-            title={t("providers.linkChatGPT")}
+            title={claude ? t("providers.linkClaude") : t("providers.linkChatGPT")}
             submitLabel={t("providers.completeAuthorization")}
             done={t("common.done")}
             onSubmit={(v) => api.post(`${path}/oauth/complete`, v)}
           >
             <div className="flex flex-wrap items-center gap-3">
-              <Button type="button" variant="outline" disabled={start.isPending} onClick={() => start.mutate()}>
+              {claude && <label className="grid w-full gap-2 text-sm">
+                Claude User Profile ID
+                <Input placeholder="uprof_…" value={profile} disabled={start.isPending} onChange={e => { setProfile(e.target.value); start.reset(); form.setValue("callback", ""); }} />
+              </label>}
+              <Button type="button" variant="outline" disabled={start.isPending || (claude && !profile.trim().startsWith("uprof_"))} onClick={() => { form.setValue("callback", ""); start.mutate(); }}>
                 {start.isPending && <Spinner />}
                 {start.data ? t("providers.newLink") : t("providers.makeLink")}
               </Button>
@@ -205,7 +211,7 @@ function ChatGPTLink({ path }: { path: string }) {
             <FormField control={form.control} name="label" label={t("providers.accountLabel")}>
               {(field) => <Input {...field} />}
             </FormField>
-            <FormField control={form.control} name="callback" label={t("providers.callbackURL")} description={t("providers.callbackHint")}>
+            <FormField control={form.control} name="callback" label={t("providers.callbackURL")} description={claude ? t("providers.claudeCallback") : t("providers.callbackHint")}>
               {(field) => <Textarea {...field} autoComplete="off" spellCheck={false} className="font-mono text-[13px]" />}
             </FormField>
           </FormDialog>
@@ -218,7 +224,8 @@ const secretSchema = z.object({ secret: required });
 // Credentials is a provider's credential pool.
 function Credentials({ provider, path }: { provider: Provider; path: string }) {
   const { t } = useTranslation();
-  const chatGPT = provider.preset === "chatgpt-plan";
+  const claude = provider.preset === "claude-oauth";
+  const linked = claude || provider.preset === "chatgpt-plan";
   const base = `${path}/credentials`;
   const [adding, setAdding] = useState(false);
   const [rotating, setRotating] = useState<Credential | null>(null);
@@ -273,7 +280,7 @@ function Credentials({ provider, path }: { provider: Provider; path: string }) {
                 {c.disabled ? <Power /> : <Ban />}
                 {c.disabled ? t("common.turnOn") : t("common.turnOff")}
               </DropdownMenuItem>
-              {!chatGPT && (
+              {!linked && (
                 <DropdownMenuItem
                   onClick={() => {
                     secretForm.reset({ secret: "" });
@@ -299,11 +306,11 @@ function Credentials({ provider, path }: { provider: Provider; path: string }) {
   ]);
   return (
     <Section
-      title={chatGPT ? t("providers.chatGPTAccount") : t("providers.pool")}
-      description={chatGPT ? t("providers.poolChatGPT") : t("providers.poolNote")}
+      title={claude ? t("providers.claudeAccount") : linked ? t("providers.chatGPTAccount") : t("providers.pool")}
+      description={claude ? t("providers.claudeNote") : linked ? t("providers.poolChatGPT") : t("providers.poolNote")}
       action={
-        chatGPT ? (
-          <ChatGPTLink path={path} />
+        linked ? (
+          <BrowserLink path={path} claude={claude} />
         ) : (
           <FormDialog
             form={addForm}
@@ -340,7 +347,7 @@ function Credentials({ provider, path }: { provider: Provider; path: string }) {
       }
     >
       <Card className="py-0">
-        <DataTable columns={cols} rowId={(c) => c.id} data={provider.credentials ?? []} empty={chatGPT ? t("providers.noAccounts") : t("providers.noCredentials")} />
+        <DataTable columns={cols} rowId={(c) => c.id} data={provider.credentials ?? []} empty={linked ? t("providers.noAccounts") : t("providers.noCredentials")} />
       </Card>
       <FormDialog
         form={secretForm}

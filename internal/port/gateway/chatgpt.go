@@ -22,16 +22,20 @@ const (
 )
 
 func chatGPTCandidates(st *inference.State, rt *routing.Route, p *Principal) []inference.Candidate {
+	return linkedCandidates(st, rt, p, upstream.PresetChatGPT, upstream.DialectResponses, chatGPTBase)
+}
+
+func linkedCandidates(st *inference.State, rt *routing.Route, p *Principal, preset, dialect, base string) []inference.Candidate {
 	candidates := inference.Expand(st, rt, func(up *inference.Upstream, _ routing.Target) (upstream.Endpoint, bool) {
-		e, ok := up.Endpoints[upstream.DialectResponses]
-		return e, ok && !up.Disabled && up.Preset == upstream.PresetChatGPT && e.Base == chatGPTBase
+		e, ok := up.Endpoints[dialect]
+		return e, ok && !up.Disabled && up.Preset == preset && e.Base == base
 	})
 	return slices.DeleteFunc(p.FilterProviders(candidates), func(c inference.Candidate) bool {
 		if c.Cred == nil || c.Cred.Disabled {
 			return true
 		}
-		grant, ok := upstream.ParseChatGPTGrant(c.Cred.Secret)
-		return !ok || grant.Owner != p.Member.ID
+		grant, ok := upstream.ParseOAuthGrant(c.Cred.Secret)
+		return !ok || grant.Owner != p.Member.ID || grant.ProviderPreset() != preset
 	})
 }
 

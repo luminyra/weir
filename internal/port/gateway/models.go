@@ -15,6 +15,15 @@ import (
 // caller's key may use, in the format of the API the client speaks.
 func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 	client := clientOpenAI
+	claude := r.URL.Path == claudeModelsPath
+	if claude {
+		client = clientAnthropic
+		w.Header().Set("Cache-Control", "no-store")
+		if g.o.ClaudeToken == nil {
+			g.fail(w, client.dialect, translate.KindNotFound, http.StatusNotFound, "Claude OAuth is not enabled", 0)
+			return
+		}
+	}
 	chatGPT := r.URL.Path == chatGPTModelsPath
 	if chatGPT {
 		w.Header().Set("Cache-Control", "no-store")
@@ -43,6 +52,8 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 		var cands []inference.Candidate
 		if chatGPT {
 			cands = chatGPTCandidates(st, rt, p)
+		} else if claude {
+			cands = claudeCandidates(st, rt, p)
 		} else {
 			cands = p.FilterProviders(inference.Candidates(st, rt, client.name, false))
 		}

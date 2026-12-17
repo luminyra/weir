@@ -1,6 +1,6 @@
 # weir console
 
-The web console of [weir](../README.md): a single-page application that calls weir's admin API with the key or ward token you sign in with. It is a static site, built and deployed apart from weir.
+The web console of [weir](../README.md): a single-page application that calls weir's admin API with a same-origin password session, key or ward token. It is a static site, built and deployed apart from weir.
 
 ## Build
 

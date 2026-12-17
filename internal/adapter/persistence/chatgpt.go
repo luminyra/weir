@@ -17,17 +17,21 @@ import (
 // ChatGPTToken checks current ownership and rotates expired credentials with a
 // row lock so multiple replicas cannot consume the same refresh token.
 func (s *Store) ChatGPTToken(ctx context.Context, id, owner uuid.UUID) (string, error) {
-	read := func(po credentialPO) (upstream.ChatGPTGrant, error) {
+	return s.LinkedToken(ctx, id, owner, upstream.PresetChatGPT, chatgpt.Refresh)
+}
+
+func (s *Store) LinkedToken(ctx context.Context, id, owner uuid.UUID, preset string, refresh func(context.Context, upstream.OAuthGrant) (upstream.OAuthGrant, error)) (string, error) {
+	read := func(po credentialPO) (upstream.OAuthGrant, error) {
 		if po.Disabled {
-			return upstream.ChatGPTGrant{}, domain.ErrNotFound
+			return upstream.OAuthGrant{}, domain.ErrNotFound
 		}
 		c, err := s.credentialDomain(po)
 		if err != nil {
-			return upstream.ChatGPTGrant{}, err
+			return upstream.OAuthGrant{}, err
 		}
-		grant, ok := upstream.ParseChatGPTGrant(c.Secret)
-		if !ok || grant.Owner != owner {
-			return upstream.ChatGPTGrant{}, domain.ErrNotFound
+		grant, ok := upstream.ParseOAuthGrant(c.Secret)
+		if !ok || grant.Owner != owner || grant.ProviderPreset() != preset {
+			return upstream.OAuthGrant{}, domain.ErrNotFound
 		}
 		return grant, nil
 	}
@@ -56,7 +60,7 @@ func (s *Store) ChatGPTToken(ctx context.Context, id, owner uuid.UUID) (string, 
 		if err != nil || time.Until(grant.Expires) > time.Minute {
 			return err
 		}
-		grant, err = chatgpt.Refresh(ctx, grant)
+		grant, err = refresh(ctx, grant)
 		if err != nil {
 			return err
 		}

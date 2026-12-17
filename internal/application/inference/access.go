@@ -20,7 +20,8 @@ type Principal struct {
 	Application app.Application
 	// Ward is who signed in with a ward access token instead of a key;
 	// Key is then a stand-in with the member's admin right alone.
-	Ward *access.Identity
+	Ward    *access.Identity
+	Console bool
 }
 
 func (p *Principal) IsAdmin() bool { return p.Key.Admin && p.Member.Role == access.RoleAdmin }

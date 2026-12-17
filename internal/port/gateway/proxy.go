@@ -142,6 +142,14 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	var metricRoute *routing.Route
 	defer func() { g.finish(ctx, call, metricRoute) }()
 	codex := isCodex(r)
+	claude := r.URL.Path == claudeMessagesPath
+	if claude {
+		w.Header().Set("Cache-Control", "no-store")
+		if g.o.ClaudeToken == nil {
+			rec.Status = g.fail(w, c.dialect, translate.KindNotFound, http.StatusNotFound, "Claude OAuth is not enabled", 0)
+			return
+		}
+	}
 	chatGPT := r.URL.Path == chatGPTResponsesPath
 	if chatGPT {
 		w.Header().Set("Cache-Control", "no-store")
@@ -219,8 +227,13 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	var cands []inference.Candidate
 	if codex {
 		cands = codexCandidates(st, rt, p)
-	} else if chatGPT {
-		cands, ok = selectChatGPTAccount(chatGPTCandidates(st, rt, p), r.Header.Get("X-Weir-Account"))
+	} else if chatGPT || claude {
+		if claude {
+			cands = claudeCandidates(st, rt, p)
+		} else {
+			cands = chatGPTCandidates(st, rt, p)
+		}
+		cands, ok = selectChatGPTAccount(cands, r.Header.Get("X-Weir-Account"))
 		if !ok {
 			rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest,
 				"select a linked provider:label with X-Weir-Account", 0)
@@ -295,6 +308,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	if chatGPT {
 		x.send = func(ctx context.Context, cand inference.Candidate, rw rewritten) (*http.Request, error) {
 			return g.chatGPTRequest(ctx, p.Member.ID, cand, rw.body)
+		}
+	}
+	if claude {
+		x.send = func(ctx context.Context, cand inference.Candidate, rw rewritten) (*http.Request, error) {
+			return g.claudeRequest(ctx, p.Member.ID, cand, rw.body)
 		}
 	}
 	x.body = func(cand inference.Candidate) ([]byte, error) {

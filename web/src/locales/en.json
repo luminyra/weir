@@ -106,13 +106,25 @@
     "breadcrumb": "Breadcrumb"
   },
   "login": {
+    "logoutError": "Sign-out failed. Check your connection and try again.",
     "title": "Sign in to weir",
     "pitch": "One endpoint for every model your team uses, with routes, budgets and a record of each request.",
     "description": "Use a weir key or a ward access token. Admin keys see the whole gateway; other keys see their own usage.",
     "token": "Key or token",
     "remember": "Remember on this device",
     "submit": "Sign in",
-    "rejected": "That key was not accepted."
+    "rejected": "Invalid or expired credentials.",
+    "name": "Member name",
+    "password": "Password",
+    "accountHint": "Use your member name and password. To set the first password, sign in with an admin key.",
+    "byPassword": "Use a password",
+    "byKey": "Use a key or Ward token",
+    "required": "Enter your credentials.",
+    "throttled": "Too many attempts. Try again in a minute.",
+    "setPassword": "Set password",
+    "passwordHint": "Choose at least 12 characters for {{name}}. Existing password sessions will end.",
+    "confirm": "Confirm password",
+    "mismatch": "Passwords do not match."
   },
   "notFound": {
     "title": "Page not found",
@@ -295,7 +307,7 @@
     "completeAuthorization": "Complete authorization",
     "newLink": "Generate a new link",
     "makeLink": "Generate sign-in link",
-    "openAuthorization": "Open ChatGPT authorization",
+    "openAuthorization": "Open authorization",
     "accountLabel": "Account label",
     "callbackURL": "Callback URL",
     "callbackHint": "After signing in, copy the full loopback URL from the browser address bar, even if the page cannot open.",
@@ -336,7 +348,11 @@
     "fromPreset": "From the {{preset}} preset",
     "liveStatus": "Live status",
     "readAgo": "Read",
-    "testNote": "Sends a small request through each of the provider's APIs."
+    "testNote": "Sends a small request through each of the provider's APIs.",
+    "claudeNote": "Authorize with a Claude organization admin or billing role. Uses organization API billing, not personal plan credits.",
+    "linkClaude": "Link Claude organization",
+    "claudeCallback": "After approval, paste the full callback URL from the address bar.",
+    "claudeAccount": "Claude organizations"
   },
   "routes": {
     "description": "A route is a model name that clients ask for, served by provider models or other routes.",

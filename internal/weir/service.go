@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"time"
+	"uuid"
 
 	"github.com/luminyra/cask"
 	"github.com/luminyra/conf"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	"github.com/luminyra/weir/internal/adapter/chatgpt"
+	"github.com/luminyra/weir/internal/adapter/claude"
 	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/adapter/provider"
@@ -31,6 +33,7 @@ import (
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/compose"
 	"github.com/luminyra/weir/internal/config"
+	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/port/admin"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
@@ -98,6 +101,12 @@ func registerService(c *ioc.Container) {
 			opts.Budget = t.Tracker
 			if c.Need[notifier]().Notifier != nil {
 				opts.OnSpend = services.Watch.Spent
+			}
+		}
+		if g.ClaudeClientID != "" {
+			flow := claude.New(g.ClaudeClientID, g.ClaudeClientSecret)
+			opts.ClaudeToken = func(ctx context.Context, id, owner uuid.UUID) (string, error) {
+				return st.LinkedToken(ctx, id, owner, upstream.PresetClaude, flow.Refresh)
 			}
 		}
 		if g.ChatGPTPlan {
@@ -221,7 +230,10 @@ func setUp(ctx context.Context, cfg *config.Config, db *cask.DB, a *runtime) err
 // spans.
 func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 	cfg, logger := c.Need[*config.Config](), c.Need[*slog.Logger]()
-	opts := admin.Options{Services: a.services.Admin(), Auth: a.gw}
+	opts := admin.Options{Console: a.store, Services: a.services.Admin(), Auth: a.gw}
+	if g := cfg.Gateway; g.ClaudeClientID != "" {
+		opts.Claude = claude.New(g.ClaudeClientID, g.ClaudeClientSecret)
+	}
 	if cfg.Gateway.ChatGPTPlan {
 		opts.ChatGPT = &chatgpt.Flow{}
 	}

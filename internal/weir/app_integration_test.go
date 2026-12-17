@@ -214,6 +214,8 @@ func TestServe(t *testing.T) {
 		return status == 200
 	})
 
+	testConsoleLogin(t, public, adminKey, root)
+
 	// The console, deployed elsewhere, may call the admin API from its
 	// origin; other origins get no CORS headers.
 	for origin, want := range map[string]string{"https://console.example.com": "https://console.example.com", "https://evil.example.com": ""} {
@@ -502,4 +504,53 @@ func TestReplicaRevocationChecksAccessOnEveryRequest(t *testing.T) {
 	if code := status(); code != 401 {
 		t.Fatalf("first request after revocation returned %d", code)
 	}
+}
+
+func testConsoleLogin(t *testing.T, base, key string, root access.Member) {
+	t.Helper()
+	password := `{"password":"a test password"}`
+	set := func() {
+		if code, body := call(t, key, "PUT", base+"/weir/v1/admin/members/"+root.ID.String()+"/password", password); code != 204 {
+			t.Fatalf("set password: %d %s", code, body)
+		}
+	}
+	do := func(method, path, body string, cookie *http.Cookie, want int) *http.Cookie {
+		t.Helper()
+		req, _ := http.NewRequest(method, base+path, strings.NewReader(body))
+		req.Header.Set("X-Weir-Console", "1")
+		req.Header.Set("Content-Type", "application/json")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != want {
+			data, _ := io.ReadAll(res.Body)
+			t.Fatalf("console %s: %d %s", path, res.StatusCode, data)
+		}
+		if len(res.Cookies()) > 0 {
+			return res.Cookies()[0]
+		}
+		return nil
+	}
+	set()
+	const login = "/weir/v1/auth/login"
+	const me = "/weir/v1/me"
+	const credentials = `{"name":"Root","password":"a test password","remember":true}`
+	do("POST", login, `{"name":"root","password":"wrong"}`, nil, 401)
+	cookie := do("POST", login, credentials, nil, 204)
+	if cookie == nil || !cookie.Secure || !cookie.HttpOnly || cookie.MaxAge <= 0 || cookie.SameSite != http.SameSiteStrictMode {
+		t.Fatal("session cookie flags")
+	}
+	do("GET", me, "", cookie, 200)
+	do("GET", "/weir/v1/admin/members", "", cookie, 200)
+	do("GET", "/v1/models", "", cookie, 401)
+	do("POST", "/weir/v1/auth/logout", "{}", cookie, 204)
+	do("GET", me, "", cookie, 401)
+	cookie = do("POST", login, credentials, nil, 204)
+	set()
+	do("GET", me, "", cookie, 401)
 }

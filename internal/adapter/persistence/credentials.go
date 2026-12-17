@@ -97,7 +97,7 @@ func (s *Store) UpdateCredential(ctx context.Context, c *upstream.Credential) er
 	}
 	c.UpdatedAt = s.stamp()
 	po := s.credentialRow(c)
-	if _, linked := upstream.ParseChatGPTGrant(c.Secret); linked {
+	if _, linked := upstream.ParseOAuthGrant(c.Secret); linked {
 		return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Weight, &po.MaxConcurrency, &po.Disabled,
 			&po.DisabledReason, &po.DisabledBy, &po.UpdatedAt))
 	}

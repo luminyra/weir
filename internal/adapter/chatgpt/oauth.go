@@ -94,15 +94,15 @@ func (f *Flow) Begin(owner, provider uuid.UUID) (string, error) {
 }
 
 // Complete consumes only a callback issued for this owner and provider.
-func (f *Flow) Complete(ctx context.Context, owner, provider uuid.UUID, input string) (upstream.ChatGPTGrant, error) {
+func (f *Flow) Complete(ctx context.Context, owner, provider uuid.UUID, input string) (upstream.OAuthGrant, error) {
 	invalid := domain.Invalid("callback", "paste the complete callback URL from the ChatGPT sign-in")
 	u, err := url.Parse(strings.TrimSpace(input))
 	if err != nil || u.User != nil || u.Fragment != "" || u.Opaque != "" || u.EscapedPath() != "/auth/callback" || u.Scheme != "http" || u.Host != "127.0.0.1:1455" {
-		return upstream.ChatGPTGrant{}, invalid
+		return upstream.OAuthGrant{}, invalid
 	}
 	q, err := url.ParseQuery(u.RawQuery)
 	if err != nil || len(q["state"]) != 1 {
-		return upstream.ChatGPTGrant{}, invalid
+		return upstream.OAuthGrant{}, invalid
 	}
 	state := q.Get("state")
 	f.mu.Lock()
@@ -113,35 +113,35 @@ func (f *Flow) Complete(ctx context.Context, owner, provider uuid.UUID, input st
 	}
 	f.mu.Unlock()
 	if !ok {
-		return upstream.ChatGPTGrant{}, domain.Invalid("callback", "this sign-in expired or does not match; start again")
+		return upstream.OAuthGrant{}, domain.Invalid("callback", "this sign-in expired or does not match; start again")
 	}
 	if q.Get("error") != "" {
-		return upstream.ChatGPTGrant{}, domain.Invalid("callback", "ChatGPT authorization was not completed")
+		return upstream.OAuthGrant{}, domain.Invalid("callback", "ChatGPT authorization was not completed")
 	}
 	id := q.Get("client_id")
 	if len(q["client_id"]) != 1 || len(q["code"]) != 1 || q.Get("code") == "" || !strings.HasPrefix(id, "oaiapp_") {
-		return upstream.ChatGPTGrant{}, invalid
+		return upstream.OAuthGrant{}, invalid
 	}
 	t, err := exchange(ctx, url.Values{
 		"grant_type": {"authorization_code"}, "client_id": {id}, "code": {q.Get("code")},
 		"code_verifier": {a.verifier}, "redirect_uri": {callback}, "resource": {resource},
 	})
 	if err != nil {
-		return upstream.ChatGPTGrant{}, domain.Invalid("oauth", "OpenAI could not complete authorization; start a new sign-in")
+		return upstream.OAuthGrant{}, domain.Invalid("oauth", "OpenAI could not complete authorization; start a new sign-in")
 	}
 	v, err := seal.NewVerifier(seal.VerifierConfig{Issuer: issuer, Audience: []string{id}, Algorithms: []string{"RS256"}, Keys: keys})
 	if err != nil {
-		return upstream.ChatGPTGrant{}, err
+		return upstream.OAuthGrant{}, err
 	}
 	claims, err := v.Verify(ctx, t.IDToken)
 	var nonce string
 	if err != nil || json.Unmarshal(claims.Raw["nonce"], &nonce) != nil || subtle.ConstantTimeCompare([]byte(nonce), []byte(a.nonce)) != 1 {
-		return upstream.ChatGPTGrant{}, domain.Invalid("oauth", "OpenAI account identity could not be verified")
+		return upstream.OAuthGrant{}, domain.Invalid("oauth", "OpenAI account identity could not be verified")
 	}
 	if t.Refresh == "" || !slices.Contains(strings.Fields(t.Scope), scope) {
-		return upstream.ChatGPTGrant{}, domain.Invalid("oauth", "ChatGPT plan usage was not granted")
+		return upstream.OAuthGrant{}, domain.Invalid("oauth", "ChatGPT plan usage was not granted")
 	}
-	return upstream.ChatGPTGrant{Owner: owner, ClientID: id, Subject: claims.Subject, Access: t.Access,
+	return upstream.OAuthGrant{Owner: owner, ClientID: id, Subject: claims.Subject, Access: t.Access,
 		Refresh: t.Refresh, Expires: expires(t.Lifetime)}, nil
 }
 
@@ -180,7 +180,7 @@ func expires(seconds int64) time.Time {
 }
 
 // Refresh exchanges a stored refresh token for a current grant.
-func Refresh(ctx context.Context, grant upstream.ChatGPTGrant) (upstream.ChatGPTGrant, error) {
+func Refresh(ctx context.Context, grant upstream.OAuthGrant) (upstream.OAuthGrant, error) {
 	t, err := exchange(ctx, url.Values{
 		"grant_type": {"refresh_token"}, "client_id": {grant.ClientID}, "refresh_token": {grant.Refresh}, "resource": {resource},
 	})

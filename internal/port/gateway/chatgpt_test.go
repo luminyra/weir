@@ -19,7 +19,7 @@ func TestBrowserLinkedChatGPTRoute(t *testing.T) {
 	const model = "gpt-6-sol"
 	const input = `{"model":"gpt-6-sol","stream":true,"store":true,"input":"ping"}`
 	credID := uuid.NewV4()
-	linked, err := json.Marshal(upstream.ChatGPTGrant{Owner: uuid.NewV4(), Subject: "account", ClientID: "oaiapp_test",
+	linked, err := json.Marshal(upstream.OAuthGrant{Owner: uuid.NewV4(), Subject: "account", ClientID: "oaiapp_test",
 		Access: "stored-access", Refresh: "refresh", Expires: time.Now().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +55,7 @@ func TestBrowserLinkedChatGPTRoute(t *testing.T) {
 	if r := e.do(http.MethodGet, chatGPTModelsPath, "", map[string]string{"Authorization": "Bearer " + e.key}); strings.Contains(r.body, model) {
 		t.Fatal("catalog showed another member's grant")
 	}
-	grant, _ := upstream.ParseChatGPTGrant(string(linked))
+	grant, _ := upstream.ParseOAuthGrant(string(linked))
 	grant.Owner = e.member.ID
 	linked, _ = json.Marshal(grant)
 	e.data.Providers[0].Credentials[0].Secret = string(linked)

@@ -2,12 +2,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 
 import { ErrorAlert } from "@/components/error-alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { forgetToken, saveToken, savedToken, type Session, SessionContext } from "@/context/session";
 import type { Credentials } from "@/features/auth/login";
-import { ApiError, config as loadConfig, me as signIn, setToken as setApiToken } from "@/lib/api";
+import { api, cookieSession, ApiError, config as loadConfig, me as signIn, setToken as setApiToken } from "@/lib/api";
 import { router } from "@/router";
 
 // The sign-in page is its own chunk, with the form library it needs; a
@@ -37,12 +38,22 @@ export function App() {
     retry: false,
   });
   const login = useMutation({
-    mutationFn: ({ token }: Credentials) => signIn(token),
+    gcTime: 0,
+    mutationFn: async ({ token, name, password, remember }: Credentials) => {
+      if (!token) {
+        setApiToken("");
+        await api.post("/weir/v1/auth/login", { name, password, remember });
+      }
+      return signIn(token || cookieSession);
+    },
     meta: { inline: true },
-    onSuccess: (who, { token, remember }) => {
+    onSuccess: (who, { token: key, remember }) => {
+      const token = key || cookieSession;
+      forgetToken();
       saveToken(token, remember);
       queryClient.setQueryData(["me", token], who);
       setToken(token);
+      login.reset();
     },
   });
 
@@ -52,7 +63,7 @@ export function App() {
   if (token === "" || me.isError) {
     return (
       <Suspense fallback={null}>
-        <Login pending={login.isPending} error={failure ? (rejected(failure) ? t("login.rejected") : failure.message) : undefined} onSubmit={(c) => login.mutate(c)} />
+        <Login passwordAvailable={new URL(config.data.server).origin === window.location.origin && window.isSecureContext} pending={login.isPending} error={failure ? (rejected(failure) ? t("login.rejected") : failure instanceof ApiError && failure.status === 429 ? t("login.throttled") : failure.message) : undefined} onSubmit={(c) => login.mutate(c)} />
       </Suspense>
     );
   }
@@ -61,8 +72,16 @@ export function App() {
   const session: Session = {
     config: config.data,
     me: me.data,
-    admin: me.data.member.role === "admin",
-    signOut: () => {
+    admin: me.data.member.role === "admin" && (!me.data.key || !!me.data.key.admin),
+    signOut: async () => {
+      if (token === cookieSession) {
+        try {
+          await api.post("/weir/v1/auth/logout");
+        } catch {
+          toast.error(t("login.logoutError"));
+          return;
+        }
+      }
       forgetToken();
       setApiToken("");
       void router.navigate({ to: "/" });
