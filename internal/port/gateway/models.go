@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
@@ -27,7 +28,10 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 	var created []time.Time
 	st := g.State()
 	for _, rt := range st.Routes() {
-		if rt.Is(routing.KindChat) && p.Allows(rt.Name) && p.AllowsRoute(st, rt) {
+		if !rt.Is(routing.KindChat) || !p.Allows(rt.Name) {
+			continue
+		}
+		if len(p.FilterProviders(inference.Candidates(st, rt, client.name, false))) > 0 {
 			names = append(names, rt.Name)
 			created = append(created, rt.CreatedAt)
 		}

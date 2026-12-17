@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The Codex preset accepts requests from a ChatGPT-signed-in Codex client at `/v1/codex`. The gateway checks the Weir key separately and forwards the caller's ChatGPT credential only to the official Codex backend.
+
 ## [0.12.0] - 2026-12-16
 
 Released as `v0.12.0`.

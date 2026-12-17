@@ -260,6 +260,8 @@ func New(r *inference.Router, o Options) (*Gateway, error) {
 	for pattern, h := range map[string]http.HandlerFunc{
 		"POST /v1/chat/completions":       g.generate(clientOpenAI),
 		"POST /v1/responses":              g.generate(clientResponses),
+		"POST " + codexResponsesPath:      g.generate(clientResponses),
+		"GET " + codexModelsPath:          g.codexModels,
 		"POST /v1/messages":               g.generate(clientAnthropic),
 		"POST /v1/messages/count_tokens":  g.counter(clientAnthropic),
 		"POST /v1/responses/input_tokens": g.counter(clientResponses),
@@ -383,6 +385,12 @@ func (g *Gateway) Authenticate(r *http.Request) (*Principal, error) {
 	return p, nil
 }
 func requestKey(r *http.Request) string {
+	if isCodex(r) {
+		if keys := r.Header.Values("X-Weir-Key"); len(keys) == 1 {
+			return strings.TrimSpace(keys[0])
+		}
+		return ""
+	}
 	if v, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 		return strings.TrimSpace(v)
 	}

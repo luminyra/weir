@@ -101,7 +101,7 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			break
 		}
 		up, ok := st.Upstream(t.Provider)
-		if !ok || !p.Application.AllowsProvider(up.ID) {
+		if !ok || up.Preset == upstream.PresetCodex || !p.Application.AllowsProvider(up.ID) {
 			continue
 		}
 		for _, d := range order {

@@ -95,6 +95,9 @@ func (s *Service) CreateCredential(ctx context.Context, actor access.Actor, ref 
 	if err != nil {
 		return upstream.Credential{}, err
 	}
+	if p.Preset == upstream.PresetCodex {
+		return upstream.Credential{}, domain.Invalid("credential", "Codex uses the caller's ChatGPT sign-in")
+	}
 	c := upstream.Credential{ProviderID: p.ID}
 	if ch.Label == nil {
 		c.Label = fmt.Sprintf("key-%d", len(p.Credentials)+1)

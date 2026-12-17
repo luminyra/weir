@@ -349,6 +349,14 @@ func (x *exchange) judge(a *lane.Attempt) lane.Verdict {
 		}
 		return lane.Accept
 	}
+	if c.Up.Preset == upstream.PresetCodex {
+		// A caller's ChatGPT login or quota must never change shared health.
+		kind := codexError(res.StatusCode)
+		s.kind = kindName(kind)
+		g.o.Metrics.upstreamError(s.ctx, c, res.StatusCode, s.kind)
+		x.last = &failure{status: codexStatus(res.StatusCode), dialect: s.errorDialect, kind: kind, retryAfter: res.Header.Get("Retry-After")}
+		return lane.Reject
+	}
 	kind, msg, retry := g.judge(s.ctx, c, s.errorDialect, res, a.ErrorBody)
 	s.kind = kindName(kind)
 	g.o.Metrics.upstreamError(s.ctx, c, res.StatusCode, s.kind)

@@ -33,6 +33,9 @@ const probeBody = `{"model":"probe","max_tokens":16,"messages":[{"role":"user","
 // changes the provider's health. client nil uses the provider's client in
 // the current snapshot, or the default client.
 func (g *Gateway) Probe(ctx context.Context, p upstream.Provider, credential, dialect, model string, client *http.Client) ([]ProbeResult, error) {
+	if p.Preset == upstream.PresetCodex {
+		return nil, domain.Invalid("provider", "test this provider with a signed-in Codex client")
+	}
 	eps, err := g.o.Wire.Endpoints(&p)
 	if err != nil {
 		return nil, err

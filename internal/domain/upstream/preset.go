@@ -1,5 +1,11 @@
 package upstream
 
+// Codex uses the developer's ChatGPT credential supplied by the Codex client.
+const (
+	PresetCodex = "codex"
+	CodexBase   = "https://chatgpt.com/backend-api/codex"
+)
+
 // Auth is how a credential is sent to an anthropic endpoint.
 type Auth string
 

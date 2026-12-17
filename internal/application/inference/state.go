@@ -87,6 +87,7 @@ func Build(d Data, r Resolver, clients Clients) *State {
 			s.Problems = append(s.Problems, fmt.Sprintf("provider %s: proxy: %v", p.Name, err))
 			continue
 		}
+		p.NoProbe = p.NoProbe || p.Preset == upstream.PresetCodex
 		s.upstreams[strings.ToLower(p.Name)] = &Upstream{Provider: p, Endpoints: endpoints, Client: client, Pool: p.Pool()}
 	}
 	all := map[string]*routing.Route{}

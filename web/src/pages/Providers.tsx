@@ -76,6 +76,7 @@ function CreateProvider({ open, onClose, onCreated }: { open: boolean; onClose: 
   const [dialect, setDialect] = useState("openai");
   const chosen = presets.data?.find((p) => p.id === preset);
   const custom = preset === "";
+  const codex = preset === "codex";
   return (
     <FormModal
       title={t("Add provider", "添加供应商")}
@@ -86,7 +87,7 @@ function CreateProvider({ open, onClose, onCreated }: { open: boolean; onClose: 
         const body: Record<string, unknown> = { name: name || preset };
         if (!custom) body.preset = preset;
         else body.endpoints = { [dialect]: endpoint };
-        if (secret) body.credential = secret;
+        if (secret && !codex) body.credential = secret;
         const opts = Object.fromEntries(Object.entries(options).filter(([, v]) => v));
         if (Object.keys(opts).length) body.options = opts;
         const p = await api.post<Provider>("/weir/v1/admin/providers", body);
@@ -123,7 +124,9 @@ function CreateProvider({ open, onClose, onCreated }: { open: boolean; onClose: 
           <Input value={options[o] ?? ""} onChange={(e) => setOptions({ ...options, [o]: e.target.value })} />
         </Field>
       ))}
-      <Field
+      {codex ? (
+        <p className="text-copy-14 text-muted">{t("Users sign in with ChatGPT in their Codex client.", "用户在 Codex 客户端中使用 ChatGPT 登录。")}</p>
+      ) : <Field
         label={t("Credential", "凭据")}
         hint={chosen?.platform ? t("See the README for the platform's credential format.", "平台凭据格式见 README。") : t("An API key. Leave empty for a provider that takes none, such as a local Ollama.", "API key。像本地 Ollama 这类不需要密钥的可以留空。")}
       >
@@ -132,7 +135,7 @@ function CreateProvider({ open, onClose, onCreated }: { open: boolean; onClose: 
         ) : (
           <Input type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
         )}
-      </Field>
+      </Field>}
     </FormModal>
   );
 }
@@ -207,9 +210,13 @@ function ProviderDetail({ name }: { name: string }) {
               )}
             </dl>
           </Card>
-          <Credentials provider={v} reload={p.reload} />
+          {v.preset !== "codex" && <Credentials provider={v} reload={p.reload} />}
           {(quota.data?.length ?? 0) > 0 && <Quotas path={path} quotas={quota.data!} reload={quota.reload} />}
-          <TestPanel path={path} credentials={v.credentials ?? []} />
+          {v.preset === "codex" ? (
+            <Card title={t("ChatGPT sign-in", "ChatGPT 登录")}>
+              <p className="px-4 py-3 text-copy-14">{t("Test from a signed-in Codex client using /v1/codex as its gateway path.", "请在已登录的 Codex 客户端中测试，网关路径设为 /v1/codex。")}</p>
+            </Card>
+          ) : <TestPanel path={path} credentials={v.credentials ?? []} />}
           <EditProvider open={editing} provider={v} path={path} onClose={() => setEditing(false)} onSaved={p.reload} />
         </div>
       )}

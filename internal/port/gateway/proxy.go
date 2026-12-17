@@ -141,6 +141,14 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	call := inference.Begin(p, rec)
 	var metricRoute *routing.Route
 	defer func() { g.finish(ctx, call, metricRoute) }()
+	codex := isCodex(r)
+	if codex {
+		w.Header().Set("Cache-Control", "no-store")
+		if !g.requireCodexLogin(w, r) {
+			rec.Status, rec.ErrorKind = http.StatusUnauthorized, "codex_login"
+			return
+		}
+	}
 
 	body, ok := g.readBody(w, r, c.dialect)
 	if !ok {
@@ -196,7 +204,12 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		rec.ErrorKind = "key_token_limit"
 		return
 	}
-	cands := p.FilterProviders(inference.Candidates(st, rt, c.name, info.Stateful))
+	var cands []inference.Candidate
+	if codex {
+		cands = codexCandidates(st, rt, p)
+	} else {
+		cands = p.FilterProviders(inference.Candidates(st, rt, c.name, info.Stateful))
+	}
 	resolved(span, rt.Name, len(cands))
 	if len(cands) == 0 {
 		msg := "no provider of model " + strconvQuote(model) + " is configured"
@@ -255,6 +268,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			}
 		},
 	}
+	if codex {
+		x.send = func(ctx context.Context, _ inference.Candidate, rw rewritten) (*http.Request, error) {
+			return codexRequest(ctx, r, http.MethodPost, "/responses", rw.body, stream)
+		}
+	}
 	x.body = func(cand inference.Candidate) ([]byte, error) {
 		upD := translate.For(cand.Endpoint.Dialect, cand.Endpoint.Compat)
 		upBody, err := translate.Request(body, c.dialect, upD, cand.Target.Model, g.maxTokens(cand, info.MaxTokens, input), stream)
@@ -274,6 +292,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		return g.health.Larger(x.cands, x.tried, limit)
 	}
 	x.relay = func(w http.ResponseWriter, a *lane.Attempt, s *attemptState) error {
+		if codex {
+			if state := a.Response.Header.Get("X-Codex-Turn-State"); state != "" {
+				w.Header().Set("X-Codex-Turn-State", state)
+			}
+		}
 		from := s.errorDialect
 		if !stream {
 			data, err := s.readResponse(a.Response.Body)

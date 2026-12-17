@@ -180,6 +180,50 @@ Sections other than `pricing` take effect at the next start.
 
 ## Model APIs
 
+### Codex with ChatGPT sign-in
+
+Use the official Codex client to sign in with ChatGPT. It completes OAuth and
+refreshes its credential. Weir verifies a separate key on each request and
+forwards the developer's credential and optional ChatGPT account ID only to
+the official Codex backend. The credential is used for that request and
+does not enter a provider's stored credential pool. See [Connect to a
+gateway](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway#sign-in-with-chatgpt-through-a-gateway).
+
+1. Create a provider with the `codex` preset and a chat route whose name and
+   target model are the exact model ID available to the signed-in Codex client.
+   For example, if the client's catalog includes `gpt-6-sol`:
+
+   ```sh
+   weir admin providers create name=codex preset=codex
+   weir admin routes create -data '{"name":"gpt-6-sol","targets":[{"provider":"codex","model":"gpt-6-sol"}]}'
+   ```
+
+2. Grant the client's Weir key access to that route and provider. Set
+   `WEIR_API_KEY` in the environment of the Codex client to the Weir key.
+   Merge these provider settings into the client's `config.toml`, using your
+   Weir host and available model:
+
+   ```toml
+   model = "gpt-6-sol"
+   model_provider = "weir-codex"
+
+   [model_providers.weir-codex]
+   name = "Weir Codex"
+   base_url = "https://weir.example.com/v1/codex"
+   model_catalog_url = "https://weir.example.com/v1/codex/models"
+   wire_api = "responses"
+   requires_openai_auth = true
+   env_http_headers = { "X-Weir-Key" = "WEIR_API_KEY" }
+   ```
+
+3. Run `codex login` and complete the ChatGPT sign-in, then open Codex with
+   the configured model. The catalog lists models available both to the
+   signed-in account and to the Weir key.
+
+This path supports HTTP Responses streaming. Normal model APIs keep their
+provider credentials. A ChatGPT login failure or usage limit applies to that
+request and leaves other callers' access available.
+
 | Path | API |
 | --- | --- |
 | `POST /v1/chat/completions` | OpenAI Chat Completions |
