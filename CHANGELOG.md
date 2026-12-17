@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-17
+
+Released as `v0.14.1`.
+
+### Fixed
+
+- The web console builds on case-sensitive file systems again: v0.14.0 recorded `src/app.tsx` as `src/App.tsx`, so its type check and image build failed on Linux.
+
 ## [0.14.0] - 2026-12-17
 
 Released as `v0.14.0`.
