@@ -1,5 +1,5 @@
 {
-  "checked": "2026-12-16",
+  "checked": "2026-12-17",
   "providers": [
     {
       "preset": "anthropic",
@@ -626,7 +626,7 @@
     {
       "preset": "gemini",
       "currency": "USD",
-      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "source": "https://aistudio.google.com/docs/pricing",
       "models": [
         {
           "id": "gemini-4-carbon",
@@ -933,7 +933,7 @@
     {
       "preset": "xai",
       "currency": "USD",
-      "source": "https://docs.x.ai/docs/models",
+      "source": "https://docs.grok.com/docs/pricing",
       "models": [
         {
           "id": "grok-4.7",
@@ -955,7 +955,8 @@
             "rates": {
               "cache_read_tokens": "0.5",
               "input_tokens": "2",
-              "output_tokens": "6"
+              "output_tokens": "6",
+              "web_search_calls": "5000"
             },
             "tiers": [
               {
@@ -1008,7 +1009,8 @@
             "rates": {
               "cache_read_tokens": "0.2",
               "input_tokens": "1.25",
-              "output_tokens": "2.5"
+              "output_tokens": "2.5",
+              "web_search_calls": "5000"
             },
             "tiers": [
               {
@@ -1070,6 +1072,11 @@
               "cache_read_tokens": "0.07",
               "input_tokens": "0.7",
               "output_tokens": "2.1"
+            },
+            "service_tiers": {
+              "batch": {
+                "factor": "0.5"
+              }
             }
           }
         },
@@ -1094,6 +1101,11 @@
               "cache_read_tokens": "0.015",
               "input_tokens": "0.15",
               "output_tokens": "0.6"
+            },
+            "service_tiers": {
+              "batch": {
+                "factor": "0.5"
+              }
             }
           }
         },
@@ -1117,6 +1129,11 @@
               "cache_read_tokens": "0.015",
               "input_tokens": "0.15",
               "output_tokens": "0.15"
+            },
+            "service_tiers": {
+              "batch": {
+                "factor": "0.5"
+              }
             }
           }
         },
@@ -1136,6 +1153,11 @@
             "rates": {
               "cache_read_tokens": "0.01",
               "input_tokens": "0.1"
+            },
+            "service_tiers": {
+              "batch": {
+                "factor": "0.5"
+              }
             }
           }
         }
@@ -1185,7 +1207,7 @@
           "tool_call": true,
           "price": {
             "rates": {
-              "cache_read_tokens": "0.09",
+              "cache_read_tokens": "0.085",
               "input_tokens": "0.17",
               "output_tokens": "0.36",
               "web_search_calls": "5000"
@@ -1295,6 +1317,11 @@
             "rates": {
               "input_tokens": "0.12",
               "output_tokens": "0"
+            },
+            "service_tiers": {
+              "batch": {
+                "factor": "0.67"
+              }
             }
           }
         },
@@ -1306,6 +1333,11 @@
             "rates": {
               "input_tokens": "0.06",
               "output_tokens": "0"
+            },
+            "service_tiers": {
+              "batch": {
+                "factor": "0.67"
+              }
             }
           }
         },
@@ -1317,6 +1349,11 @@
             "rates": {
               "input_tokens": "0.02",
               "output_tokens": "0"
+            },
+            "service_tiers": {
+              "batch": {
+                "factor": "0.67"
+              }
             }
           }
         },
@@ -1328,6 +1365,11 @@
             "rates": {
               "input_tokens": "0.12",
               "output_tokens": "0"
+            },
+            "service_tiers": {
+              "batch": {
+                "factor": "0.67"
+              }
             }
           }
         },
@@ -1349,7 +1391,7 @@
     {
       "preset": "jina",
       "currency": "USD",
-      "source": "https://jina.ai/api-dashboard/rate-limit",
+      "source": "https://api.jina.ai/v1/models",
       "models": [
         {
           "id": "jina-embeddings-v5-text-small",
@@ -1397,10 +1439,10 @@
           "tool_call": true,
           "price": {
             "rates": {
-              "cache_read_tokens": "0.006",
+              "cache_read_tokens": "0.003",
               "cache_write_5m_tokens": "0",
-              "input_tokens": "0.3",
-              "output_tokens": "1.2"
+              "input_tokens": "0.15",
+              "output_tokens": "0.6"
             }
           }
         },
@@ -1419,10 +1461,10 @@
           "tool_call": true,
           "price": {
             "rates": {
-              "cache_read_tokens": "0.044",
+              "cache_read_tokens": "0.022",
               "cache_write_5m_tokens": "0",
-              "input_tokens": "1.32",
-              "output_tokens": "3.96"
+              "input_tokens": "0.66",
+              "output_tokens": "1.98"
             }
           }
         }
@@ -1452,9 +1494,11 @@
           "price": {
             "rates": {
               "cache_read_tokens": "0.1",
+              "cache_write_1h_tokens": "4",
               "cache_write_5m_tokens": "2.5",
               "input_tokens": "2",
-              "output_tokens": "10"
+              "output_tokens": "10",
+              "web_search_calls": "10000"
             }
           }
         },
@@ -1477,9 +1521,11 @@
           "price": {
             "rates": {
               "cache_read_tokens": "0.2",
+              "cache_write_1h_tokens": "8",
               "cache_write_5m_tokens": "5",
               "input_tokens": "4",
-              "output_tokens": "20"
+              "output_tokens": "20",
+              "web_search_calls": "10000"
             }
           }
         },
@@ -1504,7 +1550,8 @@
               "cache_read_tokens": "0.1",
               "cache_write_5m_tokens": "2.5",
               "input_tokens": "2",
-              "output_tokens": "10"
+              "output_tokens": "10",
+              "web_search_calls": "10000"
             },
             "tiers": [
               {
@@ -1542,7 +1589,8 @@
               "cache_read_tokens": "0.15",
               "cache_write_5m_tokens": "0.083333",
               "input_tokens": "3",
-              "output_tokens": "15"
+              "output_tokens": "15",
+              "web_search_calls": "14000"
             }
           }
         },
@@ -1563,9 +1611,9 @@
           "tool_call": true,
           "price": {
             "rates": {
-              "cache_read_tokens": "0.003",
-              "input_tokens": "0.15",
-              "output_tokens": "0.6"
+              "cache_read_tokens": "0.009",
+              "input_tokens": "0.034",
+              "output_tokens": "0.46"
             }
           }
         },
@@ -1947,7 +1995,7 @@
     {
       "preset": "moonshot",
       "currency": "CNY",
-      "source": "https://platform.moonshot.cn/docs/pricing/chat",
+      "source": "https://platform.kimi.com/docs/pricing/chat",
       "models": [
         {
           "id": "kimi-k3.1-pro",
@@ -1968,9 +2016,15 @@
           "price": {
             "rates": {
               "cache_read_tokens": "1.3",
+              "cache_write_1h_tokens": "26",
               "cache_write_5m_tokens": "13",
               "input_tokens": "13",
               "output_tokens": "68"
+            },
+            "service_tiers": {
+              "batch": {
+                "factor": "0.6"
+              }
             }
           }
         },
@@ -1992,6 +2046,7 @@
           "price": {
             "rates": {
               "cache_read_tokens": "1.3",
+              "cache_write_1h_tokens": "52",
               "cache_write_5m_tokens": "26",
               "input_tokens": "26",
               "output_tokens": "136"
@@ -2016,9 +2071,15 @@
           "price": {
             "rates": {
               "cache_read_tokens": "2",
+              "cache_write_1h_tokens": "40",
               "cache_write_5m_tokens": "20",
               "input_tokens": "20",
               "output_tokens": "100"
+            },
+            "service_tiers": {
+              "batch": {
+                "factor": "0.6"
+              }
             }
           }
         }
@@ -2027,7 +2088,7 @@
     {
       "preset": "zhipu",
       "currency": "CNY",
-      "source": "https://open.bigmodel.cn/pricing",
+      "source": "https://docs.bigmodel.cn/cn/guide/start/pricing",
       "models": [
         {
           "id": "glm-5.4",
@@ -2186,6 +2247,11 @@
               "cache_write_5m_tokens": "12.5",
               "input_tokens": "10",
               "output_tokens": "30"
+            },
+            "service_tiers": {
+              "batch": {
+                "factor": "0.5"
+              }
             }
           }
         },
@@ -2207,22 +2273,27 @@
           "tool_call": true,
           "price": {
             "rates": {
-              "cache_read_tokens": "0.3",
-              "cache_write_5m_tokens": "1.9",
-              "input_tokens": "1.5",
-              "output_tokens": "5.9"
+              "cache_read_tokens": "0.4",
+              "cache_write_5m_tokens": "2.5",
+              "input_tokens": "2",
+              "output_tokens": "8"
             },
             "tiers": [
               {
                 "above": 256000,
                 "rates": {
-                  "cache_read_tokens": "0.89",
-                  "cache_write_5m_tokens": "5.6",
-                  "input_tokens": "4.4",
-                  "output_tokens": "17.7"
+                  "cache_read_tokens": "1.2",
+                  "cache_write_5m_tokens": "7.5",
+                  "input_tokens": "6",
+                  "output_tokens": "24"
                 }
               }
-            ]
+            ],
+            "service_tiers": {
+              "batch": {
+                "factor": "0.5"
+              }
+            }
           }
         },
         {
@@ -2301,6 +2372,7 @@
           "tool_call": true,
           "price": {
             "rates": {
+              "audio_input_tokens": "45",
               "cache_read_tokens": "0.15",
               "input_tokens": "3",
               "output_tokens": "15"
@@ -2352,6 +2424,7 @@
           "tool_call": true,
           "price": {
             "rates": {
+              "audio_input_tokens": "12",
               "cache_read_tokens": "0.16",
               "input_tokens": "0.8",
               "output_tokens": "2.7"
@@ -2378,6 +2451,7 @@
           "tool_call": true,
           "price": {
             "rates": {
+              "audio_input_tokens": "3",
               "cache_read_tokens": "0.04",
               "input_tokens": "0.2",
               "output_tokens": "2"
@@ -2386,6 +2460,7 @@
               {
                 "above": 32768,
                 "rates": {
+                  "audio_input_tokens": "6",
                   "cache_read_tokens": "0.08",
                   "input_tokens": "0.4",
                   "output_tokens": "4"
@@ -2394,6 +2469,7 @@
               {
                 "above": 131072,
                 "rates": {
+                  "audio_input_tokens": "12",
                   "cache_read_tokens": "0.16",
                   "input_tokens": "0.8",
                   "output_tokens": "8"
@@ -2403,7 +2479,7 @@
           }
         },
         {
-          "id": "deepseek-v4-1-flash-1214-261214",
+          "id": "deepseek-v4-1-flash-261214",
           "name": "DeepSeek V4.1 Flash 1214",
           "route": "deepseek-flash",
           "context": 1048576,
@@ -2504,7 +2580,8 @@
             "rates": {
               "cache_read_tokens": "0.3",
               "input_tokens": "5",
-              "output_tokens": "20"
+              "output_tokens": "20",
+              "web_search_calls": "30000"
             }
           }
         },
@@ -2527,7 +2604,8 @@
             "rates": {
               "cache_read_tokens": "0.6",
               "input_tokens": "10",
-              "output_tokens": "40"
+              "output_tokens": "40",
+              "web_search_calls": "30000"
             }
           }
         },
@@ -2550,7 +2628,8 @@
             "rates": {
               "cache_read_tokens": "0.1",
               "input_tokens": "1",
-              "output_tokens": "4"
+              "output_tokens": "4",
+              "web_search_calls": "30000"
             }
           }
         }

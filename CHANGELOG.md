@@ -11,6 +11,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The Codex preset accepts requests from a ChatGPT-signed-in Codex client at `/v1/codex`. The gateway checks the Weir key separately and forwards the caller's ChatGPT credential only to the official Codex backend.
 - Personal self-hosted installations can enable browser authorization and callback paste for ChatGPT Plan. Linked accounts use the official Responses API and are scoped to the member who authorized the account.
 
+### Changed
+
+- Built-in prices checked against every vendor's pricing page on 2026-12-17. DeepSeek is billed at its off-peak price, the one most hours pay. Kimi gains one-hour cache writes and Kimi, Qwen, Mistral and Voyage batch prices; xAI, MiniMax and the OpenRouter models gain web search; Doubao gains audio input; Claude on OpenRouter gains one-hour cache writes. Pricing pages that moved are updated.
+- Volcengine's DeepSeek V4.1 Flash is `deepseek-v4-1-flash-261214`.
+
+### Fixed
+
+- qwen3.7-plus was priced at 1.5 and 5.9 yuan per million tokens (4.4 and 17.7 above 256K); Bailian lists 2 and 8 (6 and 24), with cache hits at 0.4 (1.2) and cache writes at 2.5 (7.5).
+- DeepSeek V4.1 Flash on OpenRouter was priced like DeepSeek's own API; OpenRouter charges 0.034 in, 0.46 out and 0.009 for cache hits.
+- Groq's gpt-oss-20b cache hits cost 0.085, half its input price, not 0.09.
+
 ## [0.12.0] - 2026-12-16
 
 Released as `v0.12.0`.

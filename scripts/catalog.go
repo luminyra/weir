@@ -19,9 +19,11 @@ import (
 	"flag"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,7 +33,7 @@ import (
 
 // checked is the day the curated list and prices were checked against
 // the vendors' pricing pages.
-const checked = "2026-12-16"
+const checked = "2026-12-17"
 
 type vendor struct {
 	preset string
@@ -51,8 +53,23 @@ type pick struct {
 	// free marks a model the vendor does not charge for; other models
 	// whose rates are all zero stay unpriced.
 	free bool
+	// fix holds rates read off the vendor's pricing page where the
+	// catalogs are wrong or silent, as JSON in toll's price format and the
+	// vendor's currency. Its rates replace the catalogs', its tiers merge
+	// into the tier with the same threshold and its service tiers replace
+	// theirs.
+	fix string
 }
 
+// Fixes several models share.
+const (
+	batchHalf     = `{"service_tiers":{"batch":{"factor":"0.5"}}}`
+	voyageBatch   = `{"service_tiers":{"batch":{"factor":"0.67"}}}`
+	minimaxSearch = `{"rates":{"web_search_calls":"30000"}}`
+)
+
+// Vendors that price by the hour get the rate billed most hours of the
+// week: DeepSeek's off-peak price, SiliconFlow's daytime one.
 var vendors = []vendor{
 	{preset: "anthropic", md: "anthropic", currency: "USD", source: "https://platform.claude.com/docs/en/about-claude/pricing", models: []pick{
 		{id: "claude-fable-5-2", route: "claude-fable"},
@@ -68,7 +85,7 @@ var vendors = []vendor{
 		{id: "text-embedding-3-large"},
 		{id: "text-embedding-3-small"},
 	}},
-	{preset: "gemini", md: "google", ll: "gemini/", currency: "USD", source: "https://ai.google.dev/gemini-api/docs/pricing", models: []pick{
+	{preset: "gemini", md: "google", ll: "gemini/", currency: "USD", source: "https://aistudio.google.com/docs/pricing", models: []pick{
 		{id: "gemini-4-carbon"},
 		{id: "gemini-4-neon"},
 		{id: "gemini-4-hydrogen"},
@@ -76,19 +93,19 @@ var vendors = []vendor{
 		{id: "gemini-3.5-flash-lite", route: "gemini-flash-lite"},
 		{id: "gemini-embedding-2"},
 	}},
-	{preset: "xai", md: "xai", ll: "xai/", currency: "USD", source: "https://docs.x.ai/docs/models", models: []pick{
-		{id: "grok-4.7", route: "grok"},
-		{id: "grok-4.3"},
+	{preset: "xai", md: "xai", ll: "xai/", currency: "USD", source: "https://docs.grok.com/docs/pricing", models: []pick{
+		{id: "grok-4.7", route: "grok", fix: `{"rates":{"web_search_calls":"5000"}}`},
+		{id: "grok-4.3", fix: `{"rates":{"web_search_calls":"5000"}}`},
 	}},
 	{preset: "mistral", md: "mistral", ll: "mistral/", currency: "USD", source: "https://mistral.ai/pricing#api-pricing", models: []pick{
-		{id: "mistral-large-latest", route: "mistral-large"},
-		{id: "mistral-small-latest", route: "mistral-small"},
-		{id: "ministral-8b-latest", route: "ministral-8b"},
-		{id: "mistral-embed"},
+		{id: "mistral-large-latest", route: "mistral-large", fix: batchHalf},
+		{id: "mistral-small-latest", route: "mistral-small", fix: batchHalf},
+		{id: "ministral-8b-latest", route: "ministral-8b", fix: batchHalf},
+		{id: "mistral-embed", fix: batchHalf},
 	}},
 	{preset: "groq", md: "groq", ll: "groq/", currency: "USD", source: "https://groq.com/pricing", models: []pick{
 		{id: "openai/gpt-oss-120b", route: "gpt-oss-120b"},
-		{id: "openai/gpt-oss-20b", route: "gpt-oss-20b"},
+		{id: "openai/gpt-oss-20b", route: "gpt-oss-20b", fix: `{"rates":{"cache_read_tokens":"0.085"}}`},
 		{id: "qwen/qwen3.8-27b", route: "qwen3.8-27b"},
 	}},
 	{preset: "cohere", md: "cohere", currency: "USD", source: "https://cohere.com/pricing", models: []pick{
@@ -98,26 +115,26 @@ var vendors = []vendor{
 		{id: "rerank-v3.5"},
 	}},
 	{preset: "voyage", ll: "voyage/", currency: "USD", source: "https://docs.voyageai.com/docs/pricing", models: []pick{
-		{id: "voyage-4-large"},
-		{id: "voyage-4"},
-		{id: "voyage-4-lite"},
-		{id: "voyage-code-4"},
+		{id: "voyage-4-large", fix: voyageBatch},
+		{id: "voyage-4", fix: voyageBatch},
+		{id: "voyage-4-lite", fix: voyageBatch},
+		{id: "voyage-code-4", fix: voyageBatch},
 		{id: "rerank-3", route: "voyage-rerank"},
 	}},
-	{preset: "jina", currency: "USD", source: "https://jina.ai/api-dashboard/rate-limit", models: []pick{
+	{preset: "jina", currency: "USD", source: "https://api.jina.ai/v1/models", models: []pick{
 		{id: "jina-embeddings-v5-text-small"},
 		{id: "jina-reranker-v3.5", route: "jina-reranker"},
 	}},
 	{preset: "deepseek", md: "deepseek", ll: "deepseek/", currency: "USD", source: "https://api-docs.deepseek.com/quick_start/pricing", models: []pick{
-		{id: "deepseek-flash"},
-		{id: "deepseek-v4-pro"},
+		{id: "deepseek-flash", fix: `{"rates":{"input_tokens":"0.15","output_tokens":"0.6","cache_read_tokens":"0.003"}}`},
+		{id: "deepseek-v4-pro", fix: `{"rates":{"input_tokens":"0.66","output_tokens":"1.98","cache_read_tokens":"0.022"}}`},
 	}},
 	{preset: "openrouter", md: "openrouter", ll: "openrouter/", currency: "USD", source: "https://openrouter.ai/models", models: []pick{
-		{id: "anthropic/claude-sonnet-5.5", route: "claude-sonnet"},
-		{id: "anthropic/claude-opus-5.5", route: "claude-opus"},
-		{id: "openai/gpt-6.2-sol", route: "gpt-sol"},
-		{id: "google/gemini-4-neon", route: "gemini-4-neon"},
-		{id: "deepseek/deepseek-v4.1-flash-1214", route: "deepseek-flash"},
+		{id: "anthropic/claude-sonnet-5.5", route: "claude-sonnet", fix: `{"rates":{"cache_write_1h_tokens":"4","web_search_calls":"10000"}}`},
+		{id: "anthropic/claude-opus-5.5", route: "claude-opus", fix: `{"rates":{"cache_write_1h_tokens":"8","web_search_calls":"10000"}}`},
+		{id: "openai/gpt-6.2-sol", route: "gpt-sol", fix: `{"rates":{"web_search_calls":"10000"}}`},
+		{id: "google/gemini-4-neon", route: "gemini-4-neon", fix: `{"rates":{"web_search_calls":"14000"}}`},
+		{id: "deepseek/deepseek-v4.1-flash-1214", route: "deepseek-flash", fix: `{"rates":{"input_tokens":"0.034","output_tokens":"0.46","cache_read_tokens":"0.009"}}`},
 		{id: "z-ai/glm-5.4", route: "glm"},
 	}},
 	{preset: "vertex", md: "google-vertex", ll: "vertex_ai/", currency: "USD", source: "https://cloud.google.com/vertex-ai/generative-ai/pricing", models: []pick{
@@ -134,12 +151,12 @@ var vendors = []vendor{
 		{id: "gpt-6.1-terra", route: "gpt-terra"},
 		{id: "gpt-6-luna", route: "gpt-luna"},
 	}},
-	{preset: "moonshot", md: "moonshotai-cn", currency: "CNY", source: "https://platform.moonshot.cn/docs/pricing/chat", models: []pick{
-		{id: "kimi-k3.1-pro", route: "kimi"},
-		{id: "kimi-k3.1-pro-highspeed"},
-		{id: "kimi-k3"},
+	{preset: "moonshot", md: "moonshotai-cn", currency: "CNY", source: "https://platform.kimi.com/docs/pricing/chat", models: []pick{
+		{id: "kimi-k3.1-pro", route: "kimi", fix: `{"rates":{"cache_write_1h_tokens":"26"},"service_tiers":{"batch":{"factor":"0.6"}}}`},
+		{id: "kimi-k3.1-pro-highspeed", fix: `{"rates":{"cache_write_1h_tokens":"52"}}`},
+		{id: "kimi-k3", fix: `{"rates":{"cache_write_1h_tokens":"40"},"service_tiers":{"batch":{"factor":"0.6"}}}`},
 	}},
-	{preset: "zhipu", md: "zhipuai", currency: "CNY", source: "https://open.bigmodel.cn/pricing", models: []pick{
+	{preset: "zhipu", md: "zhipuai", currency: "CNY", source: "https://docs.bigmodel.cn/cn/guide/start/pricing", models: []pick{
 		{id: "glm-5.4", route: "glm"},
 		{id: "glm-5.3-flashx"},
 		{id: "glm-5.3-flash"},
@@ -147,24 +164,28 @@ var vendors = []vendor{
 		{id: "glm-4.7-flash", free: true},
 	}},
 	{preset: "bailian", md: "alibaba-cn", currency: "CNY", source: "https://help.aliyun.com/zh/model-studio/model-pricing", models: []pick{
-		{id: "qwen4-max", route: "qwen-max"},
-		{id: "qwen3.7-plus", route: "qwen-plus"},
+		{id: "qwen4-max", route: "qwen-max", fix: batchHalf},
+		{id: "qwen3.7-plus", route: "qwen-plus", fix: `{
+			"rates": {"input_tokens": "2", "output_tokens": "8", "cache_read_tokens": "0.4", "cache_write_5m_tokens": "2.5"},
+			"tiers": [{"above": 256000, "rates": {"input_tokens": "6", "output_tokens": "24", "cache_read_tokens": "1.2", "cache_write_5m_tokens": "7.5"}}],
+			"service_tiers": {"batch": {"factor": "0.5"}}}`},
 		{id: "qwen3.8-flash", route: "qwen-flash"},
 		{id: "qwen4-35b-a3b"},
 	}},
 	{preset: "volcengine", md: "volcengine", currency: "CNY", source: "https://www.volcengine.com/docs/82379/1544106", models: []pick{
-		{id: "doubao-seed-2-2-turbo-261215", route: "doubao-seed-turbo"},
+		{id: "doubao-seed-2-2-turbo-261215", route: "doubao-seed-turbo", fix: `{"rates":{"audio_input_tokens":"45"}}`},
 		{id: "doubao-seed-2-1-pro-260915", route: "doubao-seed-pro"},
-		{id: "doubao-seed-2-1-lite-260915", route: "doubao-seed-lite"},
-		{id: "doubao-seed-2-0-mini-260428", route: "doubao-seed-mini"},
-		{id: "deepseek-v4-1-flash-1214-261214", route: "deepseek-flash"},
+		{id: "doubao-seed-2-1-lite-260915", route: "doubao-seed-lite", fix: `{"rates":{"audio_input_tokens":"12"}}`},
+		{id: "doubao-seed-2-0-mini-260428", route: "doubao-seed-mini", fix: `{"rates": {"audio_input_tokens": "3"},
+			"tiers": [{"above": 32768, "rates": {"audio_input_tokens": "6"}}, {"above": 131072, "rates": {"audio_input_tokens": "12"}}]}`},
+		{id: "deepseek-v4-1-flash-261214", route: "deepseek-flash"},
 		{id: "kimi-k3-1-pro-261024", route: "kimi"},
 		{id: "glm-5-4-261123", route: "glm"},
 	}},
 	{preset: "minimax", md: "minimax-cn", currency: "CNY", source: "https://platform.minimaxi.com/docs/guides/pricing", models: []pick{
-		{id: "MiniMax-M4", route: "minimax"},
-		{id: "MiniMax-M4-Highspeed"},
-		{id: "MiniMax-M3.1-Flash"},
+		{id: "MiniMax-M4", route: "minimax", fix: minimaxSearch},
+		{id: "MiniMax-M4-Highspeed", fix: minimaxSearch},
+		{id: "MiniMax-M3.1-Flash", fix: minimaxSearch},
 	}},
 	{preset: "siliconflow", md: "siliconflow-cn", currency: "CNY", source: "https://siliconflow.cn/pricing", models: []pick{
 		{id: "deepseek-ai/DeepSeek-V4-Pro", route: "deepseek-v4-pro"},
@@ -330,6 +351,9 @@ func main() {
 			if m.Price != nil && !pk.free && zero(m.Price) {
 				m.Price = nil
 			}
+			if pk.fix != "" {
+				m.Price = fix(m.Price, pk.fix)
+			}
 			if v.preset == "anthropic" || strings.Contains(pk.id, "anthropic.") {
 				oneHour(m.Price)
 			}
@@ -354,6 +378,36 @@ func main() {
 	if missing > 0 {
 		os.Exit(1)
 	}
+}
+
+// fix lays the rates of f, toll's price as JSON, over p.
+func fix(p *toll.Price, f string) *toll.Price {
+	var over toll.Price
+	if err := json.Unmarshal([]byte(f), &over); err != nil {
+		log.Fatalf("fix %s: %v", f, err)
+	}
+	if p == nil {
+		p = &toll.Price{}
+	}
+	if p.Rates == nil {
+		p.Rates = map[toll.Meter]toll.Rate{}
+	}
+	maps.Copy(p.Rates, over.Rates)
+	for _, t := range over.Tiers {
+		i := slices.IndexFunc(p.Tiers, func(have toll.Tier) bool { return have.Above == t.Above })
+		if i < 0 {
+			p.Tiers = append(p.Tiers, t)
+			continue
+		}
+		maps.Copy(p.Tiers[i].Rates, t.Rates)
+	}
+	for name, st := range over.ServiceTiers {
+		if p.ServiceTiers == nil {
+			p.ServiceTiers = map[string]toll.ServiceTier{}
+		}
+		p.ServiceTiers[name] = st
+	}
+	return p
 }
 
 func zero(p *toll.Price) bool {
