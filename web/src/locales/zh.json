@@ -485,7 +485,8 @@
     "rpm": "每分钟请求数",
     "tpm": "每分钟 token 数",
     "concurrencyHint": "填 0 时仍受应用和成员的并发上限约束。",
-    "adminKey": "管理员密钥：可使用管理 API 和本控制台"
+    "adminKey": "管理员密钥：可使用管理 API 和本控制台",
+    "admin": "管理员"
   },
   "applications": {
     "description": "应用决定其密钥可以使用哪些模型；项目用于按组统计用量和设置预算。",
@@ -580,7 +581,11 @@
     "whyPassedOver": "目标被跳过的原因",
     "recentActivity": "最近路由事件",
     "recentNote": "查看过去一小时内最近 500 个请求中的等待、重试、跳过和失败。",
-    "noEvents": "这段时间没有路由事件。"
+    "noEvents": "这段时间没有路由事件。",
+    "targetNote": "某条路由下每个供应商模型当前的状态。",
+    "pickRoute": "选择路由",
+    "pickRouteNote": "选择一条路由，查看它的哪些供应商模型当前可以接收请求。",
+    "pastHourNote": "过去一小时的路由事件，按原因统计。"
   },
   "alerts": {
     "description": "当供应商或凭据停用、预算或额度不足、密钥即将过期时，weir 调用的 Webhook。",
@@ -609,7 +614,9 @@
   "me": {
     "budgets": "我的预算",
     "keys": "我的密钥",
-    "revokeConfirm": "吊销密钥 {{name}}？"
+    "revokeConfirm": "吊销密钥 {{name}}？",
+    "whoIn": "{{name}}，应用 {{application}}",
+    "usage": "我的用量"
   },
   "range": {
     "label": "时间范围",

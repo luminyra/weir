@@ -25,11 +25,13 @@ import { perMillion, rate, tokens } from "@/lib/presets";
 import { presetModelsQuery, providersQuery } from "@/lib/queries";
 import { required } from "@/lib/schemas";
 
+// A price from the preset is the usual case and stays plain text; any
+// other source is marked, your own most strongly.
 const sources = {
-  custom: "default",
+  custom: "outline",
   catalog_file: "secondary",
   synced: "secondary",
-  preset: "success",
+  preset: "secondary",
   litellm_file: "secondary",
 } as const;
 
@@ -73,7 +75,7 @@ export function KnownModels({ onOverride }: { onOverride: (m: Model) => void }) 
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.model")} />,
       cell: ({ row: { original: m } }) => (
         <div className="flex min-w-0 flex-col">
-          <code className="font-mono text-[13px]">{m.model}</code>
+          <span>{m.model}</span>
           <span className="truncate text-xs text-muted-foreground">{[m.info.name && m.info.name !== m.model ? m.info.name : "", m.kind ?? ""].filter(Boolean).join(" · ") || " "}</span>
         </div>
       ),
@@ -94,7 +96,7 @@ export function KnownModels({ onOverride }: { onOverride: (m: Model) => void }) 
       cell: ({ row: { original: m } }) =>
         m.price_source ? (
           <Hint content={m.price_source === "preset" ? t("models.checked", { day: m.checked }) : t("models.wins")}>
-            <Badge variant={sources[m.price_source]}>{t(`models.sources.${m.price_source}`)}</Badge>
+            {m.price_source === "preset" ? <span className="text-muted-foreground">{t(`models.sources.${m.price_source}`)}</span> : <Badge variant={sources[m.price_source]}>{t(`models.sources.${m.price_source}`)}</Badge>}
           </Hint>
         ) : (
           <Badge variant="warning">{t("common.unpriced")}</Badge>
@@ -107,9 +109,9 @@ export function KnownModels({ onOverride }: { onOverride: (m: Model) => void }) 
         m.routes?.length ? (
           <span className="flex flex-wrap gap-1">
             {m.routes.map((r) => (
-              <code key={r} className="font-mono text-[13px]">
+              <span key={r}>
                 {r}
-              </code>
+              </span>
             ))}
           </span>
         ) : (
@@ -207,7 +209,7 @@ function UsePresets({ form, models, providers, onClose }: { form: UseFormReturn<
         <ul className="flex max-h-64 flex-col divide-y overflow-y-auto rounded-lg border">
           {models?.map((m) => (
             <li key={m.model} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-              <code className="font-mono text-[13px]">{m.route}</code>
+              <span>{m.route}</span>
               <span className="truncate text-xs text-muted-foreground">→ {m.model}</span>
             </li>
           ))}

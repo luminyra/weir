@@ -120,7 +120,7 @@
     "home": "Go to the overview"
   },
   "overview": {
-    "unrouted": "unrouted",
+    "unrouted": "Unrouted",
     "moreModels_one": "{{count}} more model",
     "moreModels_other": "{{count}} more models",
     "failed_one": "{{value}} request",
@@ -145,7 +145,7 @@
     "busiestRoutes": "Busiest routes",
     "budgetsAndAllowances": "Budgets and allowances",
     "allRoom": "Every budget and allowance has room.",
-    "readFailed": "read failed",
+    "readFailed": "Read failed",
     "range": "{{from}} to {{to}}, in UTC days.",
     "attention_one": "{{count}} thing needs attention",
     "attention_other": "{{count}} things need attention",
@@ -406,10 +406,10 @@
     "known": "Built-in models",
     "yours": "Your prices",
     "sources": {
-      "custom": "custom",
-      "catalog_file": "catalog file",
-      "synced": "synced",
-      "preset": "built-in",
+      "custom": "Yours",
+      "catalog_file": "Catalog file",
+      "synced": "Synced",
+      "preset": "Built-in",
       "litellm_file": "LiteLLM file"
     },
     "listedCNY": "Listed at {{price}} per million; pricing.cny_per_usd converts it.",
@@ -436,8 +436,8 @@
     "takenSkipped": "A route whose name is taken is skipped.",
     "maxOutput": "Max output",
     "removeConfirm": "Remove {{name}}'s settings? Its price falls back to the catalog.",
-    "fallbackPrice": "fallback price",
-    "refusedUnderBudgets": "refused under budgets",
+    "fallbackPrice": "Fallback price",
+    "refusedUnderBudgets": "Refused under budgets",
     "setPrice": "Set price",
     "add": "Add model",
     "unpricedTitle": "Routed models without a price",
@@ -451,15 +451,15 @@
   },
   "members": {
     "description": "The people who use the gateway. Usage, budgets and keys belong to members.",
-    "you": "you",
+    "you": "You",
     "email": "Email",
     "role": "Role",
     "roles": {
-      "admin": "admin",
-      "member": "member"
+      "admin": "Admin",
+      "member": "Member"
     },
-    "disabled": "disabled",
-    "active": "active",
+    "disabled": "Disabled",
+    "active": "Active",
     "makeMember": "Make member",
     "makeAdmin": "Make admin",
     "deleteConfirm": "Delete {{name}}? Their keys stop working; their usage stays in the log.",
@@ -469,10 +469,10 @@
   },
   "keys": {
     "description": "API keys for clients. Each belongs to a member and an application; weir stores only a hash.",
-    "revoked": "revoked",
-    "expired": "expired",
-    "expires": "expires {{when}}",
-    "active": "active",
+    "revoked": "Revoked",
+    "expired": "Expired",
+    "expires": "Expires {{when}}",
+    "active": "Active",
     "noModels": "No models",
     "allModels": "All models",
     "inherits": "Inherits application grants",
@@ -493,7 +493,8 @@
     "rpm": "Requests per minute",
     "tpm": "Tokens per minute",
     "concurrencyHint": "Zero leaves this key subject to its application and member limits.",
-    "adminKey": "Admin key: may use the admin API and this console"
+    "adminKey": "Admin key: may use the admin API and this console",
+    "admin": "Admin"
   },
   "applications": {
     "description": "Applications grant models to their keys. Projects group keys for usage and budgets.",
@@ -523,10 +524,10 @@
       "24h": "rolling 24h"
     },
     "kinds": {
-      "member": "member",
-      "key": "key",
-      "application": "application",
-      "project": "project"
+      "member": "Member",
+      "key": "Key",
+      "application": "Application",
+      "project": "Project"
     },
     "reserved": "reserved",
     "who": "Who",
@@ -536,7 +537,7 @@
     "limitCount_one": "{{count}} limit",
     "limitCount_other": "{{count}} limits",
     "near": "Near their limit",
-    "nearNote": "at 80% or more",
+    "nearNote": "At 80% or more",
     "fullest": "Fullest",
     "empty": "No budgets: spending is unlimited.",
     "of": "Budget of {{name}}",
@@ -577,9 +578,9 @@
     "noCapped": "No capped credentials",
     "fullCredentials": "Full credentials",
     "routingEvents": "Routing events",
-    "pastHour": "past hour",
+    "pastHour": "In the past hour",
     "asOf": "As of",
-    "refreshes": "refreshes every 15 s",
+    "refreshes": "Refreshes every 15 s",
     "upstreamCapacity": "Upstream capacity",
     "upstreamNote": "In-flight counts cover capped credentials across all replicas.",
     "noLimits": "No credential has a concurrency limit.",
@@ -590,14 +591,18 @@
     "whyPassedOver": "Why targets were passed over",
     "recentActivity": "Recent routing activity",
     "recentNote": "Waits, retries, skips and failures from the latest 500 requests in the past hour.",
-    "noEvents": "No routing events in this window."
+    "noEvents": "No routing events in this window.",
+    "targetNote": "How each provider model of a route stands now.",
+    "pickRoute": "Pick a route",
+    "pickRouteNote": "Pick a route to see which of its provider models can take a request now.",
+    "pastHourNote": "Routing events in the past hour, by reason."
   },
   "alerts": {
     "description": "Webhooks weir calls when a provider or credential turns off, a budget or allowance runs low, or a key is about to expire.",
     "format": "Format",
-    "all": "all",
+    "all": "All",
     "events": "Events",
-    "delivered": "delivered",
+    "delivered": "Delivered",
     "sendTest": "Send test",
     "deleteConfirm": "Delete alert endpoint {{name}}?",
     "add": "Add endpoint",
@@ -619,7 +624,9 @@
   "me": {
     "budgets": "My budgets",
     "keys": "My keys",
-    "revokeConfirm": "Revoke key {{name}}?"
+    "revokeConfirm": "Revoke key {{name}}?",
+    "whoIn": "{{name}} in {{application}}",
+    "usage": "Your usage"
   },
   "range": {
     "label": "Range",

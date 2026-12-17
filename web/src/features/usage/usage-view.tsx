@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { Activity, CircleDollarSign, Coins, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -11,8 +10,8 @@ import { columns } from "@/components/data-table/features";
 import { DateRangePicker } from "@/components/date-picker";
 import { ErrorAlert } from "@/components/error-alert";
 import { type Option, SelectDropdown } from "@/components/select-dropdown";
-import { StatCard } from "@/components/stat-card";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Figure, Figures, Section } from "@/components/section";
+import { Card } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Hint } from "@/components/when";
@@ -97,11 +96,11 @@ export function UsageView({ path, groups, filter, onFilter }: { path: string; gr
     col.accessor((r) => r.name || r.group, {
       id: "group",
       header: ({ column }) => <DataTableColumnHeader column={column} title={byLabel} />,
-      cell: ({ row: { original: r } }) => (r.name ? <Hint content={r.group}>{r.name}</Hint> : <code className="font-mono text-[13px]">{r.group || "—"}</code>),
+      cell: ({ row: { original: r } }) => (r.name ? <Hint content={r.group}>{r.name}</Hint> : by === "key" || by === "session" ? <code className="font-mono text-xs">{r.group || "—"}</code> : <span className="font-medium">{r.group || "—"}</span>),
     }),
     number("requests", t("common.requests")),
     col.accessor("errors", {
-      header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.errors")} />,
+      header: ({ column }) => <DataTableColumnHeader column={column} title={t("usage.failed")} />,
       cell: ({ getValue }) => (getValue() ? <span className="text-destructive">{count(getValue())}</span> : <span className="text-muted-foreground">0</span>),
       meta: { align: "right" },
     }),
@@ -116,7 +115,7 @@ export function UsageView({ path, groups, filter, onFilter }: { path: string; gr
       cell: ({ row: { original: r } }) => (
         <span className="inline-flex items-center justify-end gap-2">
           <span className="hidden h-1 w-12 overflow-hidden rounded-full bg-muted sm:inline-block" aria-hidden="true">
-            <span className="block h-full w-(--share) rounded-full bg-primary" style={{ "--share": `${totalCost ? (Number(r.cost) / totalCost) * 100 : 0}%` } as React.CSSProperties} />
+            <span className="block h-full w-(--share) rounded-full bg-flow" style={{ "--share": `${totalCost ? (Number(r.cost) / totalCost) * 100 : 0}%` } as React.CSSProperties} />
           </span>
           {money(r.cost)}
         </span>
@@ -127,7 +126,7 @@ export function UsageView({ path, groups, filter, onFilter }: { path: string; gr
   const groupItems: Option[] = groups.map((g) => ({ value: g, label: t(`usage.by.${g}`) }));
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-end gap-3">
         <Field className="w-auto">
           <FieldLabel>{t("usage.range")}</FieldLabel>
@@ -139,11 +138,10 @@ export function UsageView({ path, groups, filter, onFilter }: { path: string; gr
         </Field>
       </div>
       <ErrorAlert error={summary.error ?? daily.error} />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard icon={Activity} loading={summary.isPending} label={t("common.requests")} value={count(summary.data?.total_requests ?? 0)} />
-        <StatCard icon={CircleDollarSign} loading={summary.isPending} label={t("common.cost")} value={money(summary.data?.total_cost ?? "0")} />
-        <StatCard
-          icon={Coins}
+      <Figures>
+        <Figure loading={summary.isPending} label={t("common.requests")} value={count(summary.data?.total_requests ?? 0)} />
+        <Figure loading={summary.isPending} label={t("common.cost")} value={money(summary.data?.total_cost ?? "0")} />
+        <Figure
           loading={summary.isPending}
           label={t("usage.measure.tokens")}
           value={count(tokens)}
@@ -158,47 +156,39 @@ export function UsageView({ path, groups, filter, onFilter }: { path: string; gr
               : undefined
           }
         />
-        <StatCard icon={TriangleAlert} loading={summary.isPending} label={t("common.errors")} value={count(errors)} sub={percent(errors, summary.data?.total_requests ?? 0)} />
-      </div>
-      <Card>
-        <CardHeader>
-          <CardTitle>{split ? t("usage.perDayBy", { by: byLabel }) : t("usage.perDay")}</CardTitle>
-          <CardAction>
-            <ToggleGroup variant="outline" size="sm" spacing={0} aria-label={t("usage.measureLabel")} value={[measure]} onValueChange={(v) => v[0] && setMeasure(v[0] as Measure)}>
-              {(Object.keys(measures) as Measure[]).map((k) => (
-                <ToggleGroupItem key={k} value={k}>
-                  {t(`usage.measure.${k}`)}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          </CardAction>
-        </CardHeader>
-        <CardContent>
-          <TimeChart data={stack.data} series={stack.series} kind="bar" loading={daily.isPending} format={m.format} height={240} empty={t("usage.noRequests")} />
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("usage.tokensPerDay")}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <TimeChart
-            data={[...tokenDays.values()]}
-            kind="area"
-            stacked
-            loading={daily.isPending}
-            series={[
-              { key: "input", label: t("usage.input"), color: color(0) },
-              { key: "cacheRead", label: t("usage.cacheRead"), color: color(1) },
-              { key: "cacheWrite", label: t("usage.cacheWrite"), color: color(2) },
-              { key: "output", label: t("usage.output"), color: color(3) },
-            ]}
-            format={(v) => count(v)}
-            height={200}
-            empty={t("usage.noTokens")}
-          />
-        </CardContent>
-      </Card>
+        <Figure loading={summary.isPending} label={t("usage.failed")} value={count(errors)} tone={errors / Math.max(1, summary.data?.total_requests ?? 0) >= 0.05 ? "alert" : undefined} sub={t("usage.failedShare", { share: percent(errors, summary.data?.total_requests ?? 0) })} />
+      </Figures>
+      <Section
+        title={split ? t("usage.perDayBy", { by: byLabel.toLocaleLowerCase() }) : t("usage.perDay")}
+        action={
+          <ToggleGroup variant="outline" size="sm" spacing={0} aria-label={t("usage.measureLabel")} value={[measure]} onValueChange={(v) => v[0] && setMeasure(v[0] as Measure)}>
+            {(Object.keys(measures) as Measure[]).map((k) => (
+              <ToggleGroupItem key={k} value={k}>
+                {t(`usage.measure.${k}`)}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        }
+      >
+        <TimeChart data={stack.data} series={stack.series} kind="bar" loading={daily.isPending} format={m.format} height={260} empty={t("usage.noRequests")} />
+      </Section>
+      <Section title={t("usage.tokensPerDay")}>
+        <TimeChart
+          data={[...tokenDays.values()]}
+          kind="area"
+          stacked
+          loading={daily.isPending}
+          series={[
+            { key: "input", label: t("usage.input"), color: color(0) },
+            { key: "cacheRead", label: t("usage.cacheRead"), color: color(1) },
+            { key: "cacheWrite", label: t("usage.cacheWrite"), color: color(2) },
+            { key: "output", label: t("usage.output"), color: color(3) },
+          ]}
+          format={(v) => count(v)}
+          height={200}
+          empty={t("usage.noTokens")}
+        />
+      </Section>
       <Card className="py-0">
         <DataTable key={by} columns={tableColumns} data={rows} rowId={(r) => r.group} loading={summary.isPending} search={t("common.search")} sorting={[{ id: "requests", desc: true }]} empty={t("usage.noRequests")} />
       </Card>

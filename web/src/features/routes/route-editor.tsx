@@ -212,7 +212,7 @@ function ModelInput({ id, value, onChange, items }: { id: string; value: string;
         <AutocompleteList>
           {(s: Suggestion) => (
             <AutocompleteItem key={s.value} value={s}>
-              <span className="font-mono text-[13px]">{s.value}</span>
+              <span>{s.value}</span>
               <span className="ml-auto text-xs text-muted-foreground tabular-nums">{s.detail}</span>
             </AutocompleteItem>
           )}

@@ -1,13 +1,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
-import { Ban, ExternalLink, FlaskConical, KeyRound, Link2, Pencil, Plus, Power, RefreshCw, Trash2 } from "lucide-react";
+import { Ban, Ellipsis, ExternalLink, FlaskConical, KeyRound, Link2, Pencil, Plus, Power, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
-import { BackLink } from "@/components/back-link";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DataTable } from "@/components/data-table/data-table";
 import { columns } from "@/components/data-table/features";
@@ -16,12 +15,15 @@ import { FormDialog } from "@/components/form-dialog";
 import { FormField } from "@/components/form-field";
 import { InlineNumber } from "@/components/inline-number";
 import { PageHeader } from "@/components/page-header";
+import { Section } from "@/components/section";
+import { Traffic } from "@/components/traffic";
 import { SelectDropdown } from "@/components/select-dropdown";
 import { When } from "@/components/when";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Meter, MeterLabel } from "@/components/ui/meter";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -31,10 +33,13 @@ import { api, type Credential, enc, type Provider, type Quota } from "@/lib/api"
 import { relative } from "@/lib/format";
 import { json, required, whole } from "@/lib/schemas";
 
+import { ProviderState } from "./index";
+
 const route = getRouteApi("/admin/providers/$name");
 
-// ProviderDetail shows one provider: its endpoints, credential pool,
-// quotas and a test request, with its settings and on/off switch.
+// ProviderDetail shows one provider: its endpoints, credential pool and a
+// test request on the left, and how it is doing on the right: its state,
+// its last two weeks of traffic and what is left of its allowances.
 export function ProviderDetail() {
   const { t } = useTranslation();
   const { name } = route.useParams();
@@ -44,23 +49,24 @@ export function ProviderDetail() {
   const quotas = useQuery({ queryKey: ["provider-quota", name], queryFn: () => api.get<{ quotas: Quota[] }>(`${path}/quota`).then((r) => r.quotas ?? []), retry: false });
   const toggle = useMutation({ mutationFn: (disabled: boolean) => api.patch(path, { disabled }) });
   const p = provider.data;
+  const endpoints = Object.entries(p?.resolved_endpoints ?? p?.endpoints ?? {});
   return (
     <>
       <PageHeader
         title={name}
-        description={<BackLink to="/providers">{t("providers.all")}</BackLink>}
+        description={p && (p.preset ? t("providers.fromPreset", { preset: p.preset }) : t("providers.custom"))}
         actions={
           p && (
             <>
               <EditProvider provider={p} path={path} />
               <Button variant="outline" disabled={toggle.isPending} onClick={() => toggle.mutate(!p.disabled)}>
-                {toggle.isPending ? <Spinner /> : <Power />}
+                {toggle.isPending ? <Spinner data-icon="inline-start" /> : <Power data-icon="inline-start" />}
                 {p.disabled ? t("common.turnOn") : t("common.turnOff")}
               </Button>
               <ConfirmDialog
                 trigger={
                   <Button variant="destructive">
-                    <Trash2 />
+                    <Trash2 data-icon="inline-start" />
                     {t("common.delete")}
                   </Button>
                 }
@@ -75,53 +81,60 @@ export function ProviderDetail() {
       <ErrorAlert error={provider.error} className="mb-4" />
       {provider.isPending && <Skeleton className="h-40 w-full" />}
       {p && (
-        <div className="flex flex-col gap-4">
-          {p.disabled && (
-            <Alert variant="destructive">
-              <Ban />
-              <AlertTitle>{t("providers.turnedOff")}</AlertTitle>
-              {(p.disabled_reason || p.disabled_by === "auto") && (
-                <AlertDescription>
-                  {p.disabled_reason}
-                  {p.disabled_by === "auto" && <p>{t("providers.autoOff")}</p>}
-                </AlertDescription>
-              )}
-            </Alert>
-          )}
-          <Card>
-            <CardHeader>
-              <CardTitle>{t("providers.endpoints")}</CardTitle>
-            </CardHeader>
-            <CardContent>
+        <div className="grid items-start gap-10 lg:grid-cols-[minmax(0,1fr)_19rem] lg:gap-8 xl:grid-cols-[minmax(0,1fr)_21rem]">
+          <div className="flex min-w-0 flex-col gap-10">
+            {p.disabled && (
+              <Alert variant="destructive">
+                <Ban />
+                <AlertTitle>{t("providers.turnedOff")}</AlertTitle>
+                {(p.disabled_reason || p.disabled_by === "auto") && (
+                  <AlertDescription>
+                    {p.disabled_reason}
+                    {p.disabled_by === "auto" && <p>{t("providers.autoOff")}</p>}
+                  </AlertDescription>
+                )}
+              </Alert>
+            )}
+            <Section title={t("providers.endpoints")}>
               <dl className="grid grid-cols-[minmax(0,7rem)_1fr] gap-x-4 gap-y-2 text-sm">
-                {Object.entries(p.resolved_endpoints ?? p.endpoints ?? {}).map(([k, u]) => (
+                {endpoints.map(([k, u]) => (
                   <div key={k} className="contents">
                     <dt className="text-muted-foreground">{k}</dt>
-                    <dd className="min-w-0 font-mono text-[13px] break-all">{u}</dd>
+                    <dd className="min-w-0 font-mono text-xs leading-5 break-all">{u}</dd>
                   </div>
                 ))}
                 {p.proxy && (
                   <div className="contents">
                     <dt className="text-muted-foreground">{t("providers.proxy")}</dt>
-                    <dd className="min-w-0 font-mono text-[13px] break-all">{p.proxy}</dd>
+                    <dd className="min-w-0 font-mono text-xs leading-5 break-all">{p.proxy}</dd>
                   </div>
                 )}
               </dl>
-            </CardContent>
-          </Card>
-          {p.preset === "chatgpt-plan" && <ChatGPTLink path={path} />}
-          {p.preset !== "codex" && <Credentials provider={p} path={path} />}
-          {(quotas.data?.length ?? 0) > 0 && <Quotas path={path} quotas={quotas.data ?? []} />}
-          {p.preset === "codex" ? (
-            <Card>
+            </Section>
+            {p.preset !== "codex" && <Credentials provider={p} path={path} />}
+            {p.preset !== "codex" && p.preset !== "chatgpt-plan" && <TestPanel path={path} credentials={p.credentials ?? []} />}
+          </div>
+          <aside className="order-first flex flex-col gap-6 lg:sticky lg:top-20 lg:order-none" aria-label={t("providers.liveStatus")}>
+            <Card size="sm">
               <CardHeader>
-                <CardTitle>{t("providers.chatGPTSignIn")}</CardTitle>
-                <CardDescription>{t("providers.codexTest")}</CardDescription>
+                <CardTitle>{t("providers.liveStatus")}</CardTitle>
+                <CardAction>
+                  <ProviderState p={p} />
+                </CardAction>
               </CardHeader>
+              <CardContent>
+                <Traffic by="provider" name={p.name} />
+              </CardContent>
             </Card>
-          ) : (
-            p.preset !== "chatgpt-plan" && <TestPanel path={path} credentials={p.credentials ?? []} />
-          )}
+            {p.preset === "codex" && (
+              <Alert>
+                <Link2 />
+                <AlertTitle>{t("providers.chatGPTSignIn")}</AlertTitle>
+                <AlertDescription>{t("providers.codexTest")}</AlertDescription>
+              </Alert>
+            )}
+            {(quotas.data?.length ?? 0) > 0 && <Quotas path={path} quotas={quotas.data ?? []} />}
+          </aside>
         </div>
       )}
     </>
@@ -155,15 +168,11 @@ function ChatGPTLink({ path }: { path: string }) {
     },
   });
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("providers.chatGPTAccount")}</CardTitle>
-        <CardAction>
           <FormDialog
             form={form}
             trigger={
               <Button size="sm">
-                <Link2 />
+                <Link2 data-icon="inline-start" />
                 {t("providers.linkChatGPT")}
               </Button>
             }
@@ -200,9 +209,6 @@ function ChatGPTLink({ path }: { path: string }) {
               {(field) => <Textarea {...field} autoComplete="off" spellCheck={false} className="font-mono text-[13px]" />}
             </FormField>
           </FormDialog>
-        </CardAction>
-      </CardHeader>
-    </Card>
   );
 }
 
@@ -216,6 +222,7 @@ function Credentials({ provider, path }: { provider: Provider; path: string }) {
   const base = `${path}/credentials`;
   const [adding, setAdding] = useState(false);
   const [rotating, setRotating] = useState<Credential | null>(null);
+  const [removing, setRemoving] = useState<Credential | null>(null);
   const update = useMutation({ mutationFn: ({ c, patch }: { c: Credential; patch: Record<string, unknown> }) => api.patch(`${base}/${enc(c.label)}`, patch) });
   const save = (c: Credential, patch: Record<string, unknown>) => update.mutateAsync({ c, patch });
   const addForm = useForm({ resolver: zodResolver(credentialSchema), defaultValues: { label: "", secret: "", weight: "", max_concurrency: "" } });
@@ -240,85 +247,88 @@ function Credentials({ provider, path }: { provider: Provider; path: string }) {
     }),
     col.display({
       id: "actions",
+      header: () => <span className="sr-only">{t("common.actions")}</span>,
       meta: { align: "right" },
       cell: ({ row: { original: c } }) => (
-        <div className="flex justify-end gap-1.5">
-          <Button size="sm" variant="outline" onClick={() => save(c, { disabled: !c.disabled })}>
-            {c.disabled ? <Power /> : <Ban />}
-            {c.disabled ? t("common.turnOn") : t("common.turnOff")}
-          </Button>
-          {!chatGPT && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                secretForm.reset({ secret: "" });
-                setRotating(c);
-              }}
-            >
-              <KeyRound />
-              {t("providers.replaceSecret")}
-            </Button>
-          )}
-          <ConfirmDialog
-            trigger={
-              <Button size="sm" variant="destructive">
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("providers.credentialActions", { label: c.label })} />}>
+            <Ellipsis />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-44">
+            <DropdownMenuGroup>
+              <DropdownMenuItem onClick={() => void save(c, { disabled: !c.disabled })}>
+                {c.disabled ? <Power /> : <Ban />}
+                {c.disabled ? t("common.turnOn") : t("common.turnOff")}
+              </DropdownMenuItem>
+              {!chatGPT && (
+                <DropdownMenuItem
+                  onClick={() => {
+                    secretForm.reset({ secret: "" });
+                    setRotating(c);
+                  }}
+                >
+                  <KeyRound />
+                  {t("providers.replaceSecret")}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuItem variant="destructive" onClick={() => setRemoving(c)}>
                 <Trash2 />
                 {t("common.remove")}
-              </Button>
-            }
-            description={t("providers.removeCredential", { label: c.label })}
-            confirmLabel={t("common.remove")}
-            onConfirm={() => api.del(`${base}/${enc(c.label)}`)}
-          />
-        </div>
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
       ),
     }),
   ]);
   return (
-    <Card className="pb-0">
-      <CardHeader>
-        <CardTitle>{t("providers.pool")}</CardTitle>
-        <CardDescription>{chatGPT ? t("providers.poolChatGPT") : t("providers.poolNote")}</CardDescription>
-        {!chatGPT && (
-          <CardAction>
-            <FormDialog
-              form={addForm}
-              trigger={
-                <Button size="sm">
-                  <Plus />
-                  {t("providers.addCredential")}
-                </Button>
-              }
-              open={adding}
-              onOpenChange={(next) => {
-                if (next) addForm.reset();
-                setAdding(next);
-              }}
-              title={t("providers.addCredential")}
-              submitLabel={t("common.add")}
-              done={t("common.done")}
-              onSubmit={(v) => api.post(base, { label: v.label, secret: v.secret, ...(v.weight !== undefined ? { weight: v.weight } : {}), max_concurrency: v.max_concurrency ?? 0 })}
-            >
-              <FormField control={addForm.control} name="label" label={t("providers.label")}>
-                {(field) => <Input {...field} placeholder="team-b" />}
-              </FormField>
-              <FormField control={addForm.control} name="secret" label={t("providers.secret")}>
-                {(field) => <Input {...field} type="password" autoComplete="off" />}
-              </FormField>
-              <FormField control={addForm.control} name="weight" label={t("providers.weight")} description={t("providers.weightHint")}>
-                {(field) => <Input {...field} inputMode="numeric" />}
-              </FormField>
-              <FormField control={addForm.control} name="max_concurrency" label={t("common.concurrency")} description={t("providers.concurrencyHint")}>
-                {(field) => <Input {...field} inputMode="numeric" placeholder="0" />}
-              </FormField>
-            </FormDialog>
-          </CardAction>
-        )}
-      </CardHeader>
-      <div className="border-t">
+    <Section
+      title={chatGPT ? t("providers.chatGPTAccount") : t("providers.pool")}
+      description={chatGPT ? t("providers.poolChatGPT") : t("providers.poolNote")}
+      action={
+        chatGPT ? (
+          <ChatGPTLink path={path} />
+        ) : (
+          <FormDialog
+            form={addForm}
+            trigger={
+              <Button size="sm" variant="outline">
+                <Plus data-icon="inline-start" />
+                {t("providers.addCredential")}
+              </Button>
+            }
+            open={adding}
+            onOpenChange={(next) => {
+              if (next) addForm.reset();
+              setAdding(next);
+            }}
+            title={t("providers.addCredential")}
+            submitLabel={t("common.add")}
+            done={t("providers.credentialAdded")}
+            onSubmit={(v) => api.post(base, { label: v.label, secret: v.secret, ...(v.weight !== undefined ? { weight: v.weight } : {}), max_concurrency: v.max_concurrency ?? 0 })}
+          >
+            <FormField control={addForm.control} name="label" label={t("providers.label")}>
+              {(field) => <Input {...field} placeholder="team-b" />}
+            </FormField>
+            <FormField control={addForm.control} name="secret" label={t("providers.secret")}>
+              {(field) => <Input {...field} type="password" autoComplete="off" />}
+            </FormField>
+            <FormField control={addForm.control} name="weight" label={t("providers.weight")} description={t("providers.weightHint")}>
+              {(field) => <Input {...field} inputMode="numeric" />}
+            </FormField>
+            <FormField control={addForm.control} name="max_concurrency" label={t("common.concurrency")} description={t("providers.concurrencyHint")}>
+              {(field) => <Input {...field} inputMode="numeric" placeholder="0" />}
+            </FormField>
+          </FormDialog>
+        )
+      }
+    >
+      <Card className="py-0">
         <DataTable columns={cols} rowId={(c) => c.id} data={provider.credentials ?? []} empty={chatGPT ? t("providers.noAccounts") : t("providers.noCredentials")} />
-      </div>
+      </Card>
       <FormDialog
         form={secretForm}
         open={rotating !== null}
@@ -331,7 +341,14 @@ function Credentials({ provider, path }: { provider: Provider; path: string }) {
           {(field) => <Input {...field} type="password" autoComplete="off" />}
         </FormField>
       </FormDialog>
-    </Card>
+      <ConfirmDialog
+        open={removing !== null}
+        onOpenChange={(next) => !next && setRemoving(null)}
+        description={t("providers.removeCredential", { label: removing?.label ?? "" })}
+        confirmLabel={t("common.remove")}
+        onConfirm={() => api.del(`${base}/${enc(removing?.label ?? "")}`)}
+      />
+    </Section>
   );
 }
 
@@ -340,46 +357,44 @@ function Credentials({ provider, path }: { provider: Provider; path: string }) {
 function Quotas({ path, quotas }: { path: string; quotas: Quota[] }) {
   const { t } = useTranslation();
   const refresh = useMutation({ mutationFn: () => api.post(`${path}/quota/refresh`) });
-  const col = columns<Quota>();
-  const cols = col.columns([
-    col.accessor((q) => q.credential ?? "", { id: "credential", header: t("providers.credential"), cell: ({ getValue }) => <span className="font-medium">{getValue()}</span> }),
-    col.display({
-      id: "allowance",
-      header: t("providers.allowance"),
-      cell: ({ row: { original: q } }) =>
-        q.error ? (
-          <span className="text-destructive">{q.error}</span>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {(q.windows ?? []).map((w) => (
-              <Meter key={w.name} value={w.used} max={w.limit}>
-                <MeterLabel>
-                  <span>{w.name}</span>
-                  <span>{w.resets_at ? t("providers.renews", { when: relative(w.resets_at) }) : ""}</span>
-                </MeterLabel>
-              </Meter>
-            ))}
-            {q.balance !== undefined && <span>{t("providers.balance", { value: `${q.balance.toLocaleString()} ${q.currency ?? ""}`.trim() })}</span>}
-          </div>
-        ),
-    }),
-    col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: q } }) => (q.exhausted ? <Badge variant="destructive">{t("common.spent")}</Badge> : <Badge variant="success">{t("providers.available")}</Badge>) }),
-    col.display({ id: "read", header: t("providers.read"), cell: ({ row: { original: q } }) => <When value={q.read_at} ago /> }),
-  ]);
   return (
-    <Card className="pb-0">
+    <Card size="sm">
       <CardHeader>
         <CardTitle>{t("providers.quotas")}</CardTitle>
         <CardAction>
-          <Button size="sm" variant="outline" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
-            {refresh.isPending ? <Spinner /> : <RefreshCw />}
+          <Button size="sm" variant="ghost" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
+            {refresh.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
             {t("providers.readNow")}
           </Button>
         </CardAction>
       </CardHeader>
-      <div className="border-t">
-        <DataTable columns={cols} rowId={(q) => q.credential_id ?? q.credential ?? ""} data={quotas} />
-      </div>
+      <CardContent>
+        <ul className="flex flex-col gap-4">
+          {quotas.map((q) => (
+            <li key={q.credential_id ?? q.credential} className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate font-medium">{q.credential}</span>
+                {q.error ? <Badge variant="destructive">{t("overview.readFailed")}</Badge> : q.exhausted ? <Badge variant="destructive">{t("common.spent")}</Badge> : <Badge variant="success">{t("providers.available")}</Badge>}
+              </div>
+              {q.error && <p className="line-clamp-3 text-xs break-words text-destructive">{q.error}</p>}
+              {(q.windows ?? []).map((w) => (
+                <Meter key={w.name} value={w.used} max={w.limit}>
+                  <MeterLabel>
+                    <span>{w.name}</span>
+                    <span>{w.resets_at ? t("providers.renews", { when: relative(w.resets_at) }) : ""}</span>
+                  </MeterLabel>
+                </Meter>
+              ))}
+              {q.balance !== undefined && <span className="text-sm tabular-nums">{t("providers.balance", { value: `${q.balance.toLocaleString()} ${q.currency ?? ""}`.trim() })}</span>}
+              {q.read_at && (
+                <span className="text-xs text-muted-foreground">
+                  {t("providers.readAgo")} <When value={q.read_at} ago />
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </CardContent>
     </Card>
   );
 }
@@ -402,11 +417,7 @@ function TestPanel({ path, credentials }: { path: string; credentials: Credentia
   const form = useForm({ resolver: zodResolver(testSchema), defaultValues: { model: "", credential: "" } });
   const test = useMutation({ meta: { inline: true }, mutationFn: (v: z.output<typeof testSchema>) => api.post<{ results: ProbeResult[] }>(`${path}/test`, v).then((r) => r.results) });
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("providers.test")}</CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
+    <Section title={t("providers.test")} description={t("providers.testNote")}>
         <form noValidate className="flex flex-wrap items-start gap-3" onSubmit={form.handleSubmit((v) => test.mutate(v))}>
           <FormField control={form.control} name="model" label={t("common.model")} className="min-w-56 flex-1">
             {(field) => <Input {...field} placeholder="claude-sonnet-4-5" />}
@@ -416,19 +427,19 @@ function TestPanel({ path, credentials }: { path: string; credentials: Credentia
               {(field) => <SelectDropdown id={field.id} value={field.value} onChange={field.onChange} items={[{ value: "", label: t("providers.any") }, ...credentials.map((c) => ({ value: c.label, label: c.label }))]} />}
             </FormField>
           )}
-          <Button type="submit" className="sm:mt-[1.375rem]" disabled={test.isPending}>
-            {test.isPending ? <Spinner /> : <FlaskConical />}
+          <Button type="submit" variant="outline" className="sm:mt-[1.375rem]" disabled={test.isPending}>
+            {test.isPending ? <Spinner data-icon="inline-start" /> : <FlaskConical data-icon="inline-start" />}
             {test.isPending ? t("providers.testing") : t("providers.sendTest")}
           </Button>
         </form>
         <ErrorAlert error={test.error} />
         {test.data && (
-          <ul className="divide-y rounded-lg border">
+          <ul className="divide-y rounded-lg border bg-card">
             {test.data.map((r) => (
               <li key={r.dialect + r.url} className="flex flex-col gap-1 px-4 py-2.5 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant={r.ok ? "success" : "destructive"}>{r.ok ? "OK" : r.status || t("common.failed")}</Badge>
-                  <code className="font-mono text-[13px]">{r.dialect}</code>
+                  <span>{r.dialect}</span>
                   <span className="text-muted-foreground tabular-nums">{r.latency_ms} ms</span>
                 </div>
                 {(r.output || r.error) && <p className={r.ok ? "text-muted-foreground" : "text-destructive"}>{r.output || r.error}</p>}
@@ -436,8 +447,7 @@ function TestPanel({ path, credentials }: { path: string; credentials: Credentia
             ))}
           </ul>
         )}
-      </CardContent>
-    </Card>
+    </Section>
   );
 }
 

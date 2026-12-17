@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Gauge, Pencil, Plus, ShieldCheck, Trash2, Wallet, X } from "lucide-react";
+import { Pencil, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { type Control, useFieldArray, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -15,7 +15,7 @@ import { FormDialog } from "@/components/form-dialog";
 import { FormField } from "@/components/form-field";
 import { PageHeader } from "@/components/page-header";
 import { SelectDropdown } from "@/components/select-dropdown";
-import { StatCard } from "@/components/stat-card";
+import { Figure, Figures } from "@/components/section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -108,18 +108,18 @@ export function Budgets() {
         description={t("budgets.description")}
         actions={
           <Button onClick={() => edit("new")}>
-            <Plus />
+            <Plus data-icon="inline-start" />
             {t("budgets.set")}
           </Button>
         }
       />
       <ErrorAlert error={list.error} className="mb-4" />
       {(list.data?.length ?? 0) > 0 && (
-        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3">
-          <StatCard icon={ShieldCheck} label={t("nav.pages.budgets")} value={list.data?.length ?? 0} sub={t("budgets.limitCount", { count: limits.length })} />
-          <StatCard icon={Gauge} label={t("budgets.near")} value={near} sub={t("budgets.nearNote")} />
-          <StatCard icon={Wallet} label={t("budgets.fullest")} value={fullest ? percent(fullest.used, fullest.max) : "—"} sub={fullest ? `${fullest.name} · ${windowName(fullest.window)}` : undefined} />
-        </div>
+        <Figures className="mb-6 lg:grid-cols-3">
+          <Figure label={t("nav.pages.budgets")} value={list.data?.length ?? 0} sub={t("budgets.limitCount", { count: limits.length })} />
+          <Figure label={t("budgets.near")} value={near} tone={near > 0 ? "alert" : undefined} sub={t("budgets.nearNote")} />
+          <Figure label={t("budgets.fullest")} value={fullest ? percent(fullest.used, fullest.max) : "—"} sub={fullest ? `${fullest.name}, ${windowName(fullest.window)}` : undefined} />
+        </Figures>
       )}
       <Card className="py-0">
         <DataTable columns={cols} rowId={(b) => b.subject} data={list.data} loading={list.isPending} search={t("common.search")} empty={t("budgets.empty")} />

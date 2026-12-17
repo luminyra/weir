@@ -16,7 +16,8 @@ import { FormField } from "@/components/form-field";
 import { PageHeader } from "@/components/page-header";
 import { SecretDialog } from "@/components/secret-dialog";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Section } from "@/components/section";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useSession } from "@/context/session";
 import { LimitMeter, useWindowName } from "@/features/budgets/limits";
@@ -64,7 +65,7 @@ export function Me() {
           <ConfirmDialog
             trigger={
               <Button size="sm" variant="destructive">
-                <Ban />
+                <Ban data-icon="inline-start" />
                 {t("keys.revoke")}
               </Button>
             }
@@ -77,30 +78,22 @@ export function Me() {
   ]);
   return (
     <>
-      <PageHeader title={t("nav.pages.me")} description={`${me.member.name}${me.application ? ` · ${me.application.name}` : ""}`} />
-      <div className="flex flex-col gap-4">
-        {(budgets.data?.length ?? 0) > 0 && (
-          <Card>
-            <CardHeader>
-              <CardTitle>{t("me.budgets")}</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4">{budgets.data?.flatMap((b) => b.limits.map((l) => <LimitMeter key={b.subject + l.window} limit={l} label={`${subject(b)} · ${windowName(l.window)}`} />))}</CardContent>
-          </Card>
-        )}
-        <Card className="pb-0">
-          <CardHeader>
-            <CardTitle>{t("me.keys")}</CardTitle>
-            <CardAction>
-              <CreateKey onCreated={setSecret} />
-            </CardAction>
-          </CardHeader>
-          <div className="border-t">
-            <ErrorAlert error={keys.error ?? budgets.error} className="m-4 w-auto" />
+      <PageHeader title={t("nav.pages.me")} description={me.application ? t("me.whoIn", { name: me.member.name, application: me.application.name }) : me.member.name} />
+      <ErrorAlert error={keys.error ?? budgets.error} className="mb-4" />
+      <div className={(budgets.data?.length ?? 0) > 0 ? "grid gap-10 lg:grid-cols-12 lg:gap-8" : "grid"}>
+        <Section className="lg:col-span-7" title={t("me.keys")} action={<CreateKey onCreated={setSecret} />}>
+          <Card className="py-0">
             <DataTable columns={cols} rowId={(k) => k.id} data={keys.data} loading={keys.isPending} />
-          </div>
-        </Card>
+          </Card>
+        </Section>
+        {(budgets.data?.length ?? 0) > 0 && (
+          <Section className="lg:col-span-5" title={t("me.budgets")}>
+            <div className="flex flex-col gap-4">{budgets.data?.flatMap((b) => b.limits.map((l) => <LimitMeter key={b.subject + l.window} limit={l} label={`${subject(b)}, ${windowName(l.window)}`} />))}</div>
+          </Section>
+        )}
       </div>
-      <div className="mt-6">
+      <div className="mt-10">
+        <h2 className="mb-3 text-section">{t("me.usage")}</h2>
         <UsageView path="/weir/v1/me/usage" groups={own} filter={filter} onFilter={(search) => navigate({ search, replace: true })} />
       </div>
       <SecretDialog value={secret} onClose={() => setSecret(null)} />
@@ -120,7 +113,7 @@ function CreateKey({ onCreated }: { onCreated: (secret: string) => void }) {
       form={form}
       trigger={
         <Button size="sm">
-          <Plus />
+          <Plus data-icon="inline-start" />
           {t("keys.create")}
         </Button>
       }

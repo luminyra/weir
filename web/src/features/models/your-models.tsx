@@ -34,7 +34,7 @@ export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
   const rate = (meter: string, title: string) =>
     col.accessor((m) => Number(rateOf(m, meter) ?? -1), { id: meter, header: ({ column }) => <DataTableColumnHeader column={column} title={title} />, meta: { align: "right" }, cell: ({ row }) => money(rateOf(row.original, meter)) });
   const cols = col.columns([
-    col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.model")} />, cell: ({ getValue }) => <code className="font-mono text-[13px]">{getValue()}</code> }),
+    col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.model")} />, cell: ({ getValue }) => <span>{getValue()}</span> }),
     rate("input_tokens", t("models.inputPerM")),
     rate("output_tokens", t("models.outputPerM")),
     rate("cache_read_tokens", t("models.cacheReadPerM")),
@@ -77,8 +77,8 @@ export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
 
   const ucol = columns<Unpriced>();
   const unpricedCols = ucol.columns([
-    ucol.accessor("route", { header: t("common.route"), cell: ({ getValue }) => <code className="font-mono text-[13px]">{getValue()}</code> }),
-    ucol.display({ id: "target", header: t("routes.providerModel"), cell: ({ row: { original: u } }) => <code className="font-mono text-[13px]">{`${u.provider}/${u.model}`}</code> }),
+    ucol.accessor("route", { header: t("common.route"), cell: ({ getValue }) => <span>{getValue()}</span> }),
+    ucol.display({ id: "target", header: t("routes.providerModel"), cell: ({ row: { original: u } }) => <span>{`${u.provider}/${u.model}`}</span> }),
     ucol.display({ id: "effect", cell: ({ row: { original: u } }) => (u.fallback ? <Badge variant="warning">{t("models.fallbackPrice")}</Badge> : <Badge variant="destructive">{t("models.refusedUnderBudgets")}</Badge>) }),
     ucol.display({
       id: "actions",

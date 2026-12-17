@@ -8,7 +8,7 @@ import { DataTable } from "@/components/data-table/data-table";
 import { columns } from "@/components/data-table/features";
 import { ErrorAlert } from "@/components/error-alert";
 import { PageHeader } from "@/components/page-header";
-import { Badge } from "@/components/ui/badge";
+import { TrafficCell, useTraffic } from "@/components/traffic";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { Route, Target } from "@/lib/api";
@@ -16,12 +16,13 @@ import { routesQuery } from "@/lib/queries";
 
 import { RouteEditor } from "./route-editor";
 
-const describe = (x: Target) => (x.route ? `→ ${x.route}` : `${x.provider}/${x.model}`);
+const describe = (x: Target) => (x.route ? `→ ${x.route}` : `${x.provider} / ${x.model}`);
 
 // Routes lists the model names clients ask for.
 export function Routes() {
   const { t } = useTranslation();
   const list = useQuery(routesQuery);
+  const traffic = useTraffic("route");
   const col = columns<Route>();
   const cols = col.columns([
     col.accessor("name", {
@@ -32,8 +33,8 @@ export function Routes() {
         </Link>
       ),
     }),
-    col.accessor("kind", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("routes.kind")} />, cell: ({ getValue }) => <Badge variant="secondary">{getValue()}</Badge> }),
-    col.accessor("strategy", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("routes.strategy")} />, cell: ({ getValue }) => <code className="font-mono text-[13px]">{getValue()}</code> }),
+    col.accessor("kind", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("routes.kind")} />, cell: ({ getValue }) => <span className="text-muted-foreground">{getValue()}</span> }),
+    col.accessor("strategy", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("routes.strategy")} />, cell: ({ getValue }) => <span>{getValue()}</span> }),
     col.accessor((r) => r.targets.map(describe).join(", "), {
       id: "targets",
       header: t("routes.targets"),
@@ -43,6 +44,12 @@ export function Routes() {
           {r.targets.length > 3 ? ` +${r.targets.length - 3}` : ""}
         </span>
       ),
+    }),
+    col.accessor((r) => traffic.of(r.name).requests, {
+      id: "traffic",
+      header: ({ column }) => <DataTableColumnHeader column={column} title={t("traffic.last14")} />,
+      cell: ({ row }) => <TrafficCell {...traffic.of(row.original.name)} />,
+      meta: { align: "right" },
     }),
   ]);
   return (

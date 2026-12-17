@@ -10,7 +10,8 @@ import { ErrorAlert } from "@/components/error-alert";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardHeader, CardTitle } from "@/components/ui/card";
+import { Section } from "@/components/section";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { When } from "@/components/when";
 import { groupings, UsageView } from "@/features/usage/usage-view";
@@ -47,13 +48,13 @@ function RecentRequests() {
   const col = columns<UsageRecord>();
   const recordColumns = col.columns([
     col.display({ id: "time", header: t("common.time"), cell: ({ row }) => <When value={row.original.created_at} /> }),
-    col.display({ id: "route", header: t("common.route"), cell: ({ row }) => <code className="font-mono text-[13px] whitespace-nowrap">{row.original.route ?? "—"}</code> }),
+    col.display({ id: "route", header: t("common.route"), cell: ({ row }) => <span className="whitespace-nowrap">{row.original.route ?? "—"}</span> }),
     col.display({
       id: "served",
       header: t("usage.servedBy"),
       cell: ({ row: { original: r } }) => (
         <span className="flex flex-col leading-tight whitespace-nowrap">
-          <code className="font-mono text-[13px]">{r.upstream_model || "—"}</code>
+          <span>{r.upstream_model || "—"}</span>
           <span className="text-xs text-muted-foreground">{[r.provider, r.credential].filter(Boolean).join(" · ")}</span>
         </span>
       ),
@@ -74,18 +75,21 @@ function RecentRequests() {
     col.display({ id: "cost", header: t("common.cost"), cell: ({ row: { original: r } }) => (r.unpriced ? <Badge variant="warning">{t("common.unpriced")}</Badge> : money(r.cost)), meta: { align: "right" } }),
   ]);
   return (
-    <Card className="mt-6 gap-0 pb-0">
-      <CardHeader className="border-b">
-        <CardTitle>{t("usage.recent")}</CardTitle>
-        <CardAction className="flex items-center gap-2">
+    <Section
+      className="mt-10"
+      title={t("usage.recent")}
+      action={
+        <div className="flex items-center gap-2">
           <Input className="h-8 w-44" aria-label={t("usage.filterSession")} placeholder={t("usage.filterSession")} value={session} onChange={(e) => setSession(e.target.value)} />
           <Button variant="outline" size="sm" onClick={() => log.refetch()} disabled={log.isFetching}>
-            <RefreshCw />
+            <RefreshCw data-icon="inline-start" className={log.isFetching ? "animate-spin" : undefined} />
             {t("common.refresh")}
           </Button>
-        </CardAction>
-      </CardHeader>
-      <ErrorAlert error={log.error} className="m-4 w-auto" />
+        </div>
+      }
+    >
+      <ErrorAlert error={log.error} />
+      <Card className="py-0">
       <DataTable
         key={session}
         columns={recordColumns}
@@ -95,6 +99,7 @@ function RecentRequests() {
         cursor={{ pages: log.data?.pages.map((p) => p.requests ?? []) ?? [], hasMore: log.hasNextPage, loading: log.isFetchingNextPage, load: log.fetchNextPage }}
         empty={t("usage.noRecent")}
       />
-    </Card>
+      </Card>
+    </Section>
   );
 }

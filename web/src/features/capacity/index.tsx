@@ -1,21 +1,21 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Cable, Hourglass, RefreshCw, Split } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { BarList, type Share } from "@/components/charts/bar-list";
-import { color } from "@/components/charts/colors";
 import { ComboboxDropdown } from "@/components/combobox-dropdown";
 import { DataTable } from "@/components/data-table/data-table";
 import { columns } from "@/components/data-table/features";
 import { ErrorAlert } from "@/components/error-alert";
 import { PageHeader } from "@/components/page-header";
-import { StatCard } from "@/components/stat-card";
+import { Figure, Figures, Section } from "@/components/section";
 import { Hint, When } from "@/components/when";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
+import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty";
 import { Meter, MeterLabel } from "@/components/ui/meter";
 import { api, type CredentialCapacity, enc, type TargetStatus, type UsageRecord } from "@/lib/api";
 import { percent, relative, time, when } from "@/lib/format";
@@ -86,7 +86,7 @@ export function Capacity() {
   const tcol = columns<TargetStatus>();
   const targetColumns = tcol.columns([
     tcol.display({ id: "upstream", header: t("capacity.upstream"), cell: ({ row: { original: r } }) => [r.provider, r.credential].filter(Boolean).join(" / ") }),
-    tcol.display({ id: "model", header: t("common.model"), cell: ({ row: { original: r } }) => <code className="font-mono text-[13px]">{r.model}</code> }),
+    tcol.display({ id: "model", header: t("common.model"), cell: ({ row: { original: r } }) => <span>{r.model}</span> }),
     tcol.display({
       id: "status",
       header: t("capacity.routingStatus"),
@@ -109,7 +109,7 @@ export function Capacity() {
   const acol = columns<UsageRecord>();
   const activityColumns = acol.columns([
     acol.display({ id: "time", header: t("common.time"), cell: ({ row }) => <When value={row.original.created_at} /> }),
-    acol.display({ id: "route", header: t("common.route"), cell: ({ row }) => <code className="font-mono text-[13px]">{row.original.route || "—"}</code> }),
+    acol.display({ id: "route", header: t("common.route"), cell: ({ row }) => <span>{row.original.route || "—"}</span> }),
     acol.display({
       id: "status",
       header: t("common.status"),
@@ -129,7 +129,7 @@ export function Capacity() {
               <li key={i} className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <Badge variant="secondary">{t(`capacity.actions.${e.action}`)}</Badge>
                 <span>{[e.provider, e.credential].filter(Boolean).join(" / ")}</span>
-                <code className="font-mono text-[13px]">{e.model}</code>
+                <span>{e.model}</span>
                 <span className="text-muted-foreground">
                   {reason(e.reason)}
                   {e.status ? ` · ${e.status}` : ""}
@@ -151,8 +151,8 @@ export function Capacity() {
   const full = tracked.filter((c) => (c.in_flight ?? 0) >= c.max_concurrency).length;
   const events = (activity.data ?? []).flatMap((r) => r.routing_events ?? []);
   const reasons = [...events.reduce((m, e) => m.set(e.reason, (m.get(e.reason) ?? 0) + 1), new Map<string, number>()).entries()].sort((a, b) => b[1] - a[1]);
-  const shares: Share[] = reasons.slice(0, 5).map(([k, n], i) => ({ key: k, label: reason(k), value: n, color: color(i) }));
-  if (reasons.length > 5) shares.push({ key: "other", label: t("common.other"), value: reasons.slice(5).reduce((n, [, v]) => n + v, 0), color: color(-1) });
+  const shares: Share[] = reasons.slice(0, 5).map(([k, n]) => ({ key: k, label: reason(k), value: n }));
+  if (reasons.length > 5) shares.push({ key: "other", label: <span className="text-muted-foreground">{t("common.other")}</span>, value: reasons.slice(5).reduce((n, [, v]) => n + v, 0) });
   const queue = targets.data?.queue_limit ? targets.data : undefined;
 
   return (
@@ -162,59 +162,52 @@ export function Capacity() {
         description={t("capacity.description")}
         actions={
           <Button variant="outline" disabled={refreshing} onClick={() => void Promise.all([capacity.refetch(), routes.refetch(), activity.refetch(), route && targets.refetch()])}>
-            <RefreshCw className={refreshing ? "animate-spin" : undefined} />
+            <RefreshCw data-icon="inline-start" className={refreshing ? "animate-spin" : undefined} />
             {t("common.refresh")}
           </Button>
         }
       />
       <ErrorAlert error={capacity.error ?? routes.error ?? targets.error ?? activity.error} className="mb-4" />
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard icon={Cable} loading={capacity.isPending} label={t("capacity.inFlight")} value={limit ? `${inFlight} / ${limit}` : "—"} sub={limit ? t("capacity.ofCapped", { share: percent(inFlight, limit) }) : t("capacity.noCapped")} />
-        <StatCard icon={Hourglass} loading={capacity.isPending} label={t("capacity.fullCredentials")} value={tracked.length ? `${full} / ${tracked.length}` : "—"} />
-        <StatCard icon={Split} loading={activity.isPending} label={t("capacity.routingEvents")} value={events.length} sub={t("capacity.pastHour")} />
-        <StatCard icon={RefreshCw} label={t("capacity.asOf")} value={capacity.data?.as_of ? when(capacity.data.as_of) : "—"} sub={t("capacity.refreshes")} />
-      </div>
-      <div className="flex flex-col gap-4">
-        <Card className="pb-0">
-          <CardHeader>
-            <CardTitle>{t("capacity.upstreamCapacity")}</CardTitle>
-            <CardDescription>{t("capacity.upstreamNote")}</CardDescription>
-          </CardHeader>
-          <div className="border-t">
+      <Figures className="mb-10">
+        <Figure loading={capacity.isPending} label={t("capacity.inFlight")} value={limit ? `${inFlight} / ${limit}` : "—"} sub={limit ? t("capacity.ofCapped", { share: percent(inFlight, limit) }) : t("capacity.noCapped")} />
+        <Figure loading={capacity.isPending} label={t("capacity.fullCredentials")} value={tracked.length ? `${full} / ${tracked.length}` : "—"} tone={full > 0 ? "alert" : undefined} />
+        <Figure loading={activity.isPending} label={t("capacity.routingEvents")} value={events.length} sub={t("capacity.pastHour")} />
+        <Figure label={t("capacity.asOf")} value={capacity.data?.as_of ? when(capacity.data.as_of) : "—"} sub={t("capacity.refreshes")} />
+      </Figures>
+      <div className="flex flex-col gap-10">
+        <Section title={t("capacity.upstreamCapacity")} description={t("capacity.upstreamNote")}>
+          <Card className="py-0">
             <DataTable columns={capacityColumns} rowId={(c) => c.credential_id ?? c.provider_id} data={capacity.data?.credentials} loading={capacity.isPending} empty={t("capacity.noLimits")} />
-          </div>
-        </Card>
-        <ComboboxDropdown className="max-w-sm" aria-label={t("capacity.filterRoute")} placeholder={t("routes.all")} value={route} onChange={setRoute} items={(routes.data ?? []).map((r) => ({ value: r.name, label: r.name }))} />
-        {route && (
-          <Card className="pb-0">
-            <CardHeader>
-              <CardTitle>{t("capacity.targetStatus")}</CardTitle>
-              {queue && <CardDescription>{t("capacity.queue", { queued: queue.queued ?? 0, limit: queue.queue_limit })}</CardDescription>}
-            </CardHeader>
-            <div className="border-t">
-              <DataTable key={route} columns={targetColumns} rowId={(r) => [r.provider, r.model, r.credential, ...(r.via ?? [])].join("/")} data={targets.data?.status} loading={targets.isPending} empty={t("capacity.noTargets")} />
-            </div>
           </Card>
-        )}
-        {shares.length > 0 && (
-          <Card>
-            <CardHeader>
-              <CardTitle>{t("capacity.whyPassedOver")}</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <BarList items={shares} format={(v) => String(v)} />
-            </CardContent>
-          </Card>
-        )}
-        <Card className="pb-0">
-          <CardHeader>
-            <CardTitle>{t("capacity.recentActivity")}</CardTitle>
-            <CardDescription>{t("capacity.recentNote")}</CardDescription>
-          </CardHeader>
-          <div className="border-t">
+        </Section>
+        <div className="grid gap-10 lg:grid-cols-12 lg:gap-8">
+          <Section
+            className="lg:col-span-7"
+            title={t("capacity.targetStatus")}
+            description={queue ? t("capacity.queue", { queued: queue.queued ?? 0, limit: queue.queue_limit }) : t("capacity.targetNote")}
+            action={<ComboboxDropdown className="w-56" aria-label={t("capacity.filterRoute")} placeholder={t("capacity.pickRoute")} value={route} onChange={setRoute} items={(routes.data ?? []).map((r) => ({ value: r.name, label: r.name }))} />}
+          >
+            {route ? (
+              <Card className="py-0">
+                <DataTable key={route} columns={targetColumns} rowId={(r) => [r.provider, r.model, r.credential, ...(r.via ?? [])].join("/")} data={targets.data?.status} loading={targets.isPending} empty={t("capacity.noTargets")} />
+              </Card>
+            ) : (
+              <Empty className="border py-8">
+                <EmptyHeader>
+                  <EmptyDescription>{t("capacity.pickRouteNote")}</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            )}
+          </Section>
+          <Section className="lg:col-span-5" title={t("capacity.whyPassedOver")} description={t("capacity.pastHourNote")}>
+            <BarList items={shares} format={(v) => String(v)} empty={t("capacity.noEvents")} />
+          </Section>
+        </div>
+        <Section title={t("capacity.recentActivity")} description={t("capacity.recentNote")}>
+          <Card className="py-0">
             <DataTable key={route} columns={activityColumns} rowId={(r) => r.id} data={activity.data} loading={activity.isPending} empty={t("capacity.noEvents")} />
-          </div>
-        </Card>
+          </Card>
+        </Section>
       </div>
     </>
   );

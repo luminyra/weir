@@ -15,6 +15,7 @@ import { ErrorAlert } from "@/components/error-alert";
 import { FormDialog } from "@/components/form-dialog";
 import { FormField } from "@/components/form-field";
 import { PageHeader } from "@/components/page-header";
+import { TrafficCell, useTraffic } from "@/components/traffic";
 import { SelectDropdown } from "@/components/select-dropdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,7 @@ import { required } from "@/lib/schemas";
 export function Providers() {
   const { t } = useTranslation();
   const list = useQuery(providersQuery);
+  const traffic = useTraffic("provider");
   const col = columns<Provider>();
   const cols = col.columns([
     col.accessor("name", {
@@ -42,7 +44,7 @@ export function Providers() {
     col.accessor((p) => p.preset || t("providers.custom"), {
       id: "preset",
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("providers.preset")} />,
-      cell: ({ getValue }) => <code className="font-mono text-[13px]">{getValue()}</code>,
+      cell: ({ getValue }) => <span className="text-muted-foreground">{getValue()}</span>,
     }),
     col.accessor((p) => Object.keys(p.resolved_endpoints ?? p.endpoints ?? {}).join(", "), {
       id: "apis",
@@ -58,6 +60,12 @@ export function Providers() {
         return all.length === 0 ? <span className="text-muted-foreground">{t("common.none")}</span> : on === all.length ? all.length : `${on} / ${all.length}`;
       },
     }),
+    col.accessor((p) => traffic.of(p.name).requests, {
+      id: "traffic",
+      header: ({ column }) => <DataTableColumnHeader column={column} title={t("traffic.last14")} />,
+      cell: ({ row }) => <TrafficCell {...traffic.of(row.original.name)} />,
+      meta: { align: "right" },
+    }),
     col.display({ id: "state", header: t("common.state"), cell: ({ row }) => <ProviderState p={row.original} /> }),
   ]);
   return (
@@ -71,10 +79,14 @@ export function Providers() {
   );
 }
 
-function ProviderState({ p }: { p: Provider }) {
+// ProviderState says whether a provider takes requests: on, off (by an
+// admin or by weir), with no credential on, or with some credentials off.
+export function ProviderState({ p }: { p: Provider }) {
   const { t } = useTranslation();
+  const creds = p.credentials ?? [];
   if (p.disabled) return <Badge variant="destructive">{p.disabled_by === "auto" ? t("providers.offByWeir") : t("common.off")}</Badge>;
-  if ((p.credentials ?? []).some((c) => c.disabled)) return <Badge variant="warning">{t("providers.someOff")}</Badge>;
+  if (creds.length > 0 && creds.every((c) => c.disabled)) return <Badge variant="destructive">{t("providers.allOff")}</Badge>;
+  if (creds.some((c) => c.disabled)) return <Badge variant="warning">{t("providers.someOff")}</Badge>;
   return <Badge variant="success">{t("common.on")}</Badge>;
 }
 

@@ -10,10 +10,32 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 
 // ConfirmDialog asks before an action that cannot be undone. The trigger
-// opens it; the action's error shows in the dialog, which stays open.
-export function ConfirmDialog({ trigger, description, confirmLabel, onConfirm, onDone }: { trigger: ReactElement; description: string; confirmLabel?: string; onConfirm: () => Promise<unknown>; onDone?: () => void }) {
+// opens it, or the caller does through open and onOpenChange, as from a
+// menu; the action's error shows in the dialog, which stays open.
+export function ConfirmDialog({
+  trigger,
+  description,
+  confirmLabel,
+  onConfirm,
+  onDone,
+  open: controlled,
+  onOpenChange,
+}: {
+  trigger?: ReactElement;
+  description: string;
+  confirmLabel?: string;
+  onConfirm: () => Promise<unknown>;
+  onDone?: () => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [own, setOwn] = useState(false);
+  const open = controlled ?? own;
+  const setOpen = (next: boolean) => {
+    setOwn(next);
+    onOpenChange?.(next);
+  };
   const action = useMutation({
     mutationFn: onConfirm,
     meta: { inline: true },
@@ -31,7 +53,7 @@ export function ConfirmDialog({ trigger, description, confirmLabel, onConfirm, o
         setOpen(next);
       }}
     >
-      <AlertDialogTrigger render={trigger} />
+      {trigger && <AlertDialogTrigger render={trigger} />}
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogMedia className="size-10 rounded-full bg-destructive/10 text-destructive *:[svg:not([class*='size-'])]:size-5">

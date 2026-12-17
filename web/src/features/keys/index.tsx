@@ -61,7 +61,7 @@ export function Keys() {
   const col = columns<Key>();
   const cols = col.columns([
     col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.name")} />, cell: ({ getValue }) => <span className="font-medium whitespace-nowrap">{getValue() || "—"}</span> }),
-    col.accessor("id", { header: "ID", enableSorting: false, cell: ({ getValue }) => <code className="font-mono text-xs text-muted-foreground">{getValue()}</code> }),
+    col.accessor("id", { header: "ID", enableSorting: false, meta: { className: "max-xl:hidden" }, cell: ({ getValue }) => <code className="font-mono text-xs text-muted-foreground">{getValue()}</code> }),
     col.accessor((k) => memberName(k.member_id), { id: "member", header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.member")} />, meta: { className: "whitespace-nowrap" } }),
     col.accessor((k) => appName(k.application_id), { id: "application", header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.application")} />, meta: { className: "whitespace-nowrap" } }),
     col.accessor(scope, {
@@ -70,7 +70,7 @@ export function Keys() {
       meta: { className: "min-w-48" },
       cell: ({ row: { original: k }, getValue }) => (
         <span className="flex flex-wrap items-center gap-1">
-          {k.admin && <Badge>admin</Badge>}
+          {k.admin && <Badge variant="outline">{t("keys.admin")}</Badge>}
           <span className="text-muted-foreground">{getValue()}</span>
           {k.rpm ? <Badge variant="secondary">{k.rpm} rpm</Badge> : null}
           {k.tpm ? <Badge variant="secondary">{k.tpm} tpm</Badge> : null}
