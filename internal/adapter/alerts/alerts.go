@@ -18,7 +18,7 @@ import (
 	"github.com/luminyra/hail/bot"
 	"github.com/luminyra/obs/otelhail"
 	"github.com/luminyra/obs/telemetry"
-	"github.com/luminyra/trans"
+	transclient "github.com/luminyra/trans/client"
 
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/alert"
@@ -120,7 +120,7 @@ func client(private bool) (*http.Client, error) {
 	if private {
 		return &http.Client{Transport: base, CheckRedirect: noRedirect}, nil
 	}
-	guard, err := trans.NewGuard(trans.GuardConfig{MaxRedirects: -1})
+	guard, err := transclient.NewGuard(transclient.GuardConfig{MaxRedirects: -1})
 	if err != nil {
 		return nil, err
 	}

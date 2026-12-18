@@ -13,7 +13,7 @@ import (
 	"github.com/luminyra/obs/otelresil"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/resil"
-	"github.com/luminyra/trans"
+	transclient "github.com/luminyra/trans/client"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
@@ -87,9 +87,9 @@ func newSyncer(cfg config.Catalog, st catalog.Store, ins *telemetry.Instruments,
 		// Inside the retries, so that each try has a client span.
 		transport = ins.HTTPTransport(transport)
 	}
-	client := &http.Client{Transport: trans.ChainClient(transport,
-		trans.ClientRetry(metrics.Retry("catalog", resil.Retry{Attempts: 3, Delay: 2 * time.Second, Jitter: 0.2})),
-		trans.ClientTimeout(cfg.Timeout))}
+	client := &http.Client{Transport: transclient.Chain(transport,
+		transclient.Retry(metrics.Retry("catalog", resil.Retry{Attempts: 3, Delay: 2 * time.Second, Jitter: 0.2})),
+		transclient.Timeout(cfg.Timeout))}
 	return catalog.NewSyncer(catalog.Config{
 		ModelsDevURL: cfg.ModelsDevURL, LiteLLMURL: cfg.LiteLLMURL, Interval: cfg.Interval,
 		MaxBytes: cfg.MaxBytes, Client: client,
