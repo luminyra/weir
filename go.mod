@@ -15,9 +15,9 @@ require (
 	github.com/luminyra/errs v0.2.0
 	github.com/luminyra/hail v0.7.0
 	github.com/luminyra/ioc v0.2.0
-	github.com/luminyra/lane v0.6.0
+	github.com/luminyra/lane v0.6.1
 	github.com/luminyra/loom v0.3.0
-	github.com/luminyra/memo v0.7.0
+	github.com/luminyra/memo v0.8.0
 	github.com/luminyra/obs/otelcask v0.1.2
 	github.com/luminyra/obs/oteldove v0.2.1
 	github.com/luminyra/obs/otelhail v0.1.0
@@ -29,7 +29,7 @@ require (
 	github.com/luminyra/seal v0.8.0
 	github.com/luminyra/sl v0.7.0
 	github.com/luminyra/srv v0.7.0
-	github.com/luminyra/toll v0.4.0
+	github.com/luminyra/toll v0.4.1
 	github.com/luminyra/trans v0.6.0
 	github.com/luminyra/trans/rpc v0.6.0
 	github.com/luminyra/ward/api v0.3.1
