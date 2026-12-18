@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The web console signs in with a local member's name and password, besides a weir key or a ward access token. `POST /weir/v1/auth/login` sets a secure HttpOnly cookie holding a random session identifier; a session lasts up to 12 hours, or 30 days with Remember. `POST /weir/v1/auth/logout` revokes it, and resetting a member's password or editing the member invalidates their earlier sessions. Admins set or reset a password with `PUT /weir/v1/admin/members/{id}/password` or **Members → … → Set password**; passwords are hashed with Argon2id. Password sign-in needs the console and the API on the same HTTPS origin.
+- The **Claude OAuth (linked billing)** preset links a Claude organization through Claude Platform OAuth for organization API billing. Configure `claude_client_id` and `claude_client_secret` (`WEIR_GATEWAY_CLAUDE_CLIENT_ID`, `WEIR_GATEWAY_CLAUDE_CLIENT_SECRET`), choose **Link Claude organization** on the provider and approve as a Claude organization admin or billing user. Members call the linked organization through `GET /v1/claude/models` and `POST /v1/claude/messages`; weir seals and rotates the tokens.
+
+### Changed
+
+- Migration `0002_console` adds the `console_passwords` and `console_sessions` tables; it runs on startup.
+- Built against the latest Luminyra libraries: lane v0.6.1 strips spoofable forwarding headers from untrusted clients, toll v0.4.1 matches pricing windows on the wall clock and rejects negative factors, and memo v0.8.0 logs a Loader panic no caller waits for instead of crashing.
+
 ## [0.15.1] - 2026-12-17
 
 Released as `v0.15.1`.
