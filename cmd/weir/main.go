@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime/debug"
 	"strings"
 
 	"github.com/luminyra/seal/safe"
@@ -47,7 +46,7 @@ func run(ctx context.Context, args []string, env cli.Env) error {
 	var err error
 	switch command {
 	case "serve":
-		return weir.Run(ctx, args, weir.Options{Version: version(), Lookup: env.Lookup, Log: env.Stderr})
+		return weir.Run(ctx, args, weir.Options{Version: srv.Version(), Lookup: env.Lookup, Log: env.Stderr})
 	case "migrate":
 		err = migrate(ctx, args, env)
 	case "keygen":
@@ -65,7 +64,7 @@ func run(ctx context.Context, args []string, env cli.Env) error {
 	case "connect":
 		err = cli.Connect(ctx, args, env)
 	case "version":
-		_, err = fmt.Fprintln(env.Stdout, version())
+		_, err = fmt.Fprintln(env.Stdout, srv.Version())
 	case "help", "-h":
 		_, err = io.WriteString(env.Stdout, help)
 	default:
@@ -150,11 +149,4 @@ func bootstrap(ctx context.Context, args []string, env cli.Env) error {
 	}
 	_, err = fmt.Fprintf(env.Stdout, "admin member %q created.\nadmin key (shown once): %s\n", m.Name, raw)
 	return err
-}
-
-func version() string {
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
-		return info.Main.Version
-	}
-	return "devel"
 }

@@ -63,9 +63,6 @@ func TestCommands(t *testing.T) {
 	if err := run(t.Context(), []string{"admin", "bootstrap", "-bogus"}, env); err == nil {
 		t.Error("bad flag accepted")
 	}
-	if version() == "" {
-		t.Error("no version")
-	}
 }
 
 func TestExampleConfig(t *testing.T) {
