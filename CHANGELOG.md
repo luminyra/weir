@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-18
+
+Released as `v0.16.0`.
+
 ### Added
 
 - The web console signs in with a local member's name and password, besides a weir key or a ward access token. `POST /weir/v1/auth/login` sets a secure HttpOnly cookie holding a random session identifier; a session lasts up to 12 hours, or 30 days with Remember. `POST /weir/v1/auth/logout` revokes it, and resetting a member's password or editing the member invalidates their earlier sessions. Admins set or reset a password with `PUT /weir/v1/admin/members/{id}/password` or **Members → … → Set password**; passwords are hashed with Argon2id. Password sign-in needs the console and the API on the same HTTPS origin.
