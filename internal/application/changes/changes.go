@@ -119,7 +119,7 @@ func (c *Change) Entry() audit.Entry {
 // "member", id), for [Service.Commit] to audit. Outside a command built
 // with Commit it does nothing.
 func Raise(ctx context.Context, actor access.Actor, action, resource, id string, detail map[string]any) {
-	writ.Raise(ctx, &Change{EventMeta: writ.EventMeta{Name: resource + "." + action, Aggregate: id, At: time.Now()},
+	writ.Raise(ctx, &Change{Name: resource + "." + action, Aggregate: id, At: time.Now(),
 		Actor: actor, Action: action, Resource: resource, Detail: detail})
 }
 

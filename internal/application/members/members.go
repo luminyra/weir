@@ -122,26 +122,26 @@ func memberByRef(ctx context.Context, repo Repository, ref string) (access.Membe
 
 // CreateMember adds a member.
 func (s *Service) CreateMember(ctx context.Context, actor access.Actor, m access.Member) (access.Member, error) {
-	return s.commands().createMember.Handle(ctx, CreateMember{Actor: changes.Actor{By: actor}, Member: m})
+	return s.commands().createMember.Handle(ctx, CreateMember{By: actor, Member: m})
 }
 
 // UpdateMember changes the member ref names with edit, which may not
 // change its ID, creation time or ward user, and may run more than once.
 // Admins cannot disable or demote themselves.
 func (s *Service) UpdateMember(ctx context.Context, actor access.Actor, ref string, edit func(*access.Member) error) (access.Member, error) {
-	return s.commands().updateMember.Handle(ctx, UpdateMember{Actor: changes.Actor{By: actor}, Ref: ref, Edit: edit})
+	return s.commands().updateMember.Handle(ctx, UpdateMember{By: actor, Ref: ref, Edit: edit})
 }
 
 // UpdateProfile changes the actor's own name, email and picture with
 // edit, which may run more than once. A member whose sign-in ward keeps
 // may change only their picture.
 func (s *Service) UpdateProfile(ctx context.Context, actor access.Actor, edit func(*Profile) error) (access.Member, error) {
-	return s.commands().updateProfile.Handle(ctx, UpdateProfile{Actor: changes.Actor{By: actor}, Edit: edit})
+	return s.commands().updateProfile.Handle(ctx, UpdateProfile{By: actor, Edit: edit})
 }
 
 // DeleteMember deletes the member ref names, but not the actor.
 func (s *Service) DeleteMember(ctx context.Context, actor access.Actor, ref string) error {
-	_, err := s.commands().deleteMember.Handle(ctx, DeleteMember{Actor: changes.Actor{By: actor}, Ref: ref})
+	_, err := s.commands().deleteMember.Handle(ctx, DeleteMember{By: actor, Ref: ref})
 	return err
 }
 
@@ -173,18 +173,18 @@ func projectByRef(ctx context.Context, repo Repository, ref string) (access.Proj
 
 // CreateProject adds a project.
 func (s *Service) CreateProject(ctx context.Context, actor access.Actor, p access.Project) (access.Project, error) {
-	return s.commands().createProject.Handle(ctx, CreateProject{Actor: changes.Actor{By: actor}, Project: p})
+	return s.commands().createProject.Handle(ctx, CreateProject{By: actor, Project: p})
 }
 
 // UpdateProject changes the project ref names with edit, which may not
 // change its ID or creation time, and may run more than once.
 func (s *Service) UpdateProject(ctx context.Context, actor access.Actor, ref string, edit func(*access.Project) error) (access.Project, error) {
-	return s.commands().updateProject.Handle(ctx, UpdateProject{Actor: changes.Actor{By: actor}, Ref: ref, Edit: edit})
+	return s.commands().updateProject.Handle(ctx, UpdateProject{By: actor, Ref: ref, Edit: edit})
 }
 
 // DeleteProject deletes the project ref names.
 func (s *Service) DeleteProject(ctx context.Context, actor access.Actor, ref string) error {
-	_, err := s.commands().deleteProject.Handle(ctx, DeleteProject{Actor: changes.Actor{By: actor}, Ref: ref})
+	_, err := s.commands().deleteProject.Handle(ctx, DeleteProject{By: actor, Ref: ref})
 	return err
 }
 

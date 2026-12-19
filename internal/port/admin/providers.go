@@ -75,8 +75,7 @@ func (a *API) testProvider(w http.ResponseWriter, r *http.Request, _ *inference.
 // nothing.
 func (a *API) upstreamModels(w http.ResponseWriter, r *http.Request, _ *inference.Principal) error {
 	list, err := a.svc.Providers.UpstreamModels(r.Context(), r.PathValue("id"), r.URL.Query().Get("credential"))
-	var ue *providers.UpstreamError
-	if errors.As(err, &ue) {
+	if ue, ok := errors.AsType[*providers.UpstreamError](err); ok {
 		return badGateway(ue.Message)
 	}
 	if err != nil {

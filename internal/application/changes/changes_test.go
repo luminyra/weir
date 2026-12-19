@@ -88,10 +88,10 @@ func TestCommit(t *testing.T) {
 	ctx := t.Context()
 	admin := access.Actor{Member: uuid.NewV7(), Key: "k1", Admin: true}
 
-	if _, err := cmd.Handle(ctx, rename{Actor: Actor{By: access.Actor{}}, Name: "x"}); !errors.Is(err, writ.ErrForbidden) {
+	if _, err := cmd.Handle(ctx, rename{By: access.Actor{}, Name: "x"}); !errors.Is(err, writ.ErrForbidden) {
 		t.Errorf("not an admin %v", err)
 	}
-	_, err := cmd.Handle(ctx, rename{Actor: Actor{By: admin}})
+	_, err := cmd.Handle(ctx, rename{By: admin})
 	var fe *domain.FieldError
 	if !errors.As(err, &fe) || err.Error() != "name: must not be empty" || m.txs != 0 {
 		t.Errorf("invalid %v, txs %d", err, m.txs)
@@ -100,7 +100,7 @@ func TestCommit(t *testing.T) {
 		t.Errorf("refusal status %v", err)
 	}
 
-	if got, err := cmd.Handle(ctx, rename{Actor: Actor{By: admin}, Name: "web"}); err != nil || got != "web" {
+	if got, err := cmd.Handle(ctx, rename{By: admin, Name: "web"}); err != nil || got != "web" {
 		t.Fatalf("rename %q %v", got, err)
 	}
 	if len(m.entries) != 1 || m.entries[0].ResourceID != "p1" || m.entries[0].ActorKeyID != "k1" || m.notified != 1 || reloads != 1 {
@@ -109,22 +109,22 @@ func TestCommit(t *testing.T) {
 
 	// A failed audit entry fails the command, which spreads nothing.
 	m.fail = errors.New("down")
-	if _, err := cmd.Handle(ctx, rename{Actor: Actor{By: admin}, Name: "web"}); err != m.fail || m.notified != 1 {
+	if _, err := cmd.Handle(ctx, rename{By: admin, Name: "web"}); err != m.fail || m.notified != 1 {
 		t.Errorf("audit failure %v, notified %d", err, m.notified)
 	}
 	m.fail = nil
 	// A failed handler audits nothing.
 	fail = domain.ErrNotFound
-	_, err = cmd.Handle(ctx, rename{Actor: Actor{By: admin}, Name: "web"})
+	_, err = cmd.Handle(ctx, rename{By: admin, Name: "web"})
 	if !errors.Is(err, domain.ErrNotFound) || len(m.entries) != 2 {
 		t.Errorf("handler failure %v, entries %d", err, len(m.entries))
 	}
 	fail = domain.ErrConflict
-	if _, err := cmd.Handle(ctx, rename{Actor: Actor{By: admin}, Name: "web"}); !errors.Is(err, domain.ErrConflict) {
+	if _, err := cmd.Handle(ctx, rename{By: admin, Name: "web"}); !errors.Is(err, domain.ErrConflict) {
 		t.Error(err)
 	}
 	fail = errors.New("boom")
-	if _, err := cmd.Handle(ctx, rename{Actor: Actor{By: admin}, Name: "web"}); err != fail {
+	if _, err := cmd.Handle(ctx, rename{By: admin, Name: "web"}); err != fail {
 		t.Error(err)
 	}
 }

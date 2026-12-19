@@ -94,9 +94,8 @@ func keyErr(err error) error {
 	if err == nil || !isForeignKey(err) {
 		return mapErr(err)
 	}
-	var pg *pgconn.PgError
 	constraint := ""
-	if errors.As(err, &pg) {
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
 		constraint = pg.ConstraintName
 	}
 	switch {
