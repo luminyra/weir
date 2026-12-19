@@ -49,6 +49,7 @@ type usageColumns struct {
 	AudioOutputTokens int64                `db:"audio_output_tokens"`
 	AudioSeconds      int64                `db:"audio_seconds"`
 	Characters        int64                `db:"characters"`
+	WebSearchCalls    int64                `db:"web_search_calls"`
 	Cost              toll.Amount          `db:"cost"`
 	Unpriced          bool                 `db:"unpriced"`
 	TTFTMillis        int                  `db:"ttft_ms"`
@@ -162,6 +163,7 @@ func (s *Store) SummarizeUsage(ctx context.Context, q reports.UsageQuery) ([]rep
 		COALESCE(sum(audio_input_tokens + audio_output_tokens), 0) AS audio_tokens,
 		COALESCE(sum(audio_seconds), 0) AS audio_seconds,
 		COALESCE(sum(characters), 0) AS characters,
+		COALESCE(sum(web_search_calls), 0) AS web_search_calls,
 		COALESCE(sum(cost), 0) AS cost,
 		COALESCE(percentile_disc(0.5) WITHIN GROUP (ORDER BY ttft_ms) FILTER (WHERE ttft_ms > 0), 0) AS ttft_p50_ms,
 		COALESCE(percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE status < 400), 0) AS duration_p50_ms,

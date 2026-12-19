@@ -8,22 +8,32 @@
 #
 # quota: the reader of the vendor's documented balance endpoint, which
 # weir polls for each credential (see internal/quota).
+#
+# web_search: the adapter of each endpoint dialect that searches the web
+# natively (see the README's Web search section). A provider's own
+# web_search.adapter overrides it.
 
 [[presets]]
 id = "anthropic"
 name = "Anthropic"
 endpoints.anthropic = "https://api.anthropic.com"
+web_search.anthropic = "anthropic"
 
 [[presets]]
 id = "claude-oauth"
 name = "Claude OAuth (linked billing)"
 endpoints.anthropic = "https://api.anthropic.com"
+web_search.anthropic = "anthropic"
 
 [[presets]]
 id = "openai"
 name = "OpenAI"
 endpoints.openai = "https://api.openai.com/v1"
 endpoints.responses = "https://api.openai.com/v1"
+# Chat clients search through the Responses API too: web_search_options
+# works only with the search models; set web_search.adapter = "openai"
+# on a provider of them.
+web_search.responses = "responses"
 
 [[presets]]
 id = "codex"
@@ -47,6 +57,7 @@ quota = "deepseek"
 auth = "both"
 endpoints.openai = "https://api.deepseek.com/v1"
 endpoints.anthropic = "https://api.deepseek.com/anthropic"
+web_search.openai = "deepseek"
 
 [[presets]]
 id = "moonshot"
@@ -55,6 +66,7 @@ quota = "moonshot"
 auth = "both"
 endpoints.openai = "https://api.moonshot.cn/v1"
 endpoints.anthropic = "https://api.moonshot.cn/anthropic"
+web_search.openai = "kimi"
 
 [[presets]]
 id = "zhipu"
@@ -62,6 +74,7 @@ name = "Zhipu (GLM)"
 auth = "both"
 endpoints.openai = "https://open.bigmodel.cn/api/paas/v4"
 endpoints.anthropic = "https://open.bigmodel.cn/api/anthropic"
+web_search.openai = "zhipu"
 
 [[presets]]
 id = "bailian"
@@ -69,11 +82,14 @@ name = "Alibaba Cloud Bailian (DashScope)"
 auth = "both"
 endpoints.openai = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 endpoints.anthropic = "https://dashscope.aliyuncs.com/apps/anthropic"
+web_search.openai = "dashscope"
 
 [[presets]]
 id = "volcengine"
 name = "Volcengine Ark"
 endpoints.openai = "https://ark.cn-beijing.volces.com/api/v3"
+# Ark's Responses API, at /responses of the same base, has the search tool.
+web_search.openai = "ark"
 
 [[presets]]
 id = "minimax"
@@ -81,6 +97,27 @@ name = "MiniMax"
 auth = "both"
 endpoints.openai = "https://api.minimaxi.com/v1"
 endpoints.anthropic = "https://api.minimaxi.com/anthropic"
+
+[[presets]]
+id = "tokenhub"
+name = "Tencent TokenHub (Hunyuan)"
+endpoints.openai = "https://tokenhub.tencentmaas.com/v1"
+web_search.openai = "tokenhub"
+
+# The ERNIE models; AI search (ai_search/chat/completions) may need an
+# AppBuilder key, so a provider for search can hold its own credential.
+[[presets]]
+id = "qianfan"
+name = "Baidu Qianfan (ERNIE)"
+endpoints.openai = "https://qianfan.baidubce.com/v2"
+web_search.openai = "qianfan"
+
+# iFlytek Spark on the Xingchen MaaS platform.
+[[presets]]
+id = "spark"
+name = "iFlytek Spark"
+endpoints.openai = "https://maas-api.cn-huabei-1.xf-yun.com/v2"
+web_search.openai = "spark"
 
 [[presets]]
 id = "siliconflow"
@@ -100,6 +137,7 @@ id = "xai"
 name = "xAI"
 endpoints.openai = "https://api.x.ai/v1"
 endpoints.responses = "https://api.x.ai/v1"
+web_search.responses = "xai"
 
 [[presets]]
 id = "mistral"
@@ -157,6 +195,7 @@ platform = "vertex"
 options = ["region", "project"]
 endpoints.anthropic = "https://{vertex_host}/v1/projects/{project}/locations/{region}/publishers/anthropic"
 endpoints.gemini = "https://{vertex_host}/v1/projects/{project}/locations/{region}/publishers/google"
+web_search.anthropic = "anthropic"
 
 # Amazon Bedrock: the credential is ACCESS_KEY_ID:SECRET_ACCESS_KEY, with
 # :SESSION_TOKEN for temporary credentials, or a Bedrock API key.
@@ -178,3 +217,5 @@ platform = "azure"
 options = ["resource", "api_version"]
 endpoints.openai = "https://{resource}.openai.azure.com/openai"
 endpoints.responses = "https://{resource}.openai.azure.com/openai"
+
+web_search.responses = "responses"

@@ -53,6 +53,9 @@ type Endpoint struct {
 	Region string
 	// APIVersion is the Azure OpenAI api-version; empty uses the v1 API.
 	APIVersion string
+	// WebSearch names the adapter of the endpoint's native web search,
+	// from the preset; empty when it has none.
+	WebSearch string
 }
 
 // Serves reports whether the endpoint can serve a model. Vertex AI serves

@@ -25,15 +25,28 @@ func TestCostAndEstimate(t *testing.T) {
 	if cost, unpriced := Cost(toll.Price{}, false, usage.Tokens{}); cost != 0 || unpriced {
 		t.Errorf("no usage: %v %v", cost, unpriced)
 	}
-	if got := Estimate(price, true, 1000, 100); got != 4_500_000 {
+	if got := Estimate(price, true, 1000, 100, 0); got != 4_500_000 {
 		t.Errorf("estimate %v", got)
 	}
-	if got := Estimate(price, false, 1000, 100); got != 0 {
+	if got := Estimate(price, false, 1000, 100, 0); got != 0 {
 		t.Errorf("estimate without price %v", got)
 	}
 	m := Meter(u)
 	if m[toll.Requests] != 1 || m[toll.ReasoningTokens] != 50 {
 		t.Errorf("meter %v", m)
+	}
+
+	// Web searches are priced at web_search_calls; a price without that
+	// rate leaves them unpriced.
+	search := toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: 3 * toll.DollarPerMillion, toll.WebSearchCalls: 10_000 * toll.DollarPerMillion}}
+	if cost, unpriced := Cost(search, true, usage.Tokens{Input: 1000, WebSearches: 2}); cost != 23_000_000 || unpriced {
+		t.Errorf("searches %v %v", cost, unpriced)
+	}
+	if _, unpriced := Cost(price, true, usage.Tokens{Input: 1000, WebSearches: 1}); !unpriced {
+		t.Error("searches without a rate are priced")
+	}
+	if got := Estimate(search, true, 1000, 0, 3); got != 33_000_000 {
+		t.Errorf("estimate with searches %v", got)
 	}
 }
 

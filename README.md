@@ -7,8 +7,9 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 - one endpoint with application-scoped keys for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place, plus OpenAI embeddings, Cohere-style rerank and OpenAI's speech-to-text and text-to-speech APIs;
 - routes: a model name that clients ask for, served by one or more provider models or other routes, with priority, weighted, fastest-first or quota-aware choice, sessions kept on a warm prompt cache, and failover before the first byte;
 - translation between the four APIs when a route's provider speaks another one ([loom](https://github.com/luminyra/loom));
+- [web search](#web-search) asked for once in any API and sent as each vendor's native search, with the sources and citations returned in one shape and each search priced;
 - rewrite rules on routes and providers that set, default, cap or remove members of the upstream request and its headers, and prompt cache breakpoints marked on Anthropic requests that have none;
-- providers from built-in presets (Anthropic, OpenAI, Gemini, DeepSeek, Moonshot, Zhipu, Bailian, MiniMax, Volcengine, SiliconFlow, OpenRouter, xAI, Mistral, Groq, Ollama, Voyage AI, Jina AI, Cohere), the cloud platforms (Claude and Gemini on Vertex AI, Claude on Amazon Bedrock, Azure OpenAI) or any OpenAI- or Anthropic-compatible endpoint, each with a pool of credentials sealed in the database;
+- providers from built-in presets (Anthropic, OpenAI, Gemini, DeepSeek, Moonshot, Zhipu, Bailian, MiniMax, Volcengine, SiliconFlow, OpenRouter, xAI, Mistral, Groq, Ollama, Voyage AI, Jina AI, Cohere, Tencent TokenHub, Baidu Qianfan, iFlytek Spark), the cloud platforms (Claude and Gemini on Vertex AI, Claude on Amazon Bedrock, Azure OpenAI) or any OpenAI- or Anthropic-compatible endpoint, each with a pool of credentials sealed in the database;
 - per-credential concurrency limits across replicas, cooldowns from provider rate-limit headers, outlier ejection, and credentials turned off when a provider refuses them;
 - balances and plan allowance windows read from the vendors' usage endpoints, or any relay's through JSON paths, so that a spent credential rests until its window renews and low balances alert;
 - spending limits per application, key, member and project, by day, week, month or a rolling window, reserved before a request and settled at its real cost ([toll](https://github.com/luminyra/toll)), and requests and tokens per minute per key;
@@ -322,6 +323,92 @@ Price a speech model by one of these: `audio_seconds` for Whisper (`toll.PerMinu
 
 Speech goes only to OpenAI-compatible endpoints. OpenAI, Azure OpenAI, Groq, Mistral (transcription) and SiliconFlow serve these paths; set `endpoints.openai` for another provider. Gemini's audio, which takes audio in a generation request and returns speech as base64 PCM, and the Realtime APIs are not supported, nor are Vertex AI and Bedrock.
 
+### Web search
+
+A client asks to search the web once, in its own API, and weir turns the request into the native search of the vendor that serves it, then answers with the sources and citations in one shape. A request asks to search with its API's own tool:
+
+| Client API | Asks with |
+| --- | --- |
+| Chat Completions | `web_search_options` |
+| Responses | a `web_search` (or `web_search_preview`) tool; `tool_choice: "required"` or `{"type":"web_search"}` requires a search |
+| Anthropic Messages | a `web_search_20250305` (any `web_search_*`) server tool; a `tool_choice` naming it requires a search |
+| Gemini | a `google_search` tool |
+
+or with weir's extension member `weir_web_search`, which every API takes and which weir removes before the request goes upstream:
+
+```json
+{"model": "kimi", "messages": [...],
+ "weir_web_search": {"force": true, "max_searches": 3, "max_results": 5, "strategy": "max", "freshness": "week",
+                     "country": "CN", "city": "Shanghai", "allowed_domains": ["example.com"], "raw": true}}
+```
+
+| Member | Means | Where the vendor takes it |
+| --- | --- | --- |
+| `force` | require a search before the answer | Responses `tool_choice`, Anthropic `tool_choice` (not while thinking), Zhipu `require_search`, DashScope `forced_search`, Qianfan `search_mode: required`, a forced first call to DeepSeek's or Kimi's search function when thinking is off |
+| `max_searches` | searches per request, 1–20 | Responses `max_tool_calls`, Anthropic `max_uses`, the loops weir runs (3 by default) |
+| `max_results` | results per search, 1–50 | Ark `limit`, Zhipu `count`, Qianfan `top_k`, DeepSeek `count`, Kimi `limit` |
+| `strategy` | a vendor's strategy or engine | DashScope `search_strategy`, Zhipu `search_engine`, Spark `search_mode`, TokenHub `search_source` |
+| `freshness` | `day`, `week`, `month` or `year` | Zhipu and Qianfan `search_recency_filter` |
+| `country`, `region`, `city`, `timezone` | the user's location | Responses and Ark `user_location`, Anthropic `user_location`, Chat `web_search_options.user_location` |
+| `allowed_domains`, `blocked_domains` | sites to search or skip | OpenAI `filters`, xAI `filters` (`excluded_domains`), Anthropic, Zhipu and Qianfan domain filters |
+| `context_size` | `low`, `medium` or `high` | OpenAI `search_context_size` |
+| `raw` | return the vendor's own payloads (also `X-Weir-Web-Search-Raw: 1`) | — |
+
+An option a vendor has no place for is not sent. Because measurement depends on it, a request with `weir_web_search` goes only to providers that search natively: a target that cannot is left out, and when none is left the client gets 400 naming why for each (`web_search_unsupported`, `web_search_rejected`, `web_search_off`, `web_search_stateful`, `web_search_no_endpoint`), which the usage log records as the error kind. weir never runs a search of its own for a vendor that has none, and never silently answers without searching: a loop whose model answered without the search that `force` required fails with 502.
+
+**Providers.** A provider's `web_search` says how it serves these requests:
+
+```sh
+weir admin providers update kimi -data '{"web_search":{"mode":"native"}}'
+weir admin providers update qwen -data '{"web_search":{"options":{"search_strategy":"max"}}}'
+weir admin providers update relay -data '{"web_search":{"mode":"reject"}}'
+weir admin routes update cheap web_search=off
+```
+
+`mode` is `native` (the default when the preset or `adapter` names a mechanism), `off` (serve without searching: weir removes the search tool, and refuses a request whose `weir_web_search.force` is true) or `reject` (refuse every request that asks to search). Without a mode or an adapter, a request that asks with its API's tool alone goes as loom translates it, and one with `weir_web_search` is refused. A request that asks with its API's tool alone uses a preset's adapter only on the endpoint it would go to anyway; `weir_web_search`, a `mode` or an `adapter` sends it to the adapter's endpoint, such as Zhipu's Chat endpoint for an Anthropic client. `adapter` picks the mechanism, overriding the preset's, and `options` are merged last into the vendor's search settings: the tool of Responses and Anthropic, Chat's `web_search_options`, Zhipu's and Spark's `web_search`, DashScope's `search_options` (with `"api": "text-generation"` for the older models), TokenHub's `web_search_options` (with `"stream": true` for an account that returns sources only in a stream), Qianfan's request, Kimi's builtin function or the search API's request. A route's `web_search` (`native`, `off`, `reject`) overrides the mode of every provider under it. The console shows each provider's mechanism and edits `web_search` with its other settings.
+
+| Preset | Adapter | Upstream | Sources come from |
+| --- | --- | --- | --- |
+| `openai`, `azure-openai` | `responses` | `/responses` with the `web_search` tool and `include: ["web_search_call.action.sources"]` | `web_search_call` items, `url_citation` annotations |
+| `openai` (search models; set `adapter`) | `openai` | Chat `web_search_options` | `url_citation` annotations |
+| `volcengine` (Doubao) | `ark` | Ark's `/responses` with the `web_search` tool (needs the 联网内容插件) | `url_citation` annotations |
+| `xai` (Grok) | `xai` | `/responses` with the `web_search` tool | `url_citation` annotations |
+| `anthropic`, `claude-oauth`, `vertex` (Claude) | `anthropic` | the `web_search_20250305` server tool | `web_search_tool_result` blocks, `web_search_result_location` citations |
+| `bailian` (Qwen) | `dashscope` | the native `multimodal-generation` API with `X-DashScope-SSE`, `enable_search` and `search_options` `{enable_source, enable_citation}` | `search_info.search_results`, cited as `[N]` |
+| `tokenhub` (Hunyuan) | `tokenhub` | Chat with `web_search_options` `{enable, search_source}` (needs 联网搜索 on the account) | the message's or the deltas' `search_results`, cited as `[N]` |
+| `zhipu` (GLM) | `zhipu` | Chat with the `web_search` tool `{search_engine: search_pro, search_result, search_query}` | `web_search`, cited as `[ref_N]` |
+| `spark` (iFlytek) | `spark` | Chat with the `web_search` tool (`show_ref_label`; options only before X2.5) | the `ifly_search` plugin content, cited as `[N]` |
+| `qianfan` (ERNIE) | `qianfan` | `/ai_search/chat/completions` with `baidu_search_v2` and corner markers | `references`, cited as `^[N]^` |
+| `moonshot` (Kimi) | `kimi` | Chat with the builtin `$web_search` function; weir echoes each call back until Kimi answers | the queries Kimi reports; Kimi gives no URLs |
+| — (set `adapter`) | `kimi-search` | Chat with a `web_search` function; weir runs each query at Moonshot's `/tools/search_pro` | the search API's `search_results`, cited as `[ref_N]` |
+| `deepseek` | `deepseek` | Chat with a `web_search` function; weir runs each query at DeepSeek's `/v1/tools/search` | the search API's `results`, cited as `[ref_N]` |
+
+These reproduce the payloads PeakGEO's measurement sends each vendor; the golden request bodies are in `internal/port/gateway/translate/websearch/testdata`. Gemini's `google_search` is translated by loom without a native adapter.
+
+**Answers.** The citations come back in the client's API, with the code points of their spans:
+
+| Client API | Searches | Citations |
+| --- | --- | --- |
+| Responses | `web_search_call` items with `action.query` and `action.sources` | `url_citation` annotations on `output_text` |
+| Chat Completions | — | `message.annotations` (`delta.annotations` in a stream) of type `url_citation` |
+| Anthropic | `server_tool_use` and `web_search_tool_result` blocks | `web_search_result_location` citations on the text blocks, split at the spans |
+| Gemini | — | — |
+
+A request with `weir_web_search` or a raw header also gets the report `weir_web_search` as a member of the answer body, or as an event `event: weir_web_search` at the end of a stream (before Chat's `data: [DONE]`):
+
+```json
+{"adapter": "zhipu", "searches": 1, "queries": [],
+ "sources": [{"url": "https://source.example", "title": "官方资料", "snippet": "…", "page_age": "…"}],
+ "citations": [{"url": "https://source.example", "title": "官方资料", "start": 4, "end": 11, "text": "[ref_7]"}],
+ "raw": {"responses": [{…the vendor's answer…}], "searches": [{…a search API's answer…}]}}
+```
+
+`start` and `end` count Unicode code points over the answer's text parts joined; a citation the vendor bound to no span has neither. A vendor's marks bind only to the source with that number (`index`, `refer`, `id`, or the `reference_id` weir gives a search API's result); weir never binds a mark by a source's position. `raw` holds each answer of the model as the vendor sent it (each event's data for a stream), and each answer of a search API weir called, up to 8 MiB, with `truncated` beyond.
+
+Vendors that take the standard tool (`responses`, `ark`, `xai`, `anthropic`, `openai`) stream as they answer, translated event by event. The others answer weir whole, in one or several calls, and weir replays the answer to a streaming client as its API's events, so their streams start when the answer is complete. A same-API request without `weir_web_search` to such a vendor's own endpoint passes through as it came, as every request does.
+
+**Usage and prices.** Each search is counted in the usage log's `web_search_calls` (also in `/admin/usage` rows) and priced at the model's `web_search_calls` rate, from Responses' `web_search_call` items, Anthropic's `usage.server_tool_use.web_search_requests`, DashScope's `usage.plugins.search.count`, the calls of a loop, or one per answer for vendors that report sources without a count. A model priced without that rate is recorded `unpriced` when it searched. A budget reserves `max_searches`, or three, searches.
+
 ### Token counting
 
 Non-streaming responses above 64 MiB fail with HTTP 502 and release the reservation. A stream without its protocol terminator records a stream error. Known usage is charged, with unresolved holds left for expiry. Members other than admins receive generic provider errors without provider account details.
@@ -625,7 +712,7 @@ Before a request goes upstream, weir reserves its most expensive outcome: its es
 
 ## Usage and prices
 
-Every request is logged in `usage_logs`, partitioned by month: application, member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, audio tokens, seconds of audio and characters spoken, cost, time to first byte, duration and the W3C trace ID. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, and shutdown writes what is left.
+Every request is logged in `usage_logs`, partitioned by month: application, member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, audio tokens, seconds of audio and characters spoken, web searches, cost, time to first byte, duration and the W3C trace ID. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, and shutdown writes what is left.
 
 A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then the built-in models of the provider's own preset, then the synced LiteLLM catalog, then the built-in models of other presets, then `pricing.litellm_file`, trying `model` and then `preset/model`. The built-in prices are checked against each vendor's pricing page, so they win over the synced list for that vendor's models; the synced list fills in the rest. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. `pricing.fallback` prices the models no source prices. A model with neither is refused, with a 403 in the client's API, to keys whose application, key, member or project has budget limits; keys without limits are served and the request is logged with `unpriced` set. `weir admin models unpriced` lists the routed models without a price, and weir logs a warning for each at startup and on every reload.
 
@@ -684,7 +771,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/alerts`, `/admin/alerts/{id}` | GET, POST; GET, PATCH, DELETE |
 | `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error` |
 | `/admin/budgets`, `/admin/budgets/{subject}` | GET with spending; PUT `{"limits": [...]}`, DELETE |
-| `/admin/usage` | GET `?by=application\|member\|project\|key\|route\|provider\|credential\|model\|day\|session&split=&from=&to=&application=&member=&project=&session=`; each row totals requests, errors, input, cache and output tokens, `audio_tokens`, `audio_seconds`, `characters` and cost, with the median time to first token (`ttft_p50_ms`) and the median and 95th percentile duration of successful requests (`duration_p50_ms`, `duration_p95_ms`); `split` takes a second dimension and divides each row by it, as `by=day&split=model` for a chart |
+| `/admin/usage` | GET `?by=application\|member\|project\|key\|route\|provider\|credential\|model\|day\|session&split=&from=&to=&application=&member=&project=&session=`; each row totals requests, errors, input, cache and output tokens, `audio_tokens`, `audio_seconds`, `characters`, `web_search_calls` and cost, with the median time to first token (`ttft_p50_ms`) and the median and 95th percentile duration of successful requests (`duration_p50_ms`, `duration_p95_ms`); `split` takes a second dimension and divides each row by it, as `by=day&split=model` for a chart |
 | `/admin/usage/recent`, `/admin/audit` | GET `?application=&member=&session=&trace_id=` on recent usage |
 | `/admin/capacity` | GET: live in-flight counts and limits for capped credentials across all replicas |
 | `/admin/routing/recent` | GET `?route=`: up to 30 retries, skips and failures from the last 500 requests within the past hour |
@@ -697,9 +784,9 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 
 Lists take `?limit=` (default 50, at most 500) and `?after=`, and answer with `next`, the cursor of the following page, until the last one.
 
-A route accepts `name`, `kind`, `description`, `strategy`, `stickiness`, `sticky`, `targets`, `rewrite`, `queue_limit` and `queue_wait_ms`. The strategy can be `priority`, `weighted`, `fastest`, `quota` or `least_loaded`. Stickiness can be `auto` (the default), `session` or `off` (see [Sticky sessions](#sticky-sessions)). A target names a `provider` and `model`, or a [nested route](#nested-routes), with optional `priority` and `weight`. The route kind is `chat` by default. Embedding, transcription and speech require an `openai` endpoint, and rerank requires a `rerank` endpoint.
+A route accepts `name`, `kind`, `description`, `strategy`, `stickiness`, `sticky`, `targets`, `rewrite`, `web_search`, `queue_limit` and `queue_wait_ms`. The strategy can be `priority`, `weighted`, `fastest`, `quota` or `least_loaded`. Stickiness can be `auto` (the default), `session` or `off` (see [Sticky sessions](#sticky-sessions)). A target names a `provider` and `model`, or a [nested route](#nested-routes), with optional `priority` and `weight`. The route kind is `chat` by default. Embedding, transcription and speech require an `openai` endpoint, and rerank requires a `rerank` endpoint.
 
-A provider's `quota` is its quota source (see [Quotas](#quotas)); a PATCH replaces it whole, and `null` goes back to the preset's. A route's or a provider's `rewrite` is its list of [rewrite rules](#rewrite-rules); a PATCH replaces it whole, and `[]` clears it.
+A provider's `quota` is its quota source (see [Quotas](#quotas)); a PATCH replaces it whole, and `null` goes back to the preset's. A provider's `web_search` is `{"mode", "adapter", "options"}` (see [Web search](#web-search)); a PATCH replaces it whole, and `null` goes back to the preset's adapter. A route's or a provider's `rewrite` is its list of [rewrite rules](#rewrite-rules); a PATCH replaces it whole, and `[]` clears it.
 
 Provider credentials are write-only: the API shows `has_credential` and each credential without its `secret`.
 

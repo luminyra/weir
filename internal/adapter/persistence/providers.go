@@ -26,6 +26,7 @@ type providerPO struct {
 	NoProbe        bool                             `db:"no_probe"`
 	Quota          *cask.JSON[upstream.QuotaSource] `db:"quota"`
 	Rewrite        cask.JSON[[]rewrite.Rule]        `db:"rewrite"`
+	WebSearch      *cask.JSON[upstream.WebSearch]   `db:"web_search"`
 	CreatedAt      time.Time                        `db:"created_at"`
 	UpdatedAt      time.Time                        `db:"updated_at"`
 }
@@ -35,7 +36,7 @@ func (po providerPO) domain() upstream.Provider {
 		ID: po.ID, Name: po.Name, Preset: po.Preset, Endpoints: po.Endpoints.V,
 		Headers: po.Headers.V, Options: po.Options.V, Proxy: po.Proxy, Disabled: po.Disabled, DisabledReason: po.DisabledReason,
 		DisabledBy: po.DisabledBy, NoProbe: po.NoProbe, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
-		Quota: jsonPtr(po.Quota), Rewrite: po.Rewrite.V,
+		Quota: jsonPtr(po.Quota), Rewrite: po.Rewrite.V, WebSearch: jsonPtr(po.WebSearch),
 	}
 }
 
@@ -55,7 +56,7 @@ func providerRow(p *upstream.Provider) providerPO {
 		Headers: cask.JSON[map[string]string]{V: headers},
 		Options: cask.JSON[map[string]string]{V: options}, Proxy: p.Proxy, Disabled: p.Disabled, DisabledReason: p.DisabledReason,
 		DisabledBy: p.DisabledBy, NoProbe: p.NoProbe, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
-		Quota: toJSONPtr(p.Quota), Rewrite: cask.JSON[[]rewrite.Rule]{V: rules(p.Rewrite)},
+		Quota: toJSONPtr(p.Quota), Rewrite: cask.JSON[[]rewrite.Rule]{V: rules(p.Rewrite)}, WebSearch: toJSONPtr(p.WebSearch),
 	}
 }
 
@@ -180,7 +181,7 @@ func (s *Store) UpdateProvider(ctx context.Context, p *upstream.Provider) error 
 	p.UpdatedAt = s.stamp()
 	po := providerRow(p)
 	return mapErr(s.providers.Update(ctx, &po, &po.Name, &po.Preset, &po.Endpoints, &po.Headers,
-		&po.Options, &po.Proxy, &po.Disabled, &po.DisabledReason, &po.DisabledBy, &po.NoProbe, &po.Quota, &po.Rewrite, &po.UpdatedAt))
+		&po.Options, &po.Proxy, &po.Disabled, &po.DisabledReason, &po.DisabledBy, &po.NoProbe, &po.Quota, &po.Rewrite, &po.WebSearch, &po.UpdatedAt))
 }
 
 // DisableProvider turns a provider off with a reason, unless it is off.

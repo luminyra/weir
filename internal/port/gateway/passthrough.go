@@ -170,7 +170,7 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 		x := &exchange{g: g, w: w, r: r, span: span, call: call, st: st, route: rt, start: start, begin: begin, model: model,
 			dialect: d, raw: true, op: api.op, opName: operation(api.kind),
 			cands: cands, strategy: rt.Strategy, seed: stuck.seed,
-			estimate:     func(price toll.Price, found bool) toll.Amount { return inference.Estimate(price, found, input, 0) },
+			estimate:     func(price toll.Price, found bool) toll.Amount { return inference.Estimate(price, found, input, 0, 0) },
 			errorDialect: func(inference.Candidate) translate.Dialect { return errorDialect },
 		}
 		x.body = func(cand inference.Candidate) ([]byte, error) {

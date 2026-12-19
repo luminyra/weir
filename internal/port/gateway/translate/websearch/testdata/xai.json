@@ -1,0 +1,24 @@
+{
+	"input": [
+		{
+			"type": "message",
+			"role": "user",
+			"content": [
+				{
+					"type": "input_text",
+					"text": "真实问题"
+				}
+			]
+		}
+	],
+	"instructions": "Be brief.",
+	"max_output_tokens": 2048,
+	"model": "grok-4.7",
+	"store": false,
+	"tool_choice": "required",
+	"tools": [
+		{
+			"type": "web_search"
+		}
+	]
+}

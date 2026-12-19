@@ -24,18 +24,19 @@ type routePO struct {
 	Stickiness      string                      `db:"stickiness"`
 	Targets         cask.JSON[[]routing.Target] `db:"targets"`
 	Rewrite         cask.JSON[[]rewrite.Rule]   `db:"rewrite"`
+	WebSearch       string                      `db:"web_search"`
 	CreatedAt       time.Time                   `db:"created_at"`
 	UpdatedAt       time.Time                   `db:"updated_at"`
 }
 
 func (po routePO) domain() routing.Route {
 	return routing.Route{ID: po.ID, Name: po.Name, Description: po.Description, Kind: po.Kind, Strategy: routing.Strategy(po.Strategy), QueueLimit: po.QueueLimit, QueueWaitMillis: po.QueueWaitMillis,
-		Sticky: po.Sticky, Stickiness: routing.Stickiness(po.Stickiness), Targets: po.Targets.V, Rewrite: po.Rewrite.V, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
+		Sticky: po.Sticky, Stickiness: routing.Stickiness(po.Stickiness), Targets: po.Targets.V, Rewrite: po.Rewrite.V, WebSearch: po.WebSearch, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
 }
 
 func routeRow(r *routing.Route) routePO {
 	return routePO{ID: r.ID, Name: r.Name, Description: r.Description, Kind: r.Kind, Strategy: string(r.Strategy), QueueLimit: r.QueueLimit, QueueWaitMillis: r.QueueWaitMillis, Sticky: r.Sticky,
-		Stickiness: string(r.Stickiness), Targets: cask.JSON[[]routing.Target]{V: r.Targets}, Rewrite: cask.JSON[[]rewrite.Rule]{V: rules(r.Rewrite)}, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+		Stickiness: string(r.Stickiness), Targets: cask.JSON[[]routing.Target]{V: r.Targets}, Rewrite: cask.JSON[[]rewrite.Rule]{V: rules(r.Rewrite)}, WebSearch: r.WebSearch, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
 // Routes lists the routes by name.
@@ -69,7 +70,7 @@ func (s *Store) UpdateRoute(ctx context.Context, r *routing.Route) error {
 	}
 	r.UpdatedAt = s.stamp()
 	po := routeRow(r)
-	return mapErr(s.routes.Update(ctx, &po, &po.Name, &po.Description, &po.Kind, &po.Strategy, &po.QueueLimit, &po.QueueWaitMillis, &po.Sticky, &po.Stickiness, &po.Targets, &po.Rewrite, &po.UpdatedAt))
+	return mapErr(s.routes.Update(ctx, &po, &po.Name, &po.Description, &po.Kind, &po.Strategy, &po.QueueLimit, &po.QueueWaitMillis, &po.Sticky, &po.Stickiness, &po.Targets, &po.Rewrite, &po.WebSearch, &po.UpdatedAt))
 }
 
 // DeleteRoute deletes a route.

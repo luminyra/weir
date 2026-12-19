@@ -1,0 +1,27 @@
+{
+	"max_tokens": 2048,
+	"messages": [
+		{
+			"role": "system",
+			"content": "Be brief."
+		},
+		{
+			"role": "user",
+			"content": "真实问题"
+		}
+	],
+	"model": "glm-5.3",
+	"stream": false,
+	"tools": [
+		{
+			"type": "web_search",
+			"web_search": {
+				"enable": true,
+				"require_search": true,
+				"search_engine": "search_pro",
+				"search_query": "真实问题",
+				"search_result": true
+			}
+		}
+	]
+}

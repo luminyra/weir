@@ -24,6 +24,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/domain/usage"
 	"github.com/luminyra/weir/internal/port/gateway/translate"
+	"github.com/luminyra/weir/internal/port/gateway/translate/websearch"
 )
 
 // maxErrorBody caps the upstream error body weir reads, and maxResponse a
@@ -176,6 +177,14 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, "the request body is not valid JSON", 0)
 		return
 	}
+	ask, body, err := websearch.Detect(body, c.dialect)
+	if err != nil {
+		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, err.Error(), 0)
+		return
+	}
+	if ask != nil {
+		ask.Raw = ask.Raw || rawRequested(r)
+	}
 	model, stream := info.Model, info.Stream
 	if chatGPT && !stream {
 		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, "ChatGPT Plan requires stream=true", 0)
@@ -225,6 +234,8 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		return
 	}
 	var cands []inference.Candidate
+	var plans searchPlans
+	var refused []string
 	if codex {
 		cands = codexCandidates(st, rt, p)
 	} else if chatGPT || claude {
@@ -239,10 +250,18 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 				"select a linked provider:label with X-Weir-Account", 0)
 			return
 		}
+	} else if ask != nil {
+		cands, plans, refused = searchCandidates(st, rt, c.name, ask)
+		cands = p.FilterProviders(cands)
 	} else {
 		cands = p.FilterProviders(inference.Candidates(st, rt, c.name, info.Stateful))
 	}
 	resolved(span, rt.Name, len(cands))
+	if len(cands) == 0 && len(refused) > 0 {
+		rec.ErrorKind = searchKind(refused)
+		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, searchRefusal(model, refused), 0)
+		return
+	}
 	if len(cands) == 0 {
 		msg := "no provider of model " + strconvQuote(model) + " is configured"
 		if info.Stateful {
@@ -289,9 +308,12 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		dialect: c.dialect, op: upstream.OpGenerate, opName: operation(c.name), stream: stream,
 		cands: cands, strategy: rt.Strategy, seed: stuck.seed, prefer: prefer,
 		estimate: func(price toll.Price, found bool) toll.Amount {
-			return inference.Estimate(price, found, input, maxTokens)
+			return inference.Estimate(price, found, input, maxTokens, searchEstimate(ask))
 		},
 		errorDialect: func(cand inference.Candidate) translate.Dialect {
+			if pl := plans.of(cand); pl != nil && pl.ad != nil {
+				return translate.For(pl.ad.Wire, cand.Endpoint.Compat)
+			}
 			return translate.For(cand.Endpoint.Dialect, cand.Endpoint.Compat)
 		},
 		onAttempt: func(at *attempt) {
@@ -315,9 +337,23 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			return g.claudeRequest(ctx, p.Member.ID, cand, rw.body)
 		}
 	}
+	if plans != nil {
+		x.send = func(ctx context.Context, cand inference.Candidate, rw rewritten) (*http.Request, error) {
+			if pl := plans.of(cand); pl != nil && pl.ad != nil {
+				return g.searchRequest(ctx, r, cand, pl, rw.body, stream, rw.headers)
+			}
+			return g.request(ctx, r, cand, upstream.OpGenerate, rw.body, stream, rw.headers)
+		}
+	}
 	x.body = func(cand inference.Candidate) ([]byte, error) {
 		upD := translate.For(cand.Endpoint.Dialect, cand.Endpoint.Compat)
-		upBody, err := translate.Request(body, c.dialect, upD, cand.Target.Model, g.maxTokens(cand, info.MaxTokens, input), stream)
+		var upBody []byte
+		var err error
+		if pl := plans.of(cand); pl != nil {
+			upBody, err = pl.body(body, c.dialect, cand, g.maxTokens(cand, info.MaxTokens, input), stream)
+		} else {
+			upBody, err = translate.Request(body, c.dialect, upD, cand.Target.Model, g.maxTokens(cand, info.MaxTokens, input), stream)
+		}
 		if err != nil && translate.IsMalformed(err) {
 			rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, "the request body does not fit the "+c.name+" API: "+err.Error(), 0)
 			return nil, errAnswered
@@ -334,6 +370,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		return g.health.Larger(x.cands, x.tried, limit)
 	}
 	x.relay = func(w http.ResponseWriter, a *lane.Attempt, s *attemptState) error {
+		if pl := plans.of(s.cand); pl != nil && pl.ad != nil {
+			sr := &searchRelay{g: g, pl: pl, client: c.dialect, clientModel: named(s.cand), stream: stream, includeUsage: info.IncludeUsage}
+			return sr.relay(w, a, s)
+		}
 		if codex {
 			if state := a.Response.Header.Get("X-Codex-Turn-State"); state != "" {
 				w.Header().Set("X-Codex-Turn-State", state)

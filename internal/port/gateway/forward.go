@@ -108,7 +108,10 @@ type attemptState struct {
 	// stream, upstream_read, upstream_response or response_too_large.
 	status int
 	broke  string
-	usage  translate.Usage
+	// errorKind names an error the upstream reported in an answer that
+	// reached the client, such as a vendor's error in a 200 body.
+	errorKind string
+	usage     translate.Usage
 	// audio is what an audio API's answer used.
 	audio *speechUsage
 }
@@ -416,6 +419,7 @@ func (x *exchange) done(a *lane.Attempt) {
 	u := s.usage
 	rec.InputTokens, rec.CacheReadTokens, rec.CacheWrite5m, rec.CacheWrite1h = u.Input, u.CacheRead, u.CacheWrite5m, u.CacheWrite1h
 	rec.OutputTokens, rec.ReasoningTokens = u.Output, u.Reasoning
+	rec.WebSearchCalls = u.WebSearches
 	if x.charge != nil {
 		rec.Cost, rec.Unpriced = x.charge(s)
 	} else {
@@ -424,7 +428,7 @@ func (x *exchange) done(a *lane.Attempt) {
 	rec.Unpriced = rec.Unpriced || s.fallback
 	switch {
 	case a.Written():
-		rec.Status = s.status
+		rec.Status, rec.ErrorKind = s.status, s.errorKind
 		rec.TTFTMillis = int(a.FirstByte.Sub(x.begin) / time.Millisecond)
 		if a.Err != nil {
 			if a.Kind == lane.Canceled {
@@ -457,7 +461,11 @@ func (x *exchange) done(a *lane.Attempt) {
 // request builds the upstream request of an operation for c: its URL, its
 // body shaped for the endpoint's platform, its headers and its credential.
 func (g *Gateway) request(ctx context.Context, client *http.Request, c inference.Candidate, op upstream.Op, body []byte, stream bool, extra []rewrite.Header) (*http.Request, error) {
-	u := g.o.Wire.URL(c.Endpoint, op, c.Target.Model, stream)
+	return g.requestAt(ctx, client, c, op, g.o.Wire.URL(c.Endpoint, op, c.Target.Model, stream), body, stream, extra)
+}
+
+// requestAt builds the upstream request of an operation for c at a URL.
+func (g *Gateway) requestAt(ctx context.Context, client *http.Request, c inference.Candidate, op upstream.Op, u string, body []byte, stream bool, extra []rewrite.Header) (*http.Request, error) {
 	if u == "" {
 		return nil, errors.New("the endpoint cannot do this operation")
 	}

@@ -1,0 +1,27 @@
+{
+	"max_tokens": 2048,
+	"messages": [
+		{
+			"role": "user",
+			"content": [
+				{
+					"type": "text",
+					"text": "真实问题"
+				}
+			]
+		}
+	],
+	"model": "claude-sonnet-5-5",
+	"system": "Be brief.",
+	"tool_choice": {
+		"name": "web_search",
+		"type": "tool"
+	},
+	"tools": [
+		{
+			"max_uses": 3,
+			"name": "web_search",
+			"type": "web_search_20250305"
+		}
+	]
+}

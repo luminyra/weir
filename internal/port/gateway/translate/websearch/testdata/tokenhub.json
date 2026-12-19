@@ -1,0 +1,19 @@
+{
+	"max_tokens": 2048,
+	"messages": [
+		{
+			"role": "system",
+			"content": "Be brief."
+		},
+		{
+			"role": "user",
+			"content": "真实问题"
+		}
+	],
+	"model": "hy3",
+	"stream": false,
+	"web_search_options": {
+		"enable": true,
+		"search_source": "standard"
+	}
+}

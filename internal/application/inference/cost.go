@@ -15,6 +15,7 @@ func Meter(u usage.Tokens) toll.Usage {
 		toll.CacheWrite1hTokens: u.CacheWrite1h,
 		toll.OutputTokens:       u.Output,
 		toll.ReasoningTokens:    u.Reasoning,
+		toll.WebSearchCalls:     u.WebSearches,
 		toll.Requests:           1,
 	}
 }
@@ -53,13 +54,13 @@ func Charge(price toll.Price, found bool, u toll.Usage) (cost toll.Amount, unpri
 }
 
 // Estimate is what a request may cost at most, for a budget reservation:
-// its estimated input tokens at the input rate, and its output limit at
-// the output rate.
-func Estimate(price toll.Price, found bool, inputTokens, maxTokens int) toll.Amount {
+// its estimated input tokens at the input rate, its output limit at the
+// output rate, and the web searches it may run at the search rate.
+func Estimate(price toll.Price, found bool, inputTokens, maxTokens, searches int) toll.Amount {
 	if !found {
 		return 0
 	}
-	return EstimateUsage(price, found, Meter(usage.Tokens{Input: int64(inputTokens), Output: int64(maxTokens)}))
+	return EstimateUsage(price, found, Meter(usage.Tokens{Input: int64(inputTokens), Output: int64(maxTokens), WebSearches: int64(searches)}))
 }
 
 // EstimateUsage is what usage that a request may reach costs, for a

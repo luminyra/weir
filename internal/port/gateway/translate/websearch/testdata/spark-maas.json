@@ -1,0 +1,23 @@
+{
+	"max_completion_tokens": 2048,
+	"messages": [
+		{
+			"role": "system",
+			"content": "Be brief."
+		},
+		{
+			"role": "user",
+			"content": "真实问题"
+		}
+	],
+	"model": "spark-x2.5",
+	"stream": false,
+	"tools": [
+		{
+			"type": "web_search",
+			"web_search": {
+				"enable": true
+			}
+		}
+	]
+}

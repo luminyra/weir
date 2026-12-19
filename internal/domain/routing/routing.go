@@ -14,6 +14,7 @@ import (
 
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/rewrite"
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 // Strategy is how a route picks among its targets.
@@ -79,9 +80,12 @@ type Route struct {
 	Targets    []Target   `json:"targets"`
 	// Rewrite changes the requests sent to the route's targets, before
 	// the rules of nested routes and of the providers.
-	Rewrite   []rewrite.Rule `json:"rewrite,omitempty"`
-	CreatedAt time.Time      `json:"created_at"`
-	UpdatedAt time.Time      `json:"updated_at"`
+	Rewrite []rewrite.Rule `json:"rewrite,omitempty"`
+	// WebSearch, when set, overrides the web search mode of the route's
+	// providers for requests to the route: native, off or reject.
+	WebSearch string    `json:"web_search,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Stickiness is how a route keeps a client session on one target.
@@ -164,6 +168,9 @@ func (r *Route) Validate() error {
 		return domain.Invalid("stickiness", `must be "auto", "session" or "off"`)
 	}
 	r.Sticky = r.Stickiness != StickyOff
+	if err := upstream.ValidRouteWebSearch(r.WebSearch); err != nil {
+		return err
+	}
 	if len(r.Targets) == 0 {
 		return domain.Invalid("targets", "must not be empty")
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/port/gateway/translate"
+	"github.com/luminyra/weir/internal/port/gateway/translate/websearch"
 )
 
 // CountHeader says how weir counted the tokens of a request: "upstream"
@@ -58,6 +59,10 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	body, ok := g.readBody(w, r, c.dialect)
 	if !ok {
 		return
+	}
+	// Token counting ignores weir's web search extension.
+	if _, b, err := websearch.Detect(body, c.dialect); err == nil {
+		body = b
 	}
 	model := pathModel
 	if c.name == upstream.DialectGemini {

@@ -32,4 +32,7 @@ type Preset struct {
 	// Quota names the reader of the vendor's balance endpoint, which
 	// providers of the preset use unless they set their own quota.
 	Quota string `toml:"quota" json:"quota,omitempty"`
+	// WebSearch names the web search adapter of each endpoint dialect
+	// that searches natively, such as {"openai": "zhipu"}.
+	WebSearch map[string]string `toml:"web_search" json:"web_search,omitempty"`
 }

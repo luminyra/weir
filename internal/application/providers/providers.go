@@ -167,6 +167,9 @@ func (s *Service) Update(ctx context.Context, actor access.Actor, ref string, pa
 	if present["rewrite"] {
 		p.Rewrite = nil
 	}
+	if present["web_search"] {
+		p.WebSearch = nil
+	}
 	id, created, wasDisabled, disabledBy := p.ID, p.CreatedAt, p.Disabled, p.DisabledBy
 	oldPreset := p.Preset
 	if err := patch.Apply(&p); err != nil {

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Web search: a client asks to search the web with its API's own tool (Responses `web_search`, Chat Completions `web_search_options`, Anthropic's `web_search` server tool, Gemini's `google_search`) or with the extension member `weir_web_search` (`force`, `max_searches`, `max_results`, `strategy`, `freshness`, location, domains, `context_size`, `raw`), and weir sends each vendor's native search: the Responses tool to OpenAI, Azure OpenAI, Volcengine Ark and xAI, Anthropic's server tool, DashScope's native API with `enable_search` for Qwen, TokenHub's `web_search_options`, Zhipu's and Spark's `web_search` tool, Qianfan's AI search, Kimi's builtin `$web_search`, whose calls weir echoes back until Kimi answers, and DeepSeek's search API, which weir calls for the searches the model asks for. Citations come back in the client's API (`url_citation` annotations, `web_search_call` items, `web_search_tool_result` blocks and `web_search_result_location` citations), streamed included, and with `weir_web_search` or `X-Weir-Web-Search-Raw` as the `weir_web_search` report of sources, citations with their spans in code points, and the vendor's raw payloads. See the README's Web search section.
+- A provider's `web_search` (`{"mode": "native" | "off" | "reject", "adapter", "options"}`) and a route's `web_search` choose how requests that ask to search are served; a request with `weir_web_search` goes only to providers that search natively, and is refused with 400 naming why when none can. The console shows each provider's search mechanism.
+- The `tokenhub` (Tencent TokenHub, Hunyuan), `qianfan` (Baidu Qianfan, ERNIE) and `spark` (iFlytek Spark) presets, and native search adapters on the `openai`, `azure-openai`, `anthropic`, `claude-oauth`, `vertex`, `volcengine`, `xai`, `bailian`, `zhipu`, `moonshot` and `deepseek` presets.
+- The usage log and `/admin/usage` count each request's web searches in `web_search_calls`, priced at the model's `web_search_calls` rate; budgets reserve the searches a request may run. Migration `0003_web_search` adds the column and the provider and route settings.
+
 ## [0.17.0] - 2026-12-18
 
 Released as `v0.17.0`.

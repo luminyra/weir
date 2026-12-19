@@ -134,3 +134,30 @@ func IsLossy(err error) bool { return errors.Is(err, loom.ErrLossy) }
 // RewriteModel replaces the model member of a request body, for endpoints
 // that pass through without translation.
 func RewriteModel(body []byte, model string) ([]byte, error) { return loom.RewriteModel(body, model) }
+
+// Answer is a whole model response in loom's form.
+type Answer = loom.Response
+
+// Decode reads a whole response body of a dialect.
+func Decode(body []byte, from Dialect) (*Answer, error) { return from.DecodeResponse(body) }
+
+// Encode renders a whole response in the client's dialect, naming the
+// model the client asked for.
+func Encode(r *Answer, to Dialect, clientModel string) ([]byte, error) {
+	return to.EncodeResponse(r, &loom.Options{Model: clientModel})
+}
+
+// Replay writes a whole response to w as the client's event stream.
+func Replay(w io.Writer, r *Answer, to Dialect, clientModel string, includeUsage bool) error {
+	return loom.StreamResponse(w, r, to, loom.Options{Model: clientModel, IncludeUsage: includeUsage})
+}
+
+// Collect reads a whole event stream of a dialect into its response.
+func Collect(r io.Reader, from Dialect) (*Answer, error) { return loom.CollectStream(r, from) }
+
+// UpstreamErrorOf returns an error reported by a dialect's stream or
+// answer, if err is one.
+func UpstreamErrorOf(err error) (*loom.Error, bool) { return errors.AsType[*loom.Error](err) }
+
+// RenderError renders an error in a dialect, with its status.
+func RenderError(to Dialect, e *loom.Error) (int, []byte) { return to.EncodeError(e) }

@@ -1,0 +1,34 @@
+{
+	"input": {
+		"messages": [
+			{
+				"content": [
+					{
+						"text": "Be brief."
+					}
+				],
+				"role": "system"
+			},
+			{
+				"content": [
+					{
+						"text": "真实问题"
+					}
+				],
+				"role": "user"
+			}
+		]
+	},
+	"model": "qwen3.7-plus",
+	"parameters": {
+		"enable_search": true,
+		"incremental_output": true,
+		"max_tokens": 2048,
+		"search_options": {
+			"enable_citation": true,
+			"enable_source": true,
+			"forced_search": true,
+			"search_strategy": "max"
+		}
+	}
+}

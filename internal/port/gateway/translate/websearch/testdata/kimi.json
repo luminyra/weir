@@ -1,0 +1,23 @@
+{
+	"max_tokens": 2048,
+	"messages": [
+		{
+			"role": "system",
+			"content": "Be brief."
+		},
+		{
+			"role": "user",
+			"content": "真实问题"
+		}
+	],
+	"model": "kimi-k3",
+	"stream": false,
+	"tools": [
+		{
+			"function": {
+				"name": "$web_search"
+			},
+			"type": "builtin_function"
+		}
+	]
+}

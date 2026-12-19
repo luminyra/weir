@@ -181,8 +181,15 @@ func TestProvidersSealed(t *testing.T) {
 		t.Errorf("stored credential %q %v", r.Secret, err)
 	}
 	got, err := st.Provider(ctx, p.ID)
-	if err != nil || got.FirstSecret() != "sk-ant-secret" || got.Credentials[0].Label != upstream.DefaultCredential || got.Headers["X-Team"] != "a" {
+	if err != nil || got.FirstSecret() != "sk-ant-secret" || got.Credentials[0].Label != upstream.DefaultCredential || got.Headers["X-Team"] != "a" || got.WebSearch != nil {
 		t.Errorf("provider %+v %v", got, err)
+	}
+	got.WebSearch = &upstream.WebSearch{Mode: upstream.WebSearchNative, Adapter: upstream.SearchKimi, Options: map[string]jsontext.Value{"x": jsontext.Value(`1`)}}
+	if err := st.UpdateProvider(ctx, &got); err != nil {
+		t.Fatal(err)
+	}
+	if ws, _ := st.Provider(ctx, p.ID); ws.WebSearch == nil || ws.WebSearch.Adapter != upstream.SearchKimi || string(ws.WebSearch.Options["x"]) != "1" {
+		t.Errorf("web search setting %+v", ws.WebSearch)
 	}
 	changed, err := st.DisableProvider(ctx, p.ID, "401")
 	if err != nil || !changed {
@@ -279,11 +286,12 @@ func TestRoutesModelsBudgetsAudit(t *testing.T) {
 	}
 	r.Targets = r.Targets[:1]
 	r.Rewrite = []rewrite.Rule{{Remove: []string{"metadata"}, Cap: map[string]float64{"max_tokens": 4096}}}
+	r.WebSearch = upstream.WebSearchOff
 	if err := st.UpdateRoute(ctx, &r); err != nil {
 		t.Fatal(err)
 	}
 	got, err := st.Route(ctx, r.ID)
-	if err != nil || len(got.Targets) != 1 || !got.Sticky || len(got.Rewrite) != 1 || got.Rewrite[0].Cap["max_tokens"] != 4096 {
+	if err != nil || len(got.Targets) != 1 || !got.Sticky || len(got.Rewrite) != 1 || got.Rewrite[0].Cap["max_tokens"] != 4096 || got.WebSearch != upstream.WebSearchOff {
 		t.Errorf("route %+v %v", got, err)
 	}
 	if err := st.DeleteRoute(ctx, r.ID); err != nil {
@@ -354,7 +362,7 @@ func TestUsage(t *testing.T) {
 	alice, bob := uuid.NewV7(), uuid.NewV7()
 	now := time.Now().UTC()
 	recs := []persistence.Usage{
-		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &alice, KeyID: "k1", Route: "claude", Provider: "a", UpstreamModel: "m1", Status: 200, InputTokens: 10, OutputTokens: 5, Cost: 300, TTFTMillis: 120, DurationMillis: 900},
+		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &alice, KeyID: "k1", Route: "claude", Provider: "a", UpstreamModel: "m1", Status: 200, InputTokens: 10, OutputTokens: 5, Cost: 300, TTFTMillis: 120, DurationMillis: 900, WebSearchCalls: 2},
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &alice, KeyID: "k1", Route: "claude", Provider: "a", UpstreamModel: "m1", Status: 429, ErrorKind: "rate_limit", DurationMillis: 5000},
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &bob, KeyID: "k2", Route: "gpt", Provider: "b", UpstreamModel: "m2", Status: 200, InputTokens: 1, OutputTokens: 1, Cost: 100, CacheWrite5m: 2, CacheWrite1h: 3},
 		{ID: uuid.NewV7(), CreatedAt: now, MemberID: &bob, KeyID: "k2", Route: "stt", Provider: "b", UpstreamModel: "whisper-1", ClientDialect: "transcription", Status: 200, AudioSeconds: 95, Cost: 9_500_000},
@@ -370,7 +378,7 @@ func TestUsage(t *testing.T) {
 	}
 	q := reports.UsageQuery{From: now.Add(-time.Hour), To: now.Add(time.Hour), By: reports.ByMember}
 	rows, err := st.SummarizeUsage(ctx, q)
-	if err != nil || len(rows) != 2 || rows[1].Group != alice.String() || rows[1].Requests != 2 || rows[1].Errors != 1 || rows[1].Cost != 300 ||
+	if err != nil || len(rows) != 2 || rows[1].Group != alice.String() || rows[1].Requests != 2 || rows[1].Errors != 1 || rows[1].Cost != 300 || rows[1].WebSearchCalls != 2 ||
 		rows[0].AudioSeconds != 99 || rows[0].Characters != 40 {
 		t.Errorf("by member %+v %v", rows, err)
 	}

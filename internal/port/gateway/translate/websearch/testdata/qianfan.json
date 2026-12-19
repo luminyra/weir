@@ -1,0 +1,16 @@
+{
+	"enable_corner_markers": true,
+	"enable_deep_search": false,
+	"instruction": "Be brief.",
+	"max_completion_tokens": 2048,
+	"messages": [
+		{
+			"content": "真实问题",
+			"role": "user"
+		}
+	],
+	"model": "ernie-5.1",
+	"search_mode": "required",
+	"search_source": "baidu_search_v2",
+	"stream": false
+}

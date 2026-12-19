@@ -1,0 +1,25 @@
+{
+	"max_tokens": 2048,
+	"messages": [
+		{
+			"role": "system",
+			"content": "Be brief."
+		},
+		{
+			"role": "user",
+			"content": "真实问题"
+		}
+	],
+	"model": "spark-4.0",
+	"stream": false,
+	"tools": [
+		{
+			"type": "web_search",
+			"web_search": {
+				"enable": true,
+				"search_mode": "normal",
+				"show_ref_label": true
+			}
+		}
+	]
+}

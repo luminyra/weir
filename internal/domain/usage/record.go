@@ -50,7 +50,10 @@ type Record struct {
 	AudioSeconds int64 `json:"audio_seconds,omitempty"`
 	// Characters are the characters of the text a speech request
 	// speaks.
-	Characters     int64       `json:"characters,omitempty"`
+	Characters int64 `json:"characters,omitempty"`
+	// WebSearchCalls counts the web searches the provider ran for the
+	// request, priced at the model's web_search_calls rate.
+	WebSearchCalls int64       `json:"web_search_calls,omitempty"`
 	Cost           toll.Amount `json:"cost"`
 	Unpriced       bool        `json:"unpriced,omitempty"`
 	TTFTMillis     int         `json:"ttft_ms,omitempty"`
@@ -71,9 +74,10 @@ type RoutingEvent struct {
 }
 
 // Tokens are a request's token counts: the input buckets do not overlap,
-// and Output includes Reasoning.
+// and Output includes Reasoning. WebSearches counts the searches of a
+// provider's built-in web search, which it bills per call.
 type Tokens struct {
-	Input, CacheRead, CacheWrite5m, CacheWrite1h, Output, Reasoning int64
+	Input, CacheRead, CacheWrite5m, CacheWrite1h, Output, Reasoning, WebSearches int64
 }
 
 // IsZero reports whether no token was counted.

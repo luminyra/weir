@@ -88,9 +88,12 @@ type Provider struct {
 	Quota *QuotaSource `json:"quota,omitempty"`
 	// Rewrite changes the requests sent to the provider, after the
 	// rules of the routes that lead to it.
-	Rewrite   []rewrite.Rule `json:"rewrite,omitempty"`
-	CreatedAt time.Time      `json:"created_at"`
-	UpdatedAt time.Time      `json:"updated_at"`
+	Rewrite []rewrite.Rule `json:"rewrite,omitempty"`
+	// WebSearch says how the provider serves requests that ask to search
+	// the web; nil uses its preset's adapter.
+	WebSearch *WebSearch `json:"web_search,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
 }
 
 // Validate checks the provider's own fields; the gateway checks it against
@@ -128,6 +131,11 @@ func (p *Provider) Validate() error {
 	}
 	if err := rewrite.Validate(p.Rewrite); err != nil {
 		return err
+	}
+	if p.WebSearch != nil {
+		if err := p.WebSearch.Validate(); err != nil {
+			return err
+		}
 	}
 	for h := range p.Headers {
 		switch strings.ToLower(h) {

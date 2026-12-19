@@ -67,8 +67,10 @@ type UsageRow struct {
 	// AudioSeconds is the audio transcribed, translated or generated.
 	AudioSeconds int64 `json:"audio_seconds" db:"audio_seconds"`
 	// Characters are the characters of text spoken.
-	Characters int64       `json:"characters" db:"characters"`
-	Cost       toll.Amount `json:"cost" db:"cost"`
+	Characters int64 `json:"characters" db:"characters"`
+	// WebSearchCalls are the web searches providers ran.
+	WebSearchCalls int64       `json:"web_search_calls" db:"web_search_calls"`
+	Cost           toll.Amount `json:"cost" db:"cost"`
 	// The median time to the first token of the requests that streamed
 	// one, and the median and 95th percentile durations of the successful
 	// requests, in milliseconds; 0 without such requests.
