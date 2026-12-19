@@ -55,13 +55,13 @@ export function Alerts() {
       cell: ({ row: { original: a } }) => (
         <div className="flex items-center justify-end gap-1.5">
           <SendTest alert={a} />
-          <Button size="sm" variant="outline" onClick={() => edit(a)}>
+          <Button size="sm" variant="quiet" onClick={() => edit(a)}>
             <Pencil />
             {t("common.edit")}
           </Button>
           <ConfirmDialog
             trigger={
-              <Button size="sm" variant="destructive">
+              <Button size="sm" variant="quietDanger">
                 <Trash2 />
                 {t("common.delete")}
               </Button>

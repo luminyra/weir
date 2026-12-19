@@ -1,34 +1,61 @@
 import "@/zod";
 import { CSPProvider } from "@base-ui/react/csp-provider";
-import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryCache, type QueryKey, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { toast } from "sonner";
 
-import { App } from "@/app";
+import { App, expireSession } from "@/app";
 import { MotionProvider } from "@/components/motion";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/context/theme-provider";
-import "@/i18n";
+import { ready } from "@/i18n";
+import { BulkError } from "@/lib/bulk";
+import { invalidates, shouldRetry, unauthorized } from "@/lib/cache";
 import "sonner/dist/styles.css";
 import "@/styles.css";
 
 declare module "@tanstack/react-query" {
   interface Register {
-    // inline marks a mutation whose error its form or dialog shows.
-    mutationMeta: { inline?: boolean };
+    mutationMeta: {
+      // inline marks a mutation whose error its form or dialog shows.
+      inline?: boolean;
+      // invalidates is what a success refreshes: false nothing (a probe,
+      // a test, a refresh that changes no list), a list of key prefixes
+      // just those, and when absent every query but config and me.
+      invalidates?: false | QueryKey[];
+    };
   }
 }
 
-// Any successful change refreshes every list on screen; a change that
-// fails says why in a toast, unless its form shows the error itself.
+// A request refused with 401 means the session ended (expired, revoked
+// or signed out elsewhere): the console signs out and shows the sign-in
+// page. Signing in itself (the "me" check and the login mutation) says
+// so on its own page and is left alone.
+function expired(error: unknown, key?: QueryKey) {
+  if (unauthorized(error) && key?.[0] !== "me") expireSession();
+}
+
+// A successful change refreshes the lists its meta names, or every list
+// on screen; a change that fails says why in a toast, unless its form
+// shows the error itself. Queries retry once, and only network and
+// server failures.
+function refresh(meta: false | QueryKey[] | undefined) {
+  if (meta === false) return;
+  return queryClient.invalidateQueries({ predicate: (q) => invalidates(meta, q.queryKey) });
+}
+
 const queryClient: QueryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 10_000, retry: 1 } },
+  defaultOptions: { queries: { staleTime: 10_000, retry: shouldRetry } },
+  queryCache: new QueryCache({ onError: (error, query) => expired(error, query.queryKey) }),
   mutationCache: new MutationCache({
-    onSuccess: () => queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "config" && q.queryKey[0] !== "me" }),
+    onSuccess: (_data, _variables, _context, mutation) => refresh(mutation.meta?.invalidates),
     onError: (error, _variables, _context, mutation) => {
-      if (!mutation.meta?.inline) toast.error(error.message);
+      expired(error, mutation.options.mutationKey);
+      // A bulk change that failed for some items was done for others.
+      if (error instanceof BulkError && error.partial) void refresh(mutation.meta?.invalidates);
+      if (!mutation.meta?.inline && !unauthorized(error)) toast.error(error.message);
     },
   }),
 });
@@ -36,6 +63,9 @@ const queryClient: QueryClient = new QueryClient({
 // The console runs under a CSP without inline <style> or eval: Base UI
 // injects no style (styles.css holds the one rule it would), and neither
 // do sonner and the charts; zod validates without compiling code.
+// The active language is loaded before the first render, so no raw
+// keys show while another language's chunk arrives.
+await ready;
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <CSPProvider disableStyleElements>

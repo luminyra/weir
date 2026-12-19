@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Gauge, Pencil, PiggyBank, Plus, Trash2, TriangleAlert, X } from "lucide-react";
+import { Download, Gauge, Pencil, PiggyBank, Plus, Trash2, TriangleAlert, X } from "lucide-react";
 import { useState } from "react";
 import { type Control, useFieldArray, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -21,8 +21,11 @@ import { Card } from "@/components/ui/card";
 import { FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { api, type Budget, enc } from "@/lib/api";
-import { percent } from "@/lib/format";
+import { runAll } from "@/lib/bulk";
+import { csv, download } from "@/lib/csv";
+import { percent, toDay } from "@/lib/format";
 import { appsQuery, budgetsQuery, keysQuery, membersQuery, projectsQuery } from "@/lib/queries";
+import { qk } from "@/lib/query-keys";
 import { decimal, required } from "@/lib/schemas";
 
 import { isWindow, LimitMeter, spentOf, useWindowName, windows } from "./limits";
@@ -41,6 +44,12 @@ export function Budgets() {
   const windowName = useWindowName();
   const list = useQuery(budgetsQuery);
   const [editing, setEditing] = useState<Budget | "new" | null>(null);
+  const [deleting, setDeleting] = useState<Budget[] | null>(null);
+  const exportCSV = () =>
+    download(
+      `weir-budgets-${toDay(new Date())}.csv`,
+      csv(["subject", "name", "window", "max_usd", "spent_usd", "reserved_usd"], (list.data ?? []).flatMap((b) => b.limits.map((l) => [b.subject, nameOf(b), l.window, l.max, l.spent ?? "0", l.reserved ?? "0"]))),
+    );
   const form = useForm({ resolver: zodResolver(schema), defaultValues: budgetValues() });
   const edit = (b: Budget | "new") => {
     form.reset(budgetValues(b === "new" ? undefined : b));
@@ -77,13 +86,13 @@ export function Budgets() {
       meta: { align: "right" },
       cell: ({ row: { original: b } }) => (
         <div className="flex justify-end gap-1.5">
-          <Button size="sm" variant="outline" onClick={() => edit(b)}>
+          <Button size="sm" variant="quiet" onClick={() => edit(b)}>
             <Pencil />
             {t("common.edit")}
           </Button>
           <ConfirmDialog
             trigger={
-              <Button size="sm" variant="destructive">
+              <Button size="sm" variant="quietDanger">
                 <Trash2 />
                 {t("common.remove")}
               </Button>
@@ -121,7 +130,19 @@ export function Budgets() {
         </Figures>
       )}
       <Card className="py-0">
-        <DataTable columns={cols} rowId={(b) => b.subject} data={list.data} loading={list.isPending} search={t("common.search")} empty={t("budgets.empty")} />
+        <DataTable columns={cols} rowId={(b) => b.subject} data={list.data} loading={list.isPending} search={t("common.search")} empty={t("budgets.empty")} toolbar={<Button size="sm" variant="quiet" className="ml-auto" onClick={exportCSV}><Download />{t("common.export")}</Button>} bulk={(items, clear) => (
+          <Button size="sm" variant="destructive" onClick={() => { setDeleting(items); clear(); }}>
+            <Trash2 />
+            {t("common.delete")}
+          </Button>
+        )} />
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(next) => !next && setDeleting(null)}
+        description={t("bulk.deleteBudgets", { count: deleting?.length ?? 0 })}
+        confirmLabel={t("common.delete")}
+        onConfirm={() => runAll(deleting ?? [], (b) => api.del(`/weir/v1/admin/budgets/${enc(b.subject)}`))}
+      />
       </Card>
       <BudgetEditor form={form} budget={editing} onClose={() => setEditing(null)} />
     </>
@@ -134,7 +155,7 @@ const schema = z
   .object({
     // fresh is a new budget, which names its subject.
     fresh: z.boolean(),
-    kind: z.enum(kinds),
+    // who is a new budget's subject, kind:id, picked from one list.
     who: z.string(),
     limits: z.array(z.object({ window: z.string(), duration: z.string().trim(), max: decimal })),
   })
@@ -151,12 +172,10 @@ const schema = z
 type Values = z.input<typeof schema>;
 
 function budgetValues(b?: Budget): Values {
-  if (!b) return { fresh: true, kind: "member", who: "", limits: [{ window: "month", duration: "", max: "" }] };
-  const kind = kindOf(b.subject);
+  if (!b) return { fresh: true, who: "", limits: [{ window: "month", duration: "", max: "" }] };
   return {
     fresh: false,
-    kind: (kinds as readonly string[]).includes(kind) ? (kind as Kind) : "member",
-    who: b.subject.split(":")[1] ?? "",
+    who: b.subject,
     limits: b.limits.map((l) => (isWindow(l.window) ? { window: l.window, duration: "", max: l.max } : { window: custom, duration: l.window, max: l.max })),
   };
 }
@@ -166,23 +185,29 @@ function BudgetEditor({ form, budget, onClose }: { form: ReturnType<typeof useFo
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const isNew = budget === "new";
-  const kind = useWatch({ control: form.control, name: "kind" });
   const limits = useFieldArray({ control: form.control, name: "limits" });
-  // The subjects a new budget can be for, of the chosen kind.
+  // Everything a new budget can be for, in one list: members, keys,
+  // applications and projects, each marked with what it is. Those that
+  // have a budget already are left out; they are edited from the table.
   const subjects = useQuery({
-    queryKey: ["budget-subjects", kind],
+    queryKey: qk.budgetSubjects(),
     enabled: isNew,
     queryFn: async () => {
-      switch (kind) {
-        case "member":
-          return (await queryClient.ensureQueryData(membersQuery)).map((m) => ({ value: m.id, label: m.name }));
-        case "key":
-          return (await queryClient.ensureQueryData(keysQuery())).filter((k) => !k.revoked_at).map((k) => ({ value: k.id, label: `${k.name || k.id} (${k.id})` }));
-        case "application":
-          return (await queryClient.ensureQueryData(appsQuery)).map((a) => ({ value: a.id, label: a.name }));
-        case "project":
-          return (await queryClient.ensureQueryData(projectsQuery)).map((p) => ({ value: p.id, label: p.name }));
-      }
+      const [members, keys, apps, projects, budgets] = await Promise.all([
+        queryClient.ensureQueryData(membersQuery),
+        queryClient.ensureQueryData(keysQuery()),
+        queryClient.ensureQueryData(appsQuery),
+        queryClient.ensureQueryData(projectsQuery),
+        queryClient.ensureQueryData(budgetsQuery),
+      ]);
+      const taken = new Set(budgets.map((b) => b.subject));
+      const kind = (k: Kind) => t(`budgets.kinds.${k}`);
+      return [
+        ...members.map((m) => ({ value: `member:${m.id}`, label: m.name, detail: kind("member") })),
+        ...apps.map((a) => ({ value: `application:${a.id}`, label: a.name, detail: kind("application") })),
+        ...projects.map((p) => ({ value: `project:${p.id}`, label: p.name, detail: kind("project") })),
+        ...keys.filter((k) => !k.revoked_at).map((k) => ({ value: `key:${k.id}`, label: k.name || k.id, detail: kind("key") })),
+      ].filter((o) => !taken.has(o.value));
     },
   });
   return (
@@ -192,29 +217,14 @@ function BudgetEditor({ form, budget, onClose }: { form: ReturnType<typeof useFo
       onOpenChange={(next) => !next && onClose()}
       title={budget && budget !== "new" ? t("budgets.of", { name: nameOf(budget) }) : t("budgets.set")}
       onSubmit={(v) => {
-        const subject = budget && budget !== "new" ? budget.subject : `${v.kind}:${v.who}`;
+        const subject = budget && budget !== "new" ? budget.subject : v.who;
         return api.put(`/weir/v1/admin/budgets/${enc(subject)}`, { limits: v.limits.filter((l) => l.max !== "").map((l) => ({ window: l.window === custom ? l.duration : l.window, max: l.max })) });
       }}
     >
       {isNew && (
-        <div className="grid gap-4 sm:grid-cols-[9rem_1fr]">
-          <FormField control={form.control} name="kind" label={t("budgets.forA")}>
-            {(field) => (
-              <SelectDropdown
-                id={field.id}
-                value={field.value}
-                onChange={(v) => {
-                  field.onChange(v);
-                  form.setValue("who", "");
-                }}
-                items={kinds.map((k) => ({ value: k, label: t(`budgets.kinds.${k}`) }))}
-              />
-            )}
-          </FormField>
-          <FormField control={form.control} name="who" label={t("budgets.which")}>
-            {(field) => <ComboboxDropdown id={field.id} aria-invalid={field["aria-invalid"]} placeholder={t("budgets.choose")} value={field.value} onChange={field.onChange} items={subjects.data ?? []} />}
-          </FormField>
-        </div>
+        <FormField control={form.control} name="who" label={t("budgets.forWho")} description={t("budgets.forWhoHint")}>
+          {(field) => <ComboboxDropdown id={field.id} aria-invalid={field["aria-invalid"]} placeholder={t("budgets.searchWho")} value={field.value} onChange={field.onChange} items={subjects.data ?? []} />}
+        </FormField>
       )}
       <FieldSet className="gap-2">
         <FieldLegend variant="label" className="mb-1">

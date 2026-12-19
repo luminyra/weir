@@ -43,7 +43,12 @@ const overviewRoute = createRoute({
 });
 
 // A usage page's range and grouping live in the URL.
-const usageSearch = rangeSearch.extend({ by: z.string().optional().catch(undefined) });
+const usageSearch = rangeSearch.extend({
+  by: z.string().optional().catch(undefined),
+  member: z.string().optional().catch(undefined),
+  application: z.string().optional().catch(undefined),
+  project: z.string().optional().catch(undefined),
+});
 
 const usageRoute = createRoute({
   getParentRoute: () => adminRoute,
@@ -55,13 +60,21 @@ const usageRoute = createRoute({
 const providersRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "/providers",
+  validateSearch: z.object({ create: z.literal(1).optional().catch(undefined) }),
   component: lazyRouteComponent(() => import("@/features/providers"), "Providers"),
 });
 
 const providerRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "/providers/$name",
+  validateSearch: z.object({ test: z.literal(1).optional().catch(undefined) }),
   component: lazyRouteComponent(() => import("@/features/providers/provider-detail"), "ProviderDetail"),
+});
+
+const proxiesRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/proxies",
+  component: lazyRouteComponent(() => import("@/features/proxies"), "Proxies"),
 });
 
 const routesRoute = createRoute({
@@ -92,7 +105,7 @@ const membersRoute = createRoute({
 const keysRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "/keys",
-  validateSearch: z.object({ member: z.string().optional().catch(undefined) }),
+  validateSearch: z.object({ member: z.string().optional().catch(undefined), create: z.literal(1).optional().catch(undefined) }),
   component: lazyRouteComponent(() => import("@/features/keys"), "Keys"),
 });
 
@@ -100,6 +113,18 @@ const applicationsRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "/applications",
   component: lazyRouteComponent(() => import("@/features/applications"), "Applications"),
+});
+
+const applicationRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/applications/$id",
+  component: lazyRouteComponent(() => import("@/features/applications/app-detail"), "AppDetail"),
+});
+
+const modelRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/models/$name",
+  component: lazyRouteComponent(() => import("@/features/models/model-detail"), "ModelDetail"),
 });
 
 const budgetsRoute = createRoute({
@@ -134,7 +159,7 @@ const meRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
-  adminRoute.addChildren([overviewRoute, usageRoute, providersRoute, providerRoute, routesRoute, routeRoute, modelsRoute, membersRoute, keysRoute, applicationsRoute, budgetsRoute, capacityRoute, alertsRoute, auditRoute]),
+  adminRoute.addChildren([overviewRoute, usageRoute, providersRoute, providerRoute, proxiesRoute, routesRoute, routeRoute, modelsRoute, modelRoute, membersRoute, keysRoute, applicationsRoute, applicationRoute, budgetsRoute, capacityRoute, alertsRoute, auditRoute]),
   meRoute,
 ]);
 

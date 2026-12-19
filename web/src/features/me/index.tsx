@@ -13,17 +13,19 @@ import { columns } from "@/components/data-table/features";
 import { ErrorAlert } from "@/components/error-alert";
 import { FormDialog } from "@/components/form-dialog";
 import { FormField } from "@/components/form-field";
+import { MemberAvatar } from "@/components/member-avatar";
 import { PageHeader } from "@/components/page-header";
 import { SecretDialog } from "@/components/secret-dialog";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/section";
-import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useSession } from "@/context/session";
 import { LimitMeter, useWindowName } from "@/features/budgets/limits";
 import { KeyState } from "@/features/keys/key-state";
+import { Profile } from "@/features/me/profile";
 import { type Grouping, groupings, UsageView } from "@/features/usage/usage-view";
 import { api, type Budget, enc, type Key } from "@/lib/api";
+import { qk } from "@/lib/query-keys";
 import { relative } from "@/lib/format";
 
 const page = getRouteApi("/me");
@@ -38,8 +40,8 @@ export function Me() {
   const filter = page.useSearch();
   const navigate = page.useNavigate();
   const windowName = useWindowName();
-  const keys = useQuery({ queryKey: ["me-keys"], queryFn: () => api.get<{ keys: Key[] }>("/weir/v1/me/keys").then((r) => r.keys ?? []) });
-  const budgets = useQuery({ queryKey: ["me-budgets"], queryFn: () => api.get<{ budgets: Budget[] }>("/weir/v1/me/budgets").then((r) => r.budgets ?? []) });
+  const keys = useQuery({ queryKey: qk.meKeys(), queryFn: () => api.get<{ keys: Key[] }>("/weir/v1/me/keys").then((r) => r.keys ?? []) });
+  const budgets = useQuery({ queryKey: qk.meBudgets(), queryFn: () => api.get<{ budgets: Budget[] }>("/weir/v1/me/budgets").then((r) => r.budgets ?? []) });
   const [secret, setSecret] = useState<string | null>(null);
   // The budgets name their subjects by ID; the signed-in key knows the
   // names of its own member, key and application.
@@ -64,7 +66,7 @@ export function Me() {
         k.revoked_at || k.id === me.key?.id ? null : (
           <ConfirmDialog
             trigger={
-              <Button size="sm" variant="destructive">
+              <Button size="sm" variant="quietDanger">
                 <Ban data-icon="inline-start" />
                 {t("keys.revoke")}
               </Button>
@@ -78,13 +80,13 @@ export function Me() {
   ]);
   return (
     <>
-      <PageHeader title={t("nav.pages.me")} description={me.application ? t("me.whoIn", { name: me.member.name, application: me.application.name }) : me.member.name} />
+      <PageHeader title={t("nav.pages.me")} icon={<MemberAvatar name={me.member.name} src={me.member.avatar} />} description={me.application ? t("me.whoIn", { name: me.member.name, application: me.application.name }) : me.member.name} />
       <ErrorAlert error={keys.error ?? budgets.error} className="mb-4" />
-      <div className={(budgets.data?.length ?? 0) > 0 ? "grid gap-10 lg:grid-cols-12 lg:gap-8" : "grid"}>
-        <Section className="lg:col-span-7" title={t("me.keys")} action={<CreateKey onCreated={setSecret} />}>
-          <Card className="py-0">
-            <DataTable columns={cols} rowId={(k) => k.id} data={keys.data} loading={keys.isPending} />
-          </Card>
+      <Profile />
+      <div className="h-6" />
+      <div className={(budgets.data?.length ?? 0) > 0 ? "grid gap-6 lg:grid-cols-12" : "grid"}>
+        <Section flush className="lg:col-span-7" title={t("me.keys")} action={<CreateKey onCreated={setSecret} />}>
+          <DataTable columns={cols} rowId={(k) => k.id} data={keys.data} loading={keys.isPending} />
         </Section>
         {(budgets.data?.length ?? 0) > 0 && (
           <Section className="lg:col-span-5" title={t("me.budgets")}>
@@ -92,8 +94,8 @@ export function Me() {
           </Section>
         )}
       </div>
-      <div className="mt-10">
-        <h2 className="mb-3 text-section">{t("me.usage")}</h2>
+      <div className="mt-8">
+        <h2 className="mb-4 text-title">{t("me.usage")}</h2>
         <UsageView path="/weir/v1/me/usage" groups={own} filter={filter} onFilter={(search) => navigate({ search, replace: true })} />
       </div>
       <SecretDialog value={secret} onClose={() => setSecret(null)} />

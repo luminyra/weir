@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { Ban, Ellipsis, Plus, Power, Shield, Trash2, User } from "lucide-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { Ban, ChartColumn, Download, Ellipsis, Pencil, KeyRound, List, LockKeyhole, Plus, Power, Shield, Trash2, User } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -12,7 +12,11 @@ import { DataTableColumnHeader } from "@/components/data-table/column-header";
 import { DataTable } from "@/components/data-table/data-table";
 import { columns } from "@/components/data-table/features";
 import { ErrorAlert } from "@/components/error-alert";
+import { Advanced } from "@/components/advanced";
 import { FormDialog } from "@/components/form-dialog";
+import { runAll } from "@/lib/bulk";
+import { toDay } from "@/lib/format";
+import { csv, download } from "@/lib/csv";
 import { FormField } from "@/components/form-field";
 import { InlineNumber } from "@/components/inline-number";
 import { PageHeader } from "@/components/page-header";
@@ -23,7 +27,9 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { MemberAvatar } from "@/components/member-avatar";
 import { useSession } from "@/context/session";
+import { useResetOn } from "@/hooks/use-reset-on";
 import { api, enc, type Member } from "@/lib/api";
 import { membersQuery } from "@/lib/queries";
 import { required, whole } from "@/lib/schemas";
@@ -33,8 +39,13 @@ export function Members() {
   const { t } = useTranslation();
   const { me } = useSession();
   const list = useQuery(membersQuery);
+  const navigate = useNavigate();
   const [setting, setSetting] = useState<Member | null>(null);
   const [removing, setRemoving] = useState<Member | null>(null);
+  const [editing, setEditing] = useState<Member | null>(null);
+  const [deleting, setDeleting] = useState<Member[] | null>(null);
+  const bulk = useMutation({ mutationFn: ({ items, body }: { items: Member[]; body: Partial<Member> }) => runAll(items, (m) => api.patch(`/weir/v1/admin/members/${enc(m.id)}`, body)) });
+  const exportCSV = () => download(`weir-members-${toDay(new Date())}.csv`, csv(["id", "name", "email", "role", "disabled", "max_concurrency", "created_at"], (list.data ?? []).map((m) => [m.id, m.name, m.email ?? "", m.role, m.disabled ? "yes" : "", m.max_concurrency ?? 0, m.created_at])));
   const patch = useMutation({ mutationFn: ({ m, body }: { m: Member; body: Partial<Member> }) => api.patch(`/weir/v1/admin/members/${enc(m.id)}`, body) });
   const col = columns<Member>();
   const cols = col.columns([
@@ -43,6 +54,7 @@ export function Members() {
       cell: ({ row: { original: m } }) => (
         <>
           <span className="flex items-center gap-2">
+            <MemberAvatar name={m.name} src={m.avatar} size="sm" />
             <Link to="/keys" search={{ member: m.id }} className="font-medium text-link hover:underline">
               {m.name}
             </Link>
@@ -63,7 +75,7 @@ export function Members() {
       id: "concurrency",
       meta: { className: "max-lg:hidden" },
       header: t("common.concurrency"),
-      cell: ({ row: { original: m } }) => <InlineNumber label={t("common.concurrencyLimit")} value={m.max_concurrency} save={(max_concurrency) => patch.mutateAsync({ m, body: { max_concurrency } })} />,
+      cell: ({ row: { original: m } }) => <InlineNumber zero={t("common.unlimited")} label={t("common.concurrencyLimit")} value={m.max_concurrency} save={(max_concurrency) => patch.mutateAsync({ m, body: { max_concurrency } })} />,
     }),
     col.accessor("created_at", { meta: { className: "max-lg:hidden" }, header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.created")} />, sortFn: "datetime", cell: ({ getValue }) => <When value={getValue()} ago /> }),
     col.display({
@@ -77,7 +89,26 @@ export function Members() {
               <Ellipsis />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-44">
-              {!m.ward_user_id && <DropdownMenuItem onClick={() => setSetting(m)}>{t("login.setPassword")}</DropdownMenuItem>}
+              <DropdownMenuItem onClick={() => setEditing(m)}>
+                <Pencil />
+                {t("common.edit")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void navigate({ to: "/keys", search: { member: m.id, create: 1 } })}>
+                <KeyRound />
+                {t("members.createKey")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void navigate({ to: "/usage", search: { member: m.id, by: "model" } })}>
+                <ChartColumn />
+                {t("members.viewUsage")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void navigate({ to: "/keys", search: { member: m.id } })}>
+                <List />
+                {t("members.viewKeys")}
+              </DropdownMenuItem>
+              {!m.ward_user_id && <DropdownMenuItem onClick={() => setSetting(m)}>
+                <LockKeyhole />
+                {t("login.setPassword")}
+              </DropdownMenuItem>}
               {m.id !== me.member.id && <>
               <DropdownMenuGroup>
                 <DropdownMenuItem onClick={() => patch.mutate({ m, body: { role: m.role === "admin" ? "member" : "admin" } })}>
@@ -107,9 +138,32 @@ export function Members() {
       <PageHeader title={t("nav.pages.members")} description={t("members.description")} actions={<AddMember />} />
       <ErrorAlert error={list.error} className="mb-4" />
       <Card className="py-0">
-        <DataTable columns={cols} rowId={(m) => m.id} data={list.data} loading={list.isPending} search={t("common.search")} sorting={[{ id: "name", desc: false }]} />
+        <DataTable columns={cols} rowId={(m) => m.id} data={list.data} loading={list.isPending} search={t("common.search")} sorting={[{ id: "name", desc: false }]} toolbar={<Button size="sm" variant="quiet" className="ml-auto" onClick={exportCSV}><Download />{t("common.export")}</Button>} selectable={(m) => m.id !== me.member.id} bulk={(items, clear) => (
+          <>
+            <Button size="sm" variant="outline" disabled={bulk.isPending} onClick={() => bulk.mutate({ items, body: { disabled: true } }, { onSuccess: clear })}>
+              <Ban />
+              {t("common.turnOffAll")}
+            </Button>
+            <Button size="sm" variant="outline" disabled={bulk.isPending} onClick={() => bulk.mutate({ items, body: { disabled: false } }, { onSuccess: clear })}>
+              <Power />
+              {t("common.turnOnAll")}
+            </Button>
+            <Button size="sm" variant="destructive" onClick={() => { setDeleting(items); clear(); }}>
+              <Trash2 />
+              {t("common.delete")}
+            </Button>
+          </>
+        )} />
       </Card>
       {setting && <PasswordDialog member={setting} close={() => setSetting(null)} />}
+      <EditMember member={editing} onClose={() => setEditing(null)} />
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(next) => !next && setDeleting(null)}
+        description={t("bulk.deleteMembers", { count: deleting?.length ?? 0 })}
+        confirmLabel={t("common.delete")}
+        onConfirm={() => runAll(deleting ?? [], (m) => api.del(`/weir/v1/admin/members/${enc(m.id)}`))}
+      />
       <ConfirmDialog
         open={removing !== null}
         onOpenChange={(next) => !next && setRemoving(null)}
@@ -153,12 +207,6 @@ function AddMember() {
       <FormField control={form.control} name="name" label={t("common.name")}>
         {(field) => <Input {...field} placeholder="alice" />}
       </FormField>
-      <FormField control={form.control} name="email" label={t("members.email")}>
-        {(field) => <Input {...field} type="email" />}
-      </FormField>
-      <FormField control={form.control} name="max_concurrency" label={t("common.concurrencyLimit")} description={t("members.concurrencyHint")}>
-        {(field) => <Input {...field} inputMode="numeric" placeholder="0" />}
-      </FormField>
       <FormField control={form.control} name="role" label={t("members.role")}>
         {(field) => (
           <SelectDropdown
@@ -172,6 +220,14 @@ function AddMember() {
           />
         )}
       </FormField>
+      <Advanced invalid={!!(form.formState.errors.email || form.formState.errors.max_concurrency)}>
+        <FormField control={form.control} name="email" label={t("members.email")}>
+          {(field) => <Input {...field} type="email" />}
+        </FormField>
+        <FormField control={form.control} name="max_concurrency" label={t("common.concurrencyLimit")} description={t("members.concurrencyHint")}>
+          {(field) => <Input {...field} inputMode="numeric" placeholder={t("common.unlimited")} />}
+        </FormField>
+      </Advanced>
     </FormDialog>
   );
 }
@@ -195,4 +251,35 @@ function PasswordDialog({ member, close }: { member: Member; close: () => void }
       {(field) => <Input {...field} type="password" autoComplete="new-password" />}
     </FormField>
   </FormDialog>;
+}
+
+const editSchema = z.object({ name: required, email: z.union([z.literal(""), z.email()]), max_concurrency: whole() });
+
+// EditMember changes a member's name, email and concurrency limit; the
+// role and turning off are in the member's menu.
+function EditMember({ member, onClose }: { member: Member | null; onClose: () => void }) {
+  const { t } = useTranslation();
+  const values = (m: Member | null) => ({ name: m?.name ?? "", email: m?.email ?? "", max_concurrency: m?.max_concurrency ? String(m.max_concurrency) : "" });
+  const form = useForm({ resolver: zodResolver(editSchema), defaultValues: values(member) });
+  useResetOn(member, (m) => m && form.reset(values(m)));
+  return (
+    <FormDialog
+      form={form}
+      open={member !== null}
+      onOpenChange={(next) => !next && onClose()}
+      title={t("common.editTitle", { name: member?.name ?? "" })}
+      description={member?.ward_user_id ? t("members.wardNote") : undefined}
+      onSubmit={(v) => api.patch(`/weir/v1/admin/members/${enc(member!.id)}`, { name: v.name, email: v.email, max_concurrency: v.max_concurrency ?? 0 })}
+    >
+      <FormField control={form.control} name="name" label={t("common.name")}>
+        {(field) => <Input {...field} />}
+      </FormField>
+      <FormField control={form.control} name="email" label={t("members.email")}>
+        {(field) => <Input {...field} type="email" />}
+      </FormField>
+      <FormField control={form.control} name="max_concurrency" label={t("common.concurrencyLimit")} description={t("members.concurrencyHint")}>
+        {(field) => <Input {...field} inputMode="numeric" placeholder={t("common.unlimited")} />}
+      </FormField>
+    </FormDialog>
+  );
 }

@@ -14,12 +14,12 @@ import { Figure, Figures, Section } from "@/components/section";
 import { Hint, When } from "@/components/when";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty";
 import { Meter, MeterLabel } from "@/components/ui/meter";
-import { api, type CredentialCapacity, enc, type TargetStatus, type UsageRecord } from "@/lib/api";
+import { api, type CredentialCapacity, type TargetStatus, type UsageRecord } from "@/lib/api";
 import { percent, relative, time, when } from "@/lib/format";
-import { routesQuery } from "@/lib/queries";
+import { routeStatusQuery, routesQuery } from "@/lib/queries";
+import { qk } from "@/lib/query-keys";
 import { useReason } from "@/lib/reasons";
 
 // Capacity refreshes this often while open.
@@ -32,14 +32,9 @@ export function Capacity() {
   const reason = useReason();
   const [route, setRoute] = useState("");
   const routes = useQuery(routesQuery);
-  const capacity = useQuery({ queryKey: ["capacity"], queryFn: () => api.get<{ credentials: CredentialCapacity[]; as_of: string }>("/weir/v1/admin/capacity"), refetchInterval: refresh });
-  const targets = useQuery({
-    queryKey: ["route-status", route],
-    enabled: !!route,
-    queryFn: () => api.get<{ status: TargetStatus[]; queued?: number; queue_limit?: number }>(`/weir/v1/admin/routes/${enc(route)}/status`),
-    refetchInterval: refresh,
-  });
-  const activity = useQuery({ queryKey: ["routing-recent", route], queryFn: () => api.get<{ requests: UsageRecord[] }>("/weir/v1/admin/routing/recent", { route }).then((r) => r.requests ?? []), refetchInterval: refresh });
+  const capacity = useQuery({ queryKey: qk.capacity(), queryFn: () => api.get<{ credentials: CredentialCapacity[]; as_of: string }>("/weir/v1/admin/capacity"), refetchInterval: refresh });
+  const targets = useQuery({ ...routeStatusQuery(route), enabled: !!route, refetchInterval: refresh });
+  const activity = useQuery({ queryKey: qk.routingRecent(route), queryFn: () => api.get<{ requests: UsageRecord[] }>("/weir/v1/admin/routing/recent", { route }).then((r) => r.requests ?? []), refetchInterval: refresh });
   const refreshing = capacity.isFetching || targets.isFetching || activity.isFetching;
 
   const cap = columns<CredentialCapacity>();
@@ -168,31 +163,28 @@ export function Capacity() {
         }
       />
       <ErrorAlert error={capacity.error ?? routes.error ?? targets.error ?? activity.error} className="mb-4" />
-      <Figures className="mb-10">
+      <Figures className="mb-6">
         <Figure icon={Activity} loading={capacity.isPending} label={t("capacity.inFlight")} value={limit ? `${inFlight} / ${limit}` : "—"} sub={limit ? t("capacity.ofCapped", { share: percent(inFlight, limit) }) : t("capacity.noCapped")} />
         <Figure icon={KeyRound} loading={capacity.isPending} label={t("capacity.fullCredentials")} value={tracked.length ? `${full} / ${tracked.length}` : "—"} tone={full > 0 ? "alert" : undefined} />
         <Figure icon={Shuffle} loading={activity.isPending} label={t("capacity.routingEvents")} value={events.length} sub={t("capacity.pastHour")} />
         <Figure icon={Clock} label={t("capacity.asOf")} value={capacity.data?.as_of ? when(capacity.data.as_of) : "—"} sub={t("capacity.refreshes")} />
       </Figures>
-      <div className="flex flex-col gap-10">
-        <Section title={t("capacity.upstreamCapacity")} description={t("capacity.upstreamNote")}>
-          <Card className="py-0">
-            <DataTable columns={capacityColumns} rowId={(c) => c.credential_id ?? c.provider_id} data={capacity.data?.credentials} loading={capacity.isPending} empty={t("capacity.noLimits")} />
-          </Card>
+      <div className="flex flex-col gap-6">
+        <Section flush title={t("capacity.upstreamCapacity")} description={t("capacity.upstreamNote")}>
+          <DataTable columns={capacityColumns} rowId={(c) => c.credential_id ?? c.provider_id} data={capacity.data?.credentials} loading={capacity.isPending} empty={t("capacity.noLimits")} />
         </Section>
-        <div className="grid gap-10 lg:grid-cols-12 lg:gap-8">
+        <div className="grid gap-6 lg:grid-cols-12">
           <Section
+            flush={!!route}
             className="lg:col-span-7"
             title={t("capacity.targetStatus")}
             description={queue ? t("capacity.queue", { queued: queue.queued ?? 0, limit: queue.queue_limit }) : t("capacity.targetNote")}
             action={<ComboboxDropdown className="w-56" aria-label={t("capacity.filterRoute")} placeholder={t("capacity.pickRoute")} value={route} onChange={setRoute} items={(routes.data ?? []).map((r) => ({ value: r.name, label: r.name }))} />}
           >
             {route ? (
-              <Card className="py-0">
-                <DataTable key={route} columns={targetColumns} rowId={(r) => [r.provider, r.model, r.credential, ...(r.via ?? [])].join("/")} data={targets.data?.status} loading={targets.isPending} empty={t("capacity.noTargets")} />
-              </Card>
+              <DataTable key={route} columns={targetColumns} rowId={(r) => [r.provider, r.model, r.credential, ...(r.via ?? [])].join("/")} data={targets.data?.status} loading={targets.isPending} empty={t("capacity.noTargets")} />
             ) : (
-              <Empty className="border py-8">
+              <Empty className="py-8">
                 <EmptyHeader>
                   <EmptyDescription>{t("capacity.pickRouteNote")}</EmptyDescription>
                 </EmptyHeader>
@@ -203,10 +195,8 @@ export function Capacity() {
             <BarList items={shares} format={(v) => String(v)} empty={t("capacity.noEvents")} />
           </Section>
         </div>
-        <Section title={t("capacity.recentActivity")} description={t("capacity.recentNote")}>
-          <Card className="py-0">
-            <DataTable key={route} columns={activityColumns} rowId={(r) => r.id} data={activity.data} loading={activity.isPending} empty={t("capacity.noEvents")} />
-          </Card>
+        <Section flush title={t("capacity.recentActivity")} description={t("capacity.recentNote")}>
+          <DataTable key={route} columns={activityColumns} rowId={(r) => r.id} data={activity.data} loading={activity.isPending} empty={t("capacity.noEvents")} />
         </Section>
       </div>
     </>

@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { Route, Target } from "@/lib/api";
 import { routesQuery } from "@/lib/queries";
+import { Labelled, ModelMark } from "@/components/brand";
 
 import { RouteEditor } from "./route-editor";
 
@@ -28,7 +29,8 @@ export function Routes() {
     col.accessor("name", {
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("routes.modelName")} />,
       cell: ({ getValue }) => (
-        <Link to="/routes/$name" params={{ name: getValue() }} className="font-medium text-link hover:underline">
+        <Link to="/routes/$name" params={{ name: getValue() }} className="group/brand inline-flex items-center gap-3 font-medium text-link hover:underline">
+          <ModelMark model={getValue()} size="sm" tile className="group-hover/brand:scale-110" />
           {getValue()}
         </Link>
       ),
@@ -39,9 +41,13 @@ export function Routes() {
       id: "targets",
       header: t("routes.targets"),
       cell: ({ row: { original: r } }) => (
-        <span className="text-muted-foreground">
-          {r.targets.slice(0, 3).map(describe).join(", ")}
-          {r.targets.length > 3 ? ` +${r.targets.length - 3}` : ""}
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+          {r.targets.slice(0, 3).map((x, i) => (
+            <Labelled key={i} mark={x.route ? undefined : <ModelMark model={x.model} provider={x.provider} size="xs" />}>
+              {describe(x)}
+            </Labelled>
+          ))}
+          {r.targets.length > 3 ? <span>{`+${r.targets.length - 3}`}</span> : null}
         </span>
       ),
     }),

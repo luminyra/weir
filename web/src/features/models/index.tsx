@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/page-header";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Model } from "@/lib/api";
 
+import { CatalogSync } from "./catalog-sync";
 import { KnownModels } from "./known-models";
 import { ModelEditor, modelSchema, modelValues } from "./model-editor";
 import { YourModels } from "./your-models";
@@ -28,7 +29,7 @@ export function Models() {
   };
   return (
     <>
-      <PageHeader title={t("nav.pages.models")} description={t("models.description")} />
+      <PageHeader title={t("nav.pages.models")} description={t("models.description")} actions={<CatalogSync />} />
       <Tabs value={tab} onValueChange={(v) => void navigate({ search: { tab: v === "yours" ? "yours" : undefined }, replace: true })}>
         <TabsList className="mb-4">
           <TabsTrigger value="known">{t("models.known")}</TabsTrigger>

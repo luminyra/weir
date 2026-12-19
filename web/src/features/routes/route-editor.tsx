@@ -8,15 +8,16 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { ComboboxDropdown } from "@/components/combobox-dropdown";
+import { Advanced } from "@/components/advanced";
 import { FormDialog } from "@/components/form-dialog";
 import { FormField } from "@/components/form-field";
 import { SelectDropdown } from "@/components/select-dropdown";
 import { Autocomplete, AutocompleteContent, AutocompleteEmpty, AutocompleteInput, AutocompleteItem, AutocompleteList } from "@/components/ui/autocomplete";
 import { Button } from "@/components/ui/button";
-import { FieldDescription, FieldLegend, FieldSet } from "@/components/ui/field";
+import { FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { api, enc, type Route } from "@/lib/api";
-import { type Suggestion, suggestions } from "@/lib/presets";
+import { providerSuggestions, type Suggestion, unlisted } from "@/lib/presets";
 import { presetModelsQuery, providersQuery, routesQuery } from "@/lib/queries";
 import { required, whole } from "@/lib/schemas";
 
@@ -101,37 +102,29 @@ export function RouteEditor({ route, trigger }: { route?: Route; trigger: ReactE
         if (saved.name !== route?.name) await navigate({ to: "/routes/$name", params: { name: saved.name } });
       }}
     >
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
         <FormField control={form.control} name="name" label={t("routes.modelName")} description={t("routes.modelNameHint")}>
           {(field) => <Input {...field} placeholder="sonnet" />}
         </FormField>
         <FormField control={form.control} name="kind" label={t("routes.kind")}>
           {(field) => <SelectDropdown id={field.id} items={kinds.map((k) => ({ value: k, label: k }))} value={field.value} onChange={field.onChange} disabled={!!route} />}
         </FormField>
-        <FormField control={form.control} name="strategy" label={t("routes.strategy")}>
-          {(field) => <SelectDropdown id={field.id} items={strategyItems} value={field.value} onChange={field.onChange} />}
-        </FormField>
-        <FormField control={form.control} name="stickiness" label={t("routes.stickiness")}>
-          {(field) => <SelectDropdown id={field.id} items={stickinessItems} value={field.value} onChange={field.onChange} />}
-        </FormField>
-        <FormField control={form.control} name="queue_limit" label={t("routes.queueLimit")} description={t("routes.queueHint")}>
-          {(field) => <Input {...field} type="number" inputMode="numeric" min={0} max={128} />}
-        </FormField>
-        <FormField control={form.control} name="queue_wait_ms" label={t("routes.queueWait")}>
-          {(field) => <Input {...field} type="number" inputMode="numeric" min={0} max={10000} step={100} />}
-        </FormField>
       </div>
-      <FormField control={form.control} name="description" label={t("common.description")}>
-        {(field) => <Input {...field} />}
-      </FormField>
       <FieldSet className="gap-2">
         <FieldLegend variant="label">{t("routes.targets")}</FieldLegend>
+        <div className="grid grid-cols-[6.5rem_1fr_1fr_4.5rem_4.5rem_2.5rem] gap-2 text-xs text-muted-foreground max-sm:hidden" aria-hidden="true">
+          <span>{t("routes.targetType")}</span>
+          <span>{t("common.provider")}</span>
+          <span>{t("routes.upstreamModel")}</span>
+          <span>{t("routes.priority")}</span>
+          <span>{t("routes.weight")}</span>
+        </div>
         {targets.fields.map((f, i) => (
           <TargetRow
             key={f.id}
             control={form.control}
             index={i}
-            providers={(providers.data ?? []).map((p) => ({ name: p.name, preset: p.preset }))}
+            providers={(providers.data ?? []).map((p) => ({ name: p.name, preset: p.preset, models: p.models }))}
             routes={(routes.data ?? []).map((r) => r.name).filter((n) => n !== name)}
             onRemove={() => targets.remove(i)}
           />
@@ -142,23 +135,45 @@ export function RouteEditor({ route, trigger }: { route?: Route; trigger: ReactE
             {t("routes.addTarget")}
           </Button>
         </div>
-        <FieldDescription>{t("routes.targetsHint")}</FieldDescription>
-      </FieldSet>
+              </FieldSet>
+      <Advanced invalid={!!(form.formState.errors.queue_limit || form.formState.errors.queue_wait_ms)} summary={t("common.defaultsOk")}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <FormField control={form.control} name="strategy" label={t("routes.strategy")}>
+            {(field) => <SelectDropdown id={field.id} items={strategyItems} value={field.value} onChange={field.onChange} />}
+          </FormField>
+          <FormField control={form.control} name="stickiness" label={t("routes.stickiness")}>
+            {(field) => <SelectDropdown id={field.id} items={stickinessItems} value={field.value} onChange={field.onChange} />}
+          </FormField>
+          <FormField control={form.control} name="queue_limit" label={t("routes.queueLimit")} description={t("routes.queueHint")}>
+            {(field) => <Input {...field} type="number" inputMode="numeric" min={0} max={128} />}
+          </FormField>
+          <FormField control={form.control} name="queue_wait_ms" label={t("routes.queueWait")}>
+            {(field) => <Input {...field} type="number" inputMode="numeric" min={0} max={10000} step={100} />}
+          </FormField>
+        </div>
+        <FormField control={form.control} name="description" label={t("common.description")}>
+          {(field) => <Input {...field} />}
+        </FormField>
+        <p className="text-sm text-muted-foreground">{t("routes.targetsHint")}</p>
+      </Advanced>
     </FormDialog>
   );
 }
 
 // TargetRow is one target of a route: a provider's model, or another
 // route, with its priority and weight.
-function TargetRow({ control, index, providers, routes, onRemove }: { control: Control<Values, unknown, z.output<typeof schema>>; index: number; providers: { name: string; preset?: string }[]; routes: string[]; onRemove: () => void }) {
+function TargetRow({ control, index, providers, routes, onRemove }: { control: Control<Values, unknown, z.output<typeof schema>>; index: number; providers: { name: string; preset?: string; models?: string[] }[]; routes: string[]; onRemove: () => void }) {
   const { t } = useTranslation();
   const type = useWatch({ control, name: `targets.${index}.type` });
   const provider = useWatch({ control, name: `targets.${index}.provider` });
   const kind = useWatch({ control, name: "kind" });
   const known = useQuery(presetModelsQuery);
-  const offered = suggestions(known.data ?? [], providers.find((p) => p.name === provider)?.preset, kind);
+  const model = useWatch({ control, name: `targets.${index}.model` });
+  const chosen = providers.find((p) => p.name === provider);
+  const offered = providerSuggestions(chosen?.models, known.data ?? [], chosen?.preset, kind);
+  const warn = type !== "route" && unlisted(chosen?.models, model);
   return (
-    <div className="grid grid-cols-[6.5rem_1fr_1fr_4.5rem_4.5rem_auto] items-start gap-2 max-sm:grid-cols-2">
+    <div className="grid grid-cols-[6.5rem_1fr_1fr_4.5rem_4.5rem_2.5rem] items-start gap-2 max-sm:grid-cols-2">
       <FormField control={control} name={`targets.${index}.type`}>
         {(field) => (
           <SelectDropdown
@@ -188,14 +203,15 @@ function TargetRow({ control, index, providers, routes, onRemove }: { control: C
         </>
       )}
       <FormField control={control} name={`targets.${index}.priority`}>
-        {(field) => <Input {...field} aria-label={t("routes.priority")} inputMode="numeric" placeholder="P" />}
+        {(field) => <Input {...field} aria-label={t("routes.priority")} inputMode="numeric" placeholder="0" />}
       </FormField>
       <FormField control={control} name={`targets.${index}.weight`}>
-        {(field) => <Input {...field} aria-label={t("routes.weight")} inputMode="numeric" placeholder="W" />}
+        {(field) => <Input {...field} aria-label={t("routes.weight")} inputMode="numeric" placeholder="1" />}
       </FormField>
       <Button type="button" variant="ghost" size="icon" aria-label={t("routes.removeTarget")} onClick={onRemove}>
         <X />
       </Button>
+      {warn && <p className="col-span-full -mt-1 text-xs text-warning sm:col-start-3">{t("routes.unlistedModel")}</p>}
     </div>
   );
 }

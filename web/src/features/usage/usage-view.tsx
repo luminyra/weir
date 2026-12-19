@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { Activity, CircleDollarSign, Coins, TriangleAlert } from "lucide-react";
+import { Activity, CircleDollarSign, Coins, Download, TriangleAlert, X } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { color } from "@/components/charts/colors";
+import { Button } from "@/components/ui/button";
+import { csv, download } from "@/lib/csv";
 import { type Row, type Series, TimeChart } from "@/components/charts/time-chart";
 import { DataTableColumnHeader } from "@/components/data-table/column-header";
 import { DataTable } from "@/components/data-table/data-table";
@@ -11,14 +13,16 @@ import { columns } from "@/components/data-table/features";
 import { DateRangePicker } from "@/components/date-picker";
 import { ErrorAlert } from "@/components/error-alert";
 import { type Option, SelectDropdown } from "@/components/select-dropdown";
-import { Figure, Figures, Section } from "@/components/section";
+import { chartHeight, Figure, Figures, Section } from "@/components/section";
+import { Segmented } from "@/components/segmented";
 import { Card } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Hint } from "@/components/when";
 import { api, type Summary, type UsageRow } from "@/lib/api";
+import { qk } from "@/lib/query-keys";
 import { compactMoney, count, dayAfter, days, millis, money, percent, utcDay } from "@/lib/format";
 import { pivot } from "@/lib/series";
+import { Labelled, ModelMark, ProviderMark } from "@/components/brand";
 
 export type Grouping = "model" | "route" | "provider" | "credential" | "member" | "key" | "application" | "project" | "day" | "session";
 
@@ -40,21 +44,33 @@ export interface UsageFilter {
   from?: string;
   to?: string;
   by?: string;
+  // member, application and project narrow the usage to one of each.
+  member?: string;
+  application?: string;
+  project?: string;
 }
+
+// The groupings whose rows open that one's usage.
+const drillable = ["member", "application", "project"] as const;
+type Drill = (typeof drillable)[number];
+const isDrill = (g: string): g is Drill => (drillable as readonly string[]).includes(g);
 
 // UsageView summarizes usage over a range, by one dimension, with charts
 // of it per day. The account page reuses it with the member's own path.
 // The filter lives in the page's URL.
-export function UsageView({ path, groups, filter, onFilter }: { path: string; groups: Grouping[]; filter: UsageFilter; onFilter: (f: UsageFilter) => void }) {
+export function UsageView({ path, groups, filter, onFilter, drill, names }: { path: string; groups: Grouping[]; filter: UsageFilter; onFilter: (f: UsageFilter) => void; drill?: boolean; names?: (kind: Drill, id: string) => string | undefined }) {
   const { t } = useTranslation();
   const from = filter.from ?? utcDay(29);
   const to = filter.to ?? utcDay(0);
-  const by = groups.find((g) => g === filter.by) ?? groups[0];
   const [measure, setMeasure] = useState<Measure>("requests");
-  const range = { from, to: dayAfter(to) };
+  const scope = Object.fromEntries(drillable.filter((d) => filter[d]).map((d) => [d, filter[d] as string]));
+  // Narrowed to one, grouping by it again would show one row: group by model.
+  const by0 = groups.find((g) => g === filter.by) ?? groups[0];
+  const by = isDrill(by0) && scope[by0] ? "model" : by0;
+  const range = { from, to: dayAfter(to), ...scope };
   const split = by !== "day";
-  const summary = useQuery({ queryKey: ["usage", path, { ...range, by }], queryFn: () => api.get<Summary>(path, { ...range, by }) });
-  const daily = useQuery({ queryKey: ["usage", path, { ...range, by: "day", split: split ? by : "" }], queryFn: () => api.get<Summary>(path, { ...range, by: "day", split: split ? by : undefined }) });
+  const summary = useQuery({ queryKey: qk.usage(path, { ...range, by }), queryFn: () => api.get<Summary>(path, { ...range, by }) });
+  const daily = useQuery({ queryKey: qk.usage(path, { ...range, by: "day", split: split ? by : "" }), queryFn: () => api.get<Summary>(path, { ...range, by: "day", split: split ? by : undefined }) });
   const rows = summary.data?.rows ?? [];
   const xs = days(from, to);
   const sum = (f: (r: UsageRow) => number) => rows.reduce((n, r) => n + f(r), 0);
@@ -97,7 +113,11 @@ export function UsageView({ path, groups, filter, onFilter }: { path: string; gr
     col.accessor((r) => r.name || r.group, {
       id: "group",
       header: ({ column }) => <DataTableColumnHeader column={column} title={byLabel} />,
-      cell: ({ row: { original: r } }) => (r.name ? <Hint content={r.group}>{r.name}</Hint> : by === "key" || by === "session" ? <code className="font-mono text-xs">{r.group || "—"}</code> : <span className="font-medium">{r.group || "—"}</span>),
+      cell: ({ row: { original: r } }) => isDrill(by) && r.group && drill ? (
+        <button type="button" className="text-left font-medium text-link" onClick={() => onFilter({ ...filter, [by]: r.group, by: "model" })}>
+          {r.name || r.group}
+        </button>
+      ) : (r.name ? <Hint content={r.group}>{r.name}</Hint> : by === "key" || by === "session" ? <code className="font-mono text-xs">{r.group || "—"}</code> : by === "model" && r.group ? <Labelled mark={<ModelMark model={r.group} size="sm" />} className="font-medium">{r.group}</Labelled> : by === "provider" && r.group ? <Labelled mark={<ProviderMark provider={r.group} size="sm" />} className="font-medium">{r.group}</Labelled> : <span className="font-medium">{r.group || "—"}</span>),
     }),
     number("requests", t("common.requests")),
     col.accessor("errors", {
@@ -124,7 +144,15 @@ export function UsageView({ path, groups, filter, onFilter }: { path: string; gr
       meta: { align: "right" },
     }),
   ]);
-  const groupItems: Option[] = groups.map((g) => ({ value: g, label: t(`usage.by.${g}`) }));
+  const exportCSV = () =>
+    download(
+      `weir-usage-${by}-${from}-${to}.csv`,
+      csv(
+        [by, "requests", "errors", "input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens", "duration_p50_ms", "cost_usd"],
+        rows.map((r) => [r.name || r.group, r.requests, r.errors, r.input_tokens, r.cache_read_tokens, r.cache_write_tokens, r.output_tokens, r.duration_p50_ms, r.cost]),
+      ),
+    );
+  const groupItems: Option[] = groups.filter((g) => !scope[g]).map((g) => ({ value: g, label: t(`usage.by.${g}`) }));
 
   return (
     <div className="flex flex-col gap-6">
@@ -137,6 +165,19 @@ export function UsageView({ path, groups, filter, onFilter }: { path: string; gr
           <FieldLabel htmlFor="usage-by">{t("usage.groupBy")}</FieldLabel>
           <SelectDropdown id="usage-by" items={groupItems} value={by} onChange={(v) => onFilter({ ...filter, by: v })} />
         </Field>
+        {Object.keys(scope).length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 pb-1">
+            {(Object.keys(scope) as Drill[]).map((d) => (
+              <span key={d} className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-brand-wash pr-1.5 pl-3 text-sm">
+                <span className="text-muted-foreground">{t(`usage.by.${d}`)}</span>
+                <span className="font-medium">{names?.(d, scope[d]) ?? scope[d]}</span>
+                <button type="button" aria-label={t("usage.clearFilter")} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground" onClick={() => onFilter({ ...filter, [d]: undefined, by: d })}>
+                  <X className="size-4" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
       <ErrorAlert error={summary.error ?? daily.error} />
       <Figures>
@@ -161,21 +202,14 @@ export function UsageView({ path, groups, filter, onFilter }: { path: string; gr
         <Figure icon={TriangleAlert} loading={summary.isPending} label={t("usage.failed")} value={count(errors)} tone={errors / Math.max(1, summary.data?.total_requests ?? 0) >= 0.05 ? "alert" : undefined} sub={t("usage.failedShare", { share: percent(errors, summary.data?.total_requests ?? 0) })} />
       </Figures>
       <Section
-        card
         title={split ? t("usage.perDayBy", { by: byLabel.toLocaleLowerCase() }) : t("usage.perDay")}
         action={
-          <ToggleGroup variant="outline" size="sm" spacing={0} aria-label={t("usage.measureLabel")} value={[measure]} onValueChange={(v) => v[0] && setMeasure(v[0] as Measure)}>
-            {(Object.keys(measures) as Measure[]).map((k) => (
-              <ToggleGroupItem key={k} value={k}>
-                {t(`usage.measure.${k}`)}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+<Segmented label={t("usage.measureLabel")} value={measure} onChange={setMeasure} items={(Object.keys(measures) as Measure[]).map((k) => ({ value: k, label: t(`usage.measure.${k}`) }))} />
         }
       >
-        <TimeChart data={stack.data} series={stack.series} kind="bar" loading={daily.isPending} format={m.format} height={260} empty={t("usage.noRequests")} />
+        <TimeChart data={stack.data} series={stack.series} kind="bar" loading={daily.isPending} format={m.format} height={chartHeight} empty={t("usage.noRequests")} />
       </Section>
-      <Section card title={t("usage.tokensPerDay")}>
+      <Section title={t("usage.tokensPerDay")}>
         <TimeChart
           data={[...tokenDays.values()]}
           kind="area"
@@ -188,12 +222,12 @@ export function UsageView({ path, groups, filter, onFilter }: { path: string; gr
             { key: "output", label: t("usage.output"), color: color(3) },
           ]}
           format={(v) => count(v)}
-          height={200}
+          height={chartHeight}
           empty={t("usage.noTokens")}
         />
       </Section>
       <Card className="py-0">
-        <DataTable key={by} columns={tableColumns} data={rows} rowId={(r) => r.group} loading={summary.isPending} search={t("common.search")} sorting={[{ id: "requests", desc: true }]} empty={t("usage.noRequests")} />
+        <DataTable key={by} columns={tableColumns} data={rows} rowId={(r) => r.group} loading={summary.isPending} search={t("common.search")} sorting={[{ id: "requests", desc: true }]} toolbar={<Button size="sm" variant="quiet" className="ml-auto" onClick={exportCSV}><Download />{t("common.export")}</Button>} empty={t("usage.noRequests")} />
       </Card>
     </div>
   );

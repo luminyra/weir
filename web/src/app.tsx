@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -9,11 +9,25 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { forgetToken, saveToken, savedToken, type Session, SessionContext } from "@/context/session";
 import type { Credentials } from "@/features/auth/login";
 import { api, cookieSession, ApiError, config as loadConfig, me as signIn, setToken as setApiToken } from "@/lib/api";
+import { qk } from "@/lib/query-keys";
 import { router } from "@/router";
 
 // The sign-in page is its own chunk, with the form library it needs; a
 // remembered token never loads it.
 const Login = lazy(() => import("@/features/auth/login").then((m) => ({ default: m.Login })));
+
+// expire ends a session the server no longer accepts; App sets it while
+// someone is signed in.
+let expire: (() => void) | null = null;
+
+// expireSession signs out locally after a request was refused with 401:
+// the token is forgotten and the sign-in page shows. It does nothing
+// while no one is signed in, so a failed sign-in is left to its form.
+export function expireSession() {
+  const end = expire;
+  expire = null;
+  end?.();
+}
 
 function rejected(e: Error): boolean {
   return e instanceof ApiError && (e.status === 401 || e.status === 403);
@@ -24,10 +38,10 @@ function rejected(e: Error): boolean {
 export function App() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const config = useQuery({ queryKey: ["config"], queryFn: loadConfig, staleTime: Infinity, retry: false });
+  const config = useQuery({ queryKey: qk.config(), queryFn: loadConfig, staleTime: Infinity, retry: false });
   const [token, setToken] = useState(savedToken);
   const me = useQuery({
-    queryKey: ["me", token],
+    queryKey: qk.me(token),
     queryFn: () =>
       signIn(token).catch((e: Error) => {
         if (rejected(e)) forgetToken();
@@ -38,6 +52,8 @@ export function App() {
     retry: false,
   });
   const login = useMutation({
+    // Under "me", so a 401 while signing in is the form's to show.
+    mutationKey: ["me", "sign-in"],
     gcTime: 0,
     mutationFn: async ({ token, name, password, remember }: Credentials) => {
       if (!token) {
@@ -51,11 +67,27 @@ export function App() {
       const token = key || cookieSession;
       forgetToken();
       saveToken(token, remember);
-      queryClient.setQueryData(["me", token], who);
+      queryClient.setQueryData(qk.me(token), who);
       setToken(token);
       login.reset();
     },
   });
+
+  const signedIn = token !== "" && me.isSuccess;
+  useEffect(() => {
+    if (!signedIn) return;
+    expire = () => {
+      forgetToken();
+      setApiToken("");
+      void router.navigate({ to: "/" });
+      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "config" });
+      setToken("");
+      toast.error(t("login.expired"));
+    };
+    return () => {
+      expire = null;
+    };
+  }, [signedIn, queryClient, t]);
 
   if (config.isPending) return <Booting />;
   if (config.isError) return <ErrorAlert error={config.error} className="mx-auto mt-24 max-w-md" />;
@@ -73,6 +105,7 @@ export function App() {
     config: config.data,
     me: me.data,
     admin: me.data.member.role === "admin" && (!me.data.key || !!me.data.key.admin),
+    update: (who) => queryClient.setQueryData(qk.me(token), who),
     signOut: async () => {
       if (token === cookieSession) {
         try {

@@ -1,13 +1,14 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { Plus } from "lucide-react";
-import { useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
+import { Ban, Plus, Power } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { ComboboxDropdown } from "@/components/combobox-dropdown";
+import { CredentialInput } from "@/components/credential-input";
 import { DataTableColumnHeader } from "@/components/data-table/column-header";
 import { DataTable } from "@/components/data-table/data-table";
 import { columns } from "@/components/data-table/features";
@@ -15,28 +16,40 @@ import { ErrorAlert } from "@/components/error-alert";
 import { FormDialog } from "@/components/form-dialog";
 import { FormField } from "@/components/form-field";
 import { PageHeader } from "@/components/page-header";
+import { ProxyPicker } from "@/components/proxy-picker";
 import { TrafficCell, useTraffic } from "@/components/traffic";
 import { SelectDropdown } from "@/components/select-dropdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { api, type Provider } from "@/lib/api";
+import { api, enc, type Provider } from "@/lib/api";
+import { runAll } from "@/lib/bulk";
 import { presetsQuery, providersQuery } from "@/lib/queries";
-import { required } from "@/lib/schemas";
+import { dialects as allDialects } from "@/lib/rewrite";
+import { proxy, required } from "@/lib/schemas";
+import { Advanced } from "@/components/advanced";
+import { Labelled, PresetMark } from "@/components/brand";
+
+import { signsIn } from "./sign-in";
 
 // Providers lists the upstream APIs and their credential pools.
+const page = getRouteApi("/admin/providers");
+
 export function Providers() {
   const { t } = useTranslation();
+  const { create } = page.useSearch();
+  const navigate = page.useNavigate();
   const list = useQuery(providersQuery);
   const traffic = useTraffic("provider");
+  const bulk = useMutation({ mutationFn: ({ items, disabled }: { items: Provider[]; disabled: boolean }) => runAll(items, (p) => api.patch(`/weir/v1/admin/providers/${enc(p.name)}`, { disabled })) });
   const col = columns<Provider>();
   const cols = col.columns([
     col.accessor("name", {
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.name")} />,
       cell: ({ row }) => (
-        <Link to="/providers/$name" params={{ name: row.original.name }} className="font-medium text-link hover:underline">
+        <Link to="/providers/$name" params={{ name: row.original.name }} className="group/brand inline-flex items-center gap-3 font-medium text-link hover:underline">
+          <PresetMark preset={row.original.preset} size="sm" tile className="group-hover/brand:scale-110" />
           {row.original.name}
         </Link>
       ),
@@ -44,7 +57,7 @@ export function Providers() {
     col.accessor((p) => p.preset || t("providers.custom"), {
       id: "preset",
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("providers.preset")} />,
-      cell: ({ getValue }) => <span className="text-muted-foreground">{getValue()}</span>,
+      cell: ({ row, getValue }) => <Labelled mark={<PresetMark preset={row.original.preset} size="xs" />} className="text-muted-foreground">{getValue()}</Labelled>,
     }),
     col.accessor((p) => Object.keys(p.resolved_endpoints ?? p.endpoints ?? {}).join(", "), {
       id: "apis",
@@ -70,10 +83,21 @@ export function Providers() {
   ]);
   return (
     <>
-      <PageHeader title={t("nav.pages.providers")} description={t("providers.description")} actions={<CreateProvider />} />
+      <PageHeader title={t("nav.pages.providers")} description={t("providers.description")} actions={<CreateProvider autoOpen={create === 1} onOpened={() => void navigate({ search: {}, replace: true })} />} />
       <ErrorAlert error={list.error} className="mb-4" />
       <Card className="py-0">
-        <DataTable columns={cols} rowId={(p) => p.id} data={list.data} loading={list.isPending} search={t("common.search")} empty={t("providers.empty")} sorting={[{ id: "name", desc: false }]} />
+        <DataTable columns={cols} rowId={(p) => p.id} data={list.data} loading={list.isPending} search={t("common.search")} empty={t("providers.empty")} sorting={[{ id: "name", desc: false }]} bulk={(items, clear) => (
+          <>
+            <Button size="sm" variant="outline" disabled={bulk.isPending} onClick={() => bulk.mutate({ items, disabled: true }, { onSuccess: clear })}>
+              <Ban />
+              {t("common.turnOffAll")}
+            </Button>
+            <Button size="sm" variant="outline" disabled={bulk.isPending} onClick={() => bulk.mutate({ items, disabled: false }, { onSuccess: clear })}>
+              <Power />
+              {t("common.turnOnAll")}
+            </Button>
+          </>
+        )} />
       </Card>
     </>
   );
@@ -91,7 +115,8 @@ export function ProviderState({ p }: { p: Provider }) {
 }
 
 const custom = "custom";
-const dialects = ["openai", "responses", "anthropic", "gemini"];
+// A custom endpoint serves a chat API; rerank is added in its settings.
+const dialects = allDialects.filter((d) => d !== "rerank");
 
 const createSchema = z
   .object({
@@ -101,6 +126,8 @@ const createSchema = z
     endpoint: z.string().trim(),
     secret: z.string(),
     options: z.record(z.string(), z.string().trim()),
+    proxy,
+    proxyId: z.string(),
   })
   .superRefine((v, ctx) => {
     if (v.preset !== custom) return;
@@ -110,19 +137,33 @@ const createSchema = z
 
 type CreateValues = z.input<typeof createSchema>;
 
-const blank: CreateValues = { preset: "anthropic", name: "", dialect: "openai", endpoint: "", secret: "", options: {} };
+const blank: CreateValues = { preset: "anthropic", name: "", dialect: "openai", endpoint: "", secret: "", options: {}, proxy: "", proxyId: "" };
 
 // CreateProvider adds a provider from a preset, or from a custom
 // endpoint, with its first credential.
-function CreateProvider() {
+function CreateProvider({ autoOpen, onOpened }: { autoOpen?: boolean; onOpened?: () => void }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const presets = useQuery(presetsQuery);
   const form = useForm({ resolver: zodResolver(createSchema), defaultValues: blank });
+  // Opened from the search menu or the getting-started list: once for
+  // each ?create=1, though onOpened is a new function every render.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!autoOpen) {
+      opened.current = false;
+      return;
+    }
+    if (opened.current) return;
+    opened.current = true;
+    form.reset(blank);
+    setOpen(true);
+    onOpened?.();
+  }, [autoOpen, onOpened, form]);
   const preset = useWatch({ control: form.control, name: "preset" });
   const chosen = presets.data?.find((p) => p.id === preset);
-  const signIn = preset === "codex" || preset === "chatgpt-plan" || preset === "claude-oauth";
+  const signIn = signsIn(preset);
   return (
     <FormDialog
       form={form}
@@ -147,8 +188,10 @@ function CreateProvider() {
         if (v.secret && !signIn) body.credential = v.secret;
         const opts = Object.fromEntries(Object.entries(v.options).filter(([k, o]) => o && chosen?.options?.includes(k)));
         if (Object.keys(opts).length) body.options = opts;
+        if (v.proxyId) body.proxy_id = v.proxyId;
+        else if (v.proxy) body.proxy = v.proxy;
         const p = await api.post<Provider>("/weir/v1/admin/providers", body);
-        await navigate({ to: "/providers/$name", params: { name: p.name } });
+        await navigate({ to: "/providers/$name", params: { name: p.name }, search: signIn ? {} : { test: 1 } });
       }}
     >
       <FormField control={form.control} name="preset" label={t("providers.preset")}>
@@ -161,7 +204,7 @@ function CreateProvider() {
               field.onChange(v || custom);
               form.setValue("options", {});
             }}
-            items={[...(presets.data ?? []).map((p) => ({ value: p.id, label: p.name })), { value: custom, label: t("providers.customEndpoint") }]}
+            items={[...(presets.data ?? []).map((p) => ({ value: p.id, label: p.name, icon: <PresetMark preset={p.id} size="xs" /> })), { value: custom, label: t("providers.customEndpoint"), icon: <PresetMark size="xs" /> }]}
           />
         )}
       </FormField>
@@ -179,7 +222,7 @@ function CreateProvider() {
         </div>
       )}
       {(chosen?.options ?? []).map((o) => (
-        <FormField key={`${preset}.${o}`} control={form.control} name={`options.${o}`} label={o}>
+        <FormField key={`${preset}.${o}`} control={form.control} name={`options.${o}`} label={t(`providers.optionNames.${o}`, { defaultValue: o })} description={t(`providers.optionHints.${o}`, { defaultValue: "" }) || undefined}>
           {(field) => <Input {...field} value={field.value ?? ""} />}
         </FormField>
       ))}
@@ -187,7 +230,7 @@ function CreateProvider() {
         <p className="text-sm text-muted-foreground">{preset === "codex" ? t("providers.codexNote") : preset === "claude-oauth" ? t("providers.claudeNote") : t("providers.chatGPTNote")}</p>
       ) : (
         <FormField control={form.control} name="secret" label={t("providers.credential")} description={chosen?.platform ? t("providers.platformHint") : t("providers.secretHint")}>
-          {(field) => (chosen?.platform === "vertex" ? <Textarea {...field} spellCheck={false} className="min-h-28 font-mono text-[13px]" placeholder='{"type": "service_account", ...}' /> : <Input {...field} type="password" autoComplete="off" />)}
+          {(field) => <CredentialInput platform={chosen?.platform} id={field.id} value={field.value} onChange={field.onChange} invalid={field["aria-invalid"]} />}
         </FormField>
       )}
       {preset === "anthropic" && (
@@ -195,6 +238,21 @@ function CreateProvider() {
           {t("providers.anthropicConsole")}
         </a>
       )}
+      <Advanced invalid={!!form.formState.errors.proxy} summary={t("providers.proxy")}>
+        <FormField control={form.control} name="proxy" label={t("providers.proxy")} description={t("providers.proxyHint")}>
+          {(field) => (
+            <ProxyPicker
+              id={field.id}
+              invalid={field["aria-invalid"]}
+              value={{ id: form.getValues("proxyId"), url: field.value }}
+              onChange={(c) => {
+                form.setValue("proxyId", c.id);
+                field.onChange(c.url);
+              }}
+            />
+          )}
+        </FormField>
+      </Advanced>
     </FormDialog>
   );
 }

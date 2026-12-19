@@ -13,23 +13,25 @@ import { DataTable } from "@/components/data-table/data-table";
 import { columns } from "@/components/data-table/features";
 import { ErrorAlert } from "@/components/error-alert";
 import { PageHeader } from "@/components/page-header";
-import { Figure, Figures, Section } from "@/components/section";
+import { chartHeight, Figure, Figures, Section } from "@/components/section";
+import { Segmented } from "@/components/segmented";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { Meter, MeterLabel } from "@/components/ui/meter";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useWindowName } from "@/features/budgets/limits";
 import { api, type Quota, type UsageRow } from "@/lib/api";
 import { buildFlow, type NodeState } from "@/lib/flow";
 import { compactMoney, count, dayAfter, days, millis, money, percent, relative, shortDay, utcDay } from "@/lib/format";
 import { appsQuery, budgetsQuery, providersQuery, usageQuery } from "@/lib/queries";
+import { qk } from "@/lib/query-keys";
 import { fallback, fromOf } from "@/lib/range";
 import { byGroup } from "@/lib/series";
+import { Labelled, ModelMark, ProviderMark } from "@/components/brand";
 
 import { FlowView } from "./flow-view";
+import { GettingStarted } from "./getting-started";
 
 const page = getRouteApi("/admin/");
 
@@ -69,7 +71,7 @@ export function Overview() {
   const range = { from, to: dayAfter(to) };
   const xs = days(from, to);
   const [view, setView] = useState<"flow" | "table">("flow");
-  const status = useQuery({ queryKey: ["status"], queryFn: () => api.get<Status>("/weir/v1/admin/status") });
+  const status = useQuery({ queryKey: qk.status(), queryFn: () => api.get<Status>("/weir/v1/admin/status") });
   const byDay = useQuery(usageQuery({ ...range, by: "day" }));
   const byModel = useQuery(usageQuery({ ...range, by: "model" }));
   const routeDays = useQuery(usageQuery({ ...range, by: "route", split: "day" }));
@@ -78,7 +80,7 @@ export function Overview() {
   const providers = useQuery(providersQuery);
   const apps = useQuery(appsQuery);
   const budgets = useQuery(budgetsQuery);
-  const quotas = useQuery({ queryKey: ["quota"], queryFn: () => api.get<{ quotas: Quota[] }>("/weir/v1/admin/quota").then((r) => r.quotas) });
+  const quotas = useQuery({ queryKey: qk.quota(), queryFn: () => api.get<{ quotas: Quota[] }>("/weir/v1/admin/quota").then((r) => r.quotas) });
 
   const dayRows = new Map((byDay.data?.rows ?? []).map((r) => [r.group, r]));
   const daily: Row[] = xs.map((x) => {
@@ -134,7 +136,7 @@ export function Overview() {
     .slice(0, 6);
 
   const models = byModel.data?.rows ?? [];
-  const shares: Share[] = models.slice(0, 6).map((r) => ({ key: r.group, label: r.group || t("overview.unrouted"), value: Number(r.cost) }));
+  const shares: Share[] = models.slice(0, 6).map((r) => ({ key: r.group, label: r.group ? <Labelled mark={<ModelMark model={r.group} size="xs" />}>{r.group}</Labelled> : t("overview.unrouted"), value: Number(r.cost) }));
   const rest = models.slice(6).reduce((n, r) => n + Number(r.cost), 0);
   if (rest > 0) shares.push({ key: "other", label: <span className="text-muted-foreground">{t("overview.moreModels", { count: models.length - 6 })}</span>, value: rest });
 
@@ -175,6 +177,7 @@ export function Overview() {
     <>
       <PageHeader title={t("nav.pages.overview")} description={t("overview.range", { from: shortDay(from), to: shortDay(to) })} />
       <ErrorAlert error={status.error ?? byDay.error ?? appRoute.error ?? routeProvider.error} className="mb-4" />
+      <GettingStarted requests={total} />
 
       {problems > 0 && (
         <Alert variant="destructive" className="mb-6">
@@ -203,59 +206,61 @@ export function Overview() {
         </Alert>
       )}
 
-      <Figures className="mb-4 sm:mb-6">
+      <Figures className="mb-6">
           <Figure icon={Activity} loading={loadingDays} label={t("common.requests")} value={count(total)} sub={t("overview.onDay", { value: count(last?.requests ?? 0), day: to === today ? t("overview.todayName") : shortDay(to) })} />
           <Figure icon={CircleDollarSign} loading={loadingDays} label={t("common.cost")} value={money(byDay.data?.total_cost ?? "0")} sub={t("overview.onDay", { value: money(last?.cost ?? "0"), day: to === today ? t("overview.todayName") : shortDay(to) })} />
           <Figure icon={TriangleAlert} loading={loadingDays} label={t("overview.failedFigure")} value={percent(errors, total)} tone={failedShare >= 0.05 ? "alert" : undefined} sub={t("overview.failed", { count: errors, value: count(errors) })} />
           <Figure icon={Timer} loading={loadingDays} label={t("overview.medianDuration")} value={millis(latency)} sub={t("overview.medianDurationNote")} />
       </Figures>
 
-      <Card className="gap-0 py-0">
-        <div className="flex flex-col gap-4 p-4 sm:p-6">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h2 className="text-section">{t("overview.flow.title")}</h2>
-              <p className="text-xs text-muted-foreground">{t("overview.flow.note")}</p>
-            </div>
-            <ToggleGroup variant="outline" size="sm" spacing={0} aria-label={t("overview.flow.view")} value={[view]} onValueChange={(v) => v[0] && setView(v[0] as "flow" | "table")} className="max-sm:hidden">
-              <ToggleGroupItem value="flow">{t("overview.flow.asFlow")}</ToggleGroupItem>
-              <ToggleGroupItem value="table">{t("overview.flow.asTable")}</ToggleGroupItem>
-            </ToggleGroup>
-          </div>
-          {!flow ? (
-            <Skeleton className="h-72 w-full" />
-          ) : flow.total === 0 ? (
-            <Empty className="py-12">
-              <EmptyHeader>
-                <EmptyDescription>{t("overview.noRequests")}</EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <FlowView flow={flow} view={view} />
-          )}
-          <ul className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground" aria-label={t("overview.flow.legend")}>
-            <li className="flex items-center gap-1.5">
-              <span className="h-2 w-4 rounded-full bg-flow/40" aria-hidden="true" />
-              {t("overview.flow.healthy")}
-            </li>
-            <li className="flex items-center gap-1.5">
-              <span className="h-2 w-4 rounded-full bg-destructive/60" aria-hidden="true" />
-              {t("overview.flow.broken")}
-            </li>
-          </ul>
-        </div>
-      </Card>
+      <Section
+        title={t("overview.flow.title")}
+        description={t("overview.flow.note")}
+        action={
+          <Segmented
+            className="max-sm:hidden"
+            label={t("overview.flow.view")}
+            value={view}
+            onChange={setView}
+            items={[
+              { value: "flow", label: t("overview.flow.asFlow") },
+              { value: "table", label: t("overview.flow.asTable") },
+            ]}
+          />
+        }
+      >
+        {!flow ? (
+          <Skeleton className="h-72 w-full" />
+        ) : flow.total === 0 ? (
+          <Empty className="py-12">
+            <EmptyHeader>
+              <EmptyDescription>{t("overview.noRequests")}</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <FlowView flow={flow} view={view} />
+        )}
+        <ul className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground" aria-label={t("overview.flow.legend")}>
+          <li className="flex items-center gap-1.5">
+            <span className="h-2 w-4 rounded-full bg-flow/40" aria-hidden="true" />
+            {t("overview.flow.healthy")}
+          </li>
+          <li className="flex items-center gap-1.5">
+            <span className="h-2 w-4 rounded-full bg-destructive/60" aria-hidden="true" />
+            {t("overview.flow.broken")}
+          </li>
+        </ul>
+      </Section>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <Section card title={t("overview.requestsPerDay")} description={t("overview.requestsNote")}>
+        <Section title={t("overview.requestsPerDay")} description={t("overview.requestsNote")}>
           <div className="flex flex-col">
-            <TimeChart data={daily} loading={loadingDays} kind="area" axis={false} syncId="overview" series={[{ key: "ok", label: t("overview.succeeded"), color: "var(--flow)" }]} format={(v) => count(v)} height={176} empty={t("overview.noRequests")} />
-            <p className="mt-2 mb-1 pl-14 text-xs text-muted-foreground">{t("overview.failedSeries")}</p>
-            <TimeChart data={daily} loading={loadingDays} kind="bar" syncId="overview" series={[{ key: "errors", label: t("overview.failedSeries"), color: "var(--destructive)" }]} format={(v) => count(v)} height={84} empty={t("overview.noFailures")} />
+            <TimeChart data={daily} loading={loadingDays} kind="area" axis={false} syncId="overview" series={[{ key: "ok", label: t("overview.succeeded"), color: "var(--flow)" }]} format={(v) => count(v)} height={chartHeight - 84} empty={t("overview.noRequests")} />
+            <p className="mt-1 pl-14 text-xs text-muted-foreground">{t("overview.failedSeries")}</p>
+            <TimeChart data={daily} loading={loadingDays} kind="bar" syncId="overview" series={[{ key: "errors", label: t("overview.failedSeries"), color: "var(--destructive)" }]} format={(v) => count(v)} height={64} empty={t("overview.noFailures")} />
           </div>
         </Section>
         <Section
-          card
           title={t("overview.costPerDay")}
           description={anyHigh ? t("overview.costNoteHigh") : t("overview.costNote")}
           action={
@@ -280,14 +285,14 @@ export function Overview() {
             series={[{ key: "cost", label: t("common.cost"), color: "var(--chart-quiet)" }]}
             fill={(r, i) => (i === daily.length - 1 ? "var(--flow)" : Number(r.cost) > high ? "var(--chart-2)" : undefined)}
             format={compactMoney}
-            height={284}
+            height={chartHeight}
             empty={t("overview.noPriced")}
           />
         </Section>
       </div>
 
-      <Section card className="mt-6" title={t("overview.duration")} description={t("overview.durationNote")}>
-        <div className="grid gap-8 lg:grid-cols-2">
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <Section title={t("overview.duration")} description={t("overview.durationNote")}>
           <TimeChart
             data={daily}
             loading={loadingDays}
@@ -298,23 +303,25 @@ export function Overview() {
               { key: "ttft", label: t("overview.ttftMedian"), color: color(2) },
             ]}
             format={millis}
-            height={200}
+            height={chartHeight}
             empty={t("overview.noSuccessful")}
           />
-          <TimeChart data={daily} loading={loadingDays} kind="line" syncId="latency" legend series={[{ key: "p95", label: t("overview.durationP95"), color: color(5), dashed: true }]} format={millis} height={200} empty={t("overview.noSuccessful")} />
-        </div>
-      </Section>
+        </Section>
+        <Section title={t("overview.durationP95")} description={t("overview.durationP95Note")}>
+          <TimeChart data={daily} loading={loadingDays} kind="line" syncId="latency" legend series={[{ key: "p95", label: t("overview.durationP95"), color: color(5), dashed: true }]} format={millis} height={chartHeight} empty={t("overview.noSuccessful")} />
+        </Section>
+      </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-12">
-        <Section card className="gap-2 px-0 pb-1 sm:px-0 sm:pb-1 lg:col-span-7 [&>div:first-child]:px-5 sm:[&>div:first-child]:px-6" title={t("overview.busiestRoutes")}>
+        <Section flush className="lg:col-span-7" title={t("overview.busiestRoutes")}>
           <DataTable columns={routeColumns} data={routes} rowId={(r) => r.route} loading={routeDays.isPending} empty={t("overview.noRequests")} />
         </Section>
-        <Section card className="lg:col-span-5" title={t("overview.costByModel")}>
+        <Section className="lg:col-span-5" title={t("overview.costByModel")}>
           <BarList items={shares} format={(v) => money(v)} empty={t("overview.noPriced")} />
         </Section>
       </div>
 
-      <Section card className="mt-6" title={t("overview.budgetsAndAllowances")} description={t("overview.budgetsNote")}>
+      <Section className="mt-6" title={t("overview.budgetsAndAllowances")} description={t("overview.budgetsNote")}>
         {tight.length === 0 && quotaLow.length === 0 ? (
           <Empty className="py-6">
             <EmptyHeader>
@@ -344,6 +351,7 @@ export function Overview() {
             {quotaLow.slice(0, 6).map((q) => (
               <li key={q.credential_id} className="flex flex-col gap-2">
                 <Link to="/providers/$name" params={{ name: q.provider ?? "" }} className="truncate text-sm font-medium hover:underline">
+                  <ProviderMark provider={q.provider} size="xs" className="mr-1.5 inline-block align-[-2px]" />
                   {q.provider} <span className="font-normal text-muted-foreground">{q.credential}</span>
                 </Link>
                 {q.error ? (

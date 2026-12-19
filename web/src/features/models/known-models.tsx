@@ -1,4 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Pencil, Plus, Search } from "lucide-react";
 import { useState } from "react";
@@ -24,6 +25,8 @@ import { api, type Model, type PresetModel, type Provider, type Route } from "@/
 import { perMillion, rate, tokens } from "@/lib/presets";
 import { presetModelsQuery, providersQuery } from "@/lib/queries";
 import { required } from "@/lib/schemas";
+import { BrandMark, Labelled, PresetMark } from "@/components/brand";
+import { brandOfModel, brandOfPreset } from "@/lib/brands";
 
 // A price from the preset is the usual case and stays plain text; any
 // other source is marked, your own most strongly.
@@ -74,13 +77,18 @@ export function KnownModels({ onOverride }: { onOverride: (m: Model) => void }) 
     col.accessor("model", {
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.model")} />,
       cell: ({ row: { original: m } }) => (
-        <div className="flex min-w-0 flex-col">
-          <span>{m.model}</span>
+        <div className="group/brand flex min-w-0 items-center gap-3">
+          <BrandMark brand={brandOfModel(m.model) ?? brandOfPreset(m.preset)} name={m.model} size="md" tile className="group-hover/brand:scale-110" />
+          <div className="flex min-w-0 flex-col">
+          <Link to="/models/$name" params={{ name: m.model }} className="font-medium text-link hover:underline">
+            {m.model}
+          </Link>
           <span className="truncate text-xs text-muted-foreground">{[m.info.name && m.info.name !== m.model ? m.info.name : "", m.kind ?? ""].filter(Boolean).join(" · ") || " "}</span>
+          </div>
         </div>
       ),
     }),
-    col.accessor("preset", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.provider")} />, cell: ({ getValue }) => <span className="whitespace-nowrap">{getValue()}</span> }),
+    col.accessor("preset", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.provider")} />, cell: ({ getValue }) => <Labelled mark={<PresetMark preset={getValue()} size="xs" />} className="whitespace-nowrap">{getValue()}</Labelled> }),
     col.accessor(sortPrice("input_tokens"), { id: "input", header: ({ column }) => <DataTableColumnHeader column={column} title={t("models.inputPerM")} />, meta: { align: "right" }, cell: ({ row }) => price(row.original, "input_tokens") }),
     col.accessor(sortPrice("output_tokens"), { id: "output", header: ({ column }) => <DataTableColumnHeader column={column} title={t("models.outputPerM")} />, meta: { align: "right" }, cell: ({ row }) => price(row.original, "output_tokens") }),
     col.accessor(sortPrice("cache_read_tokens"), {

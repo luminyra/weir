@@ -38,6 +38,21 @@ export const json = z.string().transform((text, ctx): unknown => {
 });
 
 // list is text of comma-separated names, as a list.
+// proxy is an upstream proxy URL: http, https or socks5 with a host, or
+// empty for the environment's proxy settings.
+export const proxy = z
+  .string()
+  .trim()
+  .refine((v) => {
+    if (!v) return true;
+    try {
+      const u = new URL(v);
+      return ["http:", "https:", "socks5:", "socks5h:"].includes(u.protocol) && !!u.hostname;
+    } catch {
+      return false;
+    }
+  }, { error: () => i18next.t("forms.proxy") });
+
 export const list = z.string().transform((v) =>
   v
     .split(",")

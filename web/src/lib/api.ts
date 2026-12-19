@@ -91,16 +91,23 @@ export const enc = encodeURIComponent;
 export type Page = Record<string, unknown> & { next?: string };
 
 // listAll reads every page of a list that stays small, such as members
-// or providers.
-export async function listAll<T>(path: string, name: string, query: Query = {}): Promise<T[]> {
-  const out: T[] = [];
+// or providers, up to listCap pages of 200. A list longer than that comes
+// back cut short, marked truncated, with a warning in the console.
+export const listCap = 50;
+
+export type Listed<T> = T[] & { truncated?: boolean };
+
+export async function listAll<T>(path: string, name: string, query: Query = {}): Promise<Listed<T>> {
+  const out: Listed<T> = [];
   let after = "";
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < listCap; i++) {
     const page = await api.get<Page>(path, { ...query, limit: 200, after });
     out.push(...((page[name] as T[] | undefined) ?? []));
-    if (!page.next) break;
+    if (!page.next) return out;
     after = page.next;
   }
+  out.truncated = true;
+  console.warn(`weir: ${path} has more than ${out.length} ${name}; only the first ${out.length} are shown`);
   return out;
 }
 
@@ -126,6 +133,8 @@ export interface Member {
   role: "admin" | "member";
   disabled: boolean;
   email?: string;
+  // avatar is the member's picture as a data: URL.
+  avatar?: string;
   created_at: string;
 }
 
@@ -143,6 +152,9 @@ export interface Key {
   tpm: number;
   expires_at?: string;
   revoked_at?: string;
+  // disabled keys are refused until enabled again; unlike revoking, it
+  // can be undone.
+  disabled?: boolean;
   last_used_at?: string;
   created_at: string;
 }
@@ -152,6 +164,9 @@ export interface Me {
   key?: Key;
   application?: { id: string; name: string };
   ward?: unknown;
+  // password says whether the member has a console password of their
+  // own; absent where weir offers no password sign-in.
+  password?: boolean;
 }
 
 export interface Application {
@@ -175,9 +190,52 @@ export interface Credential {
   label: string;
   weight?: number;
   max_concurrency?: number;
+  min_interval_ms?: number;
+  search_min_interval_ms?: number;
   disabled?: boolean;
   disabled_reason?: string;
   disabled_by?: string;
+  // price_rate multiplies the cost of the credential's requests, as a
+  // decimal; absent is 1.
+  price_rate?: string;
+  spend_cap?: SpendCap;
+  // spent is what the credential has spent in its cap's current window,
+  // in USD, when it has a cap; capped_until is when it may run again
+  // while it is over the cap.
+  spent?: string;
+  capped_until?: string;
+}
+
+// SpendCap stops a credential once it has spent amount (USD) in window:
+// day, week, month or a duration such as 5h.
+export interface SpendCap {
+  amount: string;
+  window: string;
+}
+
+// Proxy is a named upstream proxy that providers use by ID.
+export interface Proxy {
+  id: string;
+  name: string;
+  url: string;
+  username?: string;
+  has_password: boolean;
+  description?: string;
+  check?: ProxyCheck;
+  // providers are the names of the providers that use it.
+  providers: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+// ProxyCheck is what the last test of a proxy found.
+export interface ProxyCheck {
+  at: string;
+  ok: boolean;
+  latency_ms?: number;
+  ip?: string;
+  country?: string;
+  error?: string;
 }
 
 export interface Provider {
@@ -190,6 +248,7 @@ export interface Provider {
   headers?: Record<string, string>;
   options?: Record<string, string>;
   proxy?: string;
+  proxy_id?: string;
   disabled?: boolean;
   disabled_reason?: string;
   disabled_by?: string;
@@ -198,6 +257,8 @@ export interface Provider {
   rewrite?: unknown[];
   web_search?: WebSearch | null;
   has_credential?: boolean;
+  // models are the models the provider offers; none means any.
+  models?: string[];
 }
 
 // WebSearch is how a provider serves requests that ask to search the web.

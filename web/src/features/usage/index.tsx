@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
@@ -11,13 +11,15 @@ import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/section";
-import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { When } from "@/components/when";
 import { groupings, UsageView } from "@/features/usage/usage-view";
 import { api, type Page, type UsageRecord } from "@/lib/api";
 import { count, millis, money } from "@/lib/format";
+import { appsQuery, membersQuery, projectsQuery } from "@/lib/queries";
+import { qk } from "@/lib/query-keys";
 import { useReason } from "@/lib/reasons";
+import { ModelMark } from "@/components/brand";
 
 const route = getRouteApi("/admin/usage");
 
@@ -25,23 +27,33 @@ export function Usage() {
   const { t } = useTranslation();
   const filter = route.useSearch();
   const navigate = route.useNavigate();
+  const members = useQuery(membersQuery);
+  const apps = useQuery(appsQuery);
+  const projects = useQuery(projectsQuery);
   return (
     <>
       <PageHeader title={t("nav.pages.usage")} description={t("usage.description")} />
-      <UsageView path="/weir/v1/admin/usage" groups={groupings} filter={filter} onFilter={(search) => navigate({ search, replace: true })} />
-      <RecentRequests />
+      <UsageView
+        path="/weir/v1/admin/usage"
+        groups={groupings}
+        filter={filter}
+        drill
+        names={(kind, id) => (kind === "member" ? members.data : kind === "application" ? apps.data : projects.data)?.find((x) => x.id === id)?.name}
+        onFilter={(search) => navigate({ search, replace: true })}
+      />
+      <RecentRequests member={filter.member} application={filter.application} />
     </>
   );
 }
 
 // RecentRequests pages through the usage log, newest first.
-function RecentRequests() {
+function RecentRequests({ member, application }: { member?: string; application?: string }) {
   const { t } = useTranslation();
   const reason = useReason();
   const [session, setSession] = useState("");
   const log = useInfiniteQuery({
-    queryKey: ["usage-recent", session],
-    queryFn: ({ pageParam }) => api.get<Page & { requests?: UsageRecord[] }>("/weir/v1/admin/usage/recent", { session, limit: 50, after: pageParam }),
+    queryKey: qk.usageRecent(session, member ?? "", application ?? ""),
+    queryFn: ({ pageParam }) => api.get<Page & { requests?: UsageRecord[] }>("/weir/v1/admin/usage/recent", { session, member, application, limit: 50, after: pageParam }),
     initialPageParam: "",
     getNextPageParam: (page) => page.next || undefined,
   });
@@ -53,9 +65,12 @@ function RecentRequests() {
       id: "served",
       header: t("usage.servedBy"),
       cell: ({ row: { original: r } }) => (
-        <span className="flex flex-col leading-tight whitespace-nowrap">
-          <span>{r.upstream_model || "—"}</span>
-          <span className="text-xs text-muted-foreground">{[r.provider, r.credential].filter(Boolean).join(" · ")}</span>
+        <span className="flex items-center gap-2.5 whitespace-nowrap">
+          {r.upstream_model && <ModelMark model={r.upstream_model} provider={r.provider} size="xs" tile />}
+          <span className="flex flex-col leading-tight">
+            <span>{r.upstream_model || "—"}</span>
+            <span className="text-xs text-muted-foreground">{[r.provider, r.credential].filter(Boolean).join(" · ")}</span>
+          </span>
         </span>
       ),
     }),
@@ -76,6 +91,7 @@ function RecentRequests() {
   ]);
   return (
     <Section
+      flush
       className="mt-6"
       title={t("usage.recent")}
       action={
@@ -88,8 +104,7 @@ function RecentRequests() {
         </div>
       }
     >
-      <ErrorAlert error={log.error} />
-      <Card className="py-0">
+      <ErrorAlert error={log.error} className="mx-6" />
       <DataTable
         key={session}
         columns={recordColumns}
@@ -99,7 +114,6 @@ function RecentRequests() {
         cursor={{ pages: log.data?.pages.map((p) => p.requests ?? []) ?? [], hasMore: log.hasNextPage, loading: log.isFetchingNextPage, load: log.fetchNextPage }}
         empty={t("usage.noRecent")}
       />
-      </Card>
     </Section>
   );
 }

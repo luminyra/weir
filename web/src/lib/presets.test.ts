@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { PresetModel } from "./api.ts";
-import { brief, perMillion, rate, suggestions, tokens } from "./presets.ts";
+import { brief, detailOf, matching, perMillion, picked, providerSuggestions, rate, suggestions, tokens, unlisted } from "./presets.ts";
 
 test("perMillion", () => {
   assert.equal(perMillion(undefined), "—");
@@ -52,4 +52,35 @@ test("suggestions prefer the provider's preset and the route's kind", () => {
     suggestions(known, "deepseek", "embedding").map((s) => s.value),
     ["embed-x"],
   );
+});
+
+test("a provider's own models come first", () => {
+  const m = (preset: string, model: string): PresetModel => ({ preset, model, route: model, info: { context: 128000 }, currency: "USD", source: "", checked: "" });
+  const known = [m("deepseek", "ds-chat"), m("deepseek", "ds-reasoner"), m("openai", "gpt-x")];
+  assert.equal(detailOf(known, "relay", "gpt-x"), "128k");
+  assert.equal(detailOf(known, "relay", "nope"), "");
+  assert.deepEqual(
+    providerSuggestions(["ds-reasoner", "custom-1"], known, "deepseek", "chat").map((s) => [s.value, s.detail]),
+    [
+      ["ds-reasoner", "128k"],
+      ["custom-1", ""],
+      ["ds-chat", "128k"],
+    ],
+  );
+  assert.deepEqual(
+    providerSuggestions(undefined, known, "deepseek", "chat").map((s) => s.value),
+    ["ds-chat", "ds-reasoner"],
+  );
+});
+
+test("unlisted models and picking from the upstream", () => {
+  assert.equal(unlisted(undefined, "x"), false);
+  assert.equal(unlisted([], "x"), false);
+  assert.equal(unlisted(["a"], ""), false);
+  assert.equal(unlisted(["a"], " a "), false);
+  assert.equal(unlisted(["a"], "b"), true);
+  assert.deepEqual(picked(["manual", "a", "b"], ["a", "b", "c"], new Set(["c", "a"])), ["manual", "a", "c"]);
+  assert.deepEqual(picked([], ["a", "b"], new Set()), []);
+  assert.deepEqual(matching(["GPT-4o", "claude"], " gpt "), ["GPT-4o"]);
+  assert.deepEqual(matching(["a", "b"], ""), ["a", "b"]);
 });

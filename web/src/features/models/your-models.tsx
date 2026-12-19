@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -13,6 +14,8 @@ import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, enc, type Model } from "@/lib/api";
 import { count, money } from "@/lib/format";
 import { modelsQuery } from "@/lib/queries";
+import { qk } from "@/lib/query-keys";
+import { Labelled, ModelMark } from "@/components/brand";
 
 import { rateOf } from "./model-editor";
 
@@ -28,13 +31,13 @@ interface Unpriced {
 export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
   const { t } = useTranslation();
   const models = useQuery(modelsQuery);
-  const unpriced = useQuery({ queryKey: ["models-unpriced"], queryFn: () => api.get<{ targets: Unpriced[] }>("/weir/v1/admin/models/unpriced").then((r) => r.targets ?? []) });
+  const unpriced = useQuery({ queryKey: qk.modelsUnpriced(), queryFn: () => api.get<{ targets: Unpriced[] }>("/weir/v1/admin/models/unpriced").then((r) => r.targets ?? []) });
 
   const col = columns<Model>();
   const rate = (meter: string, title: string) =>
     col.accessor((m) => Number(rateOf(m, meter) ?? -1), { id: meter, header: ({ column }) => <DataTableColumnHeader column={column} title={title} />, meta: { align: "right" }, cell: ({ row }) => money(rateOf(row.original, meter)) });
   const cols = col.columns([
-    col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.model")} />, cell: ({ getValue }) => <span>{getValue()}</span> }),
+    col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.model")} />, cell: ({ getValue }) => <Link to="/models/$name" params={{ name: getValue() }} className="group/brand inline-flex items-center gap-3 font-medium text-link hover:underline"><ModelMark model={getValue()} size="sm" tile className="group-hover/brand:scale-110" />{getValue()}</Link> }),
     rate("input_tokens", t("models.inputPerM")),
     rate("output_tokens", t("models.outputPerM")),
     rate("cache_read_tokens", t("models.cacheReadPerM")),
@@ -55,13 +58,13 @@ export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
       meta: { align: "right" },
       cell: ({ row: { original: m } }) => (
         <div className="flex justify-end gap-1.5">
-          <Button size="sm" variant="outline" onClick={() => onEdit(m)}>
+          <Button size="sm" variant="quiet" onClick={() => onEdit(m)}>
             <Pencil />
             {t("common.edit")}
           </Button>
           <ConfirmDialog
             trigger={
-              <Button size="sm" variant="destructive">
+              <Button size="sm" variant="quietDanger">
                 <Trash2 />
                 {t("common.remove")}
               </Button>
@@ -78,7 +81,7 @@ export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
   const ucol = columns<Unpriced>();
   const unpricedCols = ucol.columns([
     ucol.accessor("route", { header: t("common.route"), cell: ({ getValue }) => <span>{getValue()}</span> }),
-    ucol.display({ id: "target", header: t("routes.providerModel"), cell: ({ row: { original: u } }) => <span>{`${u.provider}/${u.model}`}</span> }),
+    ucol.display({ id: "target", header: t("routes.providerModel"), cell: ({ row: { original: u } }) => <Labelled mark={<ModelMark model={u.model} provider={u.provider} size="xs" />}>{`${u.provider}/${u.model}`}</Labelled> }),
     ucol.display({ id: "effect", cell: ({ row: { original: u } }) => (u.fallback ? <Badge variant="warning">{t("models.fallbackPrice")}</Badge> : <Badge variant="destructive">{t("models.refusedUnderBudgets")}</Badge>) }),
     ucol.display({
       id: "actions",

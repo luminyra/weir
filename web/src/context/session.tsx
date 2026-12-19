@@ -9,6 +9,8 @@ export interface Session {
   me: Me;
   admin: boolean;
   signOut: () => void;
+  // update replaces who signed in after they changed their own profile.
+  update: (me: Me) => void;
 }
 
 export const SessionContext = createContext<Session | null>(null);
