@@ -38,6 +38,7 @@ export function Usage() {
         groups={groupings}
         filter={filter}
         drill
+        recent="/weir/v1/admin/usage/recent"
         names={(kind, id) => (kind === "member" ? members.data : kind === "application" ? apps.data : projects.data)?.find((x) => x.id === id)?.name}
         onFilter={(search) => navigate({ search, replace: true })}
       />

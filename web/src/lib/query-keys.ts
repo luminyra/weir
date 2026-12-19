@@ -29,6 +29,7 @@ export const qk = {
   catalogModel: (name: string) => ["catalog-model", name] as const,
   usage: (path: string, query: Record<string, string | undefined>) => ["usage", path, query] as const,
   usageRecent: (...scope: string[]) => ["usage-recent", ...scope] as const,
+  usageSample: (path: string, scope: string) => ["usage-sample", path, scope] as const,
   routingRecent: (route: string) => ["routing-recent", route] as const,
   capacity: () => ["capacity"] as const,
   status: () => ["status"] as const,

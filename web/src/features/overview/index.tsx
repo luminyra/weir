@@ -27,10 +27,10 @@ import { appsQuery, budgetsQuery, providersQuery, usageQuery } from "@/lib/queri
 import { qk } from "@/lib/query-keys";
 import { fallback, fromOf } from "@/lib/range";
 import { byGroup } from "@/lib/series";
-import { BarList, type Share } from "@/components/charts/bar-list";
-import { Labelled, ModelMark, ProviderMark } from "@/components/brand";
+import { ProviderMark } from "@/components/brand";
 import { EmptyState } from "@/components/empty-state";
 
+import { Activity as ActivityPanel, CacheTrend, CostShare } from "@/features/insights/panels";
 
 import { FlowView } from "./flow-view";
 import { GettingStarted } from "./getting-started";
@@ -75,7 +75,6 @@ export function Overview() {
   const [view, setView] = useState<"flow" | "table">("flow");
   const status = useQuery({ queryKey: qk.status(), queryFn: () => api.get<Status>("/weir/v1/admin/status") });
   const byDay = useQuery(usageQuery({ ...range, by: "day" }));
-  const byModel = useQuery(usageQuery({ ...range, by: "model" }));
   const routeDays = useQuery(usageQuery({ ...range, by: "route", split: "day" }));
   const appRoute = useQuery(usageQuery({ ...range, by: "application", split: "route" }));
   const routeProvider = useQuery(usageQuery({ ...range, by: "route", split: "provider" }));
@@ -136,11 +135,6 @@ export function Overview() {
     })
     .sort((a, b) => b.requests - a.requests)
     .slice(0, 6);
-
-  const models = byModel.data?.rows ?? [];
-  const shares: Share[] = models.slice(0, 6).map((r) => ({ key: r.group, label: r.group ? <Labelled mark={<ModelMark model={r.group} size="xs" />}>{r.group}</Labelled> : t("overview.unrouted"), value: Number(r.cost) }));
-  const rest = models.slice(6).reduce((n, r) => n + Number(r.cost), 0);
-  if (rest > 0) shares.push({ key: "other", label: <span className="text-muted-foreground">{t("overview.moreModels", { count: models.length - 6 })}</span>, value: rest });
 
   const off = (providers.data ?? []).flatMap((p) => [
     ...(p.disabled ? [{ id: p.id, provider: p.name, what: p.name, reason: p.disabled_reason, by: p.disabled_by }] : []),
@@ -316,13 +310,18 @@ export function Overview() {
         </Section>
       </div>
 
+      <div className="paired mt-6 grid gap-6 lg:grid-cols-2">
+        <ActivityPanel path="/weir/v1/admin/usage/recent" />
+        <CacheTrend days={xs.map((x) => ({ x, row: dayRows.get(x) }))} />
+      </div>
+
       <div className="mt-6 grid gap-6 lg:grid-cols-12">
         <Section flush className="lg:col-span-7" title={t("overview.busiestRoutes")}>
           <DataTable columns={routeColumns} data={routes} rowId={(r) => r.route} loading={routeDays.isPending} empty={t("overview.noRequests")} />
         </Section>
-        <Section className="lg:col-span-5" title={t("overview.costByModel")}>
-          <BarList items={shares} format={(v) => money(v)} empty={t("overview.noPriced")} />
-        </Section>
+        <div className="lg:col-span-5">
+          <CostShare range={range} />
+        </div>
       </div>
 
       <Section className="mt-6" title={t("overview.budgetsAndAllowances")} description={t("overview.budgetsNote")}>

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { color } from "@/components/charts/colors";
+import { Failures, Latency } from "@/features/insights/panels";
 import { Button } from "@/components/ui/button";
 import { csv, download } from "@/lib/csv";
 import { type Row, type Series, TimeChart } from "@/components/charts/time-chart";
@@ -58,11 +59,13 @@ const isDrill = (g: string): g is Drill => (drillable as readonly string[]).incl
 // UsageView summarizes usage over a range, by one dimension, with charts
 // of it per day. The account page reuses it with the member's own path.
 // The filter lives in the page's URL.
-export function UsageView({ path, groups, filter, onFilter, drill, names }: { path: string; groups: Grouping[]; filter: UsageFilter; onFilter: (f: UsageFilter) => void; drill?: boolean; names?: (kind: Drill, id: string) => string | undefined }) {
+export function UsageView({ path, groups, filter, onFilter, drill, names, recent }: { path: string; groups: Grouping[]; filter: UsageFilter; onFilter: (f: UsageFilter) => void; drill?: boolean; names?: (kind: Drill, id: string) => string | undefined; recent?: string }) {
   const { t } = useTranslation();
   const from = filter.from ?? utcDay(29);
   const to = filter.to ?? utcDay(0);
   const [measure, setMeasure] = useState<Measure>("requests");
+  // The usage log filters by member and application, not by project.
+  const sampleScope = Object.fromEntries((["member", "application"] as const).filter((d) => filter[d]).map((d) => [d, filter[d] as string]));
   const scope = Object.fromEntries(drillable.filter((d) => filter[d]).map((d) => [d, filter[d] as string]));
   // Narrowed to one, grouping by it again would show one row: group by model.
   const by0 = groups.find((g) => g === filter.by) ?? groups[0];
@@ -226,6 +229,12 @@ export function UsageView({ path, groups, filter, onFilter, drill, names }: { pa
           empty={t("usage.noTokens")}
         />
       </Section>
+      {recent && (
+        <div className="paired grid gap-6 lg:grid-cols-2">
+          <Latency path={recent} scope={sampleScope} />
+          <Failures path={recent} scope={sampleScope} />
+        </div>
+      )}
       <Card className="py-0">
         <DataTable key={by} columns={tableColumns} data={rows} rowId={(r) => r.group} loading={summary.isPending} search={t("common.search")} sorting={[{ id: "requests", desc: true }]} toolbar={<Button size="sm" variant="quiet" className="ml-auto" onClick={exportCSV}><Download />{t("common.export")}</Button>} empty={t("usage.noRequests")} />
       </Card>

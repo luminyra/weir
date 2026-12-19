@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 
-import { type Alert, type Application, api, type Budget, enc, type Key, listAll, type Member, type Model, type Preset, type PresetModel, type Project, type Provider, type Proxy, type Route, type Summary, type TargetStatus } from "@/lib/api";
+import { type Alert, type Application, api, type Budget, enc, type Key, listAll, type Member, type Model, type Preset, type PresetModel, type Project, type Provider, type Proxy, type Route, type Summary, type TargetStatus, type UsageRecord } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
 // The lists several pages share, read whole and cached under one key each
@@ -76,6 +76,31 @@ export const usageQuery = (query: Record<string, string>) =>
   queryOptions({
     queryKey: qk.usage("/weir/v1/admin/usage", query),
     queryFn: () => api.get<Summary>("/weir/v1/admin/usage", query),
+  });
+
+// sampleSize is how many of the latest requests the insight charts read:
+// two pages of the usage log.
+export const sampleSize = 1000;
+
+// usageSampleQuery reads the latest requests of a usage log path, two
+// pages of 500, for the charts that need each request rather than sums:
+// the hours of the week, durations, failures. scope narrows it, as the
+// usage page's member or application.
+export const usageSampleQuery = (path: string, scope: Record<string, string> = {}) =>
+  queryOptions({
+    queryKey: qk.usageSample(path, JSON.stringify(scope)),
+    queryFn: async () => {
+      const out: UsageRecord[] = [];
+      let after = "";
+      for (let i = 0; i < sampleSize / 500; i++) {
+        const page = await api.get<{ requests?: UsageRecord[]; next?: string }>(path, { ...scope, limit: 500, after: after || undefined });
+        out.push(...(page.requests ?? []));
+        if (!page.next) break;
+        after = page.next;
+      }
+      return out;
+    },
+    staleTime: 60_000,
   });
 
 export const routeQuery = (name: string) =>
