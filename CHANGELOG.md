@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The `tokenhub` (Tencent TokenHub, Hunyuan), `qianfan` (Baidu Qianfan, ERNIE) and `spark` (iFlytek Spark) presets, and native search adapters on the `openai`, `azure-openai`, `anthropic`, `claude-oauth`, `vertex`, `volcengine`, `xai`, `bailian`, `zhipu`, `moonshot` and `deepseek` presets.
 - The usage log and `/admin/usage` count each request's web searches in `web_search_calls`, priced at the model's `web_search_calls` rate; budgets reserve the searches a request may run. Migration `0003_web_search` adds the column and the provider and route settings.
 
+### Changed
+
+- The web console takes a TailAdmin-like look: a neutral gray page, white cards with a hairline border, and a pale butter yellow as weir's brand color, filled under dark ink, with a deep amber for text. The user menu and a light/dark toggle sit in the top bar; switching between light and dark grows the new scheme from the toggle as a view transition, at once for reduced motion. Overview and usage figures carry icons, and sections can render as cards.
+
 ## [0.17.0] - 2026-12-18
 
 Released as `v0.17.0`.

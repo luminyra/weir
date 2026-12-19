@@ -76,7 +76,7 @@ export function DataTable<T extends RowData>({ columns, rowId, data, cursor, loa
   return (
     <div className="flex flex-col">
       {(search || toolbar) && (
-        <div className="flex flex-wrap items-center gap-2 border-b p-3">
+        <div className="flex flex-wrap items-center gap-2 px-5 py-4">
           {search && (
             <InputGroup className="h-8 w-full sm:w-64">
               <InputGroupAddon>
@@ -122,9 +122,9 @@ export function DataTable<T extends RowData>({ columns, rowId, data, cursor, loa
           <Table>
             <TableHeader>
               {table.getHeaderGroups().map((group) => (
-                <TableRow key={group.id} className="hover:bg-transparent">
+                <TableRow key={group.id} className="border-y hover:bg-transparent">
                   {group.headers.map((header) => (
-                    <TableHead key={header.id} className={cn("h-9 px-3 text-xs font-medium text-muted-foreground first:pl-4 last:pr-4", header.column.columnDef.meta?.align === "right" && "text-right", header.column.columnDef.meta?.className)}>
+                    <TableHead key={header.id} className={cn("h-11 px-3 text-xs font-medium text-muted-foreground first:pl-5 last:pr-5", header.column.columnDef.meta?.align === "right" && "text-right", header.column.columnDef.meta?.className)}>
                       {header.isPlaceholder ? null : <table.FlexRender header={header} />}
                     </TableHead>
                   ))}
@@ -138,7 +138,7 @@ export function DataTable<T extends RowData>({ columns, rowId, data, cursor, loa
                     {row.getAllCells().map((cell) => {
                       const meta = cell.column.columnDef.meta;
                       return (
-                        <TableCell key={cell.id} className={cn("px-3 py-2 whitespace-normal first:pl-4 last:pr-4", meta?.align === "right" && "text-right tabular-nums", meta?.className)}>
+                        <TableCell key={cell.id} className={cn("px-3 py-3 whitespace-normal first:pl-5 last:pr-5", meta?.align === "right" && "text-right tabular-nums", meta?.className)}>
                           <table.FlexRender cell={cell} />
                         </TableCell>
                       );

@@ -2,9 +2,8 @@ import { Link, useMatchRoute } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import { nav } from "@/components/layout/nav";
-import { NavUser } from "@/components/layout/nav-user";
 import { Logo } from "@/components/logo";
-import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from "@/components/ui/sidebar";
+import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from "@/components/ui/sidebar";
 import { useSession } from "@/context/session";
 
 // Brand is weir's mark and name, linking home; compact drops the line
@@ -29,20 +28,20 @@ export function AppSidebar() {
   const matchRoute = useMatchRoute();
   return (
     <Sidebar collapsible="icon">
-      <SidebarHeader className="h-14 justify-center px-3">
+      <SidebarHeader className="h-[4.5rem] justify-center px-6 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-2">
         <Brand />
       </SidebarHeader>
       <SidebarContent>
         {nav(admin).map((group, i) => (
-          <SidebarGroup key={group.title ?? i}>
-            {group.title && <SidebarGroupLabel>{t(`nav.groups.${group.title}`)}</SidebarGroupLabel>}
-            <SidebarMenu>
+          <SidebarGroup key={group.title ?? i} className="px-4 py-1 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-2">
+            {group.title && <SidebarGroupLabel className="mb-1 text-xs font-medium tracking-wider text-muted-foreground/80 uppercase">{t(`nav.groups.${group.title}`)}</SidebarGroupLabel>}
+            <SidebarMenu className="gap-1">
               {group.items.map((item) => (
                 <SidebarMenuItem key={item.to}>
                   <SidebarMenuButton
                     isActive={!!matchRoute({ to: item.to, fuzzy: item.to !== "/" })}
                     tooltip={t(`nav.pages.${item.label}`)}
-                    className="relative text-muted-foreground hover:text-foreground data-active:font-semibold data-active:text-foreground data-active:before:absolute data-active:before:inset-y-2 data-active:before:left-0 data-active:before:w-[3px] data-active:before:rounded-full data-active:before:bg-flow data-active:[&_svg]:text-flow"
+                    className="h-10 gap-3 rounded-lg px-3 font-medium text-foreground/80 group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:justify-center hover:bg-muted hover:text-foreground data-active:bg-brand-wash data-active:font-medium data-active:text-brand-ink data-active:hover:bg-brand-wash [&_svg]:size-5! [&_svg]:text-muted-foreground hover:[&_svg]:text-foreground data-active:[&_svg]:text-brand-ink"
                     render={<Link to={item.to} onClick={() => setOpenMobile(false)} />}
                   >
                     <item.icon />
@@ -54,10 +53,7 @@ export function AppSidebar() {
           </SidebarGroup>
         ))}
       </SidebarContent>
-      <SidebarFooter>
-        <NavUser />
-      </SidebarFooter>
-      <SidebarRail />
+            <SidebarRail />
     </Sidebar>
   );
 }

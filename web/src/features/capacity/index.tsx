@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { RefreshCw } from "lucide-react";
+import { Activity, Clock, KeyRound, RefreshCw, Shuffle } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -169,10 +169,10 @@ export function Capacity() {
       />
       <ErrorAlert error={capacity.error ?? routes.error ?? targets.error ?? activity.error} className="mb-4" />
       <Figures className="mb-10">
-        <Figure loading={capacity.isPending} label={t("capacity.inFlight")} value={limit ? `${inFlight} / ${limit}` : "—"} sub={limit ? t("capacity.ofCapped", { share: percent(inFlight, limit) }) : t("capacity.noCapped")} />
-        <Figure loading={capacity.isPending} label={t("capacity.fullCredentials")} value={tracked.length ? `${full} / ${tracked.length}` : "—"} tone={full > 0 ? "alert" : undefined} />
-        <Figure loading={activity.isPending} label={t("capacity.routingEvents")} value={events.length} sub={t("capacity.pastHour")} />
-        <Figure label={t("capacity.asOf")} value={capacity.data?.as_of ? when(capacity.data.as_of) : "—"} sub={t("capacity.refreshes")} />
+        <Figure icon={Activity} loading={capacity.isPending} label={t("capacity.inFlight")} value={limit ? `${inFlight} / ${limit}` : "—"} sub={limit ? t("capacity.ofCapped", { share: percent(inFlight, limit) }) : t("capacity.noCapped")} />
+        <Figure icon={KeyRound} loading={capacity.isPending} label={t("capacity.fullCredentials")} value={tracked.length ? `${full} / ${tracked.length}` : "—"} tone={full > 0 ? "alert" : undefined} />
+        <Figure icon={Shuffle} loading={activity.isPending} label={t("capacity.routingEvents")} value={events.length} sub={t("capacity.pastHour")} />
+        <Figure icon={Clock} label={t("capacity.asOf")} value={capacity.data?.as_of ? when(capacity.data.as_of) : "—"} sub={t("capacity.refreshes")} />
       </Figures>
       <div className="flex flex-col gap-10">
         <Section title={t("capacity.upstreamCapacity")} description={t("capacity.upstreamNote")}>

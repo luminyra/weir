@@ -76,7 +76,7 @@ function RecentRequests() {
   ]);
   return (
     <Section
-      className="mt-10"
+      className="mt-6"
       title={t("usage.recent")}
       action={
         <div className="flex items-center gap-2">

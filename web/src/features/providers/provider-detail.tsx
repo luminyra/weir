@@ -30,6 +30,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { api, type Credential, enc, type Provider, type Quota } from "@/lib/api";
+import { presetsQuery } from "@/lib/queries";
 import { relative } from "@/lib/format";
 import { json, required, whole } from "@/lib/schemas";
 
@@ -48,8 +49,10 @@ export function ProviderDetail() {
   const provider = useQuery({ queryKey: ["provider", name], queryFn: () => api.get<Provider>(path) });
   const quotas = useQuery({ queryKey: ["provider-quota", name], queryFn: () => api.get<{ quotas: Quota[] }>(`${path}/quota`).then((r) => r.quotas ?? []), retry: false });
   const toggle = useMutation({ mutationFn: (disabled: boolean) => api.patch(path, { disabled }) });
+  const presets = useQuery(presetsQuery);
   const p = provider.data;
   const endpoints = Object.entries(p?.resolved_endpoints ?? p?.endpoints ?? {});
+  const search = p && webSearch(p, presets.data?.find((x) => x.id === p.preset)?.web_search);
   return (
     <>
       <PageHeader
@@ -109,6 +112,19 @@ export function ProviderDetail() {
                     <dd className="min-w-0 font-mono text-xs leading-5 break-all">{p.proxy}</dd>
                   </div>
                 )}
+                <div className="contents">
+                  <dt className="text-muted-foreground">{t("providers.webSearch")}</dt>
+                  <dd className="min-w-0 text-xs leading-5">
+                    {search ? (
+                      <>
+                        <Badge variant={search.mode === "native" ? "success" : "outline"}>{t(`providers.webSearchMode.${search.mode}`)}</Badge>
+                        {search.adapter && <span className="ml-2 font-mono">{search.adapter}</span>}
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground">{t("providers.webSearchNone")}</span>
+                    )}
+                  </dd>
+                </div>
               </dl>
             </Section>
             {p.preset !== "codex" && <Credentials provider={p} path={path} />}
@@ -471,6 +487,14 @@ function TestPanel({ path, credentials }: { path: string; credentials: Credentia
   );
 }
 
+// webSearch is how a provider serves requests that ask to search: its own
+// setting, else its preset's adapters; undefined when it cannot search.
+function webSearch(p: Provider, preset?: Record<string, string>): { mode: "native" | "off" | "reject"; adapter: string } | undefined {
+  const adapter = p.web_search?.adapter || Object.values(preset ?? {}).join(", ");
+  const mode = p.web_search?.mode || (adapter ? "native" : undefined);
+  return mode ? { mode, adapter: mode === "native" ? adapter : "" } : undefined;
+}
+
 const settingsSchema = z.object({ settings: json });
 
 // editable is what EditProvider edits: the settings with no form of
@@ -485,13 +509,14 @@ const editable = (p: Provider) =>
       no_probe: p.no_probe ?? false,
       quota: p.quota ?? null,
       rewrite: p.rewrite ?? [],
+      web_search: p.web_search ?? null,
     },
     null,
     2,
   );
 
 // EditProvider edits a provider's endpoints, headers, options, proxy,
-// quota source and rewrite rules as JSON. Each member sent replaces the
+// quota source, rewrite rules and web search setting as JSON. Each member sent replaces the
 // stored one whole.
 function EditProvider({ provider, path }: { provider: Provider; path: string }) {
   const { t } = useTranslation();

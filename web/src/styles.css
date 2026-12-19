@@ -28,47 +28,60 @@
   --text-section--font-weight: 600;
 }
 
-/* The console's palette comes from weir's cover: the river over the weir,
-   its slate stones, paper and ink, and the maple leaf, kept for what is
-   broken. Luminyra's rose stays the brand's: the primary button and the
-   mark. Each color is a light-dark() pair, declared on every scope the
-   theme declares its own on.
+/* The console's look follows TailAdmin: its neutral gray scale for the
+   page, white cards with a hairline border and rounded corners, and one
+   brand color. weir's brand color is a pale butter yellow. Yellow is too
+   light to be text, so it fills (the primary button, switches, the
+   avatar) under dark ink, a yellow wash marks what is selected, and a
+   deep amber stands in for it as text: links and selected items. The
+   river stays for what is healthy and the maple leaf for what is broken.
+   Each color is a light-dark() pair, declared on every scope the theme
+   declares its own on.
 
      light                         dark
-     paper   #f5f7f6               paper   #101a1c
-     surface #ffffff               surface #162326
-     ink     #17262a               ink     #e3eae8
-     slate   #56636a               slate   #95a3a6
-     river   #0e6f68               river   #4dbfb0
-     maple   #c2402b               maple   #f2715a
+     page    #f9fafb gray-50       page    #101828 gray-900
+     surface #ffffff               surface #171f2f
+     ink     #1d2939 gray-800      ink     #e4e7ec gray-200
+     slate   #667085 gray-500      slate   #98a2b3 gray-400
+     butter  #f7d96b               butter  #f2d675
+     amber   #8a6100               amber   #f2d675
 
+   Ink on butter is above 11:1, amber on surface and page above 5:1.
    shadcn's accent and muted are surfaces; Luminyra's names for those
-   mean its rose and its secondary text, so the console uses shadcn's. */
+   mean its accent and its secondary text, so the console uses shadcn's. */
 @layer theme {
   :root,
   .light,
   .dark {
-    --weir-paper: light-dark(#f5f7f6, #101a1c);
-    --weir-surface: light-dark(#ffffff, #162326);
-    --weir-raised: light-dark(#eef2f1, #1c2b2e);
-    --weir-ink: light-dark(#17262a, #e3eae8);
-    --weir-slate: light-dark(#56636a, #95a3a6);
-    --weir-stone: light-dark(#dce3e2, #2a393c);
-    --weir-stone-strong: light-dark(#b9c4c4, #3d5054);
+    --weir-paper: light-dark(#f9fafb, #101828);
+    --weir-surface: light-dark(#ffffff, #171f2f);
+    --weir-raised: light-dark(#f2f4f7, #1d2939);
+    --weir-ink: light-dark(#1d2939, #e4e7ec);
+    --weir-slate: light-dark(#667085, #98a2b3);
+    --weir-stone: light-dark(#e4e7ec, #242f42);
+    --weir-stone-strong: light-dark(#d0d5dd, #344054);
+    --weir-butter: light-dark(#f7d96b, #f2d675);
+    --weir-butter-hover: light-dark(#f2cf4a, #f6e08f);
+    --weir-butter-wash: light-dark(#fef7dc, #2b2a22);
+    --weir-amber: light-dark(#8a6100, #f2d675);
+    --weir-glow: light-dark(#f2cf4a, #e3bb45);
     --weir-river: light-dark(#0e6f68, #4dbfb0);
     --weir-river-wash: light-dark(#e1efec, #183a3a);
-    --weir-maple: light-dark(#c2402b, #f2715a);
-    --weir-ochre: light-dark(#a15c07, #e0a04a);
+    --weir-maple: light-dark(#d92d20, #f97066);
+    --weir-ochre: light-dark(#b54708, #fdb022);
 
-    --radius: var(--lm-radius);
+    --radius: 0.75rem;
     --background: var(--weir-paper);
     --foreground: var(--weir-ink);
     --card: var(--weir-surface);
     --card-foreground: var(--weir-ink);
     --popover: var(--weir-surface);
     --popover-foreground: var(--weir-ink);
-    --primary: var(--lm-accent);
-    --primary-foreground: var(--lm-on-accent);
+    --primary: var(--weir-butter);
+    --primary-hover: var(--weir-butter-hover);
+    --primary-foreground: light-dark(#1d2939, #101828);
+    --brand-wash: var(--weir-butter-wash);
+    --brand-ink: var(--weir-amber);
     --secondary: var(--weir-raised);
     --secondary-foreground: var(--weir-ink);
     --muted: var(--weir-raised);
@@ -78,19 +91,20 @@
     --destructive: var(--weir-maple);
     --success: var(--weir-river);
     --warning: var(--weir-ochre);
-    --link: var(--weir-river);
+    --link: var(--weir-amber);
     --flow: var(--weir-river);
     --border: var(--weir-stone);
     --input: var(--weir-stone-strong);
-    --ring: var(--weir-river);
-    --sidebar: var(--weir-paper);
+    --ring: var(--weir-glow);
+    --sidebar: var(--weir-surface);
     --sidebar-foreground: var(--weir-ink);
-    --sidebar-primary: var(--weir-river);
-    --sidebar-primary-foreground: var(--weir-surface);
+    --sidebar-primary: var(--weir-butter);
+    --sidebar-primary-foreground: light-dark(#1d2939, #101828);
     --sidebar-accent: var(--weir-raised);
     --sidebar-accent-foreground: var(--weir-ink);
     --sidebar-border: var(--weir-stone);
-    --sidebar-ring: var(--weir-river);
+    --sidebar-ring: var(--weir-glow);
+    --weir-shade: light-dark(rgb(16 24 40 / 0.05), rgb(0 0 0 / 0.3));
 
     /* Chart series, in a fixed order that passed the data-viz palette
        checks in both schemes, against the surface (adjacent pairs: CVD
@@ -104,13 +118,15 @@
     --chart-4: light-dark(#a8558f, #c375ab);
     --chart-5: light-dark(#5e8f22, #7fae3e);
     --chart-6: light-dark(#7a62c4, #9583e0);
-    --chart-other: light-dark(#9aa5a8, #5d6d71);
-    --chart-quiet: light-dark(#b3c0c2, #3f5458);
-    --chart-grid: light-dark(#e8edec, #223134);
+    --chart-other: light-dark(#98a2b3, #667085);
+    --chart-quiet: light-dark(#d0d5dd, #344054);
+    --chart-grid: light-dark(#f2f4f7, #1d2939);
   }
 }
 
 @theme inline {
+  /* TailAdmin's shadow-theme-xs, under buttons and inputs. */
+  --shadow-soft: 0 1px 2px 0 var(--weir-shade);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -119,6 +135,9 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
+  --color-brand-wash: var(--brand-wash);
+  --color-brand-ink: var(--brand-ink);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -176,13 +195,23 @@
   }
 }
 
-/* Base UI runs under a CSP without inline <style> (CSPProvider
-   disableStyleElements), so the one rule it would inject lives here. */
-.base-ui-disable-scrollbar {
+/* No scrollbars anywhere: pages, menus, lists and tables scroll by
+   wheel, touch and keyboard without a visible track. This also covers
+   Base UI's one injected rule, which the CSP keeps it from adding. */
+* {
   scrollbar-width: none;
 }
-.base-ui-disable-scrollbar::-webkit-scrollbar {
+*::-webkit-scrollbar {
   display: none;
+}
+
+/* The scheme changes by a view transition: the new scheme is revealed
+   in a circle growing from the toggle, played by the theme provider.
+   The browser's own crossfade is turned off. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }
 
 @media (prefers-reduced-motion: reduce) {

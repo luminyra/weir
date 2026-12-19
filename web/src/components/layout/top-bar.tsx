@@ -4,6 +4,7 @@ import { Fragment, lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Brand } from "@/components/layout/app-sidebar";
+import { NavUser, SchemeToggle } from "@/components/layout/nav-user";
 import { nav } from "@/components/layout/nav";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
@@ -20,15 +21,15 @@ const CommandMenu = lazy(() => import("@/components/layout/command-menu"));
 // of the pages that chart usage, and a search that jumps anywhere.
 export function TopBar() {
   return (
-    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur-sm sm:px-4">
-      <SidebarTrigger />
+    <header className="sticky top-0 z-30 flex h-[4.5rem] shrink-0 items-center gap-3 border-b bg-card px-3 sm:px-6">
+      <SidebarTrigger variant="outline" className="size-10 rounded-lg text-muted-foreground" />
       <div className="md:hidden">
         <Brand compact />
       </div>
-      <Crumbs />
-      <div className="ml-auto flex items-center gap-2">
-        <RangeSelect />
-        <Finder />
+      <Finder />
+      <div className="ml-auto flex items-center gap-2 sm:gap-3">
+        <SchemeToggle />
+        <NavUser />
       </div>
     </header>
   );
@@ -36,7 +37,7 @@ export function TopBar() {
 
 // Crumbs names the page's group, the page and, on a detail page, the
 // item, each but the last a link.
-function Crumbs() {
+export function Crumbs() {
   const { t } = useTranslation();
   const { admin } = useSession();
   const pathname = useLocation({ select: (l) => l.pathname });
@@ -45,9 +46,11 @@ function Crumbs() {
   const item = group?.items.find((i) => (i.to === "/" ? pathname === "/" : pathname === i.to || pathname.startsWith(`${i.to}/`)));
   if (!item) return null;
   const detail = pathname.length > item.to.length + 1 ? decodeURIComponent(pathname.slice(item.to.length + 1)) : "";
+  // A page outside any group, with no item open, is named by its title alone.
+  if (!group?.title && !detail) return null;
   const page = t(`nav.pages.${item.label}`);
   return (
-    <>
+    <div className="mb-4 flex min-w-0 items-center">
       {detail && (
         <Link to={item.to} className="flex min-w-0 items-center gap-0.5 rounded-md text-sm text-muted-foreground outline-ring hover:text-foreground focus-visible:outline-2 md:hidden">
           <ChevronLeft className="size-4 shrink-0" aria-hidden="true" />
@@ -79,7 +82,7 @@ function Crumbs() {
         )}
       </BreadcrumbList>
     </Breadcrumb>
-    </>
+    </div>
   );
 }
 
@@ -88,7 +91,7 @@ const ranged = new Set(["/", "/usage", "/me"]);
 
 // RangeSelect picks the last 7, 30 or 90 days of the page's charts. A
 // custom range, picked on the usage page, leaves none pressed.
-function RangeSelect() {
+export function RangeSelect() {
   const { t } = useTranslation();
   const pathname = useLocation({ select: (l) => l.pathname });
   const search: Range = useSearch({ strict: false });
@@ -139,7 +142,7 @@ function Finder() {
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   return (
     <>
-      <Button variant="outline" size="sm" className="gap-2 text-muted-foreground max-sm:size-8 max-sm:px-0 sm:w-40 sm:justify-start lg:w-56" onClick={() => show(true)} aria-label={t("finder.open")}>
+      <Button variant="outline" className="h-10 gap-2.5 rounded-lg bg-muted/40 font-normal text-muted-foreground max-sm:size-10 max-sm:px-0 sm:w-64 sm:justify-start xl:w-[26rem]" onClick={() => show(true)} aria-label={t("finder.open")}>
         <Search data-icon="inline-start" />
         <span className="hidden sm:inline">{t("finder.button")}</span>
         <Kbd className="ml-auto hidden lg:inline-flex">{mac ? "⌘K" : "Ctrl K"}</Kbd>

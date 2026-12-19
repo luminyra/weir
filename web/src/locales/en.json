@@ -340,7 +340,7 @@
     "testing": "Testing…",
     "sendTest": "Send a test request",
     "editSettingsTitle": "Edit provider settings",
-    "editSettingsNote": "Endpoints override the preset's. Header values are visible to admins, so keep secrets in credentials. See the README for quota sources and rewrite rules.",
+    "editSettingsNote": "Endpoints override the preset's. Header values are visible to admins, so keep secrets in credentials. See the README for quota sources, rewrite rules and web_search ({\"mode\": \"native\" | \"off\" | \"reject\", \"adapter\", \"options\"}).",
     "settings": "Settings",
     "allOff": "No credential on",
     "credentialActions": "Actions for {{label}}",
@@ -352,7 +352,14 @@
     "claudeNote": "Authorize with a Claude organization admin or billing role. Uses organization API billing, not personal plan credits.",
     "linkClaude": "Link Claude organization",
     "claudeCallback": "After approval, paste the full callback URL from the address bar.",
-    "claudeAccount": "Claude organizations"
+    "claudeAccount": "Claude organizations",
+    "webSearch": "Web search",
+    "webSearchNone": "Not native",
+    "webSearchMode": {
+      "native": "Native",
+      "off": "Off",
+      "reject": "Reject"
+    }
   },
   "routes": {
     "description": "A route is a model name that clients ask for, served by provider models or other routes.",

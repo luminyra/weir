@@ -196,7 +196,15 @@ export interface Provider {
   no_probe?: boolean;
   quota?: unknown;
   rewrite?: unknown[];
+  web_search?: WebSearch | null;
   has_credential?: boolean;
+}
+
+// WebSearch is how a provider serves requests that ask to search the web.
+export interface WebSearch {
+  mode?: "native" | "off" | "reject";
+  adapter?: string;
+  options?: Record<string, unknown>;
 }
 
 export interface Preset {
@@ -207,6 +215,7 @@ export interface Preset {
   endpoints: Record<string, string>;
   options?: string[];
   quota?: string;
+  web_search?: Record<string, string>;
 }
 
 export interface Target {

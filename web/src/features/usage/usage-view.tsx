@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { Activity, CircleDollarSign, Coins, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -139,9 +140,10 @@ export function UsageView({ path, groups, filter, onFilter }: { path: string; gr
       </div>
       <ErrorAlert error={summary.error ?? daily.error} />
       <Figures>
-        <Figure loading={summary.isPending} label={t("common.requests")} value={count(summary.data?.total_requests ?? 0)} />
-        <Figure loading={summary.isPending} label={t("common.cost")} value={money(summary.data?.total_cost ?? "0")} />
+        <Figure icon={Activity} loading={summary.isPending} label={t("common.requests")} value={count(summary.data?.total_requests ?? 0)} />
+        <Figure icon={CircleDollarSign} loading={summary.isPending} label={t("common.cost")} value={money(summary.data?.total_cost ?? "0")} />
         <Figure
+          icon={Coins}
           loading={summary.isPending}
           label={t("usage.measure.tokens")}
           value={count(tokens)}
@@ -156,9 +158,10 @@ export function UsageView({ path, groups, filter, onFilter }: { path: string; gr
               : undefined
           }
         />
-        <Figure loading={summary.isPending} label={t("usage.failed")} value={count(errors)} tone={errors / Math.max(1, summary.data?.total_requests ?? 0) >= 0.05 ? "alert" : undefined} sub={t("usage.failedShare", { share: percent(errors, summary.data?.total_requests ?? 0) })} />
+        <Figure icon={TriangleAlert} loading={summary.isPending} label={t("usage.failed")} value={count(errors)} tone={errors / Math.max(1, summary.data?.total_requests ?? 0) >= 0.05 ? "alert" : undefined} sub={t("usage.failedShare", { share: percent(errors, summary.data?.total_requests ?? 0) })} />
       </Figures>
       <Section
+        card
         title={split ? t("usage.perDayBy", { by: byLabel.toLocaleLowerCase() }) : t("usage.perDay")}
         action={
           <ToggleGroup variant="outline" size="sm" spacing={0} aria-label={t("usage.measureLabel")} value={[measure]} onValueChange={(v) => v[0] && setMeasure(v[0] as Measure)}>
@@ -172,7 +175,7 @@ export function UsageView({ path, groups, filter, onFilter }: { path: string; gr
       >
         <TimeChart data={stack.data} series={stack.series} kind="bar" loading={daily.isPending} format={m.format} height={260} empty={t("usage.noRequests")} />
       </Section>
-      <Section title={t("usage.tokensPerDay")}>
+      <Section card title={t("usage.tokensPerDay")}>
         <TimeChart
           data={[...tokenDays.values()]}
           kind="area"

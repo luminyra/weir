@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { CircleAlert, CircleCheck } from "lucide-react";
+import { Activity, CircleAlert, CircleCheck, CircleDollarSign, Timer, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -19,7 +19,6 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { Meter, MeterLabel } from "@/components/ui/meter";
-import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useWindowName } from "@/features/budgets/limits";
@@ -204,14 +203,14 @@ export function Overview() {
         </Alert>
       )}
 
+      <Figures className="mb-4 sm:mb-6">
+          <Figure icon={Activity} loading={loadingDays} label={t("common.requests")} value={count(total)} sub={t("overview.onDay", { value: count(last?.requests ?? 0), day: to === today ? t("overview.todayName") : shortDay(to) })} />
+          <Figure icon={CircleDollarSign} loading={loadingDays} label={t("common.cost")} value={money(byDay.data?.total_cost ?? "0")} sub={t("overview.onDay", { value: money(last?.cost ?? "0"), day: to === today ? t("overview.todayName") : shortDay(to) })} />
+          <Figure icon={TriangleAlert} loading={loadingDays} label={t("overview.failedFigure")} value={percent(errors, total)} tone={failedShare >= 0.05 ? "alert" : undefined} sub={t("overview.failed", { count: errors, value: count(errors) })} />
+          <Figure icon={Timer} loading={loadingDays} label={t("overview.medianDuration")} value={millis(latency)} sub={t("overview.medianDurationNote")} />
+      </Figures>
+
       <Card className="gap-0 py-0">
-        <Figures className="rounded-none ring-0 lg:grid-cols-4">
-          <Figure loading={loadingDays} label={t("common.requests")} value={count(total)} sub={t("overview.onDay", { value: count(last?.requests ?? 0), day: to === today ? t("overview.todayName") : shortDay(to) })} />
-          <Figure loading={loadingDays} label={t("common.cost")} value={money(byDay.data?.total_cost ?? "0")} sub={t("overview.onDay", { value: money(last?.cost ?? "0"), day: to === today ? t("overview.todayName") : shortDay(to) })} />
-          <Figure loading={loadingDays} label={t("overview.failedFigure")} value={percent(errors, total)} tone={failedShare >= 0.05 ? "alert" : undefined} sub={t("overview.failed", { count: errors, value: count(errors) })} />
-          <Figure loading={loadingDays} label={t("overview.medianDuration")} value={millis(latency)} sub={t("overview.medianDurationNote")} />
-        </Figures>
-        <Separator />
         <div className="flex flex-col gap-4 p-4 sm:p-6">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
@@ -247,8 +246,8 @@ export function Overview() {
         </div>
       </Card>
 
-      <div className="mt-10 grid gap-10 lg:grid-cols-2 lg:gap-8">
-        <Section title={t("overview.requestsPerDay")} description={t("overview.requestsNote")}>
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <Section card title={t("overview.requestsPerDay")} description={t("overview.requestsNote")}>
           <div className="flex flex-col">
             <TimeChart data={daily} loading={loadingDays} kind="area" axis={false} syncId="overview" series={[{ key: "ok", label: t("overview.succeeded"), color: "var(--flow)" }]} format={(v) => count(v)} height={176} empty={t("overview.noRequests")} />
             <p className="mt-2 mb-1 pl-14 text-xs text-muted-foreground">{t("overview.failedSeries")}</p>
@@ -256,6 +255,7 @@ export function Overview() {
           </div>
         </Section>
         <Section
+          card
           title={t("overview.costPerDay")}
           description={anyHigh ? t("overview.costNoteHigh") : t("overview.costNote")}
           action={
@@ -286,7 +286,7 @@ export function Overview() {
         </Section>
       </div>
 
-      <Section className="mt-10" title={t("overview.duration")} description={t("overview.durationNote")}>
+      <Section card className="mt-6" title={t("overview.duration")} description={t("overview.durationNote")}>
         <div className="grid gap-8 lg:grid-cols-2">
           <TimeChart
             data={daily}
@@ -305,20 +305,18 @@ export function Overview() {
         </div>
       </Section>
 
-      <div className="mt-10 grid gap-10 lg:grid-cols-12 lg:gap-8">
-        <Section className="lg:col-span-7" title={t("overview.busiestRoutes")}>
-          <Card className="py-0">
-            <DataTable columns={routeColumns} data={routes} rowId={(r) => r.route} loading={routeDays.isPending} empty={t("overview.noRequests")} />
-          </Card>
+      <div className="mt-6 grid gap-6 lg:grid-cols-12">
+        <Section card className="gap-2 px-0 pb-1 sm:px-0 sm:pb-1 lg:col-span-7 [&>div:first-child]:px-5 sm:[&>div:first-child]:px-6" title={t("overview.busiestRoutes")}>
+          <DataTable columns={routeColumns} data={routes} rowId={(r) => r.route} loading={routeDays.isPending} empty={t("overview.noRequests")} />
         </Section>
-        <Section className="lg:col-span-5" title={t("overview.costByModel")}>
+        <Section card className="lg:col-span-5" title={t("overview.costByModel")}>
           <BarList items={shares} format={(v) => money(v)} empty={t("overview.noPriced")} />
         </Section>
       </div>
 
-      <Section className="mt-10" title={t("overview.budgetsAndAllowances")} description={t("overview.budgetsNote")}>
+      <Section card className="mt-6" title={t("overview.budgetsAndAllowances")} description={t("overview.budgetsNote")}>
         {tight.length === 0 && quotaLow.length === 0 ? (
-          <Empty className="border py-8">
+          <Empty className="py-6">
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <CircleCheck />

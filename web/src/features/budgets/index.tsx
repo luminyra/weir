@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, Trash2, X } from "lucide-react";
+import { Gauge, Pencil, PiggyBank, Plus, Trash2, TriangleAlert, X } from "lucide-react";
 import { useState } from "react";
 import { type Control, useFieldArray, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -115,9 +115,9 @@ export function Budgets() {
       <ErrorAlert error={list.error} className="mb-4" />
       {(list.data?.length ?? 0) > 0 && (
         <Figures className="mb-6 lg:grid-cols-3">
-          <Figure label={t("nav.pages.budgets")} value={list.data?.length ?? 0} sub={t("budgets.limitCount", { count: limits.length })} />
-          <Figure label={t("budgets.near")} value={near} tone={near > 0 ? "alert" : undefined} sub={t("budgets.nearNote")} />
-          <Figure label={t("budgets.fullest")} value={fullest ? percent(fullest.used, fullest.max) : "—"} sub={fullest ? `${fullest.name}, ${windowName(fullest.window)}` : undefined} />
+          <Figure icon={PiggyBank} label={t("nav.pages.budgets")} value={list.data?.length ?? 0} sub={t("budgets.limitCount", { count: limits.length })} />
+          <Figure icon={TriangleAlert} label={t("budgets.near")} value={near} tone={near > 0 ? "alert" : undefined} sub={t("budgets.nearNote")} />
+          <Figure icon={Gauge} label={t("budgets.fullest")} value={fullest ? percent(fullest.used, fullest.max) : "—"} sub={fullest ? `${fullest.name}, ${windowName(fullest.window)}` : undefined} />
         </Figures>
       )}
       <Card className="py-0">

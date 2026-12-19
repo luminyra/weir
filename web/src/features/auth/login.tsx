@@ -35,13 +35,13 @@ export function Login({ passwordAvailable, error, pending, onSubmit }: { passwor
       <title>{`${t("login.title")} · weir`}</title>
       <aside className="relative hidden overflow-hidden bg-muted lg:block" aria-hidden="true">
         <motion.img src={`${import.meta.env.BASE_URL}cover.webp`} alt="" className="absolute inset-0 size-full object-cover" initial={{ opacity: 0, scale: 1.04 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.9, ease }} />
-        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#17262a]/65 to-transparent p-10 pt-32 text-white">
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#1f1d18]/70 to-transparent p-10 pt-32 text-white">
           <p className="text-title">weir</p>
           <p className="mt-1 max-w-sm text-[15px] text-white/90">{t("login.pitch")}</p>
         </div>
       </aside>
       <div className="flex items-center justify-center px-4 py-10">
-        <motion.form initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.24 }} noValidate className="flex w-full max-w-sm flex-col gap-6" onSubmit={form.handleSubmit(onSubmit)}>
+        <motion.form initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.24 }} noValidate className="flex w-full max-w-md flex-col gap-6 rounded-2xl bg-card p-8 shadow-soft ring-1 ring-border sm:p-10" onSubmit={form.handleSubmit(onSubmit)}>
           <div className="flex flex-col items-start gap-4">
             <Logo className="size-10" />
             <div>

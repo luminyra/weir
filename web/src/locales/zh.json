@@ -336,7 +336,7 @@
     "testing": "测试中…",
     "sendTest": "发送测试请求",
     "editSettingsTitle": "编辑供应商设置",
-    "editSettingsNote": "endpoints 会覆盖预设的地址。headers 对管理员可见，密钥请放在凭据里。额度来源和改写规则的写法见 README。",
+    "editSettingsNote": "endpoints 会覆盖预设的地址。headers 对管理员可见，密钥请放在凭据里。额度来源、改写规则和 web_search（{\"mode\": \"native\" | \"off\" | \"reject\", \"adapter\", \"options\"}）的写法见 README。",
     "settings": "设置",
     "allOff": "没有启用的凭据",
     "credentialActions": "{{label}} 的操作",
@@ -348,7 +348,14 @@
     "claudeNote": "用 Claude 组织管理员或账单权限授权，按组织 API 计费，不使用个人订阅额度。",
     "linkClaude": "授权 Claude 组织",
     "claudeCallback": "批准后复制浏览器地址栏中的完整回调链接，粘贴到这里。",
-    "claudeAccount": "Claude 组织"
+    "claudeAccount": "Claude 组织",
+    "webSearch": "联网搜索",
+    "webSearchNone": "不支持原生联网",
+    "webSearchMode": {
+      "native": "原生",
+      "off": "关闭",
+      "reject": "拒绝"
+    }
   },
   "routes": {
     "description": "路由就是客户端请求的模型名，由一个或多个供应商模型或其他路由来提供服务。",

@@ -1,29 +1,62 @@
-import { ChevronsUpDown, Languages, LogOut, Monitor, Moon, Sun } from "lucide-react";
+import { ChevronDown, Languages, LogOut, Monitor, Moon, Sun } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useTranslation } from "react-i18next";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
+import { Button } from "@/components/ui/button";
 import { useSession } from "@/context/session";
 import { type Theme, useTheme } from "@/context/theme-provider";
 import { type Language, languages } from "@/i18n";
 
-// NavUser holds who is signed in, the language, the color scheme and
-// signing out.
+// SchemeToggle flips between light and dark from the header, as
+// TailAdmin's does; the user menu still offers following the system.
+export function SchemeToggle() {
+  const { t } = useTranslation();
+  const { theme, setTheme } = useTheme();
+  const dark = theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  return (
+    <Button
+      variant="outline"
+      size="icon"
+      className="relative overflow-hidden rounded-full text-muted-foreground"
+      aria-label={dark ? t("nav.light") : t("nav.dark")}
+      onClick={(e) => {
+        const box = e.currentTarget.getBoundingClientRect();
+        setTheme(dark ? "light" : "dark", { x: box.left + box.width / 2, y: box.top + box.height / 2 });
+      }}
+    >
+      <AnimatePresence initial={false} mode="popLayout">
+        <motion.span
+          key={dark ? "sun" : "moon"}
+          className="grid place-items-center"
+          initial={{ rotate: -90, scale: 0.4, opacity: 0 }}
+          animate={{ rotate: 0, scale: 1, opacity: 1 }}
+          exit={{ rotate: 90, scale: 0.4, opacity: 0 }}
+          transition={{ duration: 0.35, ease: [0.4, 0, 0.2, 1] }}
+        >
+          {dark ? <Sun /> : <Moon />}
+        </motion.span>
+      </AnimatePresence>
+    </Button>
+  );
+}
+
+// NavUser is the header's user menu: who is signed in, the language, the
+// color scheme and signing out.
 export function NavUser() {
   const { t, i18n } = useTranslation();
   const { me, config, signOut } = useSession();
   const { theme, setTheme } = useTheme();
-  const { isMobile } = useSidebar();
   const host = new URL(config.server).host;
   const who = (
     <>
-      <Avatar className="size-8 rounded-full">
-        <AvatarFallback className="bg-sidebar-accent text-sidebar-accent-foreground uppercase">{me.member.name.slice(0, 1)}</AvatarFallback>
+      <Avatar className="size-10 rounded-full">
+        <AvatarFallback className="bg-primary font-semibold text-primary-foreground uppercase">{me.member.name.slice(0, 1)}</AvatarFallback>
       </Avatar>
-      <span className="grid flex-1 text-left text-sm leading-tight">
+      <span className="hidden max-w-40 text-left text-sm leading-tight sm:grid">
         <span className="truncate font-medium">{me.member.name}</span>
-        <span className="truncate text-xs text-muted-foreground">{me.key ? me.key.name || me.key.id : host}</span>
+        <span className="truncate text-xs font-normal text-muted-foreground">{me.key ? me.key.name || me.key.id : host}</span>
       </span>
     </>
   );
@@ -33,14 +66,12 @@ export function NavUser() {
     ["dark", t("nav.dark"), Moon],
   ];
   return (
-    <SidebarMenu>
-      <SidebarMenuItem>
         <DropdownMenu>
-          <DropdownMenuTrigger render={<SidebarMenuButton size="lg" className="data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground" />}>
+          <DropdownMenuTrigger className="flex items-center gap-3 rounded-full py-0.5 pr-1 pl-0.5 text-foreground outline-ring hover:opacity-90 focus-visible:outline-2">
             {who}
-            <ChevronsUpDown className="ml-auto size-4" />
+            <ChevronDown className="size-4 text-muted-foreground" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent className="min-w-56" side={isMobile ? "top" : "right"} align="end" sideOffset={4}>
+          <DropdownMenuContent className="min-w-60 rounded-2xl p-3" side="bottom" align="end" sideOffset={14}>
             <DropdownMenuGroup>
               <DropdownMenuLabel className="flex flex-col font-normal">
                 <span className="truncate font-medium text-foreground">{me.member.name}</span>
@@ -62,7 +93,7 @@ export function NavUser() {
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
               <DropdownMenuLabel>{t("nav.appearance")}</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={theme} onValueChange={(v: Theme) => setTheme(v)}>
+              <DropdownMenuRadioGroup value={theme} onValueChange={(v: Theme, d) => { const e = d.event as MouseEvent | undefined; setTheme(v, e && e.clientX ? { x: e.clientX, y: e.clientY } : undefined); }}>
                 {schemes.map(([value, label, Icon]) => (
                   <DropdownMenuRadioItem key={value} value={value} closeOnClick={false}>
                     <Icon />
@@ -78,7 +109,5 @@ export function NavUser() {
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-      </SidebarMenuItem>
-    </SidebarMenu>
   );
 }

@@ -2,7 +2,7 @@ import { Outlet, useLocation } from "@tanstack/react-router";
 import { motion } from "motion/react";
 
 import { AppSidebar } from "@/components/layout/app-sidebar";
-import { TopBar } from "@/components/layout/top-bar";
+import { Crumbs, TopBar } from "@/components/layout/top-bar";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 
 // The sidebar remembers whether it is open in a cookie, as shadcn's does.
@@ -19,7 +19,8 @@ export function AuthenticatedLayout() {
       <AppSidebar />
       <SidebarInset className="min-w-0">
         <TopBar />
-        <motion.main key={pathname} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }} className="mx-auto w-full max-w-[76rem] px-4 pt-6 pb-16 sm:px-8 md:pt-8">
+        <motion.main key={pathname} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }} className="mx-auto w-full max-w-(--breakpoint-2xl) p-4 pb-16 md:p-6 md:pb-16">
+          <Crumbs />
           <Outlet />
         </motion.main>
       </SidebarInset>
