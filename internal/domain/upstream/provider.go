@@ -29,6 +29,10 @@ var Dialects = []string{DialectOpenAI, DialectResponses, DialectAnthropic, Diale
 // /rerank in the body Cohere, Jina, Voyage and others share.
 const EndpointRerank = "rerank"
 
+// EndpointDecisions names a provider's decisions endpoint, whose base URL
+// takes /decisions in OpenAI's Decisions API body.
+const EndpointDecisions = "decisions"
+
 // Who turned a provider off.
 const (
 	DisabledAuto  = "auto"
@@ -123,8 +127,8 @@ func (p *Provider) Validate() error {
 		}
 	}
 	for d, u := range p.Endpoints {
-		if !slices.Contains(Dialects, d) && d != EndpointRerank {
-			return domain.Invalid("endpoints", fmt.Sprintf("unknown endpoint %q; endpoints are %s and %s", d, strings.Join(Dialects, ", "), EndpointRerank))
+		if !slices.Contains(Dialects, d) && d != EndpointRerank && d != EndpointDecisions {
+			return domain.Invalid("endpoints", fmt.Sprintf("unknown endpoint %q; endpoints are %s, %s and %s", d, strings.Join(Dialects, ", "), EndpointRerank, EndpointDecisions))
 		}
 		if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 			return domain.Invalid("endpoints."+d, "must be an http or https URL")

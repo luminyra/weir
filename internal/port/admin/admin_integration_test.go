@@ -1624,3 +1624,58 @@ func TestPresetModels(t *testing.T) {
 		t.Errorf("preset price in the catalog: %s", r.body)
 	}
 }
+
+// A chat route serves the Decisions API through a provider with a
+// decisions endpoint, under the credential's concurrency limit, and
+// records its input tokens and cost.
+func TestDecisionsTraffic(t *testing.T) {
+	records := make(recording, 8)
+	h := newHarness(t, records)
+	var model atomic.Value
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.UnmarshalRead(r.Body, &body)
+		model.Store(r.URL.Path + " " + body.Model + " " + r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"answers":[{"type":"predicate","name":"q","probability":0.7},{"type":"refusal","name":"r"}],`+
+			`"usage":{"input_tokens":2000,"input_tokens_details":{"cached_tokens":1000,"cache_write_tokens":0}}}`)
+	}))
+	t.Cleanup(up.Close)
+	created := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers", fmt.Sprintf(
+		`{"name":"luna","preset":"openai","endpoints":{"decisions":%q},"credentials":[{"label":"default","secret":"sk-luna","max_concurrency":1}]}`, up.URL+"/v1")))
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"decide","targets":[{"provider":"luna","model":"gpt-6-luna"}]}`))
+	h.must(200, h.call(h.admin, "PUT", "/weir/v1/admin/models/gpt-6-luna", `{"price":{"rates":{"input_tokens":"0.1","cache_read_tokens":"0.01"}}}`))
+	const body = `{"model":"decide","input":"x","questions":[{"type":"predicate","name":"q","instructions":"?"}]}`
+	r := h.must(200, h.call(h.admin, "POST", "/v1/decisions", body))
+	if str(r.v["answers"].([]any)[1], "type") != "refusal" || model.Load() != "/v1/decisions gpt-6-luna Bearer sk-luna" {
+		t.Errorf("decisions: %s via %v", r.body, model.Load())
+	}
+	rec := <-records
+	if rec.ClientDialect != "decisions" || rec.InputTokens != 1000 || rec.CacheReadTokens != 1000 || rec.OutputTokens != 0 ||
+		rec.Cost != 110000 || rec.Unpriced || rec.Credential != "default" {
+		t.Errorf("record %+v", rec)
+	}
+
+	// A busy credential turns the request away like a chat one.
+	providerID, err := uuid.Parse(str(created.v, "id"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds, err := h.st.Credentials(t.Context(), providerID)
+	if err != nil || len(creds) != 1 {
+		t.Fatalf("credentials: %v", err)
+	}
+	_, release, err := h.st.HoldCredential(t.Context(), creds[0].ID, time.Time{})
+	if err != nil || release == nil {
+		t.Fatalf("occupy credential slot: %v", err)
+	}
+	r = h.call(h.admin, "POST", "/v1/decisions", body)
+	release()
+	if rec := <-records; r.status/100 == 2 || rec.ErrorKind == "" {
+		t.Errorf("busy credential: %d %s %+v", r.status, r.body, rec)
+	}
+	h.must(200, h.call(h.admin, "POST", "/v1/decisions", body))
+	<-records
+}

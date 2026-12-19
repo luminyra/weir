@@ -32,7 +32,8 @@ type Rule struct {
 	// patterns with *; empty applies to every model.
 	Models []string `json:"models,omitempty"`
 	// Dialects are the upstream APIs the rule applies to: openai,
-	// responses, anthropic, gemini or rerank; empty applies to every API.
+	// responses, anthropic, gemini, rerank or decisions; empty applies to
+	// every API.
 	Dialects []string `json:"dialects,omitempty"`
 	// Set writes members, replacing what the body holds; a path is
 	// members joined with dots, such as "thinking.budget_tokens", and
@@ -53,7 +54,7 @@ type Rule struct {
 }
 
 // Dialects a rule may name.
-var dialects = []string{"openai", "responses", "anthropic", "gemini", "rerank"}
+var dialects = []string{"openai", "responses", "anthropic", "gemini", "rerank", "decisions"}
 
 // reserved are the top-level members weir itself owns: the model it
 // routes to, whether the answer streams, and the stream options that

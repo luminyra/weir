@@ -61,7 +61,10 @@ func (g *Gateway) Probe(ctx context.Context, p upstream.Provider, credential, di
 	kind := g.State().KindOf(p.Name, model)
 	names := make([]string, 0, len(eps))
 	for d, ep := range eps {
-		serves := ep.Serves(model) && (d == upstream.EndpointRerank) == (kind == routing.KindRerank) && g.o.Wire.URL(ep, probeOp(kind, ep), model, false) != ""
+		// A decisions endpoint serves only the Decisions API's model, which
+		// no route kind names: it is tested only when asked for.
+		serves := ep.Serves(model) && (d == upstream.EndpointRerank) == (kind == routing.KindRerank) && d != upstream.EndpointDecisions &&
+			g.o.Wire.URL(ep, probeOp(kind, ep), model, false) != ""
 		if d == dialect || dialect == "" && serves {
 			names = append(names, d)
 		}
@@ -92,9 +95,11 @@ func chooseCredential(pool []upstream.Credential, ref string) (*upstream.Credent
 }
 
 // probeOp is the operation that tests an endpoint for a kind of route: a
-// rerank endpoint only reranks.
+// rerank endpoint only reranks, and a decisions endpoint only decides.
 func probeOp(kind string, ep upstream.Endpoint) upstream.Op {
 	switch {
+	case ep.Dialect == upstream.EndpointDecisions:
+		return upstream.OpDecide
 	case ep.Dialect == upstream.EndpointRerank || kind == routing.KindRerank:
 		return upstream.OpRerank
 	case kind == routing.KindEmbedding:
@@ -133,6 +138,11 @@ func (g *Gateway) probeEndpoint(ctx context.Context, client *http.Client, p *ups
 		body, err = passBody(map[string]jsontext.Value{
 			"query": jsontext.Value(`"ping"`), "documents": jsontext.Value(`["pong"]`), "top_n": jsontext.Value(`1`),
 		}, model, p.Preset == "voyage")
+	case upstream.OpDecide:
+		body, err = passBody(map[string]jsontext.Value{
+			"input":     jsontext.Value(`"ping"`),
+			"questions": jsontext.Value(`[{"type":"predicate","name":"pong","instructions":"Does the input say ping?"}]`),
+		}, model, false)
 	default:
 		body, err = translate.Request([]byte(probeBody), from, to, model, 16, false, nil)
 	}
@@ -181,7 +191,7 @@ func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *upstream
 	switch op {
 	case upstream.OpEmbed, upstream.OpSpeech:
 		return resp.StatusCode, "", ""
-	case upstream.OpRerank, upstream.OpTranscribe:
+	case upstream.OpRerank, upstream.OpTranscribe, upstream.OpDecide:
 		return resp.StatusCode, truncate(string(data), 300), ""
 	}
 	reply, _, err := translate.Response(data, to, from, model)

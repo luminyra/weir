@@ -343,6 +343,10 @@ func (p *Prober) probeTarget(ctx context.Context, up *inference.Upstream, model,
 		ep, ok = up.Endpoints[rerankAPI.endpoint]
 	default:
 		ep, ok = upstream.Choose(up.Endpoints, upstream.DialectOpenAI, model, false)
+		if !ok {
+			// A provider that only decides is tested with a decision.
+			ep, ok = up.Endpoints[upstream.EndpointDecisions]
+		}
 	}
 	if !ok {
 		return fmt.Errorf("no endpoint serves model %s", model)

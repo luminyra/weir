@@ -21,18 +21,26 @@ import (
 )
 
 // passAPI is an API that weir passes through to providers that speak it,
-// changing only the model: embeddings and rerank.
+// changing only the model: embeddings, rerank and decisions.
 type passAPI struct {
 	// kind is the kind of route the API serves.
 	kind string
 	// endpoint is the endpoint dialect that serves it.
 	endpoint string
 	op       upstream.Op
+	// name is the client API in the usage record and the operation.
+	name string
+	// usage reads the tokens an answer used; false leaves them estimated.
+	usage func([]byte) (translate.Usage, bool)
 }
 
 var (
-	embeddingsAPI = passAPI{routing.KindEmbedding, upstream.DialectOpenAI, upstream.OpEmbed}
-	rerankAPI     = passAPI{routing.KindRerank, upstream.EndpointRerank, upstream.OpRerank}
+	embeddingsAPI = passAPI{routing.KindEmbedding, upstream.DialectOpenAI, upstream.OpEmbed, routing.KindEmbedding, inputUsage}
+	rerankAPI     = passAPI{routing.KindRerank, upstream.EndpointRerank, upstream.OpRerank, routing.KindRerank, inputUsage}
+	// decisionsAPI is OpenAI's Decisions API. It has no route kind of its
+	// own: chat routes serve it, through the targets whose provider has a
+	// decisions endpoint.
+	decisionsAPI = passAPI{routing.KindChat, upstream.EndpointDecisions, upstream.OpDecide, "decisions", decisionsUsage}
 )
 
 // errorDialect is the dialect weir's own errors, and the upstream errors
@@ -108,8 +116,12 @@ func (g *Gateway) admitRoute(ctx context.Context, w http.ResponseWriter, r *http
 	cands := p.FilterProviders(g.passCandidates(st, rt, endpoint, op))
 	resolved(span, rt.Name, len(cands))
 	if len(cands) == 0 {
+		what := kind
+		if op == upstream.OpDecide {
+			what = "decision"
+		}
 		rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest,
-			"no provider of model "+strconvQuote(model)+" serves "+kind+" requests", 0)
+			"no provider of model "+strconvQuote(model)+" serves "+what+" requests", 0)
 		return admission{}, false
 	}
 	if cands = g.router.Priced(g.o.Budget != nil, call.Budgets, cands, rec.CreatedAt); len(cands) == 0 {
@@ -119,10 +131,10 @@ func (g *Gateway) admitRoute(ctx context.Context, w http.ResponseWriter, r *http
 	return admission{st: st, rt: rt, cands: cands}, true
 }
 
-// pass serves POST /v1/embeddings and POST /v1/rerank: it routes the
-// request like a generation, with the same keys, budgets and failover,
-// sends it with the target's model and returns the provider's answer as
-// it is. Only input tokens are priced.
+// pass serves POST /v1/embeddings, POST /v1/rerank and POST
+// /v1/decisions: it routes the request like a generation, with the same
+// keys, budgets and failover, sends it with the target's model and
+// returns the provider's answer as it is. Only input tokens are priced.
 func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		d := clientOpenAI.dialect
@@ -130,7 +142,7 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 		reqID := requestID(r)
 		w.Header().Set("X-Request-Id", reqID)
 		rec := &usage.Record{
-			ID: uuid.NewV7(), CreatedAt: start, RequestID: reqID, ClientDialect: api.kind,
+			ID: uuid.NewV7(), CreatedAt: start, RequestID: reqID, ClientDialect: api.name,
 			ClientIP: clientIP(r), UserAgent: truncate(r.UserAgent(), 256), Session: session(r),
 		}
 		ctx, span := g.startRequest(r.Context(), rec)
@@ -164,11 +176,11 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 		}
 		st, rt, cands := adm.st, adm.rt, adm.cands
 		input := estimateTokens(body)
-		// Embeddings and rerank warm no prompt cache: only session
-		// stickiness applies.
+		// Only session stickiness applies: weir keeps no cache affinity
+		// for embeddings, rerank or decisions.
 		stuck := g.sticky(rt, p, r, body, false)
 		x := &exchange{g: g, w: w, r: r, span: span, call: call, st: st, route: rt, start: start, begin: begin, model: model,
-			dialect: d, raw: true, op: api.op, opName: operation(api.kind),
+			dialect: d, raw: true, op: api.op, opName: operation(api.name),
 			cands: cands, strategy: rt.Strategy, seed: stuck.seed,
 			estimate:     func(price toll.Price, found bool) toll.Amount { return inference.Estimate(price, found, input, 0, 0) },
 			errorDialect: func(inference.Candidate) translate.Dialect { return errorDialect },
@@ -187,11 +199,11 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 
 				return err
 			}
-			n, ok := inputTokens(data)
+			u, ok := api.usage(data)
 			if !ok {
-				n = int64(input)
+				u = translate.Usage{Input: int64(input)}
 			}
-			s.usage = translate.Usage{Input: n}
+			s.usage = u
 			if ct := a.Response.Header.Get("Content-Type"); ct != "" {
 				w.Header().Set("Content-Type", ct)
 			}
@@ -225,6 +237,39 @@ func passBody(fields map[string]jsontext.Value, model string, topK bool) ([]byte
 		delete(out, from)
 	}
 	return json.Marshal(out, json.Deterministic(true))
+}
+
+// inputUsage is the usage of an embeddings or rerank answer: its input
+// tokens.
+func inputUsage(data []byte) (translate.Usage, bool) {
+	n, ok := inputTokens(data)
+	return translate.Usage{Input: n}, ok
+}
+
+// decisionsUsage is the usage of a Decisions API answer. Its input_tokens
+// include the cache reads and writes, which weir counts apart; the 30
+// minute writes OpenAI prices as its other models' cache writes count as
+// five-minute ones, as on its other APIs. It has no output tokens.
+func decisionsUsage(data []byte) (translate.Usage, bool) {
+	var a struct {
+		Usage *struct {
+			InputTokens        int64 `json:"input_tokens"`
+			InputTokensDetails struct {
+				CachedTokens     int64 `json:"cached_tokens"`
+				CacheWriteTokens int64 `json:"cache_write_tokens"`
+			} `json:"input_tokens_details"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(data, &a) != nil || a.Usage == nil || a.Usage.InputTokens <= 0 {
+		return translate.Usage{}, false
+	}
+	d := a.Usage.InputTokensDetails
+	read, write := max(0, d.CachedTokens), max(0, d.CacheWriteTokens)
+	return translate.Usage{
+		Input:        max(0, a.Usage.InputTokens-read-write),
+		CacheRead:    read,
+		CacheWrite5m: write,
+	}, true
 }
 
 // inputTokens reads the input tokens from an embeddings or rerank

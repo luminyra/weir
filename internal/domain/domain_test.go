@@ -29,6 +29,7 @@ func TestValidation(t *testing.T) {
 		&routing.Route{Name: "r", Kind: routing.KindTranscription, Targets: []routing.Target{{Provider: "p", Model: "whisper-1"}}},
 		&routing.Route{Name: "r", Kind: routing.KindSpeech, Targets: []routing.Target{{Provider: "p", Model: "tts-1"}}},
 		&upstream.Provider{Name: "p", Endpoints: map[string]string{"rerank": "https://x/v1"}},
+		&upstream.Provider{Name: "p", Endpoints: map[string]string{"decisions": "https://x/v1"}},
 		&routing.Model{Name: "m", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: 1}}},
 		&spend.Budget{Subject: "member:x", Limits: []spend.Limit{{Window: "day", Max: 1}, {Window: "week", Max: 1}, {Window: "month", Max: 1}, {Window: "5h", Max: 1}}},
 	}

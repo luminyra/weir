@@ -94,6 +94,7 @@ const (
 	OpTranscribe  = upstream.OpTranscribe
 	OpTranslate   = upstream.OpTranslate
 	OpSpeech      = upstream.OpSpeech
+	OpDecide      = upstream.OpDecide
 )
 
 // Endpoint is one dialect of a provider.
@@ -115,7 +116,12 @@ func URL(e Endpoint, op Op, model string, stream bool) string {
 			return e.Base + "/rerank"
 		}
 		return ""
-	case op == OpRerank, (op == OpEmbed || op.Audio()) && e.Dialect != upstream.DialectOpenAI:
+	case e.Dialect == upstream.EndpointDecisions:
+		if op == OpDecide && e.Platform == "" {
+			return e.Base + "/decisions"
+		}
+		return ""
+	case op == OpRerank, op == OpDecide, (op == OpEmbed || op.Audio()) && e.Dialect != upstream.DialectOpenAI:
 		return ""
 	}
 	switch e.Platform {

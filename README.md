@@ -4,7 +4,7 @@
 
 A model gateway for a team, assembled from the [Luminyra](https://github.com/luminyra) libraries. One binary and a PostgreSQL database give you:
 
-- one endpoint with application-scoped keys for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place, plus OpenAI embeddings, Cohere-style rerank and OpenAI's speech-to-text and text-to-speech APIs;
+- one endpoint with application-scoped keys for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place, plus OpenAI embeddings, Cohere-style rerank, OpenAI's Decisions API and OpenAI's speech-to-text and text-to-speech APIs;
 - routes: a model name that clients ask for, served by one or more provider models or other routes, with priority, weighted, fastest-first or quota-aware choice, sessions kept on a warm prompt cache, and failover before the first byte;
 - translation between the four APIs when a route's provider speaks another one ([loom](https://github.com/luminyra/loom));
 - [web search](#web-search) asked for once in any API and sent as each vendor's native search, with the sources and citations returned in one shape and each search priced;
@@ -271,6 +271,7 @@ The **Claude OAuth (linked billing)** preset uses [Claude Platform OAuth](https:
 | `POST /v1beta/models/{model}:generateContent`, `:streamGenerateContent`, `:countTokens` | Gemini |
 | `POST /v1/embeddings` | OpenAI embeddings, for `embedding` routes |
 | `POST /v1/rerank` | rerank in the body Cohere, Jina, Voyage and SiliconFlow share, for `rerank` routes |
+| `POST /v1/decisions` | OpenAI's [Decisions API](#decisions), for chat routes whose providers have a `decisions` endpoint |
 | `POST /v1/audio/transcriptions`, `POST /v1/audio/translations` | OpenAI speech-to-text, a multipart upload, for `transcription` routes |
 | `POST /v1/audio/speech` | OpenAI text-to-speech, for `speech` routes |
 | `GET /v1/models`, `GET /v1beta/models` | the chat routes the key may use, in OpenAI, Anthropic (with `Anthropic-Version`) or Gemini form |
@@ -295,6 +296,23 @@ Both are passed through: weir replaces `model` with the target's model and retur
 Keys' `allowed` lists, routing, failover, cooldowns, budgets and the usage log work as for chat. Only input tokens are priced: weir reads them from the answer's `usage.prompt_tokens`, `usage.total_tokens`, `meta.tokens.input_tokens` or `meta.billed_units.input_tokens`, and estimates them from the request as budgets do when the answer has none. A budget reserves the estimated input. Context windows are not checked. The usage log names the client API `embedding` or `rerank`.
 
 Gemini's own embeddings API (`embedContent`) and embeddings on Vertex AI and Bedrock are not supported; Gemini, Anthropic, Vertex AI and Bedrock providers cannot serve `embedding` routes. Cohere's embeddings are not reachable through its preset, which has only the rerank endpoint.
+
+### Decisions
+
+`POST /v1/decisions` passes OpenAI's [Decisions API](https://developers.openai.com/api/docs/guides/decisions) through: predicate, choice and score questions about an input, answered with probabilities. It has no route kind of its own: a chat route serves it, through those of its targets whose provider has a `decisions` endpoint. The `openai` preset has one (`https://api.openai.com/v1`, at `/decisions`); set `endpoints.decisions` for another provider. A route none of whose providers has one answers 400 (`no provider of model "…" serves decision requests`), as an embedding route of providers without an `openai` endpoint does. Cloud platform providers cannot have one.
+
+```sh
+weir admin routes create -data '{"name":"decide","targets":[{"provider":"openai","model":"gpt-6-luna"}]}'
+curl -s "$WEIR/v1/decisions" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{
+  "model": "decide", "input": "The parcel arrived broken.",
+  "questions": [{"type": "predicate", "name": "complaint", "instructions": "Is this a complaint?"}]}'
+```
+
+weir replaces `model` with the target's model and leaves the rest of the body, `input`, `questions`, `prompt_cache_key` and `prompt_cache_options` included, as the client sent it; the answer, `refusal` answers included, comes back as OpenAI sent it with status 200. Upstream errors come in the OpenAI error shape. There is no streaming.
+
+Keys' `allowed` lists, application provider grants, routing, failover, cooldowns, credential concurrency and pacing, provider proxies, budgets and the usage log work as for chat. The usage log names the client and upstream API `decisions`. Of the answer's `usage.input_tokens`, the `input_tokens_details.cached_tokens` count as cache reads and the `cache_write_tokens` as cache writes (the five-minute meter, which prices OpenAI's 30-minute writes on its other APIs too), and the rest as input; there are no output tokens. They are priced at the target model's rates: `gpt-6-luna`'s built-in price has the Decisions API's $0.10 per million input tokens and $0.01 per million cache reads. An answer without usage is estimated from the request, as for embeddings.
+
+The console's provider test sends a one-question decision to a `decisions` endpoint only when that endpoint is chosen. The prober tests a cooling target of a chat route with a chat request, and with a one-question decision when its provider has only a `decisions` endpoint.
 
 ### Speech
 

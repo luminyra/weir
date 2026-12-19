@@ -21,7 +21,7 @@ func TestPresets(t *testing.T) {
 		}
 		seen[p.ID] = true
 		for d, u := range p.Endpoints {
-			if _, ok := map[string]bool{"openai": true, "responses": true, "anthropic": true, "gemini": true, "rerank": true}[d]; !ok {
+			if _, ok := map[string]bool{"openai": true, "responses": true, "anthropic": true, "gemini": true, "rerank": true, "decisions": true}[d]; !ok {
 				t.Errorf("%s: dialect %q", p.ID, d)
 			}
 			if u == "" {
@@ -101,6 +101,13 @@ func TestURL(t *testing.T) {
 		{Endpoint{Dialect: "rerank", Base: "https://r/v1"}, OpRerank, false, "https://r/v1/rerank"},
 		{Endpoint{Dialect: "rerank", Base: "https://r/v1"}, OpGenerate, false, ""},
 		{Endpoint{Dialect: "rerank", Base: "https://r/v1"}, OpModels, false, ""},
+		{Endpoint{Dialect: "decisions", Base: "https://d/v1"}, OpDecide, false, "https://d/v1/decisions"},
+		{Endpoint{Dialect: "decisions", Base: "https://d/v1"}, OpGenerate, false, ""},
+		{Endpoint{Dialect: "decisions", Base: "https://d/v1"}, OpModels, false, ""},
+		{Endpoint{Dialect: "decisions", Base: "https://d/v1"}, OpRerank, false, ""},
+		{Endpoint{Dialect: "openai", Base: "https://x/v1"}, OpDecide, false, ""},
+		{Endpoint{Dialect: "rerank", Base: "https://r/v1"}, OpDecide, false, ""},
+		{Endpoint{Dialect: "decisions", Base: "https://d/v1", Platform: "azure"}, OpDecide, false, ""},
 	} {
 		if got := URL(tc.e, tc.op, "m/1", tc.stream); got != tc.want {
 			t.Errorf("%s %d: %s, want %s", tc.e.Dialect, tc.op, got, tc.want)

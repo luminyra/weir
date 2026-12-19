@@ -23,6 +23,8 @@ const (
 	OpTranslate
 	// OpSpeech is OpenAI's /audio/speech, at an openai endpoint.
 	OpSpeech
+	// OpDecide is OpenAI's /decisions, at a decisions endpoint.
+	OpDecide
 )
 
 // Audio reports whether the operation is one of the audio APIs.

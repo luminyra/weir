@@ -106,7 +106,7 @@ func operation(clientAPI string) string {
 		return "embeddings"
 	case routing.KindRerank:
 		return "rerank"
-	case transcriptionsAPI.name, translationsAPI.name, speechAPI.name:
+	case transcriptionsAPI.name, translationsAPI.name, speechAPI.name, decisionsAPI.name:
 		return clientAPI
 	}
 	return "chat"
