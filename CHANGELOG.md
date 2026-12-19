@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-19
+
+Released as `v0.18.0`.
+
 ### Added
 
 - Web search: a client asks to search the web with its API's own tool (Responses `web_search`, Chat Completions `web_search_options`, Anthropic's `web_search` server tool, Gemini's `google_search`) or with the extension member `weir_web_search` (`force`, `max_searches`, `max_results`, `strategy`, `freshness`, location, domains, `context_size`, `raw`), and weir sends each vendor's native search: the Responses tool to OpenAI, Azure OpenAI, Volcengine Ark and xAI, Anthropic's server tool, DashScope's native API with `enable_search` for Qwen, TokenHub's `web_search_options`, Zhipu's and Spark's `web_search` tool, Qianfan's AI search, Kimi's builtin `$web_search`, whose calls weir echoes back until Kimi answers, and DeepSeek's search API, which weir calls for the searches the model asks for. Citations come back in the client's API (`url_citation` annotations, `web_search_call` items, `web_search_tool_result` blocks and `web_search_result_location` citations), streamed included, and with `weir_web_search` or `X-Weir-Web-Search-Raw` as the `weir_web_search` report of sources, citations with their spans in code points, and the vendor's raw payloads. See the README's Web search section.
