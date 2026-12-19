@@ -3,14 +3,17 @@ import { ChevronLeft, Search } from "lucide-react";
 import { Fragment, lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useQuery } from "@tanstack/react-query";
+
 import { Brand } from "@/components/layout/app-sidebar";
+import { appsQuery } from "@/lib/queries";
+import { Segmented } from "@/components/segmented";
 import { NavUser, SchemeToggle } from "@/components/layout/nav-user";
 import { nav } from "@/components/layout/nav";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { SidebarTrigger } from "@/components/ui/sidebar";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useSession } from "@/context/session";
 import { fromOf, presetOf, presets, type Range } from "@/lib/range";
 
@@ -41,11 +44,14 @@ export function Crumbs() {
   const { t } = useTranslation();
   const { admin } = useSession();
   const pathname = useLocation({ select: (l) => l.pathname });
+  const apps = useQuery({ ...appsQuery, enabled: admin && pathname.startsWith("/applications/") });
   const groups = nav(admin);
   const group = groups.find((g) => g.items.some((i) => (i.to === "/" ? pathname === "/" : pathname === i.to || pathname.startsWith(`${i.to}/`))));
   const item = group?.items.find((i) => (i.to === "/" ? pathname === "/" : pathname === i.to || pathname.startsWith(`${i.to}/`)));
   if (!item) return null;
-  const detail = pathname.length > item.to.length + 1 ? decodeURIComponent(pathname.slice(item.to.length + 1)) : "";
+  const raw = pathname.length > item.to.length + 1 ? decodeURIComponent(pathname.slice(item.to.length + 1)) : "";
+  // An application's page is named by its ID; the crumb shows its name.
+  const detail = item.to === "/applications" ? (apps.data?.find((a) => a.id === raw)?.name ?? raw) : raw;
   // A page outside any group, with no item open, is named by its title alone.
   if (!group?.title && !detail) return null;
   const page = t(`nav.pages.${item.label}`);
@@ -99,23 +105,15 @@ export function RangeSelect() {
   if (!ranged.has(pathname)) return null;
   const current = presetOf(search);
   return (
-    <ToggleGroup
-      variant="outline"
-      size="sm"
-      spacing={0}
-      aria-label={t("range.label")}
-      value={current ? [String(current)] : []}
-      onValueChange={(v) => {
-        const days = Number(v[0]);
+    <Segmented
+      label={t("range.label")}
+      value={current ? String(current) : undefined}
+      onChange={(v) => {
+        const days = Number(v);
         if (days) void navigate({ to: ".", search: (prev: Range) => ({ ...prev, from: fromOf(days), to: undefined }), replace: true });
       }}
-    >
-      {presets.map((n) => (
-        <ToggleGroupItem key={n} value={String(n)} aria-label={t("range.last", { count: n })} className="px-2.5 tabular-nums">
-          {t("range.short", { count: n })}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
+      items={presets.map((n) => ({ value: String(n), label: t("range.short", { count: n }), ariaLabel: t("range.last", { count: n }) }))}
+    />
   );
 }
 

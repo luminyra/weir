@@ -91,7 +91,7 @@
     --destructive: var(--weir-maple);
     --success: var(--weir-river);
     --warning: var(--weir-ochre);
-    --link: var(--weir-amber);
+    --link: var(--weir-ink);
     --flow: var(--weir-river);
     --border: var(--weir-stone);
     --input: var(--weir-stone-strong);
@@ -105,6 +105,7 @@
     --sidebar-border: var(--weir-stone);
     --sidebar-ring: var(--weir-glow);
     --weir-shade: light-dark(rgb(16 24 40 / 0.05), rgb(0 0 0 / 0.3));
+    --weir-lift: light-dark(rgb(16 24 40 / 0.1), rgb(0 0 0 / 0.45));
 
     /* Chart series, in a fixed order that passed the data-viz palette
        checks in both schemes, against the surface (adjacent pairs: CVD
@@ -195,6 +196,17 @@
   }
 }
 
+/* Links are ink, underlined in the brand's yellow when pointed at: the
+   yellow is too light to be text, so it marks, as a highlighter would. */
+.text-link {
+  text-decoration-color: var(--primary);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+.text-link:hover {
+  text-decoration-line: underline;
+}
+
 /* No scrollbars anywhere: pages, menus, lists and tables scroll by
    wheel, touch and keyboard without a visible track. This also covers
    Base UI's one injected rule, which the CSP keeps it from adding. */
@@ -212,6 +224,76 @@
 ::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
+}
+
+/* Motion. A page rises into place as it opens, its blocks one after
+   another; cards and figures lift a little when pointed at; placeholders
+   shimmer while their content loads. All of it is CSS, so it costs no
+   script, and the rule for reduced motion below stills it. */
+@theme {
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes weir-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.995);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+@keyframes weir-shimmer {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+/* The blocks of a page, and the cards of a grid, rise in turn. */
+.page-enter > *,
+.stagger > * {
+  animation: weir-rise 0.5s var(--ease-out-quint) both;
+}
+.page-enter > :nth-child(2) { animation-delay: 40ms; }
+.page-enter > :nth-child(3) { animation-delay: 80ms; }
+.page-enter > :nth-child(4) { animation-delay: 120ms; }
+.page-enter > :nth-child(5) { animation-delay: 160ms; }
+.page-enter > :nth-child(6) { animation-delay: 200ms; }
+.page-enter > :nth-child(n + 7) { animation-delay: 240ms; }
+.stagger > :nth-child(1) { animation-delay: 60ms; }
+.stagger > :nth-child(2) { animation-delay: 110ms; }
+.stagger > :nth-child(3) { animation-delay: 160ms; }
+.stagger > :nth-child(4) { animation-delay: 210ms; }
+.stagger > :nth-child(n + 5) { animation-delay: 260ms; }
+
+/* A card that can be pointed at lifts and casts a soft shadow. */
+.lift {
+  transition:
+    transform 0.3s var(--ease-out-quint),
+    box-shadow 0.3s var(--ease-out-quint),
+    border-color 0.3s var(--ease-out-quint);
+}
+.lift:hover {
+  transform: translateY(-2px);
+  border-color: var(--input);
+  box-shadow:
+    0 12px 24px -12px var(--weir-lift),
+    0 4px 8px -4px var(--weir-lift);
+}
+
+/* A placeholder: a band of light that sweeps across it. */
+.shimmer {
+  background-image: linear-gradient(100deg, var(--muted) 30%, color-mix(in oklch, var(--muted), var(--card) 70%) 50%, var(--muted) 70%);
+  background-size: 200% 100%;
+  animation: weir-shimmer 1.4s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

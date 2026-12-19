@@ -17,6 +17,21 @@ function apply(theme: Theme) {
   if (theme !== "system") root.classList.add(theme);
 }
 
+// saved is the scheme picked before, or the system's.
+function saved(): Theme {
+  try {
+    const s = localStorage.getItem(storageKey);
+    return s === "light" || s === "dark" ? s : "system";
+  } catch {
+    return "system";
+  }
+}
+
+// The picked scheme is applied as soon as this module loads, before
+// anything renders, so a dark console never paints light first. (The
+// CSP allows no inline script in index.html to do it earlier.)
+apply(saved());
+
 function isDark(theme: Theme): boolean {
   return theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
 }
@@ -28,10 +43,7 @@ function isDark(theme: Theme): boolean {
 // and systems that ask for reduced motion, switch at once. The animation
 // runs through the Web Animations API, which the console's CSP allows.
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setState] = useState<Theme>(() => {
-    const saved = localStorage.getItem(storageKey);
-    return saved === "light" || saved === "dark" ? saved : "system";
-  });
+  const [theme, setState] = useState<Theme>(saved);
   useEffect(() => {
     apply(theme);
     localStorage.setItem(storageKey, theme);

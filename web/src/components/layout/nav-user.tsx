@@ -1,8 +1,9 @@
-import { ChevronDown, Languages, LogOut, Monitor, Moon, Sun } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { ChevronDown, Languages, LogOut, Monitor, Moon, Sun, UserRound } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useTranslation } from "react-i18next";
 
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { MemberAvatar } from "@/components/member-avatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { useSession } from "@/context/session";
@@ -51,9 +52,7 @@ export function NavUser() {
   const host = new URL(config.server).host;
   const who = (
     <>
-      <Avatar className="size-10 rounded-full">
-        <AvatarFallback className="bg-primary font-semibold text-primary-foreground uppercase">{me.member.name.slice(0, 1)}</AvatarFallback>
-      </Avatar>
+      <MemberAvatar name={me.member.name} src={me.member.avatar} />
       <span className="hidden max-w-40 text-left text-sm leading-tight sm:grid">
         <span className="truncate font-medium">{me.member.name}</span>
         <span className="truncate text-xs font-normal text-muted-foreground">{me.key ? me.key.name || me.key.id : host}</span>
@@ -73,10 +72,17 @@ export function NavUser() {
           </DropdownMenuTrigger>
           <DropdownMenuContent className="min-w-60 rounded-2xl p-3" side="bottom" align="end" sideOffset={14}>
             <DropdownMenuGroup>
-              <DropdownMenuLabel className="flex flex-col font-normal">
-                <span className="truncate font-medium text-foreground">{me.member.name}</span>
-                <span className="truncate text-xs">{host}</span>
+              <DropdownMenuLabel className="flex items-center gap-3 font-normal">
+                <MemberAvatar name={me.member.name} src={me.member.avatar} />
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate font-medium text-foreground">{me.member.name}</span>
+                  <span className="truncate text-xs">{me.member.email || host}</span>
+                </span>
               </DropdownMenuLabel>
+              <DropdownMenuItem render={<Link to="/me" hash="profile" />}>
+                <UserRound />
+                {t("profile.edit")}
+              </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>

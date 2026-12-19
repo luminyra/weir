@@ -37,7 +37,9 @@ export function ComboboxDropdown({
         <ComboboxList>
           {(o: Option) => (
             <ComboboxItem key={o.value} value={o}>
-              {o.label}
+              {o.icon}
+              <span className="truncate">{o.label}</span>
+              {o.detail && <span className="ml-auto shrink-0 pr-5 text-xs text-muted-foreground">{o.detail}</span>}
             </ComboboxItem>
           )}
         </ComboboxList>
