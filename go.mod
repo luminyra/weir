@@ -16,7 +16,7 @@ require (
 	github.com/luminyra/hail v0.8.1
 	github.com/luminyra/ioc v0.3.1
 	github.com/luminyra/lane v0.7.0
-	github.com/luminyra/loom v0.5.0
+	github.com/luminyra/loom v0.6.0
 	github.com/luminyra/memo v0.9.1
 	github.com/luminyra/obs/otelcask v0.1.2
 	github.com/luminyra/obs/oteldove v0.2.1
