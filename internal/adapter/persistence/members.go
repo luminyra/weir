@@ -16,6 +16,7 @@ type memberPO struct {
 	ID             uuid.UUID `db:"id,pk"`
 	Name           string    `db:"name"`
 	Email          string    `db:"email"`
+	Avatar         string    `db:"avatar"`
 	Role           string    `db:"role"`
 	Disabled       bool      `db:"disabled"`
 	MaxConcurrency int       `db:"max_concurrency"`
@@ -26,12 +27,12 @@ type memberPO struct {
 }
 
 func (po memberPO) domain() access.Member {
-	return access.Member{ID: po.ID, Name: po.Name, Email: po.Email, Role: access.Role(po.Role), Disabled: po.Disabled, MaxConcurrency: po.MaxConcurrency,
+	return access.Member{ID: po.ID, Name: po.Name, Email: po.Email, Avatar: po.Avatar, Role: access.Role(po.Role), Disabled: po.Disabled, MaxConcurrency: po.MaxConcurrency,
 		WardAppID: po.WardAppID, WardUserID: po.WardUserID, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
 }
 
 func memberRow(m *access.Member) memberPO {
-	return memberPO{ID: m.ID, Name: m.Name, Email: m.Email, Role: string(m.Role), Disabled: m.Disabled, MaxConcurrency: m.MaxConcurrency,
+	return memberPO{ID: m.ID, Name: m.Name, Email: m.Email, Avatar: m.Avatar, Role: string(m.Role), Disabled: m.Disabled, MaxConcurrency: m.MaxConcurrency,
 		WardAppID: m.WardAppID, WardUserID: m.WardUserID, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt}
 }
 
@@ -113,7 +114,26 @@ func (s *Store) UpdateMember(ctx context.Context, m *access.Member) error {
 	}
 	m.UpdatedAt = s.stamp()
 	po := memberRow(m)
-	return mapErr(s.members.Update(ctx, &po, &po.Name, &po.Email, &po.Role, &po.Disabled, &po.MaxConcurrency, &po.WardAppID, &po.WardUserID, &po.UpdatedAt))
+	return mapErr(s.members.Update(ctx, &po, &po.Name, &po.Email, &po.Avatar, &po.Role, &po.Disabled, &po.MaxConcurrency, &po.WardAppID, &po.WardUserID, &po.UpdatedAt))
+}
+
+// UpdateProfile writes what a member may change of their own: name,
+// email and picture. It leaves updated_at alone, which console sessions
+// are bound to, so that editing one's profile does not sign one out;
+// changes of role or state go through UpdateMember, which ends them.
+func (s *Store) UpdateProfile(ctx context.Context, m *access.Member) error {
+	if err := m.Validate(); err != nil {
+		return err
+	}
+	res, err := s.db.Exec(ctx, "UPDATE members SET name=@name, email=@email, avatar=@avatar WHERE id=@id",
+		cask.Args{"id": m.ID, "name": m.Name, "email": m.Email, "avatar": m.Avatar})
+	if err != nil {
+		return mapErr(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return domain.ErrNotFound
+	}
+	return nil
 }
 
 // DeleteMember deletes a member and its keys.

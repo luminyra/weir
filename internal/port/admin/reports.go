@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/application/members"
 	"github.com/luminyra/weir/internal/application/reports"
 )
 
@@ -65,14 +66,41 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request, _ *inference.Princi
 
 // --- self service ---
 
-func (a *API) me(w http.ResponseWriter, _ *http.Request, p *inference.Principal) error {
-	if p.Console {
-		return reply(w, http.StatusOK, map[string]any{"member": p.Member})
+// me says who the request comes from, and whether they have a console
+// password of their own.
+func (a *API) me(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {
+	// A key's principal is cached and carries no picture: read the member
+	// afresh, so that their own edits show at once.
+	member := p.Member
+	if !p.Console {
+		if m, err := a.svc.Members.Member(r.Context(), member.ID.String()); err == nil {
+			member = m
+		}
 	}
-	if p.Ward != nil {
-		return reply(w, http.StatusOK, map[string]any{"member": p.Member, "ward": p.Ward})
+	body := map[string]any{"member": member}
+	if a.console.ConsoleStore != nil {
+		body["password"] = p.Console || a.console.hasPassword(r.Context(), member)
 	}
-	return reply(w, http.StatusOK, map[string]any{"member": p.Member, "key": p.Key, "application": map[string]any{"id": p.Application.ID, "name": p.Application.Name}})
+	switch {
+	case p.Console:
+	case p.Ward != nil:
+		body["ward"] = p.Ward
+	default:
+		body["key"], body["application"] = p.Key, map[string]any{"id": p.Application.ID, "name": p.Application.Name}
+	}
+	return reply(w, http.StatusOK, body)
+}
+
+// updateMe changes the signed-in member's own name, email or picture.
+func (a *API) updateMe(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {
+	// The edit runs again if the transaction is retried, so the body is
+	// read once and kept.
+	body := &bodyPatch{r: r}
+	m, err := a.svc.Members.UpdateProfile(r.Context(), actorOf(p), func(pr *members.Profile) error { return body.Apply(pr) })
+	if err != nil {
+		return fail(err)
+	}
+	return reply(w, http.StatusOK, m)
 }
 
 func (a *API) myUsage(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {

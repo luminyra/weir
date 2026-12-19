@@ -430,3 +430,48 @@ func TestUsage(t *testing.T) {
 		t.Errorf("partitions again %d", n)
 	}
 }
+
+func TestProxiesSealed(t *testing.T) {
+	ctx := t.Context()
+	db, st := dbtest.Store(t)
+	px := upstream.Proxy{Name: "tokyo", URL: "socks5h://10.0.0.1:1080", Username: "u", Password: "pw secret"}
+	if err := st.CreateProxy(ctx, &px); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateProxy(ctx, &upstream.Proxy{Name: "TOKYO", URL: "http://x:1"}); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("duplicate name: %v", err)
+	}
+	r, err := db.Get[struct {
+		Password string `db:"password"`
+	}](ctx, "SELECT password FROM proxies WHERE id=@id", cask.Args{"id": px.ID})
+	if err != nil || r.Password == "pw secret" || r.Password[:6] != "wenc1:" {
+		t.Errorf("stored password %q %v", r.Password, err)
+	}
+	p := upstream.Provider{Name: "oai", Preset: "openai", ProxyID: &px.ID}
+	if err := st.CreateProvider(ctx, &p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Provider(ctx, p.ID)
+	if err != nil || got.UpstreamProxy() != "socks5h://u:pw%20secret@10.0.0.1:1080" {
+		t.Errorf("provider proxy %q %v", got.UpstreamProxy(), err)
+	}
+	if users, _ := st.ProxyUsers(ctx, px.ID); len(users) != 1 || users[0] != "oai" {
+		t.Errorf("users %v", users)
+	}
+	if err := st.DeleteProxy(ctx, px.ID); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("delete in use: %v", err)
+	}
+	if err := st.SetProxyCheck(ctx, px.ID, upstream.ProxyCheck{OK: true, IP: "203.0.113.7"}); err != nil {
+		t.Fatal(err)
+	}
+	if back, _ := st.Proxy(ctx, px.ID); back.Check == nil || back.Check.IP != "203.0.113.7" || back.Password != "pw secret" {
+		t.Errorf("proxy %+v", back)
+	}
+	got.ProxyID = nil
+	if err := st.UpdateProvider(ctx, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteProxy(ctx, px.ID); err != nil {
+		t.Fatal(err)
+	}
+}

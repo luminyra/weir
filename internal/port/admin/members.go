@@ -42,7 +42,10 @@ func (a *API) getMember(w http.ResponseWriter, r *http.Request, _ *inference.Pri
 }
 
 func (a *API) updateMember(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {
-	m, err := a.svc.Members.UpdateMember(r.Context(), actorOf(p), r.PathValue("id"), func(m *access.Member) error { return decode(r, m) })
+	// The edit runs again if the transaction is retried, so the body is
+	// read once and kept.
+	body := &bodyPatch{r: r}
+	m, err := a.svc.Members.UpdateMember(r.Context(), actorOf(p), r.PathValue("id"), func(m *access.Member) error { return body.Apply(m) })
 	if err != nil {
 		return fail(err)
 	}
@@ -92,7 +95,8 @@ func (a *API) getProject(w http.ResponseWriter, r *http.Request, _ *inference.Pr
 }
 
 func (a *API) updateProject(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {
-	proj, err := a.svc.Members.UpdateProject(r.Context(), actorOf(p), r.PathValue("id"), func(proj *access.Project) error { return decode(r, proj) })
+	body := &bodyPatch{r: r}
+	proj, err := a.svc.Members.UpdateProject(r.Context(), actorOf(p), r.PathValue("id"), func(proj *access.Project) error { return body.Apply(proj) })
 	if err != nil {
 		return fail(err)
 	}

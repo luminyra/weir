@@ -41,12 +41,23 @@ type console struct {
 
 const sessionCookie = "__Host-weir"
 
-func (c *console) routes(m *http.ServeMux, admin func(string, handler)) {
+func (c *console) routes(m *http.ServeMux, admin, self func(string, handler)) {
 	c.slots = make(chan struct{}, 2)
 	protect := http.NewCrossOriginProtection()
 	m.Handle("POST /weir/v1/auth/login", protect.Handler(trans.HandlerFunc(c.login)))
 	m.Handle("POST /weir/v1/auth/logout", protect.Handler(trans.HandlerFunc(c.logout)))
 	admin("PUT /weir/v1/admin/members/{id}/password", c.setPassword)
+	self("PUT /weir/v1/me/password", c.changePassword)
+}
+
+// hasPassword reports whether a member signs in to the console with a
+// password of their own.
+func (c *console) hasPassword(ctx context.Context, m access.Member) bool {
+	if m.Linked() {
+		return false
+	}
+	id, _, _, err := c.Password(ctx, m.Name)
+	return err == nil && id == m.ID
 }
 
 func digestToken(raw string) []byte {
@@ -124,11 +135,22 @@ func (c *console) login(w http.ResponseWriter, r *http.Request) error {
 		w.WriteHeader(http.StatusUnauthorized)
 		return nil
 	}
+	if err := c.startSession(w, r, id, digest, in.Remember); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// startSession starts a console session for the member whose password
+// digest is digest and sets its cookie: for 12 hours, or for 30 days in a
+// cookie that outlives the browser when remember is set.
+func (c *console) startSession(w http.ResponseWriter, r *http.Request, id uuid.UUID, digest []byte, remember bool) error {
 	var raw [32]byte
 	rand.Read(raw[:])
 	cookie := &http.Cookie{Name: sessionCookie, Value: base64.RawURLEncoding.EncodeToString(raw[:]), Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}
 	ttl := 12 * time.Hour
-	if in.Remember {
+	if remember {
 		ttl = 30 * 24 * time.Hour
 		cookie.MaxAge = int(ttl.Seconds())
 	}
@@ -136,7 +158,6 @@ func (c *console) login(w http.ResponseWriter, r *http.Request) error {
 		return fail(err)
 	}
 	http.SetCookie(w, cookie)
-	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
@@ -173,6 +194,61 @@ func (c *console) setPassword(w http.ResponseWriter, r *http.Request, p *inferen
 	}
 	if err := c.SetPassword(r.Context(), actorOf(p), id, salt[:], passwordHash(in.Password, salt[:])); err != nil {
 		return fail(err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// changePassword sets the signed-in member's own password. A member who
+// has one must give it; one who has none yet (signed in with a key) sets
+// it. Setting it ends every console session of the member; the session
+// that asked is started again, so that it stays signed in.
+func (c *console) changePassword(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {
+	w.Header().Set("Cache-Control", "no-store")
+	var in struct {
+		Current  string `json:"current"`
+		Password string `json:"password"`
+		Remember bool   `json:"remember"`
+	}
+	if decode(r, &in) != nil || len(in.Current) > 256 || len([]rune(in.Password)) < 12 || len(in.Password) > 256 {
+		return badRequest("use at least 12 characters and at most 256 bytes")
+	}
+	if p.Member.Linked() {
+		return badRequest("ward signs you in: change your password there")
+	}
+	// Guesses at the current password count apart from sign-ins, by
+	// member: the caller holds a session already.
+	name := strings.ToLower(p.Member.Name)
+	if !c.allow("me:" + p.Member.ID.String()) {
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(429)
+		return nil
+	}
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+	default:
+		w.WriteHeader(429)
+		return nil
+	}
+	id, salt, digest, err := c.Password(r.Context(), name)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+	case err != nil:
+		return err
+	case id != p.Member.ID || subtle.ConstantTimeCompare(passwordHash(in.Current, salt), digest) != 1:
+		return badRequest("the current password is wrong")
+	}
+	var fresh [16]byte
+	rand.Read(fresh[:])
+	next := passwordHash(in.Password, fresh[:])
+	if err := c.SetPassword(r.Context(), actorOf(p), p.Member.ID, fresh[:], next); err != nil {
+		return fail(err)
+	}
+	if p.Console {
+		if err := c.startSession(w, r, p.Member.ID, next, in.Remember); err != nil {
+			return err
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil

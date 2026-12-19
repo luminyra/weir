@@ -153,6 +153,18 @@ func TestKeys(t *testing.T) {
 		t.Errorf("revoked own key %v", err)
 	}
 
+	root, def, nobody := "root", "", "nobody"
+	if moved, err := keys.Update(ctx, access.Actor{}, k.ID, Patch{Member: &root, Application: &def}, now); err != nil || moved.MemberID != admin.ID || moved.ApplicationID != app.DefaultID {
+		t.Errorf("move %+v %v", moved, err)
+	}
+	if _, err := keys.Update(ctx, access.Actor{}, k.ID, Patch{Member: &nobody}, now); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("move to unknown member %v", err)
+	}
+	back := "alice"
+	if _, err := keys.Update(ctx, access.Actor{}, k.ID, Patch{Member: &back}, now); err != nil {
+		t.Fatalf("move back %v", err)
+	}
+
 	if list, err := keys.List(ctx, "alice", "default", page.Query{}); err != nil || len(list.Items) != 1 || *s.listed[0] != alice.ID || *s.listed[1] != app.DefaultID {
 		t.Errorf("list %+v %v", list, err)
 	}
@@ -175,7 +187,8 @@ func TestKeys(t *testing.T) {
 	if err := keys.Delete(ctx, access.Actor{}, k.ID); err != nil || len(s.keys) != 0 {
 		t.Errorf("delete %v", err)
 	}
-	if len(s.forgot) != 3 {
+	// issue, update, the two moves and delete each drop the cached key.
+	if len(s.forgot) != 5 {
 		t.Errorf("forgot %v", s.forgot)
 	}
 }
@@ -225,5 +238,53 @@ func TestOwnKeys(t *testing.T) {
 	}
 	if r, err := keys.RevokeOwn(ctx, access.Actor{Member: ann.ID}, ann.ID, k.ID, time.Now()); err != nil || r.RevokedAt == nil {
 		t.Errorf("revoke own %+v %v", r, err)
+	}
+}
+
+func TestKeyDisabledAndMoves(t *testing.T) {
+	ctx := t.Context()
+	admin := access.Member{ID: uuid.NewV7(), Name: "root", Role: access.RoleAdmin}
+	other := access.Member{ID: uuid.NewV7(), Name: "ops", Role: access.RoleAdmin}
+	s := &keyStore{keys: map[string]access.Key{}, members: []access.Member{admin, other}}
+	keys := Keys{Repository: keyRepo{s}, Directory: s, Cache: s, Prefix: "weir"}
+	now := time.Now()
+
+	// An unknown application is invalid input, not a missing key.
+	nowhere := "nowhere"
+	if _, _, err := keys.Issue(ctx, access.Actor{}, Issue{Member: "root", Application: nowhere}); !errors.Is(err, domain.ErrInvalid) || err.Error() != "application: names no application" {
+		t.Errorf("issue in unknown application %v", err)
+	}
+	_, own, err := keys.Issue(ctx, access.Actor{}, Issue{Member: "root", Admin: true, Allowed: []string{"gpt-*"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keys.Update(ctx, access.Actor{}, own.ID, Patch{Application: &nowhere}, now); !errors.Is(err, domain.ErrInvalid) || errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("move to unknown application %v", err)
+	}
+	_, k, err := keys.Issue(ctx, access.Actor{}, Issue{Member: "root", Disabled: true})
+	if err != nil || !k.Disabled || k.Usable(now) {
+		t.Fatalf("issue disabled %+v %v", k, err)
+	}
+
+	// The caller's own key cannot be disabled nor moved to another member.
+	me := access.Actor{Member: admin.ID, Key: own.ID, Admin: true}
+	on, off, ops := true, false, "ops"
+	if _, err := keys.Update(ctx, me, own.ID, Patch{Disabled: &on}, now); err == nil || err.Error() != "key: cannot disable the current key" {
+		t.Errorf("disable own key %v", err)
+	}
+	if _, err := keys.Update(ctx, me, own.ID, Patch{Member: &ops}, now); err == nil || err.Error() != "key: cannot move the current key to another member" {
+		t.Errorf("move own key %v", err)
+	}
+	// Another key is disabled and enabled again, keeping its allowed list.
+	got, err := keys.Update(ctx, me, k.ID, Patch{Disabled: &off}, now)
+	if err != nil || got.Disabled || !got.Usable(now) {
+		t.Errorf("enable %+v %v", got, err)
+	}
+	got, err = keys.Update(ctx, me, own.ID, Patch{Name: &ops}, now)
+	if err != nil || got.Disabled || len(got.Allowed) != 1 {
+		t.Errorf("rename own %+v %v", got, err)
+	}
+	if got, err := keys.Update(ctx, access.Actor{}, own.ID, Patch{Disabled: &on}, now); err != nil || !got.Disabled || got.Allowed[0] != "gpt-*" {
+		t.Errorf("disable %+v %v", got, err)
 	}
 }

@@ -8,7 +8,10 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/writ"
+	"github.com/luminyra/writ/otelwrit"
 
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	"github.com/luminyra/weir/internal/adapter/persistence"
@@ -41,6 +44,9 @@ type Deps struct {
 	// change; other processes reload on the notification.
 	Reload func(context.Context) error
 	Logger *slog.Logger
+	// Instruments trace and measure the commands; nil leaves them
+	// untraced.
+	Instruments *telemetry.Instruments
 	// Tracker enforces budgets; nil when budgets are off.
 	Tracker *budget.Tracker
 	// Notifier sends alerts; nil when alerts are off.
@@ -87,7 +93,7 @@ func NewServices(d Deps) *Services {
 	st := d.Store
 	sender := &alerting.Sender{Notifier: d.Notifier, Logger: d.Logger}
 	s := &Services{Changes: &changes.Service{Store: st, Reload: d.Reload, Logger: d.Logger}}
-	s.Members = &members.Service{Repo: st, Changes: s.Changes, Prefix: gateway.KeyPrefix, Ward: d.Ward}
+	s.Members = &members.Service{Repo: st, Changes: s.Changes, Prefix: gateway.KeyPrefix, Ward: d.Ward, Layers: commandLayers(d)}
 	s.AppCommands = apps.Commands{Repository: st, Wards: d.Wards}
 	s.AppQueries = apps.Queries{Reader: st}
 	s.Keys = apps.Keys{DefaultRPM: d.DefaultRPM, DefaultTPM: d.DefaultTPM, Repository: st, Directory: s.Members, Prefix: gateway.KeyPrefix, Ward: d.Ward}
@@ -109,6 +115,16 @@ func NewServices(d Deps) *Services {
 		s.Budgets.Tracker, s.Watch.Tracker = d.Tracker, d.Tracker
 	}
 	return s
+}
+
+// commandLayers are the outermost layers of the writ commands: a trace
+// and metrics when there are instruments, then a log line.
+func commandLayers(d Deps) []writ.Layer {
+	var layers []writ.Layer
+	if d.Instruments != nil {
+		layers = append(layers, otelwrit.Middleware(d.Instruments))
+	}
+	return append(layers, writ.Log(d.Logger))
 }
 
 // Bind connects the services to the serving gateway, to the router it

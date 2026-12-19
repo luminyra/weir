@@ -2,9 +2,12 @@ package persistence
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"time"
 	"uuid"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/luminyra/cask"
 
 	"github.com/luminyra/weir/internal/domain"
@@ -15,6 +18,7 @@ import (
 type keyPO struct {
 	ApplicationID  uuid.UUID           `db:"application_id"`
 	DenyAll        bool                `db:"deny_all"`
+	Disabled       bool                `db:"disabled"`
 	ID             string              `db:"id,pk"`
 	Hash           []byte              `db:"hash"`
 	Name           string              `db:"name"`
@@ -34,7 +38,7 @@ type keyPO struct {
 func (po keyPO) domain() access.Key {
 	k := access.Key{
 		ID: po.ID, Name: po.Name, MemberID: po.MemberID, ProjectID: po.ProjectID, Admin: po.Admin, ApplicationID: po.ApplicationID, DenyAll: po.DenyAll,
-		Allowed: po.Allowed.V, RPM: po.RPM, TPM: po.TPM, MaxConcurrency: po.MaxConcurrency, ExpiresAt: po.ExpiresAt, RevokedAt: po.RevokedAt,
+		Disabled: po.Disabled, Allowed: po.Allowed.V, RPM: po.RPM, TPM: po.TPM, MaxConcurrency: po.MaxConcurrency, ExpiresAt: po.ExpiresAt, RevokedAt: po.RevokedAt,
 		LastUsedAt: po.LastUsedAt, CreatedAt: po.CreatedAt,
 	}
 	copy(k.Hash[:], po.Hash)
@@ -48,7 +52,7 @@ func keyRow(k *access.Key) keyPO {
 	}
 	return keyPO{
 		ID: k.ID, Hash: k.Hash[:], Name: k.Name, MemberID: k.MemberID, ProjectID: k.ProjectID, Admin: k.Admin, ApplicationID: k.ApplicationID, DenyAll: k.DenyAll,
-		Allowed: cask.JSON[[]string]{V: allowed}, RPM: k.RPM, TPM: k.TPM, MaxConcurrency: k.MaxConcurrency, ExpiresAt: k.ExpiresAt, RevokedAt: k.RevokedAt,
+		Disabled: k.Disabled, Allowed: cask.JSON[[]string]{V: allowed}, RPM: k.RPM, TPM: k.TPM, MaxConcurrency: k.MaxConcurrency, ExpiresAt: k.ExpiresAt, RevokedAt: k.RevokedAt,
 		LastUsedAt: k.LastUsedAt, CreatedAt: k.CreatedAt,
 	}
 }
@@ -69,25 +73,41 @@ func (s *Store) CreateKey(ctx context.Context, k *access.Key) error {
 	}
 	k.CreatedAt = s.stamp()
 	po := keyRow(k)
-	err := s.apiKeys.Insert(ctx, &po)
-	if err != nil && isForeignKey(err) {
-		return domain.Invalid("member_id", "unknown member, application or project")
-	}
-	return mapErr(err)
+	return keyErr(s.apiKeys.Insert(ctx, &po))
 }
 
-// UpdateKey writes the settable fields of k: name, project, admin,
-// model grants, traffic limits, expiry and revocation.
+// UpdateKey writes the settable fields of k: member, application, name,
+// project, admin, model grants, traffic limits, expiry, revocation and
+// the disabled flag.
 func (s *Store) UpdateKey(ctx context.Context, k *access.Key) error {
 	if err := k.Validate(); err != nil {
 		return err
 	}
 	po := keyRow(k)
-	err := s.apiKeys.Update(ctx, &po, &po.Name, &po.ProjectID, &po.Admin, &po.DenyAll, &po.Allowed, &po.RPM, &po.TPM, &po.MaxConcurrency, &po.ExpiresAt, &po.RevokedAt)
-	if err != nil && isForeignKey(err) {
+	return keyErr(s.apiKeys.Update(ctx, &po, &po.MemberID, &po.ApplicationID, &po.Name, &po.ProjectID, &po.Admin, &po.DenyAll, &po.Disabled,
+		&po.Allowed, &po.RPM, &po.TPM, &po.MaxConcurrency, &po.ExpiresAt, &po.RevokedAt))
+}
+
+// keyErr maps a write's error: a foreign key that names nothing becomes
+// an invalid field, the member, application or project it names.
+func keyErr(err error) error {
+	if err == nil || !isForeignKey(err) {
+		return mapErr(err)
+	}
+	var pg *pgconn.PgError
+	constraint := ""
+	if errors.As(err, &pg) {
+		constraint = pg.ConstraintName
+	}
+	switch {
+	case strings.Contains(constraint, "member"):
+		return domain.Invalid("member_id", "names no member")
+	case strings.Contains(constraint, "application"):
+		return domain.Invalid("application_id", "names no application")
+	case strings.Contains(constraint, "project"):
 		return domain.Invalid("project_id", "names no project")
 	}
-	return mapErr(err)
+	return domain.Invalid("member_id", "unknown member, application or project")
 }
 
 // DeleteKey deletes a key.

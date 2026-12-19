@@ -4,17 +4,23 @@ import (
 	"context"
 	"uuid"
 
+	"github.com/luminyra/writ"
+
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain/access"
 )
 
 // Repository keeps members and projects. *persistence.Store implements it.
+// Its writes join the transaction that ctx carries.
 type Repository interface {
 	Member(ctx context.Context, id uuid.UUID) (access.Member, error)
 	MemberByName(ctx context.Context, name string) (access.Member, error)
 	MembersPage(ctx context.Context, q page.Query) (page.Page[access.Member], error)
 	CreateMember(ctx context.Context, m *access.Member) error
 	UpdateMember(ctx context.Context, m *access.Member) error
+	// UpdateProfile writes a member's name, email and picture without
+	// ending their console sessions.
+	UpdateProfile(ctx context.Context, m *access.Member) error
 	DeleteMember(ctx context.Context, id uuid.UUID) error
 	CountAdmins(ctx context.Context) (int64, error)
 
@@ -39,8 +45,12 @@ type KeyCache interface {
 	ForgetKeys()
 }
 
-// Changes records and spreads a change. *changes.Service implements it.
+// Changes commits and spreads changes. *changes.Service implements it.
 type Changes interface {
-	Record(ctx context.Context, actor access.Actor, action, resource, id string, detail map[string]any)
+	// Commit is the transaction layer of a command: it runs the command
+	// in a transaction, audits the changes it raised with changes.Raise
+	// in the same transaction and spreads them after the commit.
+	Commit() writ.Middleware
+	// Spread tells every instance to reload.
 	Spread(ctx context.Context) error
 }

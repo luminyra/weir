@@ -29,7 +29,8 @@ func registerUseCases(root *ioc.Container) {
 			DefaultRPM: cfg.Gateway.DefaultRPM,
 			DefaultTPM: cfg.Gateway.DefaultTPM,
 			Store:      c.Need[*persistence.Store](), Ward: cfg.Ward.Enabled(), Logger: c.Need[*slog.Logger](),
-			Prices: c.Need[*pricing.Prices](), Catalog: c.Need[*catalog.Catalog](), Syncer: c.Need[*catalog.Syncer](),
+			Instruments: c.Need[*telemetry.Instruments](),
+			Prices:      c.Need[*pricing.Prices](), Catalog: c.Need[*catalog.Catalog](), Syncer: c.Need[*catalog.Syncer](),
 			Alerts: compose.AlertSettings{Catalog: cfg.Catalog.Alert, Levels: cfg.Alerts.Levels(),
 				KeyExpiryWarning: cfg.Alerts.KeyExpiryWarning, QuotaThreshold: cfg.Alerts.QuotaThreshold},
 			// Each change reloads this instance's runtime, built later. The

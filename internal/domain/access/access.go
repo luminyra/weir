@@ -3,6 +3,7 @@
 package access
 
 import (
+	"encoding/base64"
 	"fmt"
 	"path"
 	"strings"
@@ -24,12 +25,14 @@ const (
 
 // Member is a person or service that uses the gateway.
 type Member struct {
-	ID             uuid.UUID `json:"id"`
-	Name           string    `json:"name"`
-	Email          string    `json:"email,omitempty"`
-	Role           Role      `json:"role"`
-	Disabled       bool      `json:"disabled,omitempty"`
-	MaxConcurrency int       `json:"max_concurrency,omitempty"`
+	ID    uuid.UUID `json:"id"`
+	Name  string    `json:"name"`
+	Email string    `json:"email,omitempty"`
+	// Avatar is the member's picture as a data: URL, or empty.
+	Avatar         string `json:"avatar,omitempty"`
+	Role           Role   `json:"role"`
+	Disabled       bool   `json:"disabled,omitempty"`
+	MaxConcurrency int    `json:"max_concurrency,omitempty"`
 	// WardAppID and WardUserID name the ward user the member stands for,
 	// empty for a member weir keeps alone.
 	WardAppID  string    `json:"ward_app_id,omitempty"`
@@ -49,6 +52,9 @@ func (m *Member) Validate() error {
 	if err := domain.ValidateConcurrency(m.MaxConcurrency); err != nil {
 		return err
 	}
+	if err := ValidateAvatar(m.Avatar); err != nil {
+		return err
+	}
 	if m.Role != RoleAdmin && m.Role != RoleMember {
 		return domain.Invalid("role", `must be "admin" or "member"`)
 	}
@@ -56,6 +62,30 @@ func (m *Member) Validate() error {
 		return domain.Invalid("ward_user_id", "set or clear both ward fields")
 	}
 	return nil
+}
+
+// MaxAvatar is the longest avatar, in bytes of its data: URL.
+const MaxAvatar = 96 << 10
+
+// ValidateAvatar checks a member's picture: empty, or a PNG, JPEG or WebP
+// image as a base64 data: URL of at most [MaxAvatar] bytes. Pictures are
+// shown in <img> elements, so no other kind (such as SVG) is taken.
+func ValidateAvatar(s string) error {
+	if s == "" {
+		return nil
+	}
+	if len(s) > MaxAvatar {
+		return domain.Invalid("avatar", "must be at most 96 KiB")
+	}
+	for _, kind := range []string{"png", "jpeg", "webp"} {
+		if data, ok := strings.CutPrefix(s, "data:image/"+kind+";base64,"); ok {
+			if _, err := base64.StdEncoding.DecodeString(data); err != nil {
+				return domain.Invalid("avatar", "is not valid base64")
+			}
+			return nil
+		}
+	}
+	return domain.Invalid("avatar", "must be a PNG, JPEG or WebP data: URL")
 }
 
 // Project groups spending, such as a team or a product.
@@ -78,6 +108,9 @@ func (p *Project) Validate() error { return domain.ValidateName("name", p.Name) 
 type Key struct {
 	ApplicationID uuid.UUID `json:"application_id"`
 	DenyAll       bool      `json:"deny_all,omitempty"`
+	// Disabled turns the key off until it is enabled again: it is refused
+	// like a revoked key, but keeps its settings.
+	Disabled bool `json:"disabled,omitempty"`
 	// ID is the key's public identifier, the part of the key between its
 	// prefix and its secret.
 	ID        string     `json:"id"`
@@ -138,9 +171,10 @@ func (k *Key) Allows(name string) bool {
 	return false
 }
 
-// Usable reports whether the key works at t.
+// Usable reports whether the key works at t: it is neither disabled,
+// revoked nor expired.
 func (k *Key) Usable(t time.Time) bool {
-	return k.RevokedAt == nil && (k.ExpiresAt == nil || t.Before(*k.ExpiresAt))
+	return !k.Disabled && k.RevokedAt == nil && (k.ExpiresAt == nil || t.Before(*k.ExpiresAt))
 }
 
 // Subjects returns each spending scope of a key once.

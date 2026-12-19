@@ -49,12 +49,18 @@ type Issue struct {
 	TPM            int
 	MaxConcurrency int
 	ExpiresAt      *time.Time
+	// Disabled makes the key turned off until it is enabled.
+	Disabled bool
 }
 
 // Patch changes the fields of a key that are set.
 type Patch struct {
-	Name    *string
-	Inherit bool
+	// Member and Application, the ID or name of each, move the key to
+	// another member or application; its secret stays the same.
+	Member      *string
+	Application *string
+	Name        *string
+	Inherit     bool
 	// Project is the ID or name of the key's project; "" clears it.
 	Project        *string
 	Admin          *bool
@@ -66,6 +72,8 @@ type Patch struct {
 	ExpiresAt *time.Time
 	SetExpiry bool
 	Revoked   *bool
+	// Disabled turns the key off or on again; its other settings stay.
+	Disabled *bool
 }
 
 // List lists keys newest first, those of the member and application refs
@@ -120,16 +128,13 @@ func (c Keys) Issue(ctx context.Context, actor access.Actor, in Issue) (string, 
 		return "", access.Key{}, err
 	}
 	key, err := c.Repository.WriteKey(ctx, actor, "create", record.ID, func(ctx context.Context, k *access.Key) error {
-		id := app.DefaultID
-		if in.Application != "" {
-			a, err := c.Repository.Application(ctx, in.Application)
-			if err != nil {
-				return err
-			}
-			id = a.ID
+		id, err := c.application(ctx, in.Application)
+		if err != nil {
+			return err
 		}
 		*k = access.Key{ID: record.ID, Hash: record.Hash, ApplicationID: id, Name: in.Name, MemberID: m.ID, ProjectID: project,
-			Admin: in.Admin, Allowed: in.Allowed, DenyAll: in.Allowed != nil && len(in.Allowed) == 0, RPM: in.RPM, TPM: in.TPM, MaxConcurrency: in.MaxConcurrency, ExpiresAt: in.ExpiresAt}
+			Admin: in.Admin, Allowed: in.Allowed, DenyAll: in.Allowed != nil && len(in.Allowed) == 0, RPM: in.RPM, TPM: in.TPM, MaxConcurrency: in.MaxConcurrency, ExpiresAt: in.ExpiresAt,
+			Disabled: in.Disabled}
 		return c.validate(ctx, k)
 	})
 	if err != nil {
@@ -215,14 +220,28 @@ func (c Keys) project(ctx context.Context, ref string) (*uuid.UUID, error) {
 	return &p.ID, nil
 }
 
+// application resolves the application ref names, the default one when
+// it is empty. A ref that names no application is invalid input, not a
+// missing key.
+func (c Keys) application(ctx context.Context, ref string) (uuid.UUID, error) {
+	if ref == "" {
+		return app.DefaultID, nil
+	}
+	a, err := c.Repository.Application(ctx, ref)
+	if errors.Is(err, domain.ErrNotFound) {
+		return uuid.UUID{}, domain.Invalid("application", "names no application")
+	}
+	return a.ID, err
+}
+
 func (c Keys) forget(id string) {
 	if c.Cache != nil {
 		c.Cache.ForgetKey(id)
 	}
 }
 
-// Update changes a key as of now. A caller cannot revoke, expire or
-// demote their own key.
+// Update changes a key as of now. A caller cannot revoke, expire,
+// disable or demote their own key, nor move it to another member.
 func (c Keys) Update(ctx context.Context, actor access.Actor, id string, p Patch, now time.Time) (access.Key, error) {
 	var project *uuid.UUID
 	if p.Project != nil {
@@ -234,7 +253,29 @@ func (c Keys) Update(ctx context.Context, actor access.Actor, id string, p Patch
 	if p.Inherit && p.Allowed != nil {
 		return access.Key{}, domain.Invalid("allowed", "set either inherit or allowed")
 	}
+	var member *access.Member
+	if p.Member != nil {
+		m, err := c.Directory.Member(ctx, *p.Member)
+		if err != nil {
+			return access.Key{}, domain.Invalid("member", "names no member")
+		}
+		if c.Ward && !m.Linked() {
+			return access.Key{}, domain.Invalid("member", "ward signs members in: keys go to members of ward users")
+		}
+		member = &m
+	}
 	k, err := c.Repository.WriteKey(ctx, actor, "update", id, func(ctx context.Context, k *access.Key) error {
+		owner := k.MemberID
+		if member != nil {
+			k.MemberID = member.ID
+		}
+		if p.Application != nil {
+			id, err := c.application(ctx, *p.Application)
+			if err != nil {
+				return err
+			}
+			k.ApplicationID = id
+		}
 		if p.Name != nil {
 			k.Name = *p.Name
 		}
@@ -272,8 +313,18 @@ func (c Keys) Update(ctx context.Context, actor access.Actor, id string, p Patch
 				k.RevokedAt = &t
 			}
 		}
-		if k.ID == actor.Key && (!k.Usable(now) || !k.Admin) {
-			return domain.Invalid("key", "cannot revoke or demote the current key")
+		if p.Disabled != nil {
+			k.Disabled = *p.Disabled
+		}
+		if k.ID == actor.Key {
+			switch {
+			case k.Disabled:
+				return domain.Invalid("key", "cannot disable the current key")
+			case !k.Usable(now) || !k.Admin:
+				return domain.Invalid("key", "cannot revoke or demote the current key")
+			case k.MemberID != owner:
+				return domain.Invalid("key", "cannot move the current key to another member")
+			}
 		}
 		return c.validate(ctx, k)
 	})

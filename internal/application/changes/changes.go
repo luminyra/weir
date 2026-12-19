@@ -1,12 +1,46 @@
 // Package changes records administrative changes and spreads them: each
 // one is written to the audit log, the other instances are told to reload
 // and this one reloads at once.
+//
+// # Commands on writ
+//
+// The admin use cases are moving to github.com/luminyra/writ, members and
+// projects first. Each use case is a typed command in a file of its own:
+// an input with a Validate method and a handler that loads, changes and
+// saves through the repository, then calls [Raise] with the change it
+// made. The command is built once, with its layers outermost first:
+//
+//	writ.NewCommand("members.UpdateMember", handler,
+//		otelwrit.Middleware(ins), // trace and measure (optional)
+//		writ.Log(logger),         // one log line per call
+//		changes.Refusals(),       // domain refusals log as refusals
+//		changes.AdminOnly(),      // the input's actor must be an admin
+//		writ.Validate(),          // the input's Validate, before any I/O
+//		forget,                   // per use case, after the commit
+//		s.Commit(),               // transaction, audit, notify, reload
+//	)
+//
+// [Service.Commit] runs the rest of the chain in one transaction of the
+// store and writes an audit entry for each [Change] the handler raised in
+// that transaction, so a change and its audit entry commit or roll back
+// together. Once committed, it notifies the other instances and reloads
+// this one. A transaction that fails to serialize runs the handler again,
+// so a handler loads what it changes inside the call, and an input that
+// carries a function, such as an edit, must allow it to run twice.
+//
+// Use cases not yet moved call [Service.Record] after their change, which
+// audits outside the change's transaction and only logs a failure.
 package changes
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"time"
 
+	"github.com/luminyra/writ"
+
+	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/audit"
 )
@@ -16,6 +50,8 @@ import (
 type Store interface {
 	Audit(ctx context.Context, e audit.Entry) error
 	Notify(ctx context.Context) error
+	// Tx runs fn in a transaction that the repositories join through ctx.
+	Tx(ctx context.Context, fn func(context.Context) error) error
 }
 
 // Service records and spreads changes.
@@ -40,9 +76,7 @@ func (s *Service) Record(ctx context.Context, actor access.Actor, action, resour
 	if err := s.Store.Audit(ctx, audit.By(actor, action, resource, id, detail)); err != nil {
 		s.logger().ErrorContext(ctx, "cannot write the audit log", slog.Any("error", err))
 	}
-	if err := s.Spread(ctx); err != nil {
-		s.logger().ErrorContext(ctx, "reload after a change failed", slog.Any("error", err))
-	}
+	s.spread(ctx)
 }
 
 // Spread tells the other instances to reload and reloads this one,
@@ -57,3 +91,116 @@ func (s *Service) Spread(ctx context.Context) error {
 	}
 	return s.Reload(ctx)
 }
+
+// spread spreads a committed change, logging a failed reload.
+func (s *Service) spread(ctx context.Context) {
+	if err := s.Spread(ctx); err != nil {
+		s.logger().ErrorContext(ctx, "reload after a change failed", slog.Any("error", err))
+	}
+}
+
+// Change is what a command did to a resource, raised with [Raise]. It is
+// a writ event whose aggregate is the resource's ID; [Service.Commit]
+// audits it in the command's transaction.
+type Change struct {
+	writ.EventMeta
+	Actor    access.Actor
+	Action   string
+	Resource string
+	Detail   map[string]any
+}
+
+// Entry returns the audit entry of the change.
+func (c *Change) Entry() audit.Entry {
+	return audit.By(c.Actor, c.Action, c.Resource, c.Aggregate, c.Detail)
+}
+
+// Raise reports a change the command in ctx made, such as ("update",
+// "member", id), for [Service.Commit] to audit. Outside a command built
+// with Commit it does nothing.
+func Raise(ctx context.Context, actor access.Actor, action, resource, id string, detail map[string]any) {
+	writ.Raise(ctx, &Change{EventMeta: writ.EventMeta{Name: resource + "." + action, Aggregate: id, At: time.Now()},
+		Actor: actor, Action: action, Resource: resource, Detail: detail})
+}
+
+// Commit returns the transaction layer of an admin command. It runs the
+// rest of the chain in a transaction of the store and, when the handler
+// succeeds, writes the audit entry of each [Change] it raised in the same
+// transaction: an audit entry that cannot be written rolls the change
+// back. After the commit it spreads the change, logging a failure, since
+// the change is done.
+func (s *Service) Commit() writ.Middleware {
+	return func(ctx context.Context, _ writ.Call, next func(context.Context) error) error {
+		changed := false
+		err := s.Store.Tx(ctx, func(ctx context.Context) error {
+			changed = false // a retried transaction starts over
+			var c writ.Collector
+			if err := next(writ.Collect(ctx, &c)); err != nil {
+				return err
+			}
+			for _, e := range c.Take() {
+				if ch, ok := e.(*Change); ok {
+					if err := s.Store.Audit(ctx, ch.Entry()); err != nil {
+						return err
+					}
+					changed = true
+				}
+			}
+			return nil
+		})
+		if err == nil && changed {
+			s.spread(ctx)
+		}
+		return err
+	}
+}
+
+// Actor is the input of a command that an actor makes. Embed it in the
+// input; [AdminOnly] reads it.
+type Actor struct{ By access.Actor }
+
+// Acting returns who makes the change.
+func (a Actor) Acting() access.Actor { return a.By }
+
+// AdminOnly refuses, with [writ.ErrForbidden], a command whose input does
+// not name an admin actor. Inputs name it by embedding [Actor].
+func AdminOnly() writ.Middleware {
+	return func(ctx context.Context, call writ.Call, next func(context.Context) error) error {
+		in, ok := call.Input.(interface{ Acting() access.Actor })
+		if !ok || !in.Acting().Admin {
+			return writ.ErrForbidden
+		}
+		return next(ctx)
+	}
+}
+
+// Refusals gives the domain's refusals (not found, conflict, invalid) the
+// HTTP status that writ.Log and otelwrit read, so that they are logged as
+// the caller's doing rather than as failures. The errors still match what
+// they matched, and read the same.
+func Refusals() writ.Middleware {
+	return func(ctx context.Context, _ writ.Call, next func(context.Context) error) error {
+		err := next(ctx)
+		switch {
+		case err == nil:
+			return nil
+		case errors.Is(err, domain.ErrNotFound):
+			return refusal{err, 404}
+		case errors.Is(err, domain.ErrConflict):
+			return refusal{err, 409}
+		case errors.Is(err, domain.ErrInvalid):
+			return refusal{err, 400}
+		}
+		return err
+	}
+}
+
+// refusal is a domain error with an HTTP status.
+type refusal struct {
+	err    error
+	status int
+}
+
+func (r refusal) Error() string   { return r.err.Error() }
+func (r refusal) Unwrap() error   { return r.err }
+func (r refusal) HTTPStatus() int { return r.status }

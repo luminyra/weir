@@ -108,9 +108,10 @@ func New(o Options) *API {
 
 	if o.Console != nil {
 		a.console.ConsoleStore = o.Console
-		a.console.routes(m, admin)
+		a.console.routes(m, admin, self)
 	}
 	self("GET /weir/v1/me", a.me)
+	self("PATCH /weir/v1/me", a.updateMe)
 	self("GET /weir/v1/me/keys", a.myKeys)
 	self("POST /weir/v1/me/keys", a.createMyKey)
 	self("DELETE /weir/v1/me/keys/{id}", a.revokeMyKey)

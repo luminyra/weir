@@ -7,9 +7,13 @@ import (
 	"testing"
 	"uuid"
 
+	"github.com/luminyra/writ"
+
+	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/audit"
 )
 
 // memory keeps members, projects and keys in maps, and records the
@@ -22,6 +26,9 @@ type memory struct {
 	spread   int
 	forgot   int
 	fail     error
+	// auditFail fails the audit log, and txs counts transactions.
+	auditFail error
+	txs       int
 }
 
 func newMemory() *memory {
@@ -70,6 +77,10 @@ func (m *memory) UpdateMember(_ context.Context, v *access.Member) error {
 	}
 	m.members[v.ID] = *v
 	return nil
+}
+
+func (m *memory) UpdateProfile(ctx context.Context, v *access.Member) error {
+	return m.UpdateMember(ctx, v)
 }
 
 func (m *memory) DeleteMember(_ context.Context, id uuid.UUID) error {
@@ -143,29 +154,39 @@ func (m *memory) CreateKey(_ context.Context, k *access.Key) error {
 	return nil
 }
 
-func (m *memory) Tx(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
+func (m *memory) Tx(ctx context.Context, fn func(context.Context) error) error {
+	m.txs++
+	return fn(ctx)
+}
 
 func (m *memory) ForgetKey(string) { m.forgot++ }
 func (m *memory) ForgetKeys()      { m.forgot++ }
 
-func (m *memory) Record(_ context.Context, _ access.Actor, action, resource, _ string, _ map[string]any) {
-	m.changes = append(m.changes, action+" "+resource)
+func (m *memory) Audit(_ context.Context, e audit.Entry) error {
+	if m.auditFail != nil {
+		return m.auditFail
+	}
+	m.changes = append(m.changes, e.Action+" "+e.Resource)
+	return nil
 }
 
-func (m *memory) Spread(context.Context) error {
+func (m *memory) Notify(context.Context) error {
 	m.spread++
 	return nil
 }
 
 func newService() (*Service, *memory) {
 	m := newMemory()
-	return &Service{Repo: m, Keys: m, Changes: m, Prefix: "weir"}, m
+	return &Service{Repo: m, Keys: m, Changes: &changes.Service{Store: m}, Prefix: "weir"}, m
 }
 
 func TestMembers(t *testing.T) {
 	s, m := newService()
 	ctx := t.Context()
-	root, err := s.CreateMember(ctx, access.Actor{}, access.Member{Name: "root", Role: access.RoleAdmin})
+	if _, err := s.CreateMember(ctx, access.Actor{}, access.Member{Name: "root", Role: access.RoleAdmin}); !errors.Is(err, writ.ErrForbidden) {
+		t.Fatalf("not an admin: %v", err)
+	}
+	root, err := s.CreateMember(ctx, access.Actor{Admin: true}, access.Member{Name: "root", Role: access.RoleAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,8 +220,11 @@ func TestMembers(t *testing.T) {
 	if _, err := s.UpdateMember(ctx, actor, "alice", func(*access.Member) error { return bad }); err != bad {
 		t.Errorf("edit error %v", err)
 	}
-	if _, err := s.UpdateMember(ctx, actor, "nobody", nil); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.UpdateMember(ctx, actor, "nobody", func(*access.Member) error { return nil }); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("unknown %v", err)
+	}
+	if _, err := s.UpdateMember(ctx, actor, "alice", nil); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("no edit %v", err)
 	}
 	// An admin cannot lock themselves out.
 	_, err = s.UpdateMember(ctx, actor, "root", func(v *access.Member) error { v.Role = access.RoleMember; return nil })
@@ -217,15 +241,15 @@ func TestMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"create member", "create member", "update member", "delete member"}
-	if strings.Join(m.changes, ",") != strings.Join(want, ",") || m.forgot != 2 {
-		t.Errorf("changes %v, forgot %d", m.changes, m.forgot)
+	if strings.Join(m.changes, ",") != strings.Join(want, ",") || m.forgot != 2 || m.spread != len(want) {
+		t.Errorf("changes %v, forgot %d, spread %d", m.changes, m.forgot, m.spread)
 	}
 }
 
 func TestProjects(t *testing.T) {
 	s, m := newService()
 	ctx := t.Context()
-	actor := access.Actor{Member: uuid.NewV7()}
+	actor := access.Actor{Member: uuid.NewV7(), Admin: true}
 	p, err := s.CreateProject(ctx, actor, access.Project{Name: "search"})
 	if err != nil {
 		t.Fatal(err)
@@ -281,5 +305,88 @@ func TestBootstrap(t *testing.T) {
 	m.fail = errors.New("down")
 	if _, _, err := s.Bootstrap(ctx, "ops", ""); err != m.fail {
 		t.Errorf("failing store %v", err)
+	}
+}
+
+func TestCommandLayers(t *testing.T) {
+	s, m := newService()
+	ctx := t.Context()
+	admin := access.Actor{Member: uuid.NewV7(), Admin: true}
+
+	// Invalid input opens no transaction.
+	if _, err := s.CreateProject(ctx, admin, access.Project{}); !errors.Is(err, domain.ErrInvalid) || m.txs != 0 {
+		t.Errorf("invalid %v, txs %d", err, m.txs)
+	}
+	// The audit entry is written in the change's transaction: when it
+	// fails, the command fails and nothing is spread.
+	m.auditFail = errors.New("audit down")
+	if _, err := s.CreateProject(ctx, admin, access.Project{Name: "p"}); err != m.auditFail || m.txs != 1 || m.spread != 0 {
+		t.Errorf("audit failure %v, txs %d, spread %d", err, m.txs, m.spread)
+	}
+	m.auditFail = nil
+
+	// Ward signs members in: none are made by hand.
+	s.Ward = true
+	if _, err := s.CreateMember(ctx, admin, access.Member{Name: "bob", Role: access.RoleMember}); !errors.Is(err, ErrWardMembers) {
+		t.Errorf("ward %v", err)
+	}
+	// A refusal keeps its message and what it matches.
+	if _, err := s.UpdateProject(ctx, admin, "nope", func(*access.Project) error { return nil }); !errors.Is(err, domain.ErrNotFound) || err.Error() != "not found" {
+		t.Errorf("refusal %v", err)
+	}
+}
+
+func TestUpdateProfile(t *testing.T) {
+	s, m := newService()
+	ctx := t.Context()
+	admin := access.Actor{Admin: true}
+	alice, err := s.CreateMember(ctx, admin, access.Member{Name: "alice", Role: access.RoleMember})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := s.CreateMember(ctx, admin, access.Member{Name: "bob", Role: access.RoleMember})
+	str := func(s string) *string { return &s }
+	self := access.Actor{Member: alice.ID, Name: "alice"}
+
+	// A member who is not an admin edits themselves, and nobody else.
+	got, err := s.UpdateProfile(ctx, self, func(p *Profile) error {
+		p.Name, p.Avatar = str("Alice"), str("data:image/png;base64,iVBORw0KGgo=")
+		return nil
+	})
+	if err != nil || got.Name != "Alice" || got.Avatar == "" || got.Role != access.RoleMember {
+		t.Fatalf("update: %+v %v", got, err)
+	}
+	if m.members[other.ID].Name != "bob" {
+		t.Fatal("another member changed")
+	}
+	if m.changes[len(m.changes)-1] != "update_profile member" {
+		t.Fatalf("changes: %v", m.changes)
+	}
+
+	// Removing the picture, and refusing what is no picture.
+	if got, err = s.UpdateProfile(ctx, self, func(p *Profile) error { p.Avatar = str(""); return nil }); err != nil || got.Avatar != "" {
+		t.Fatalf("remove: %+v %v", got, err)
+	}
+	if _, err = s.UpdateProfile(ctx, self, func(p *Profile) error { p.Avatar = str("https://example.com/a.png"); return nil }); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("bad avatar: %v", err)
+	}
+	if _, err = s.UpdateProfile(ctx, self, func(p *Profile) error { p.Name = str(" "); return nil }); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("empty name: %v", err)
+	}
+
+	// Without a member there is nobody to edit.
+	if _, err = s.UpdateProfile(ctx, access.Actor{}, func(*Profile) error { return nil }); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("no member: %v", err)
+	}
+
+	// ward keeps a linked member's name and email; the picture is theirs.
+	linked := m.members[alice.ID]
+	linked.WardAppID, linked.WardUserID = "app", "u1"
+	m.members[alice.ID] = linked
+	if _, err = s.UpdateProfile(ctx, self, func(p *Profile) error { p.Email = str("a@example.com"); return nil }); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("linked email: %v", err)
+	}
+	if _, err = s.UpdateProfile(ctx, self, func(p *Profile) error { p.Avatar = str("data:image/webp;base64,UklGRg=="); return nil }); err != nil {
+		t.Fatalf("linked avatar: %v", err)
 	}
 }

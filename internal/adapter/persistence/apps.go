@@ -182,6 +182,7 @@ func (s *Store) Access(ctx context.Context, id string) (inference.Principal, err
 func (s *Store) WriteKey(ctx context.Context, actor access.Actor, action, id string, apply func(context.Context, *access.Key) error) (access.Key, error) {
 	var key access.Key
 	err := s.Tx(ctx, func(ctx context.Context) error {
+		key = access.Key{} // a retried transaction starts over
 		revision, err := s.revise(ctx)
 		if err != nil {
 			return err
@@ -193,6 +194,7 @@ func (s *Store) WriteKey(ctx context.Context, actor access.Actor, action, id str
 			}
 			key = row.domain()
 		}
+		previous := key
 		if apply != nil {
 			if err := apply(ctx, &key); err != nil {
 				return err
@@ -212,7 +214,33 @@ func (s *Store) WriteKey(ctx context.Context, actor access.Actor, action, id str
 			return err
 		}
 		return s.Audit(ctx, audit.Entry{ActorKeyID: actor.Key, ActorMemberID: &actor.Member, Action: action, Resource: "key", ResourceID: id,
-			Detail: map[string]any{"revision": revision, "application_id": key.ApplicationID, "name": key.Name, "admin": key.Admin, "revoked": key.RevokedAt != nil, "allowed": key.Allowed, "deny_all": key.DenyAll, "max_concurrency": key.MaxConcurrency}})
+			Detail: keyDetail(revision, action, previous, key)})
 	})
 	return key, err
+}
+
+// keyDetail is the audit detail of a key change: the key as written and,
+// for an update that moved it, the member, application or project it
+// had, so that a move can be traced.
+func keyDetail(revision int64, action string, previous, key access.Key) map[string]any {
+	d := map[string]any{"revision": revision, "member_id": key.MemberID, "application_id": key.ApplicationID, "project_id": key.ProjectID,
+		"name": key.Name, "admin": key.Admin, "revoked": key.RevokedAt != nil, "disabled": key.Disabled,
+		"allowed": key.Allowed, "deny_all": key.DenyAll, "max_concurrency": key.MaxConcurrency}
+	if action != "update" {
+		return d
+	}
+	if previous.MemberID != key.MemberID {
+		d["previous_member_id"] = previous.MemberID
+	}
+	if previous.ApplicationID != key.ApplicationID {
+		d["previous_application_id"] = previous.ApplicationID
+	}
+	if !sameProject(previous.ProjectID, key.ProjectID) {
+		d["previous_project_id"] = previous.ProjectID
+	}
+	return d
+}
+
+func sameProject(a, b *uuid.UUID) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
 }
