@@ -39,7 +39,7 @@ export function InlineDecimal({ value = "", save, label, valid, placeholder, suf
           else if (v === "" ? value !== "" : Number(v) !== Number(value)) saving.mutate(v);
           else setDraft(value);
         }}
-        className="h-8 w-20 border-transparent bg-transparent px-2 tabular-nums shadow-none placeholder:text-muted-foreground hover:border-input focus-visible:border-ring focus-visible:bg-card dark:bg-transparent"
+        className="h-8 w-[4.5rem] max-sm:w-24 max-sm:text-sm border-transparent bg-transparent px-2 tabular-nums shadow-none! placeholder:text-muted-foreground hover:border-input focus-visible:border-ring focus-visible:bg-card dark:bg-transparent"
       />
       {suffix && draft !== "" && (
         <span aria-hidden="true" className="pointer-events-none absolute left-2 text-sm text-muted-foreground tabular-nums">

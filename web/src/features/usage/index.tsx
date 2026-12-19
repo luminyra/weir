@@ -12,7 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/section";
 import { Input } from "@/components/ui/input";
-import { When } from "@/components/when";
+import { Clip, When } from "@/components/when";
 import { groupings, UsageView } from "@/features/usage/usage-view";
 import { api, type Page, type UsageRecord } from "@/lib/api";
 import { count, millis, money } from "@/lib/format";
@@ -60,16 +60,16 @@ function RecentRequests({ member, application }: { member?: string; application?
   const col = columns<UsageRecord>();
   const recordColumns = col.columns([
     col.display({ id: "time", header: t("common.time"), cell: ({ row }) => <When value={row.original.created_at} /> }),
-    col.display({ id: "route", header: t("common.route"), cell: ({ row }) => <span className="whitespace-nowrap">{row.original.route ?? "—"}</span> }),
+    col.display({ id: "route", header: t("common.route"), cell: ({ row }) => <Clip max="max-w-36">{row.original.route ?? "—"}</Clip> }),
     col.display({
       id: "served",
       header: t("usage.servedBy"),
       cell: ({ row: { original: r } }) => (
         <span className="flex items-center gap-2.5 whitespace-nowrap">
           {r.upstream_model && <ModelMark model={r.upstream_model} provider={r.provider} size="xs" tile />}
-          <span className="flex flex-col leading-tight">
-            <span>{r.upstream_model || "—"}</span>
-            <span className="text-xs text-muted-foreground">{[r.provider, r.credential].filter(Boolean).join(" · ")}</span>
+          <span className="flex max-w-60 min-w-0 flex-col leading-tight">
+            <span className="truncate" title={r.upstream_model}>{r.upstream_model || "—"}</span>
+            <span className="truncate text-xs text-muted-foreground">{[r.provider, r.credential].filter(Boolean).join(" · ")}</span>
           </span>
         </span>
       ),
@@ -85,7 +85,7 @@ function RecentRequests({ member, application }: { member?: string; application?
       ),
       meta: { align: "right" },
     }),
-    col.display({ id: "ttft", header: t("usage.firstToken"), cell: ({ row }) => millis(row.original.ttft_ms), meta: { align: "right" } }),
+    col.display({ id: "ttft", header: t("usage.firstToken"), cell: ({ row }) => millis(row.original.ttft_ms), meta: { align: "right", className: "max-xl:hidden" } }),
     col.display({ id: "duration", header: t("usage.duration"), cell: ({ row }) => millis(row.original.duration_ms), meta: { align: "right" } }),
     col.display({ id: "cost", header: t("common.cost"), cell: ({ row: { original: r } }) => (r.unpriced ? <Badge variant="warning">{t("common.unpriced")}</Badge> : money(r.cost)), meta: { align: "right" } }),
   ]);
@@ -95,9 +95,9 @@ function RecentRequests({ member, application }: { member?: string; application?
       className="mt-6"
       title={t("usage.recent")}
       action={
-        <div className="flex items-center gap-2">
-          <Input className="h-8 w-44" aria-label={t("usage.filterSession")} placeholder={t("usage.filterSession")} value={session} onChange={(e) => setSession(e.target.value)} />
-          <Button variant="outline" size="sm" onClick={() => log.refetch()} disabled={log.isFetching}>
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <Input className="h-8 min-w-0 flex-1 sm:w-44 sm:flex-none" aria-label={t("usage.filterSession")} placeholder={t("usage.filterSession")} value={session} onChange={(e) => setSession(e.target.value)} />
+          <Button variant="outline" size="sm" className="h-8" onClick={() => log.refetch()} disabled={log.isFetching}>
             <RefreshCw data-icon="inline-start" className={log.isFetching ? "animate-spin" : undefined} />
             {t("common.refresh")}
           </Button>

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type LinkProps, useNavigate } from "@tanstack/react-router";
 import { Command } from "cmdk";
 import { cn } from "cn";
-import { Boxes, Clock, CornerDownLeft, KeyRound, Languages, LogOut, type LucideIcon, Monitor, Moon, Plus, Route as RouteIcon, Search, Server, Sun, Tags, UserRound } from "lucide-react";
+import { Boxes, Clock, CornerDownLeft, KeyRound, Languages, LogOut, type LucideIcon, Monitor, Moon, Plus, Route as RouteIcon, Search, Server, Sun, Tags, UserRound, Palette } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,7 +10,7 @@ import { nav } from "@/components/layout/nav";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { useSession } from "@/context/session";
-import { type Theme, useTheme } from "@/context/theme-provider";
+import { accents, type Theme, useTheme } from "@/context/theme-provider";
 import { type Language, languages } from "@/i18n";
 import { match } from "@/lib/finder";
 import { appsQuery, keysQuery, membersQuery, modelsQuery, providersQuery, routesQuery } from "@/lib/queries";
@@ -59,7 +59,7 @@ function remember(hit: Hit) {
 export default function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t, i18n } = useTranslation();
   const { admin, signOut } = useSession();
-  const { setTheme } = useTheme();
+  const { setTheme, setAccent } = useTheme();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [recent, setRecent] = useState(readRecent);
@@ -181,6 +181,11 @@ export default function CommandMenu({ open, onOpenChange }: { open: boolean; onO
               {schemes.map(([value, label, Icon]) => (
                 <Row key={value} value={`scheme ${value}`} keywords={[label, t("nav.appearance")]} icon={Icon} title={t("finder.scheme", { name: label })} onSelect={() => run(() => setTheme(value))} />
               ))}
+              {accents
+                .filter((a) => a !== "custom")
+                .map((a) => (
+                  <Row key={a} value={`accent ${a}`} keywords={[t(`accent.names.${a}`), t("accent.label")]} icon={Palette} title={t("accent.use", { name: t(`accent.names.${a}`) })} onSelect={() => run(() => setAccent(a))} />
+                ))}
               {(Object.keys(languages) as Language[])
                 .filter((lng) => lng !== i18n.resolvedLanguage)
                 .map((lng) => (

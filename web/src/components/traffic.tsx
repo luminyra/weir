@@ -64,15 +64,15 @@ export function Traffic({ by, name }: { by: "provider" | "route"; name: string }
 // TrafficCell is a table cell's view of the same: the trend, the requests
 // and, when at least 5% failed, that share in the alert color.
 export function TrafficCell({ requests, errors, daily }: { requests: number; errors: number; daily: number[] }) {
-  if (!requests) return <span className="text-muted-foreground">0</span>;
-  const bad = errors / requests >= 0.05;
+  const bad = requests > 0 && errors / requests >= 0.05;
   return (
     <span className="inline-flex items-center justify-end gap-3">
-      <span className="max-md:hidden">
+      {/* The same three slots with no traffic, so the counts line up. */}
+      <span className="inline-block w-[72px] max-md:hidden">
         <Sparkline values={daily} stroke={bad ? "var(--destructive)" : "var(--flow)"} width={72} height={20} />
       </span>
-      <span className="min-w-12 tabular-nums">{count(requests)}</span>
-      <span className={bad ? "w-10 text-xs font-medium text-destructive tabular-nums" : "w-10 text-xs text-muted-foreground tabular-nums"}>{percent(errors, requests)}</span>
+      <span className={requests ? "min-w-12 tabular-nums" : "min-w-12 text-muted-foreground tabular-nums"}>{count(requests)}</span>
+      <span className={bad ? "w-10 text-xs font-medium text-destructive tabular-nums" : "w-10 text-xs text-muted-foreground tabular-nums"}>{requests ? percent(errors, requests) : ""}</span>
     </span>
   );
 }

@@ -18,6 +18,9 @@ import { FieldGroup } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { useSession } from "@/context/session";
+import { useTheme } from "@/context/theme-provider";
+import { AccentPicker } from "@/components/accent-picker";
+import { Segmented } from "@/components/segmented";
 import { api, type Member } from "@/lib/api";
 import { AvatarError, readAvatar } from "@/lib/avatar";
 import { required } from "@/lib/schemas";
@@ -164,5 +167,36 @@ function ChangePassword({ hasPassword }: { hasPassword: boolean }) {
         {(field) => <Input {...field} type="password" autoComplete="new-password" />}
       </FormField>
     </FormDialog>
+  );
+}
+
+// Appearance is the look of this browser's console: light or dark, and
+// the theme color, kept in this browser.
+export function Appearance() {
+  const { t } = useTranslation();
+  const { theme, setTheme } = useTheme();
+  const schemes = [
+    { value: "system" as const, label: t("nav.system") },
+    { value: "light" as const, label: t("nav.light") },
+    { value: "dark" as const, label: t("nav.dark") },
+  ];
+  return (
+    <Section title={t("nav.appearance")} description={t("accent.description")}>
+      <div className="flex flex-col gap-6 md:flex-row md:items-end md:gap-12">
+        <div className="flex flex-col gap-2">
+          <span className="text-sm font-medium">{t("accent.scheme")}</span>
+          <Segmented items={schemes} value={theme} label={t("accent.scheme")} onChange={(v) => setTheme(v)} />
+        </div>
+        <div className="flex flex-col gap-2">
+          <span className="text-sm font-medium">{t("accent.label")}</span>
+          <AccentPicker />
+        </div>
+        <div className="flex h-10 items-center gap-2 md:ml-auto" aria-hidden="true">
+          <Button size="sm" tabIndex={-1}>{t("accent.sample")}</Button>
+          <Badge className="bg-brand-wash text-brand-ink">{t("accent.selected")}</Badge>
+          <span className="text-sm text-link underline decoration-primary decoration-2 underline-offset-4">{t("accent.link")}</span>
+        </div>
+      </div>
+    </Section>
   );
 }

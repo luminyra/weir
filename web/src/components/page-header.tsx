@@ -12,7 +12,7 @@ export function PageHeader({ title, description, actions, icon }: { title: strin
         {icon}
         <div className="min-w-0">
           <h1 className="text-heading-24">{title}</h1>
-          {description && <div className="mt-1 max-w-2xl text-sm text-muted-foreground">{description}</div>}
+          {description && <div className="mt-1 max-w-2xl text-sm text-pretty text-muted-foreground">{description}</div>}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 empty:hidden">

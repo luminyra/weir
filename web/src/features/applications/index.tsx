@@ -22,6 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { RowMenu } from "@/components/row-menu";
 import { type Application, api, enc, type Project } from "@/lib/api";
 import { appsQuery, projectsQuery, providersQuery } from "@/lib/queries";
 import { required } from "@/lib/schemas";
@@ -57,7 +58,7 @@ function Apps() {
   const col = columns<Application>();
   const cols = col.columns([
     col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.name")} />, cell: ({ row: { original: a } }) => <Link to="/applications/$id" params={{ id: a.id }} className="font-medium whitespace-nowrap text-link hover:underline">{a.name}</Link> }),
-    col.accessor((a) => a.allowed.join(", "), { id: "models", header: t("applications.models"), meta: { className: "min-w-40" }, cell: ({ getValue }) => <span className="text-muted-foreground">{getValue() || t("common.none")}</span> }),
+    col.accessor((a) => a.allowed.join(", "), { id: "models", header: t("applications.models"), meta: { className: "min-w-40" }, cell: ({ row: { original: a } }) => <span>{a.allowed.includes("*") ? t("applications.all") : a.allowed.join(", ") || <span className="text-muted-foreground">{t("common.none")}</span>}</span> }),
     col.accessor(
       (a) => {
         const ids = a.allowed_providers ?? ["*"];
@@ -66,36 +67,18 @@ function Apps() {
       { id: "providers", header: t("nav.pages.providers"), meta: { className: "min-w-40" } },
     ),
     col.accessor((a) => a.max_concurrency ?? 0, { id: "concurrency", header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.concurrency")} />, cell: ({ getValue }) => getValue() || t("applications.unlimited") }),
-    col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: a } }) => (a.disabled ? <Badge variant="destructive">{t("members.disabled")}</Badge> : <span className="text-muted-foreground">{t("members.active")}</span>) }),
+    col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: a } }) => (a.disabled ? <Badge variant="destructive">{t("members.disabled")}</Badge> : <Badge variant="success">{t("members.active")}</Badge>) }),
     col.accessor("created_at", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.created")} />, sortFn: "datetime", cell: ({ getValue }) => <When value={getValue()} ago /> }),
     col.display({
       id: "actions",
       meta: { align: "right" },
       cell: ({ row: { original: a } }) => (
-        <div className="flex justify-end gap-1.5">
-          <Button size="sm" variant="quiet" onClick={() => edit(a)}>
-            <Pencil />
-            {t("common.edit")}
-          </Button>
-          {a.id !== defaultApp && (
-            <>
-              <Button size="sm" variant="quiet" onClick={() => toggle.mutate(a)}>
-                <Power />
-                {a.disabled ? t("common.enable") : t("common.disable")}
-              </Button>
-              <ConfirmDialog
-                trigger={
-                  <Button size="sm" variant="quietDanger">
-                    <Trash2 />
-                    {t("common.delete")}
-                  </Button>
-                }
-                description={t("applications.deleteConfirm", { name: a.name })}
-                onConfirm={() => api.del(`/weir/v1/admin/apps/${enc(a.id)}`)}
-              />
-            </>
-          )}
-        </div>
+        <RowMenu
+          name={a.name}
+          onEdit={() => edit(a)}
+          actions={a.id === defaultApp ? [] : [{ label: a.disabled ? t("common.enable") : t("common.disable"), icon: <Power />, onSelect: () => toggle.mutate(a) }]}
+          danger={a.id === defaultApp ? undefined : { label: t("common.delete"), icon: <Trash2 />, confirm: t("applications.deleteConfirm", { name: a.name }), onSelect: () => api.del(`/weir/v1/admin/apps/${enc(a.id)}`) }}
+        />
       ),
     }),
   ]);

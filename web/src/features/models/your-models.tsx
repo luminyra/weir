@@ -12,8 +12,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, enc, type Model } from "@/lib/api";
-import { count, money } from "@/lib/format";
 import { modelsQuery } from "@/lib/queries";
+import { perMillion, tokens } from "@/lib/presets";
 import { qk } from "@/lib/query-keys";
 import { Labelled, ModelMark } from "@/components/brand";
 
@@ -35,7 +35,7 @@ export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
 
   const col = columns<Model>();
   const rate = (meter: string, title: string) =>
-    col.accessor((m) => Number(rateOf(m, meter) ?? -1), { id: meter, header: ({ column }) => <DataTableColumnHeader column={column} title={title} />, meta: { align: "right" }, cell: ({ row }) => money(rateOf(row.original, meter)) });
+    col.accessor((m) => Number(rateOf(m, meter) ?? -1), { id: meter, header: ({ column }) => <DataTableColumnHeader column={column} title={title} />, meta: { align: "right" }, cell: ({ row }) => { const r = rateOf(row.original, meter); return perMillion(r === undefined || r === "" ? undefined : Number(r)); } });
   const cols = col.columns([
     col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.model")} />, cell: ({ getValue }) => <Link to="/models/$name" params={{ name: getValue() }} className="group/brand inline-flex items-center gap-3 font-medium text-link hover:underline"><ModelMark model={getValue()} size="sm" tile className="group-hover/brand:scale-110" />{getValue()}</Link> }),
     rate("input_tokens", t("models.inputPerM")),
@@ -45,13 +45,13 @@ export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
       id: "context",
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("models.context")} />,
       meta: { align: "right" },
-      cell: ({ getValue }) => (getValue() ? count(getValue()) : "—"),
+      cell: ({ getValue }) => (getValue() ? tokens(getValue()) : "—"),
     }),
     col.accessor((m) => m.max_output_tokens ?? 0, {
       id: "maxOutput",
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("models.maxOutput")} />,
       meta: { align: "right" },
-      cell: ({ getValue }) => (getValue() ? count(getValue()) : "—"),
+      cell: ({ getValue }) => (getValue() ? tokens(getValue()) : "—"),
     }),
     col.display({
       id: "actions",
@@ -96,12 +96,6 @@ export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex justify-end">
-        <Button onClick={() => onEdit({ name: "" })}>
-          <Plus />
-          {t("models.add")}
-        </Button>
-      </div>
       <ErrorAlert error={models.error ?? unpriced.error} />
       {(unpriced.data?.length ?? 0) > 0 && (
         <Card className="pb-0">
@@ -114,7 +108,14 @@ export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
         </Card>
       )}
       <Card className="py-0">
-        <DataTable columns={cols} rowId={(m) => m.name} data={models.data} loading={models.isPending} search={t("common.search")} empty={t("models.noneOfYours")} sorting={[{ id: "name", desc: false }]} />
+        <DataTable columns={cols} rowId={(m) => m.name} data={models.data} loading={models.isPending} search={t("common.search")} empty={t("models.noneOfYours")} sorting={[{ id: "name", desc: false }]}
+          toolbar={
+            <Button size="sm" onClick={() => onEdit({ name: "" })}>
+              <Plus />
+              {t("models.add")}
+            </Button>
+          }
+        />
       </Card>
     </div>
   );

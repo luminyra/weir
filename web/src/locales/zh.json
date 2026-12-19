@@ -131,6 +131,26 @@
     "signOut": "退出",
     "breadcrumb": "当前位置"
   },
+  "accent": {
+    "label": "主题色",
+    "description": "控制台在这个浏览器中的外观，只保存在当前浏览器。",
+    "scheme": "明暗",
+    "use": "使用「{{name}}」主题色",
+    "sample": "按钮",
+    "selected": "选中项",
+    "link": "链接",
+    "names": {
+      "butter": "奶油黄（默认）",
+      "ocean": "海蓝",
+      "violet": "紫罗兰",
+      "teal": "青绿",
+      "emerald": "翠绿",
+      "orange": "橙",
+      "pink": "粉",
+      "graphite": "石墨",
+      "custom": "自定义颜色…"
+    }
+  },
   "login": {
     "logoutError": "退出失败，请检查网络后重试。",
     "title": "登录 weir",
@@ -140,9 +160,9 @@
     "remember": "在此设备上记住",
     "submit": "登录",
     "rejected": "登录信息无效或已过期。",
-    "name": "成员名",
+    "name": "用户名",
     "password": "密码",
-    "accountHint": "使用成员名和密码登录。首次设置密码请先用管理员密钥登录。",
+    "accountHint": "使用用户名和密码登录。首次设置密码请先用管理员密钥登录。",
     "byPassword": "使用账号密码登录",
     "byKey": "使用密钥或 Ward 令牌登录",
     "required": "请填写登录信息。",
@@ -264,7 +284,8 @@
     "noRecent": "还没有请求。",
     "failed": "失败",
     "failedShare": "占请求的 {{share}}",
-    "clearFilter": "清除筛选"
+    "clearFilter": "清除筛选",
+    "costSub": "每次请求 {{per}}"
   },
   "reasons": {
     "route_queue": "等待上游容量",
@@ -298,7 +319,8 @@
     "provider_scope": "应用无该供应商权限",
     "budget": "预算已满",
     "credential_lease_lost": "凭据租约丢失，流被中断",
-    "credential_spend_cap": "凭据达到花费上限"
+    "credential_spend_cap": "凭据达到花费上限",
+    "upstream": "上游出错"
   },
   "providers": {
     "description": "上游 API 及其凭据池。密钥只写不读：weir 加密保存，之后不再显示。",
@@ -555,7 +577,7 @@
     "available": "可用",
     "resting": "冷却中",
     "rateLimited": "被限流",
-    "until": "直到{{when}}",
+    "until": "{{when}}恢复",
     "deleteConfirm": "删除路由 {{name}}？请求它的客户端会收到错误。",
     "settings": "设置",
     "queue": "容量等待队列",
@@ -864,7 +886,8 @@
     "targetNote": "某条路由下每个供应商模型当前的状态。",
     "pickRoute": "选择路由",
     "pickRouteNote": "选择一条路由，查看它的哪些供应商模型当前可以接收请求。",
-    "pastHourNote": "过去一小时的路由事件，按原因统计。"
+    "pastHourNote": "过去一小时的路由事件，按原因统计。",
+    "fullSub": "已达并发上限"
   },
   "alerts": {
     "description": "当供应商或凭据停用、预算或额度不足、密钥即将过期时，weir 调用的 Webhook。",

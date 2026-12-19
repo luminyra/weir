@@ -68,9 +68,9 @@ export function Members() {
     col.accessor("role", {
       meta: { className: "max-md:hidden" },
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("members.role")} />,
-      cell: ({ getValue }) => getValue() === "admin" ? <Badge variant="outline">{t("members.roles.admin")}</Badge> : <span className="text-muted-foreground">{t("members.roles.member")}</span>,
+      cell: ({ getValue }) => getValue() === "admin" ? <Badge variant="outline">{t("members.roles.admin")}</Badge> : <Badge variant="secondary">{t("members.roles.member")}</Badge>,
     }),
-    col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: m } }) => (m.disabled ? <Badge variant="destructive">{t("members.disabled")}</Badge> : <span className="text-muted-foreground">{t("members.active")}</span>) }),
+    col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: m } }) => (m.disabled ? <Badge variant="destructive">{t("members.disabled")}</Badge> : <Badge variant="success">{t("members.active")}</Badge>) }),
     col.display({
       id: "concurrency",
       meta: { className: "max-lg:hidden" },

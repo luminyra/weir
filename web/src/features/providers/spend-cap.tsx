@@ -93,7 +93,7 @@ export function CapCell({ credential: c, onEdit }: { credential: Credential; onE
       </Button>
     );
   return (
-    <button type="button" aria-label={t("providers.capOf", { label: c.label })} onClick={onEdit} className="flex w-44 flex-col gap-1.5 rounded-md p-1 text-left outline-ring hover:bg-muted focus-visible:outline-2">
+    <button type="button" aria-label={t("providers.capOf", { label: c.label })} onClick={onEdit} className="flex w-full max-w-44 min-w-32 flex-col gap-1.5 rounded-md p-1 text-left outline-ring hover:bg-muted focus-visible:outline-2">
       <Meter value={Number(c.spent ?? 0)} max={Number(cap.amount)} className="w-full min-w-0">
         <MeterLabel>
           <span className="truncate">

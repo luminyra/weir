@@ -3,6 +3,7 @@ import { ChevronDown, Languages, LogOut, Monitor, Moon, Sun, UserRound } from "l
 import { AnimatePresence, motion } from "motion/react";
 import { useTranslation } from "react-i18next";
 
+import { AccentPicker } from "@/components/accent-picker";
 import { MemberAvatar } from "@/components/member-avatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
@@ -107,6 +108,11 @@ export function NavUser() {
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>{t("accent.label")}</DropdownMenuLabel>
+              <AccentPicker size="sm" className="max-w-56 px-2 pt-1 pb-2" />
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onClick={signOut}>

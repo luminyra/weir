@@ -41,7 +41,7 @@ export function Quotas({ name, path, quotas }: { name: string; path: string; quo
                 <Meter key={w.name} value={w.used} max={w.limit}>
                   <MeterLabel>
                     <span>{w.name}</span>
-                    <span>{w.resets_at ? t("providers.renews", { when: relative(w.resets_at) }) : ""}</span>
+                    <span>{w.resets_at ? t("providers.renews", { when: relative(w.resets_at) }) : `${Math.round((w.used / Math.max(1, w.limit)) * 100)}%`}</span>
                   </MeterLabel>
                 </Meter>
               ))}

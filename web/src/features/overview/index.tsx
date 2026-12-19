@@ -1,10 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { Activity, CircleAlert, CircleCheck, CircleDollarSign, Timer, TriangleAlert } from "lucide-react";
+import { Activity, CircleAlert, CircleCheck, CircleDollarSign, Timer, TriangleAlert, Waypoints } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { BarList, type Share } from "@/components/charts/bar-list";
 import { Sparkline } from "@/components/charts/sparkline";
 import { color } from "@/components/charts/colors";
 import { type Row, TimeChart } from "@/components/charts/time-chart";
@@ -28,7 +27,10 @@ import { appsQuery, budgetsQuery, providersQuery, usageQuery } from "@/lib/queri
 import { qk } from "@/lib/query-keys";
 import { fallback, fromOf } from "@/lib/range";
 import { byGroup } from "@/lib/series";
+import { BarList, type Share } from "@/components/charts/bar-list";
 import { Labelled, ModelMark, ProviderMark } from "@/components/brand";
+import { EmptyState } from "@/components/empty-state";
+
 
 import { FlowView } from "./flow-view";
 import { GettingStarted } from "./getting-started";
@@ -185,11 +187,17 @@ export function Overview() {
           <AlertTitle>{t("overview.attention", { count: problems })}</AlertTitle>
           <AlertDescription>
             <ul className="mt-1 flex flex-col gap-1.5">
-              {status.data?.problems.map((p) => (
-                <li key={p} className="text-foreground">
-                  {p}
-                </li>
-              ))}
+              {status.data?.problems.map((p) => {
+                // "route x: what is wrong": the subject, then why, as the
+                // other items read.
+                const [what, ...why] = p.split(": ");
+                return (
+                  <li key={p} className="flex flex-col sm:flex-row sm:gap-2">
+                    <span className="shrink-0 font-medium text-foreground">{why.length ? what : p}</span>
+                    {why.length > 0 && <span className="line-clamp-2 [overflow-wrap:anywhere] text-muted-foreground">{why.join(": ")}</span>}
+                  </li>
+                );
+              })}
               {off.map((o) => (
                 <li key={o.id} className="flex flex-col sm:flex-row sm:gap-2">
                   <Link to="/providers/$name" params={{ name: o.provider }} className="shrink-0 font-medium text-foreground underline-offset-4 hover:underline">
@@ -232,11 +240,7 @@ export function Overview() {
         {!flow ? (
           <Skeleton className="h-72 w-full" />
         ) : flow.total === 0 ? (
-          <Empty className="py-12">
-            <EmptyHeader>
-              <EmptyDescription>{t("overview.noRequests")}</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <EmptyState icon={Waypoints}>{t("overview.noRequests")}</EmptyState>
         ) : (
           <FlowView flow={flow} view={view} />
         )}
@@ -252,7 +256,7 @@ export function Overview() {
         </ul>
       </Section>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+      <div className="paired mt-6 grid gap-6 lg:grid-cols-2">
         <Section title={t("overview.requestsPerDay")} description={t("overview.requestsNote")}>
           <div className="flex flex-col">
             <TimeChart data={daily} loading={loadingDays} kind="area" axis={false} syncId="overview" series={[{ key: "ok", label: t("overview.succeeded"), color: "var(--flow)" }]} format={(v) => count(v)} height={chartHeight - 84} empty={t("overview.noRequests")} />
@@ -291,7 +295,7 @@ export function Overview() {
         </Section>
       </div>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+      <div className="paired mt-6 grid gap-6 lg:grid-cols-2">
         <Section title={t("overview.duration")} description={t("overview.durationNote")}>
           <TimeChart
             data={daily}
@@ -302,13 +306,13 @@ export function Overview() {
               { key: "p50", label: t("overview.durationMedian"), color: color(0) },
               { key: "ttft", label: t("overview.ttftMedian"), color: color(2) },
             ]}
-            format={millis}
+            format={millis} unit="ms"
             height={chartHeight}
             empty={t("overview.noSuccessful")}
           />
         </Section>
         <Section title={t("overview.durationP95")} description={t("overview.durationP95Note")}>
-          <TimeChart data={daily} loading={loadingDays} kind="line" syncId="latency" legend series={[{ key: "p95", label: t("overview.durationP95"), color: color(5), dashed: true }]} format={millis} height={chartHeight} empty={t("overview.noSuccessful")} />
+          <TimeChart data={daily} loading={loadingDays} kind="line" syncId="latency" legend series={[{ key: "p95", label: t("overview.durationP95"), color: color(5), dashed: true }]} format={millis} unit="ms" height={chartHeight} empty={t("overview.noSuccessful")} />
         </Section>
       </div>
 

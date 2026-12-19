@@ -5,7 +5,7 @@ import { DataTable } from "@/components/data-table/data-table";
 import { columns } from "@/components/data-table/features";
 import { ErrorAlert } from "@/components/error-alert";
 import { PageHeader } from "@/components/page-header";
-import { Hint, When } from "@/components/when";
+import { Clip, Hint, When } from "@/components/when";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { api, type AuditEntry, type Page } from "@/lib/api";
@@ -26,7 +26,7 @@ export function Audit() {
   const col = columns<AuditEntry>();
   const cols = col.columns([
     col.display({ id: "time", header: t("common.time"), cell: ({ row }) => <When value={row.original.created_at} /> }),
-    col.display({ id: "who", header: t("budgets.who"), cell: ({ row }) => who(row.original) }),
+    col.display({ id: "who", header: t("budgets.who"), cell: ({ row }) => <Clip max="max-w-48">{who(row.original)}</Clip> }),
     col.display({ id: "action", header: t("audit.action"), cell: ({ row: { original: e } }) => <Badge variant={e.action === "delete" ? "destructive" : "outline"}>{e.action}</Badge> }),
     col.display({
       id: "resource",
@@ -40,11 +40,11 @@ export function Audit() {
     col.display({
       id: "detail",
       header: t("audit.detail"),
-      meta: { className: "max-w-md" },
+      meta: { className: "max-w-md", wide: true },
       cell: ({ row: { original: e } }) =>
         e.detail ? (
           <Hint content={<pre className="font-mono text-xs">{JSON.stringify(e.detail, null, 2)}</pre>}>
-            <code className="line-clamp-2 font-mono text-xs break-all whitespace-normal text-muted-foreground">{JSON.stringify(e.detail)}</code>
+            <code className="line-clamp-3 max-w-md font-mono max-sm:max-w-none text-xs [overflow-wrap:anywhere] whitespace-normal text-muted-foreground">{JSON.stringify(e.detail).replaceAll(",\"", ", \"")}</code>
           </Hint>
         ) : null,
     }),

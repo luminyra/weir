@@ -6,13 +6,13 @@ import { useTranslation } from "react-i18next";
 
 import { BarList } from "@/components/charts/bar-list";
 import { type Row, TimeChart } from "@/components/charts/time-chart";
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorAlert } from "@/components/error-alert";
 import { PageHeader } from "@/components/page-header";
 import { chartHeight, Figure, Figures, Section } from "@/components/section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { RowMenu } from "@/components/row-menu";
 import { api, enc } from "@/lib/api";
 import { count, dayAfter, days, money, percent, utcDay } from "@/lib/format";
 import { appsQuery, keysQuery, membersQuery, providersQuery, usageQuery } from "@/lib/queries";
@@ -71,31 +71,26 @@ export function AppDetail() {
               {t("common.edit")}
             </Button>
             {id !== defaultApp && (
-              <>
-                <Button variant="outline" disabled={toggle.isPending} onClick={() => toggle.mutate(!a.disabled)}>
-                  <Power />
-                  {a.disabled ? t("common.enable") : t("common.disable")}
-                </Button>
-                <ConfirmDialog
-                  trigger={
-                    <Button variant="destructive">
-                      <Trash2 />
-                      {t("common.delete")}
-                    </Button>
-                  }
-                  description={t("applications.deleteConfirm", { name: a.name })}
-                  onConfirm={async () => {
+              <RowMenu
+                name={a.name}
+                actions={[{ label: a.disabled ? t("common.enable") : t("common.disable"), icon: <Power />, disabled: toggle.isPending, onSelect: () => toggle.mutate(!a.disabled) }]}
+                danger={{
+                  label: t("common.delete"),
+                  icon: <Trash2 />,
+                  confirm: t("applications.deleteConfirm", { name: a.name }),
+                  onSelect: async () => {
                     await api.del(`/weir/v1/admin/apps/${enc(id)}`);
                     await navigate({ to: "/applications" });
-                  }}
-                />
-              </>
+                  },
+                }}
+                size="default"
+              />
             )}
           </>
         }
       />
       <Figures className="mb-6 lg:grid-cols-3">
-        <Figure icon={Activity} loading={daily.isPending} label={t("traffic.requests", { count: span })} value={count(total)} />
+        <Figure icon={Activity} loading={daily.isPending} label={t("common.requests")} value={count(total)} sub={t("range.last", { count: span })} />
         <Figure icon={CircleDollarSign} loading={daily.isPending} label={t("common.cost")} value={money(daily.data?.total_cost ?? "0")} />
         <Figure icon={TriangleAlert} loading={daily.isPending} label={t("traffic.failed")} value={percent(errors, total)} tone={total > 0 && errors / total >= 0.05 ? "alert" : undefined} />
       </Figures>
@@ -105,16 +100,6 @@ export function AppDetail() {
         </Section>
         <Section className="lg:col-span-5" title={t("applications.costByRoute")}>
           <BarList items={(routes.data?.rows ?? []).map((r) => ({ key: r.group, label: r.group || "—", value: Number(r.cost) }))} format={(v) => money(v)} empty={t("overview.noPriced")} />
-        </Section>
-        <Section className="lg:col-span-5" title={t("applications.grants")}>
-          <dl className="grid grid-cols-[minmax(0,6rem)_1fr] gap-x-4 gap-y-3 text-sm">
-            <dt className="text-muted-foreground">{t("applications.models")}</dt>
-            <dd className="flex flex-wrap gap-1.5">{a.allowed.length ? a.allowed.map((m) => <Badge key={m} variant="outline">{m === "*" ? t("applications.all") : m}</Badge>) : t("common.none")}</dd>
-            <dt className="text-muted-foreground">{t("nav.pages.providers")}</dt>
-            <dd className="flex flex-wrap gap-1.5">{grantedProviders.length ? grantedProviders.map((p) => <Badge key={p} variant="outline">{p}</Badge>) : t("common.none")}</dd>
-            <dt className="text-muted-foreground">{t("common.concurrency")}</dt>
-            <dd>{a.max_concurrency || t("common.unlimited")}</dd>
-          </dl>
         </Section>
         <Section className="lg:col-span-7" flush title={t("nav.pages.keys")} action={<Button size="sm" variant="outline" nativeButton={false} render={<Link to="/keys" search={{ create: 1 }} />}><KeyRound />{t("keys.create")}</Button>}>
           {own.length === 0 ? (
@@ -134,6 +119,16 @@ export function AppDetail() {
               ))}
             </ul>
           )}
+        </Section>
+        <Section className="self-start lg:col-span-5" title={t("applications.grants")}>
+          <dl className="grid grid-cols-[minmax(0,6rem)_1fr] gap-x-4 gap-y-3 text-sm">
+            <dt className="text-muted-foreground">{t("applications.models")}</dt>
+            <dd className="flex flex-wrap gap-1.5">{a.allowed.length ? a.allowed.map((m) => <Badge key={m} variant="outline">{m === "*" ? t("applications.all") : m}</Badge>) : t("common.none")}</dd>
+            <dt className="text-muted-foreground">{t("nav.pages.providers")}</dt>
+            <dd className="flex flex-wrap gap-1.5">{grantedProviders.length ? grantedProviders.map((p) => <Badge key={p} variant="outline">{p}</Badge>) : t("common.none")}</dd>
+            <dt className="text-muted-foreground">{t("common.concurrency")}</dt>
+            <dd>{a.max_concurrency || t("common.unlimited")}</dd>
+          </dl>
         </Section>
       </div>
       <AppEditor editing={editing ? a : null} onClose={() => setEditing(false)} />

@@ -120,8 +120,106 @@
     --chart-5: light-dark(#5e8f22, #7fae3e);
     --chart-6: light-dark(#7a62c4, #9583e0);
     --chart-other: light-dark(#98a2b3, #667085);
-    --chart-quiet: light-dark(#d0d5dd, #344054);
-    --chart-grid: light-dark(#f2f4f7, #1d2939);
+    --chart-quiet: light-dark(#d0d5dd, #4b5a72);
+    --chart-grid: light-dark(#f2f4f7, #263247);
+  }
+}
+
+/* Theme colors the user may pick instead of the butter (user menu or My
+   account). The picked one is data-accent on <html>; each preset gives
+   its fill, the fill pointed at, the ink on the fill, a wash for what is
+   selected, an ink for text in the color and the focus ring, in light
+   and dark. "custom" derives them all from one color, --accent-custom,
+   which the theme provider sets: text on it is white or near-black by
+   its lightness. Swatches ([data-swatch]) reuse the same variables, as
+   bg-(--accent-fill): a rule here would lose to the buttons' reset. */
+@layer theme {
+  :root[data-accent] {
+    --primary: var(--accent-fill);
+    --primary-hover: var(--accent-hover);
+    --primary-foreground: var(--accent-on);
+    --brand-wash: var(--accent-wash);
+    --brand-ink: var(--accent-ink);
+    --ring: var(--accent-ring);
+    --sidebar-primary: var(--accent-fill);
+    --sidebar-primary-foreground: var(--accent-on);
+    --sidebar-ring: var(--accent-ring);
+  }
+  [data-swatch="butter"] {
+    --accent-fill: var(--weir-butter);
+    --accent-on: light-dark(#1d2939, #101828);
+  }
+  :root[data-accent="ocean"],
+  [data-swatch="ocean"] {
+    --accent-fill: light-dark(#2563eb, #3b82f6);
+    --accent-hover: light-dark(#1d4ed8, #60a5fa);
+    --accent-on: #ffffff;
+    --accent-wash: light-dark(#eaf1fe, #1a2747);
+    --accent-ink: light-dark(#1d4ed8, #93c5fd);
+    --accent-ring: light-dark(#3b82f6, #60a5fa);
+  }
+  :root[data-accent="violet"],
+  [data-swatch="violet"] {
+    --accent-fill: light-dark(#7c3aed, #8b5cf6);
+    --accent-hover: light-dark(#6d28d9, #a78bfa);
+    --accent-on: #ffffff;
+    --accent-wash: light-dark(#f3effe, #271f45);
+    --accent-ink: light-dark(#6d28d9, #c4b5fd);
+    --accent-ring: light-dark(#8b5cf6, #a78bfa);
+  }
+  :root[data-accent="teal"],
+  [data-swatch="teal"] {
+    --accent-fill: light-dark(#0d9488, #2dd4bf);
+    --accent-hover: light-dark(#0f766e, #5eead4);
+    --accent-on: light-dark(#ffffff, #042f2e);
+    --accent-wash: light-dark(#e6f7f5, #123532);
+    --accent-ink: light-dark(#0f766e, #5eead4);
+    --accent-ring: light-dark(#14b8a6, #2dd4bf);
+  }
+  :root[data-accent="emerald"],
+  [data-swatch="emerald"] {
+    --accent-fill: light-dark(#16a34a, #4ade80);
+    --accent-hover: light-dark(#15803d, #86efac);
+    --accent-on: light-dark(#ffffff, #052e16);
+    --accent-wash: light-dark(#eaf8ef, #15331f);
+    --accent-ink: light-dark(#15803d, #86efac);
+    --accent-ring: light-dark(#22c55e, #4ade80);
+  }
+  :root[data-accent="orange"],
+  [data-swatch="orange"] {
+    --accent-fill: light-dark(#ea580c, #fb923c);
+    --accent-hover: light-dark(#c2410c, #fdba74);
+    --accent-on: light-dark(#ffffff, #2a1206);
+    --accent-wash: light-dark(#fff2e8, #3a2416);
+    --accent-ink: light-dark(#c2410c, #fdba74);
+    --accent-ring: light-dark(#f97316, #fb923c);
+  }
+  :root[data-accent="pink"],
+  [data-swatch="pink"] {
+    --accent-fill: light-dark(#db2777, #f472b6);
+    --accent-hover: light-dark(#be185d, #f9a8d4);
+    --accent-on: light-dark(#ffffff, #3b0a22);
+    --accent-wash: light-dark(#fdeef6, #3a1830);
+    --accent-ink: light-dark(#be185d, #f9a8d4);
+    --accent-ring: light-dark(#ec4899, #f472b6);
+  }
+  :root[data-accent="graphite"],
+  [data-swatch="graphite"] {
+    --accent-fill: light-dark(#1d2939, #e4e7ec);
+    --accent-hover: light-dark(#344054, #ffffff);
+    --accent-on: light-dark(#ffffff, #101828);
+    --accent-wash: light-dark(#eef0f3, #242f42);
+    --accent-ink: light-dark(#1d2939, #e4e7ec);
+    --accent-ring: light-dark(#667085, #98a2b3);
+  }
+  :root[data-accent="custom"],
+  [data-swatch="custom"] {
+    --accent-fill: var(--accent-custom, #6366f1);
+    --accent-hover: light-dark(oklch(from var(--accent-fill) calc(l - 0.07) c h), oklch(from var(--accent-fill) calc(l + 0.07) c h));
+    --accent-on: oklch(from var(--accent-fill) clamp(0.16, (0.7 - l) * 1000, 1) 0.01 h);
+    --accent-wash: light-dark(color-mix(in srgb, var(--accent-fill) 12%, #ffffff), color-mix(in srgb, var(--accent-fill) 20%, #171f2f));
+    --accent-ink: light-dark(oklch(from var(--accent-fill) min(l, 0.5) c h), oklch(from var(--accent-fill) max(l, 0.82) c h));
+    --accent-ring: var(--accent-fill);
   }
 }
 
@@ -224,6 +322,23 @@
 ::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
+}
+
+/* A table that scrolls sideways shades the edge it can scroll towards;
+   the shades stay put while the table moves under them. */
+[data-slot="table-container"] {
+  --edge: light-dark(rgb(16 24 40 / 0.1), rgb(0 0 0 / 0.5));
+  background:
+    linear-gradient(to right, var(--card), transparent) left / 1.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--card), transparent) right / 1.5rem 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--edge), transparent) left / 0.75rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--edge), transparent) right / 0.75rem 100% no-repeat scroll;
+}
+
+/* Chart ticks are slate, not the muted ink Recharts would take, so they
+   read on the dark card. */
+.recharts-cartesian-axis-tick-value {
+  fill: var(--muted-foreground);
 }
 
 /* Motion. A page rises into place as it opens, its blocks one after

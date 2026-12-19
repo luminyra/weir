@@ -1,19 +1,21 @@
 import { type PaginationState, type RowData, type SortingState, useTable } from "@tanstack/react-table";
-import { Inbox, Search } from "lucide-react";
+import { Inbox, Search, SearchX } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
+import { PlainHeaders } from "@/components/data-table/column-header";
 import { type Columns, features } from "@/components/data-table/features";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { DataTablePagination } from "@/components/data-table/pagination";
 import { ease, FadeIn } from "@/components/motion";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { EmptyState } from "@/components/empty-state";
 
 // Cursor is a list the API pages with a cursor, such as the usage log: one
 // page of the table is one page of the API, read when the table reaches it.
@@ -95,6 +97,10 @@ export function DataTable<T extends RowData>({ columns, rowId, data, cursor, loa
     });
   const clear = () => setPicked(new Set());
   const waiting = (loading || unread) && rows.length === 0;
+  // A phone lists each row as a card: its first column as the title,
+  // its actions beside it, and the other columns as labelled lines.
+  const phone = useMediaQuery("(max-width: 639px)");
+  const headers = new Map(table.getHeaderGroups().flatMap((g) => g.headers).map((h) => [h.column.id, h]));
   return (
     <div className="flex flex-col">
       {chosen.length > 0 && (
@@ -107,9 +113,9 @@ export function DataTable<T extends RowData>({ columns, rowId, data, cursor, loa
         </div>
       )}
       {(search || toolbar) && chosen.length === 0 && (
-        <div className="flex flex-wrap items-center gap-2 px-6 py-4">
+        <div className="flex flex-wrap items-center gap-2 px-4 py-4 sm:px-6 [&>*:last-child:not(:first-child)]:ml-auto">
           {search && (
-            <InputGroup className="h-8 w-full sm:w-64">
+            <InputGroup className="h-8 w-auto min-w-0 flex-1 sm:w-64 sm:flex-none">
               <InputGroupAddon>
                 <Search />
               </InputGroupAddon>
@@ -139,28 +145,70 @@ export function DataTable<T extends RowData>({ columns, rowId, data, cursor, loa
         </div>
       ) : shown.length === 0 ? (
         <FadeIn>
-          <Empty className="py-10">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <Inbox />
-              </EmptyMedia>
-              <EmptyDescription>{rows.length > 0 ? t("common.noMatches") : (empty ?? t("common.nothingHere"))}</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <EmptyState icon={rows.length > 0 ? SearchX : Inbox}>{rows.length > 0 ? t("common.noMatches") : (empty ?? t("common.nothingHere"))}</EmptyState>
+        </FadeIn>
+      ) : phone ? (
+        <FadeIn>
+          <ul className="divide-y border-t">
+            <AnimatePresence initial={false}>
+              {shown.map((row, i) => {
+                const cells = row.getAllCells().filter((c) => !/max-(sm|md):hidden/.test(c.column.columnDef.meta?.className ?? ""));
+                const [lead, ...rest] = cells.filter((c) => c.column.id !== "actions");
+                const actions = cells.find((c) => c.column.id === "actions");
+                return (
+                  <motion.li
+                    key={row.id}
+                    layout="position"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0, transition: { duration: 0.35, ease, delay: Math.min(i, 12) * 0.03 } }}
+                    exit={{ opacity: 0, transition: { duration: 0.12 } }}
+                    data-state={picked.has(row.id) ? "selected" : undefined}
+                    className="flex flex-col gap-2.5 px-4 py-3.5 text-sm data-[state=selected]:bg-brand-wash/50"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      {selecting && (!selectable || selectable(row.original)) && <Checkbox aria-label={t("table.selectRow")} checked={picked.has(row.id)} onCheckedChange={(on) => toggle([row.id], !!on)} />}
+                      <div className="min-w-0 flex-1 font-medium">{lead && <table.FlexRender cell={lead} />}</div>
+                      {actions && (
+                        <div className="shrink-0">
+                          <table.FlexRender cell={actions} />
+                        </div>
+                      )}
+                    </div>
+                    {rest.length > 0 && (
+                      <dl className="flex flex-col gap-1.5">
+                        {rest.map((cell) => {
+                          const header = headers.get(cell.column.id);
+                          const wide = cell.column.columnDef.meta?.wide;
+                          return (
+                            <div key={cell.id} className={cn("flex min-w-0 gap-4", wide ? "flex-col gap-1.5" : "items-center justify-between")}>
+                              <dt className="shrink-0 text-xs text-muted-foreground">{header ? <PlainHeaders value={true}><table.FlexRender header={header} /></PlainHeaders> : null}</dt>
+                              <dd className={cn("flex min-w-0 tabular-nums [&>*]:max-w-full", wide ? "w-full [&>*]:w-full" : "justify-end text-right [&_input]:text-right")}>
+                                <table.FlexRender cell={cell} />
+                              </dd>
+                            </div>
+                          );
+                        })}
+                      </dl>
+                    )}
+                  </motion.li>
+                );
+              })}
+            </AnimatePresence>
+          </ul>
         </FadeIn>
       ) : (
         <FadeIn>
           <Table>
             <TableHeader>
               {table.getHeaderGroups().map((group) => (
-                <TableRow key={group.id} className="border-y hover:bg-transparent">
+                <TableRow key={group.id} className="border-y bg-muted/50 hover:bg-muted/50">
                   {selecting && (
                     <TableHead className="h-11 w-10 pr-0 pl-6">
                       <Checkbox aria-label={t("table.selectPage")} checked={allOnPage} indeterminate={!allOnPage && pageIds.some((id) => picked.has(id))} disabled={pageIds.length === 0} onCheckedChange={(on) => toggle(pageIds, !!on)} />
                     </TableHead>
                   )}
                   {group.headers.map((header) => (
-                    <TableHead key={header.id} className={cn("h-11 px-3 text-xs font-medium text-muted-foreground first:pl-6 last:pr-6", header.column.columnDef.meta?.align === "right" && "text-right", header.column.columnDef.meta?.className)}>
+                    <TableHead key={header.id} className={cn("h-11 px-3 text-xs font-medium whitespace-nowrap text-muted-foreground first:pl-6 last:pr-6 max-sm:first:pl-4 max-sm:last:pr-4", header.column.columnDef.meta?.align === "right" && "text-right", header.column.columnDef.meta?.className)}>
                       {header.isPlaceholder ? null : <table.FlexRender header={header} />}
                     </TableHead>
                   ))}
@@ -184,10 +232,10 @@ export function DataTable<T extends RowData>({ columns, rowId, data, cursor, loa
                         {(!selectable || selectable(row.original)) && <Checkbox aria-label={t("table.selectRow")} checked={picked.has(row.id)} onCheckedChange={(on) => toggle([row.id], !!on)} />}
                       </TableCell>
                     )}
-                    {row.getAllCells().map((cell) => {
+                    {row.getAllCells().map((cell, i) => {
                       const meta = cell.column.columnDef.meta;
                       return (
-                        <TableCell key={cell.id} className={cn("px-3 py-3 whitespace-normal first:pl-6 last:pr-6", meta?.align === "right" && "text-right tabular-nums", meta?.className)}>
+                        <TableCell key={cell.id} className={cn("px-3 py-3 whitespace-normal [overflow-wrap:normal] first:pl-6 last:pr-6 max-sm:first:pl-4 max-sm:last:pr-4", meta?.align === "right" && "text-right tabular-nums", cell.column.id === "actions" && "w-px whitespace-nowrap", i === 0 && "min-w-32", meta?.className)}>
                           <table.FlexRender cell={cell} />
                         </TableCell>
                       );

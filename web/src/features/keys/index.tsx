@@ -1,11 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import { ArrowRightLeft, Ban, CircleCheck, CircleSlash, Download, Pencil, Plus } from "lucide-react";
+import { ArrowRightLeft, Ban, CircleCheck, CircleSlash, Download, Plus, KeyRound, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
+
+import { TitleCell } from "@/components/cells";
 import { cn } from "cn";
 
 import { ComboboxDropdown } from "@/components/combobox-dropdown";
@@ -37,6 +39,8 @@ import { csv, download } from "@/lib/csv";
 import { relative, toDay } from "@/lib/format";
 import { appsQuery, keysQuery, membersQuery, projectsQuery, routesQuery } from "@/lib/queries";
 import { list, required, whole } from "@/lib/schemas";
+import { Clip } from "@/components/when";
+import { RowMenu } from "@/components/row-menu";
 
 import { KeyState } from "./key-state";
 
@@ -79,20 +83,15 @@ export function Keys() {
   const col = columns<Key>();
   const cols = col.columns([
     col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.name")} />, cell: ({ row: { original: k }, getValue }) => (
-        <>
-          <span className="font-medium whitespace-nowrap">{getValue() || "—"}</span>
-          <span className="block text-xs text-muted-foreground md:hidden">
-            {memberName(k.member_id)}, {appName(k.application_id)}
-          </span>
-        </>
+        <TitleCell icon={k.admin ? ShieldCheck : KeyRound} title={<Clip max="max-w-40">{getValue() || "—"}</Clip>} sub={<span className="font-mono">{k.id}</span>} />
       ) }),
-    col.accessor("id", { header: "ID", enableSorting: false, meta: { className: "max-xl:hidden" }, cell: ({ getValue }) => <code className="font-mono text-xs text-muted-foreground">{getValue()}</code> }),
-    col.accessor((k) => memberName(k.member_id), { id: "member", header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.member")} />, meta: { className: "whitespace-nowrap max-md:hidden" } }),
-    col.accessor((k) => appName(k.application_id), { id: "application", header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.application")} />, meta: { className: "whitespace-nowrap max-md:hidden" } }),
+    col.accessor("id", { header: "ID", enableSorting: false, meta: { className: "hidden" }, cell: ({ getValue }) => <code className="font-mono text-xs text-muted-foreground">{getValue()}</code> }),
+    col.accessor((k) => memberName(k.member_id), { id: "member", header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.member")} />, meta: { className: "max-md:hidden" }, cell: ({ getValue }) => <Clip max="max-w-28">{getValue()}</Clip> }),
+    col.accessor((k) => appName(k.application_id), { id: "application", header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.application")} />, meta: { className: "max-md:hidden" }, cell: ({ getValue }) => <Clip max="max-w-28">{getValue()}</Clip> }),
     col.accessor(scope, {
       id: "scope",
       header: t("keys.scope"),
-      meta: { className: "min-w-48 max-lg:hidden" },
+      meta: { className: "min-w-32 max-xl:hidden" },
       cell: ({ row: { original: k }, getValue }) => (
         <span className="flex flex-wrap items-center gap-1">
           {k.admin && <Badge variant="outline">{t("keys.admin")}</Badge>}
@@ -104,7 +103,7 @@ export function Keys() {
     }),
     col.display({
       id: "concurrency",
-      meta: { className: "max-lg:hidden" },
+      meta: { className: "max-xl:hidden" },
       header: t("common.concurrency"),
       cell: ({ row: { original: k } }) => <InlineNumber zero={t("common.unlimited")} label={t("common.concurrencyLimit")} value={k.max_concurrency} save={(max_concurrency) => patch.mutateAsync({ k, body: { max_concurrency } })} />,
     }),
@@ -120,35 +119,19 @@ export function Keys() {
       meta: { align: "right" },
       cell: ({ row: { original: k } }) =>
         k.revoked_at ? null : (
-          <div className="flex justify-end gap-1">
-          <Button size="sm" variant="quiet" onClick={() => setEditing(k)}>
-            <Pencil />
-            <span className="max-sm:sr-only">{t("common.edit")}</span>
-          </Button>
-          {k.id !== me.key?.id && (
-            <Button size="sm" variant="quiet" onClick={() => setMoving([k])}>
-              <ArrowRightLeft />
-              <span className="max-sm:sr-only">{t("keys.move")}</span>
-            </Button>
-          )}
-          {k.id !== me.key?.id && (
-            <Button size="sm" variant="quiet" disabled={patch.isPending} onClick={() => patch.mutate({ k, body: { disabled: !k.disabled } })}>
-              {k.disabled ? <CircleCheck /> : <CircleSlash />}
-              <span className="max-sm:sr-only">{k.disabled ? t("keys.enableKeys") : t("keys.disableKeys")}</span>
-            </Button>
-          )}
-          {k.id !== me.key?.id && <ConfirmDialog
-            trigger={
-              <Button size="sm" variant="quietDanger">
-                <Ban />
-                <span className="max-sm:sr-only">{t("keys.revoke")}</span>
-              </Button>
+          <RowMenu
+            name={k.name || k.id}
+            onEdit={() => setEditing(k)}
+            actions={
+              k.id === me.key?.id
+                ? []
+                : [
+                    { label: t("keys.move"), icon: <ArrowRightLeft />, onSelect: () => setMoving([k]) },
+                    { label: k.disabled ? t("keys.enableKeys") : t("keys.disableKeys"), icon: k.disabled ? <CircleCheck /> : <CircleSlash />, disabled: patch.isPending, onSelect: () => patch.mutate({ k, body: { disabled: !k.disabled } }) },
+                  ]
             }
-            description={t("keys.revokeConfirm", { name: k.name || k.id })}
-            confirmLabel={t("keys.revoke")}
-            onConfirm={() => api.patch(`/weir/v1/admin/keys/${enc(k.id)}`, { revoked: true })}
-          />}
-          </div>
+            danger={k.id === me.key?.id ? undefined : { label: t("keys.revoke"), icon: <Ban />, confirm: t("keys.revokeConfirm", { name: k.name || k.id }), confirmLabel: t("keys.revoke"), onSelect: () => api.patch(`/weir/v1/admin/keys/${enc(k.id)}`, { revoked: true }) }}
+          />
         ),
     }),
   ]);
@@ -160,7 +143,7 @@ export function Keys() {
         actions={
           <>
             <ComboboxDropdown
-              className="w-48"
+              className="w-full sm:w-48"
               aria-label={t("common.member")}
               placeholder={t("keys.allMembers")}
               value={member}

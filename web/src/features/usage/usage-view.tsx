@@ -20,7 +20,7 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Hint } from "@/components/when";
 import { api, type Summary, type UsageRow } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
-import { compactMoney, count, dayAfter, days, millis, money, percent, utcDay } from "@/lib/format";
+import { compactMoney, count, dayAfter, days, millis, money, percent, utcDay, shortDay } from "@/lib/format";
 import { pivot } from "@/lib/series";
 import { Labelled, ModelMark, ProviderMark } from "@/components/brand";
 
@@ -166,7 +166,7 @@ export function UsageView({ path, groups, filter, onFilter, drill, names }: { pa
           <SelectDropdown id="usage-by" items={groupItems} value={by} onChange={(v) => onFilter({ ...filter, by: v })} />
         </Field>
         {Object.keys(scope).length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 pb-1">
+          <div className="flex flex-wrap items-center gap-2">
             {(Object.keys(scope) as Drill[]).map((d) => (
               <span key={d} className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-brand-wash pr-1.5 pl-3 text-sm">
                 <span className="text-muted-foreground">{t(`usage.by.${d}`)}</span>
@@ -181,8 +181,8 @@ export function UsageView({ path, groups, filter, onFilter, drill, names }: { pa
       </div>
       <ErrorAlert error={summary.error ?? daily.error} />
       <Figures>
-        <Figure icon={Activity} loading={summary.isPending} label={t("common.requests")} value={count(summary.data?.total_requests ?? 0)} />
-        <Figure icon={CircleDollarSign} loading={summary.isPending} label={t("common.cost")} value={money(summary.data?.total_cost ?? "0")} />
+        <Figure icon={Activity} loading={summary.isPending} label={t("common.requests")} value={count(summary.data?.total_requests ?? 0)} sub={`${shortDay(from)} – ${shortDay(to)}`} />
+        <Figure icon={CircleDollarSign} loading={summary.isPending} label={t("common.cost")} value={money(summary.data?.total_cost ?? "0")} sub={t("usage.costSub", { per: money(Number(summary.data?.total_cost ?? 0) / Math.max(1, summary.data?.total_requests ?? 0)) })} />
         <Figure
           icon={Coins}
           loading={summary.isPending}

@@ -31,7 +31,7 @@ export function Routes() {
       cell: ({ getValue }) => (
         <Link to="/routes/$name" params={{ name: getValue() }} className="group/brand inline-flex items-center gap-3 font-medium text-link hover:underline">
           <ModelMark model={getValue()} size="sm" tile className="group-hover/brand:scale-110" />
-          {getValue()}
+          <span className="whitespace-nowrap">{getValue()}</span>
         </Link>
       ),
     }),

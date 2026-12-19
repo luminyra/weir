@@ -131,6 +131,26 @@
     "signOut": "Sign out",
     "breadcrumb": "Breadcrumb"
   },
+  "accent": {
+    "label": "Theme color",
+    "description": "How the console looks in this browser. Kept in this browser only.",
+    "scheme": "Scheme",
+    "use": "Use the {{name}} theme color",
+    "sample": "Button",
+    "selected": "Selected",
+    "link": "Link",
+    "names": {
+      "butter": "Butter (weir)",
+      "ocean": "Ocean",
+      "violet": "Violet",
+      "teal": "Teal",
+      "emerald": "Emerald",
+      "orange": "Orange",
+      "pink": "Pink",
+      "graphite": "Graphite",
+      "custom": "Custom color…"
+    }
+  },
   "login": {
     "logoutError": "Sign-out failed. Check your connection and try again.",
     "title": "Sign in to weir",
@@ -140,9 +160,9 @@
     "remember": "Remember on this device",
     "submit": "Sign in",
     "rejected": "Invalid or expired credentials.",
-    "name": "Member name",
+    "name": "Username",
     "password": "Password",
-    "accountHint": "Use your member name and password. To set the first password, sign in with an admin key.",
+    "accountHint": "Sign in with your username and password. To set a first password, sign in with an admin key.",
     "byPassword": "Use a password",
     "byKey": "Use a key or Ward token",
     "required": "Enter your credentials.",
@@ -268,7 +288,8 @@
     "noRecent": "No requests yet.",
     "failed": "Failed",
     "failedShare": "{{share}} of requests",
-    "clearFilter": "Clear filter"
+    "clearFilter": "Clear filter",
+    "costSub": "{{per}} per request"
   },
   "reasons": {
     "route_queue": "Waited for upstream capacity",
@@ -302,7 +323,8 @@
     "provider_scope": "Provider not granted to the application",
     "budget": "Budget exhausted",
     "credential_lease_lost": "credential lease lost mid-stream",
-    "credential_spend_cap": "Credential reached its spend cap"
+    "credential_spend_cap": "Credential reached its spend cap",
+    "upstream": "upstream error"
   },
   "providers": {
     "description": "Upstream APIs and their credential pools. Secrets are write-only: weir seals them and never shows them again.",
@@ -560,7 +582,7 @@
     "available": "Available",
     "resting": "Resting",
     "rateLimited": "Rate limited",
-    "until": "until {{when}}",
+    "until": "back {{when}}",
     "deleteConfirm": "Delete route {{name}}? Clients asking for it get an error.",
     "settings": "Settings",
     "queue": "Capacity queue",
@@ -875,7 +897,8 @@
     "targetNote": "How each provider model of a route stands now.",
     "pickRoute": "Pick a route",
     "pickRouteNote": "Pick a route to see which of its provider models can take a request now.",
-    "pastHourNote": "Routing events in the past hour, by reason."
+    "pastHourNote": "Routing events in the past hour, by reason.",
+    "fullSub": "at their concurrency limit"
   },
   "alerts": {
     "description": "Webhooks weir calls when a provider or credential turns off, a budget or allowance runs low, or a key is about to expire.",

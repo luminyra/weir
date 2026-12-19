@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Activity, Clock, KeyRound, RefreshCw, Shuffle } from "lucide-react";
+import { Activity, Clock, KeyRound, RefreshCw, Shuffle, Route as RouteIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -14,13 +14,13 @@ import { Figure, Figures, Section } from "@/components/section";
 import { Hint, When } from "@/components/when";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty";
 import { Meter, MeterLabel } from "@/components/ui/meter";
 import { api, type CredentialCapacity, type TargetStatus, type UsageRecord } from "@/lib/api";
 import { percent, relative, time, when } from "@/lib/format";
 import { routeStatusQuery, routesQuery } from "@/lib/queries";
 import { qk } from "@/lib/query-keys";
 import { useReason } from "@/lib/reasons";
+import { EmptyState } from "@/components/empty-state";
 
 // Capacity refreshes this often while open.
 const refresh = 15_000;
@@ -49,13 +49,13 @@ export function Capacity() {
     }),
     cap.accessor((c) => c.credential ?? "", { id: "credential", header: t("common.credential"), cell: ({ getValue }) => <span className="whitespace-nowrap">{getValue() || "—"}</span> }),
     cap.display({
-      id: "inFlight",
+      id: "inFlight", meta: { wide: true },
       header: t("capacity.inFlightLimit"),
       cell: ({ row: { original: c } }) =>
         c.in_flight === undefined ? (
           <span className="text-muted-foreground">{t("capacity.untracked")}</span>
         ) : (
-          <Meter value={c.in_flight} max={c.max_concurrency}>
+          <Meter value={c.in_flight} max={c.max_concurrency} className="w-32 min-w-0 max-w-full max-sm:w-full">
             <MeterLabel>
               {c.in_flight} / {c.max_concurrency}
             </MeterLabel>
@@ -165,7 +165,7 @@ export function Capacity() {
       <ErrorAlert error={capacity.error ?? routes.error ?? targets.error ?? activity.error} className="mb-4" />
       <Figures className="mb-6">
         <Figure icon={Activity} loading={capacity.isPending} label={t("capacity.inFlight")} value={limit ? `${inFlight} / ${limit}` : "—"} sub={limit ? t("capacity.ofCapped", { share: percent(inFlight, limit) }) : t("capacity.noCapped")} />
-        <Figure icon={KeyRound} loading={capacity.isPending} label={t("capacity.fullCredentials")} value={tracked.length ? `${full} / ${tracked.length}` : "—"} tone={full > 0 ? "alert" : undefined} />
+        <Figure icon={KeyRound} loading={capacity.isPending} label={t("capacity.fullCredentials")} value={tracked.length ? `${full} / ${tracked.length}` : "—"} tone={full > 0 ? "alert" : undefined} sub={t("capacity.fullSub")} />
         <Figure icon={Shuffle} loading={activity.isPending} label={t("capacity.routingEvents")} value={events.length} sub={t("capacity.pastHour")} />
         <Figure icon={Clock} label={t("capacity.asOf")} value={capacity.data?.as_of ? when(capacity.data.as_of) : "—"} sub={t("capacity.refreshes")} />
       </Figures>
@@ -184,11 +184,7 @@ export function Capacity() {
             {route ? (
               <DataTable key={route} columns={targetColumns} rowId={(r) => [r.provider, r.model, r.credential, ...(r.via ?? [])].join("/")} data={targets.data?.status} loading={targets.isPending} empty={t("capacity.noTargets")} />
             ) : (
-              <Empty className="py-8">
-                <EmptyHeader>
-                  <EmptyDescription>{t("capacity.pickRouteNote")}</EmptyDescription>
-                </EmptyHeader>
-              </Empty>
+              <EmptyState icon={RouteIcon}>{t("capacity.pickRouteNote")}</EmptyState>
             )}
           </Section>
           <Section className="lg:col-span-5" title={t("capacity.whyPassedOver")} description={t("capacity.pastHourNote")}>

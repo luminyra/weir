@@ -2,7 +2,7 @@ import { type FormError, fromRows, isNumber, type KV, row, rowId, splitList, toR
 
 // The APIs weir speaks: what an endpoint serves and what a rewrite rule
 // may be limited to.
-export const dialects = ["openai", "responses", "anthropic", "gemini", "rerank"] as const;
+export const dialects = ["openai", "responses", "anthropic", "gemini", "rerank", "decisions"] as const;
 
 // The changes a rule can make, in the order weir applies them.
 export const actions = ["remove", "default", "set", "cap", "headers", "autoCache"] as const;

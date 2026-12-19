@@ -78,3 +78,7 @@ export function brandOfModel(model?: string): string | undefined {
 
 // The marks in one color, drawn in ink, which the dark scheme inverts.
 export const monochrome = new Set(["anthropic", "grok", "groq", "jina", "kimi", "moonshot", "ollama", "openai", "xai", "yi"]);
+
+// The colored marks too dark to read on the dark scheme's card: their
+// tiles turn light there.
+export const dimInDark = new Set(["zhipu", "wenxin", "voyage", "qwen", "doubao"]);

@@ -22,11 +22,12 @@ import { Input } from "@/components/ui/input";
 import { useSession } from "@/context/session";
 import { LimitMeter, useWindowName } from "@/features/budgets/limits";
 import { KeyState } from "@/features/keys/key-state";
-import { Profile } from "@/features/me/profile";
+import { Appearance, Profile } from "@/features/me/profile";
 import { type Grouping, groupings, UsageView } from "@/features/usage/usage-view";
 import { api, type Budget, enc, type Key } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import { relative } from "@/lib/format";
+import { Clip } from "@/components/when";
 
 const page = getRouteApi("/me");
 
@@ -55,7 +56,7 @@ export function Me() {
   };
   const col = columns<Key>();
   const cols = col.columns([
-    col.accessor("name", { header: t("common.name"), cell: ({ getValue }) => <span className="font-medium">{getValue() || "—"}</span> }),
+    col.accessor("name", { header: t("common.name"), cell: ({ getValue }) => <Clip max="max-w-64" className="font-medium">{getValue() || "—"}</Clip> }),
     col.accessor("id", { header: "ID", cell: ({ getValue }) => <code className="font-mono text-xs text-muted-foreground">{getValue()}</code> }),
     col.display({ id: "lastUsed", header: t("keys.lastUsed"), cell: ({ row: { original: k } }) => <span className="whitespace-nowrap text-muted-foreground">{k.last_used_at ? relative(k.last_used_at) : t("keys.never")}</span> }),
     col.display({ id: "state", header: t("common.state"), cell: ({ row }) => <KeyState k={row.original} /> }),
@@ -84,12 +85,14 @@ export function Me() {
       <ErrorAlert error={keys.error ?? budgets.error} className="mb-4" />
       <Profile />
       <div className="h-6" />
+      <Appearance />
+      <div className="h-6" />
       <div className={(budgets.data?.length ?? 0) > 0 ? "grid gap-6 lg:grid-cols-12" : "grid"}>
         <Section flush className="lg:col-span-7" title={t("me.keys")} action={<CreateKey onCreated={setSecret} />}>
           <DataTable columns={cols} rowId={(k) => k.id} data={keys.data} loading={keys.isPending} />
         </Section>
         {(budgets.data?.length ?? 0) > 0 && (
-          <Section className="lg:col-span-5" title={t("me.budgets")}>
+          <Section className="self-start lg:col-span-5" title={t("me.budgets")}>
             <div className="flex flex-col gap-4">{budgets.data?.flatMap((b) => b.limits.map((l) => <LimitMeter key={b.subject + l.window} limit={l} label={`${subject(b)}, ${windowName(l.window)}`} />))}</div>
           </Section>
         )}

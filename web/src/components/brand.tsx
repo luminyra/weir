@@ -4,7 +4,7 @@ import { cn } from "cn";
 
 import { useSession } from "@/context/session";
 import { providersQuery } from "@/lib/queries";
-import { brandOfModel, brandOfPreset, monochrome } from "@/lib/brands";
+import { brandOfModel, brandOfPreset, dimInDark, monochrome } from "@/lib/brands";
 
 // The vendors' marks, from LobeHub's icon set (scripts/brands.sh). Vite
 // emits each as a file, or a data: URL when small; the CSP's img-src
@@ -24,14 +24,14 @@ export type BrandSize = keyof typeof sizes;
 export function BrandMark({ brand, name, size = "sm", tile, className }: { brand?: string; name?: string; size?: BrandSize; tile?: boolean; className?: string }) {
   const src = brand ? url(brand) : undefined;
   const mark = src ? (
-    <img src={src} alt="" aria-hidden="true" draggable={false} className={cn("shrink-0 select-none", sizes[size], monochrome.has(brand!) && "dark:invert dark:hue-rotate-180", !tile && className)} />
+    <img src={src} alt="" aria-hidden="true" draggable={false} className={cn("shrink-0 select-none", sizes[size], monochrome.has(brand!) && "dark:invert dark:hue-rotate-180", !tile && dimInDark.has(brand!) && "dark:rounded-[30%] dark:bg-white/85 dark:p-px", !tile && className)} />
   ) : (
     <span aria-hidden="true" className={cn("grid shrink-0 place-items-center rounded-[30%] bg-muted font-semibold text-muted-foreground uppercase", sizes[size], size === "lg" ? "text-sm" : "text-[0.6rem]", !tile && className)}>
       {(name ?? "?").replace(/^[^a-z0-9]+/i, "").charAt(0) || "?"}
     </span>
   );
   if (!tile) return mark;
-  return <span className={cn("grid shrink-0 place-items-center bg-card shadow-soft ring-1 ring-border transition-transform duration-300 ease-out", tiles[size], className)}>{mark}</span>;
+  return <span className={cn("grid shrink-0 place-items-center bg-card shadow-soft ring-1 ring-border", src && dimInDark.has(brand!) && "dark:bg-white/90", "transition-transform duration-300 ease-out", tiles[size], className)}>{mark}</span>;
 }
 
 // PresetMark is the mark of a provider preset.

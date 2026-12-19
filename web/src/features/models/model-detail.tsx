@@ -82,7 +82,7 @@ export function ModelDetail() {
         }
       />
       <Figures className="mb-6 lg:grid-cols-3">
-        <Figure icon={Activity} loading={usage.isPending} label={t("traffic.requests", { count: span })} value={count(requests)} />
+        <Figure icon={Activity} loading={usage.isPending} label={t("common.requests")} value={count(requests)} sub={t("range.last", { count: span })} />
         <Figure icon={CircleDollarSign} loading={usage.isPending} label={t("common.cost")} value={money(cost)} />
         <Figure icon={Timer} loading={usage.isPending} label={t("overview.medianDuration")} value={p50 ? millis(p50) : "—"} />
       </Figures>

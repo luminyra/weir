@@ -69,7 +69,7 @@ export function Credentials({ provider, path, platform }: { provider: Provider; 
     col.display({ id: "interval", header: t("providers.minInterval"), cell: ({ row: { original: c } }) => <InlineNumber label={t("providers.minInterval")} value={c.min_interval_ms} max={3600000} save={(min_interval_ms) => save(c, { min_interval_ms })} /> }),
     col.display({ id: "searchInterval", header: t("providers.searchInterval"), meta: { className: "max-2xl:hidden" }, cell: ({ row: { original: c } }) => <InlineNumber label={t("providers.searchInterval")} value={c.search_min_interval_ms} max={3600000} save={(search_min_interval_ms) => save(c, { search_min_interval_ms })} /> }),
     col.display({ id: "priceRate", header: t("providers.priceRate"), cell: ({ row: { original: c } }) => <InlineDecimal label={t("providers.priceRate")} value={c.price_rate ?? ""} placeholder="1×" suffix="×" valid={isRate} save={(price_rate) => save(c, { price_rate })} /> }),
-    col.display({ id: "spendCap", header: t("providers.spendCap"), cell: ({ row: { original: c } }) => <CapCell credential={c} onEdit={() => setCapping(c)} /> }),
+    col.display({ id: "spendCap", meta: { wide: true }, header: t("providers.spendCap"), cell: ({ row: { original: c } }) => <CapCell credential={c} onEdit={() => setCapping(c)} /> }),
     col.display({
       id: "state",
       header: t("common.state"),
@@ -81,7 +81,7 @@ export function Credentials({ provider, path, platform }: { provider: Provider; 
             <span className="text-xs text-muted-foreground">{c.disabled_reason}</span>
           </span>
         ) : (
-          <span className="text-muted-foreground">{t("common.on")}</span>
+          <Badge variant="success">{t("common.on")}</Badge>
         ),
     }),
     col.display({

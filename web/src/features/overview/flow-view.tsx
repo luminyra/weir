@@ -136,8 +136,8 @@ function FlowChart({ flow, width }: { flow: Flow; width: number }) {
                   transition={{ duration: 0.4, ease, delay: n.column * 0.35 }}
                   style={{ transformOrigin: `${x}px ${n.y + n.height / 2}px` }}
                 />
-                <text x={tx} y={n.y + n.height / 2} dy="0.35em" textAnchor={anchor} className="[paint-order:stroke] fill-foreground stroke-card stroke-[4px] text-[13px] [stroke-linejoin:round]">
-                  <tspan className={cn(n.key === other && "fill-muted-foreground", active === n.id && "font-semibold")}>{truncate(n.label, width >= 960 ? 22 : 16)}</tspan>
+                <text x={tx} y={n.y + n.height / 2} dy="0.35em" textAnchor={anchor} className={cn("[paint-order:stroke] fill-foreground stroke-card text-[13px] [stroke-linejoin:round]", n.column === 1 ? "stroke-[7px]" : "stroke-[4px]")}>
+                  <tspan className={cn(n.key === other && "fill-muted-foreground", active === n.id && "font-semibold")}>{truncate(n.label, n.column === 1 ? (width >= 960 ? 18 : 14) : width >= 960 ? 22 : 16)}</tspan>
                   <tspan dx={6} className="fill-muted-foreground text-xs tabular-nums">
                     {count(n.requests)}
                   </tspan>

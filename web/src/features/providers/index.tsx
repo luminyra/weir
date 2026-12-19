@@ -115,8 +115,9 @@ export function ProviderState({ p }: { p: Provider }) {
 }
 
 const custom = "custom";
-// A custom endpoint serves a chat API; rerank is added in its settings.
-const dialects = allDialects.filter((d) => d !== "rerank");
+// A custom endpoint serves a chat API; rerank and decisions are added in its
+// settings.
+const dialects = allDialects.filter((d) => d !== "rerank" && d !== "decisions");
 
 const createSchema = z
   .object({

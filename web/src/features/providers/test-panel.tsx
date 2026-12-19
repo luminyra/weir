@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { ErrorAlert } from "@/components/error-alert";
 import { FormField } from "@/components/form-field";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { Section } from "@/components/section";
 import { SelectDropdown } from "@/components/select-dropdown";
 import { Badge } from "@/components/ui/badge";
@@ -75,10 +76,15 @@ export function TestPanel({ path, preset, credentials, auto, onAuto, rerun = 0 }
               {(field) => <SelectDropdown id={field.id} value={field.value} onChange={field.onChange} items={[{ value: "", label: t("providers.any") }, ...credentials.map((c) => ({ value: c.label, label: c.label }))]} />}
             </FormField>
           )}
-          <Button type="submit" variant="outline" className="sm:mt-[1.875rem]" disabled={test.isPending}>
-            {test.isPending ? <Spinner data-icon="inline-start" /> : <FlaskConical data-icon="inline-start" />}
-            {test.isPending ? t("providers.testing") : t("providers.sendTest")}
-          </Button>
+          {/* An empty label keeps the button on the fields' row, however
+              tall a label renders. */}
+          <Field className="w-auto">
+            <FieldLabel aria-hidden="true" className="max-sm:hidden"> </FieldLabel>
+            <Button type="submit" variant="outline" disabled={test.isPending}>
+              {test.isPending ? <Spinner data-icon="inline-start" /> : <FlaskConical data-icon="inline-start" />}
+              {test.isPending ? t("providers.testing") : t("providers.sendTest")}
+            </Button>
+          </Field>
         </form>
         <ErrorAlert error={test.error} />
         {test.data && (

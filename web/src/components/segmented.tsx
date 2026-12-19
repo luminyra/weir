@@ -17,7 +17,7 @@ export interface SegmentedItem<T extends string> {
 export function Segmented<T extends string>({ items, value, onChange, label, className }: { items: SegmentedItem<T>[]; value: T | undefined; onChange: (value: T) => void; label: string; className?: string }) {
   const pill = useId();
   return (
-    <ToggleGroup aria-label={label} value={value ? [value] : []} onValueChange={(v) => v[0] && onChange(v[0] as T)} className={cn("inline-flex h-9 w-fit shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5", className)}>
+    <ToggleGroup aria-label={label} value={value ? [value] : []} onValueChange={(v) => v[0] && onChange(v[0] as T)} className={cn("inline-flex h-10 w-fit shrink-0 items-center gap-0.5 rounded-lg bg-muted p-1", className)}>
       {items.map((item) => {
         const on = item.value === value;
         return (

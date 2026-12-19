@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Activity, Network, Pencil, Plus, Trash2 } from "lucide-react";
+import { Activity, Network, Pencil, Plus, Server, Timer, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -61,7 +61,7 @@ export function Proxies() {
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <Badge variant="outline" className="font-mono uppercase">{new URL(p.url).protocol.replace(":", "")}</Badge>
           <code className="font-mono text-[13px] whitespace-nowrap">{new URL(p.url).host}</code>
-          {p.username && <span className="text-xs whitespace-nowrap text-muted-foreground">{t("proxies.as", { user: p.username })}</span>}
+          {p.username && <span className="block max-w-32 truncate text-xs text-muted-foreground" title={p.username}>{t("proxies.as", { user: p.username })}</span>}
         </span>
       ),
     }),
@@ -81,7 +81,7 @@ export function Proxies() {
           </span>
         ),
     }),
-    col.display({ id: "check", header: t("proxies.lastTest"), cell: ({ row: { original: p } }) => <TestCell proxy={p} /> }),
+    col.display({ id: "check", meta: { wide: true }, header: t("proxies.lastTest"), cell: ({ row: { original: p } }) => <TestCell proxy={p} /> }),
     col.display({
       id: "actions",
       meta: { align: "right" },
@@ -121,8 +121,8 @@ export function Proxies() {
       <Figures className="mb-6">
         <Figure label={t("proxies.count")} icon={Network} value={all.length} sub={t("proxies.inUse", { count: all.filter((p) => p.providers.length).length })} loading={list.isPending} />
         <Figure label={t("proxies.reachable")} icon={Activity} value={tested.length ? `${up.length} / ${tested.length}` : "—"} sub={t("proxies.ofTested")} tone={up.length < tested.length ? "alert" : undefined} loading={list.isPending} />
-        <Figure label={t("proxies.latency")} icon={Activity} value={latencies.length ? `${Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length)} ms` : "—"} sub={t("proxies.average")} loading={list.isPending} />
-        <Figure label={t("proxies.providersBehind")} icon={Network} value={all.reduce((n, p) => n + p.providers.length, 0)} sub={t("proxies.providersSub")} loading={list.isPending} />
+        <Figure label={t("proxies.latency")} icon={Timer} value={latencies.length ? `${Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length)} ms` : "—"} sub={t("proxies.average")} loading={list.isPending} />
+        <Figure label={t("proxies.providersBehind")} icon={Server} value={all.reduce((n, p) => n + p.providers.length, 0)} sub={t("proxies.providersSub")} loading={list.isPending} />
       </Figures>
       <Card className="py-0">
         <DataTable columns={cols} rowId={(p) => p.id} data={list.data} loading={list.isPending} search={t("common.search")} empty={t("proxies.empty")} sorting={[{ id: "name", desc: false }]} />
@@ -148,7 +148,7 @@ function Health({ check }: { check?: ProxyCheck }) {
 // Outcome says what a test found in a line.
 function Outcome({ check }: { check: ProxyCheck }) {
   const { t } = useTranslation();
-  if (!check.ok) return <span className="line-clamp-2 max-w-72 text-destructive" title={check.error}>{check.error ?? t("common.failed")}</span>;
+  if (!check.ok) return <span className="line-clamp-2 max-w-72 text-destructive max-sm:max-w-none" title={check.error}>{check.error ?? t("common.failed")}</span>;
   return (
     <span className="flex flex-wrap items-center gap-x-2 tabular-nums">
       <span className="font-medium text-success">{check.latency_ms} ms</span>

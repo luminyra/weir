@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ease } from "@/components/motion";
-import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty";
+import { EmptyState } from "@/components/empty-state";
 
 export interface Share {
   key: string;
@@ -22,11 +22,7 @@ export function BarList({ items, format, empty }: { items: Share[]; format: (v: 
   const max = Math.max(0, ...items.map((i) => i.value));
   if (max === 0) {
     return (
-      <Empty className="py-10">
-        <EmptyHeader>
-          <EmptyDescription>{empty ?? t("common.nothingHere")}</EmptyDescription>
-        </EmptyHeader>
-      </Empty>
+      <EmptyState>{empty ?? t("common.nothingHere")}</EmptyState>
     );
   }
   return (

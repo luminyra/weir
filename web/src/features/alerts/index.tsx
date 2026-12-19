@@ -44,11 +44,11 @@ export function Alerts() {
   };
   const col = columns<Alert>();
   const cols = col.columns([
-    col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.name")} />, cell: ({ getValue }) => <span className="font-medium">{getValue()}</span> }),
+    col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.name")} />, cell: ({ getValue }) => <span className="font-medium whitespace-nowrap">{getValue()}</span> }),
     col.accessor("format", { header: t("alerts.format"), cell: ({ getValue }) => <span>{getValue()}</span> }),
-    col.accessor((a) => a.url.replace(/(\?|#).*/, "…"), { id: "url", header: "URL", cell: ({ getValue }) => <code className="font-mono text-[13px] break-all">{getValue()}</code> }),
+    col.accessor((a) => a.url.replace(/(\?|#).*/, "…"), { id: "url", header: "URL", cell: ({ getValue }) => <code className="block max-w-80 truncate font-mono text-[13px]" title={getValue()}>{getValue()}</code> }),
     col.accessor((a) => (a.events?.length ? a.events.join(", ") : t("alerts.all")), { id: "events", header: t("alerts.events"), cell: ({ getValue }) => <span className="text-muted-foreground">{getValue()}</span> }),
-    col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: a } }) => (a.disabled ? <Badge variant="destructive">{t("common.off")}</Badge> : <span className="text-muted-foreground">{t("common.on")}</span>) }),
+    col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: a } }) => (a.disabled ? <Badge variant="destructive">{t("common.off")}</Badge> : <Badge variant="success">{t("common.on")}</Badge>) }),
     col.display({
       id: "actions",
       meta: { align: "right" },

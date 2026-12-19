@@ -27,11 +27,11 @@ export function LimitMeter({ limit: l, label }: { limit: Limit; label: string })
   const { t } = useTranslation();
   return (
     <Meter value={spentOf(l)} max={Number(l.max)}>
-      <MeterLabel>
-        <span className="truncate">{label}</span>
-        <span className="shrink-0">
-          {money(l.spent)}
-          {Number(l.reserved) > 0 && ` (+${money(l.reserved)} ${t("budgets.reserved")})`} / {money(l.max)}
+      <MeterLabel className="flex-wrap gap-x-3 gap-y-0.5">
+        <span className="min-w-0 truncate">{label}</span>
+        <span className="ml-auto text-right">
+          {money(l.spent)} / {money(l.max)}
+          {Number(l.reserved) > 0 && <span className="text-muted-foreground"> · +{money(l.reserved)} {t("budgets.reserved")}</span>}
         </span>
       </MeterLabel>
     </Meter>

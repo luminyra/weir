@@ -1,3 +1,4 @@
+import { ChartNoAxesColumn } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useId } from "react";
 import { useTranslation } from "react-i18next";
@@ -5,9 +6,9 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, X
 
 import { ease } from "@/components/motion";
 import { type ChartConfig, ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
-import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { shortDay } from "@/lib/format";
+import { EmptyState } from "@/components/empty-state";
 
 // The console's charts: shadcn's chart container over Recharts, drawn with
 // the theme's tokens and revealed left to right by Motion (Recharts' own
@@ -44,12 +45,16 @@ export function TimeChart({
   syncId,
   axis = true,
   legend = series.length > 1,
+  unit,
 }: {
   data: Row[];
   series: Series[];
   kind?: "area" | "bar" | "line";
   stacked?: boolean;
   format: (v: number) => string;
+  // unit, when "ms", writes the value axis in one unit: all seconds once
+  // the top passes a second, rather than "1.1 s, 550 ms".
+  unit?: "ms";
   height?: number;
   loading?: boolean;
   empty?: ReactNode;
@@ -67,21 +72,25 @@ export function TimeChart({
   if (loading && data.length === 0) return <Skeleton className="w-full" style={{ height }} />;
   if (series.length === 0 || data.every((r) => series.every((s) => !Number(r[s.key])))) {
     return (
-      <Empty className="p-0" style={{ height }}>
-        <EmptyHeader>
-          <EmptyDescription>{empty ?? t("common.nothingInRange")}</EmptyDescription>
-        </EmptyHeader>
-      </Empty>
+      <EmptyState icon={ChartNoAxesColumn} className="p-0" style={{ height }}>
+        {empty ?? t("common.nothingInRange")}
+      </EmptyState>
     );
   }
   // Legends and tooltips list the series in their order, not by name.
   const order = series.map((s) => s.key);
   const config: ChartConfig = Object.fromEntries(series.map((s) => [s.key, { label: s.label, color: s.color }]));
-  const margin = { top: 4, right: 4, bottom: 0, left: 0 };
+  // Room on the right for the last day's label, which centers on its bar.
+  const margin = { top: 4, right: 20, bottom: 0, left: 0 };
+  const top = Math.max(0, ...data.flatMap((d) => series.map((x) => Number(d[x.key] ?? 0))));
+  const axisFormat = unit === "ms" && top >= 1000 ? (v: number) => `${Number((v / 1000).toFixed(1))} s` : format;
   const chrome = [
     <CartesianGrid key="grid" vertical={false} stroke="var(--chart-grid)" />,
-    <XAxis key="x" dataKey="x" hide={!axis} tickFormatter={(v: string) => shortDay(v)} tickLine={false} axisLine={{ stroke: "var(--border)" }} minTickGap={24} tickMargin={8} />,
-    <YAxis key="y" tickFormatter={(v: number) => (v === 0 ? "0" : format(v))} tickLine={false} axisLine={false} width={56} allowDecimals={false} tickCount={height < 120 ? 3 : 5} />,
+    // Every chart over the same days marks the same days: every nth,
+    // counted back from the last, so charts side by side agree.
+    <XAxis key="x" dataKey="x" hide={!axis} ticks={dayTicks(data.map((d) => String(d.x)))} interval={0} tickFormatter={(v: string) => shortDay(v)} tickLine={false} axisLine={{ stroke: "var(--border)" }} tickMargin={8} />,
+    // Round steps, in one unit along the axis (2 s, 1.5 s, 1 s, 0.5 s).
+    <YAxis key="y" tickFormatter={(v: number) => (v === 0 ? "0" : axisFormat(v))} tickLine={false} axisLine={false} width={56} allowDecimals={false} tickCount={height < 120 ? 3 : 5} niceTicks="snap125" />,
     <ChartTooltip
       key="tip"
       cursor={kind === "bar" ? { fill: "var(--muted)", opacity: 0.6 } : { stroke: "var(--chart-other)", strokeWidth: 1 }}
@@ -151,4 +160,11 @@ export function TimeChart({
       </ChartContainer>
     </motion.div>
   );
+}
+
+// dayTicks picks about six days to label, every nth back from the last.
+export function dayTicks(xs: string[]): string[] {
+  if (xs.length <= 5) return xs;
+  const step = Math.ceil(xs.length / 5);
+  return xs.filter((_, i) => (xs.length - 1 - i) % step === 0);
 }

@@ -79,8 +79,8 @@ export function KnownModels({ onOverride }: { onOverride: (m: Model) => void }) 
       cell: ({ row: { original: m } }) => (
         <div className="group/brand flex min-w-0 items-center gap-3">
           <BrandMark brand={brandOfModel(m.model) ?? brandOfPreset(m.preset)} name={m.model} size="md" tile className="group-hover/brand:scale-110" />
-          <div className="flex min-w-0 flex-col">
-          <Link to="/models/$name" params={{ name: m.model }} className="font-medium text-link hover:underline">
+          <div className="flex max-w-52 min-w-0 flex-col">
+          <Link to="/models/$name" params={{ name: m.model }} title={m.model} className="truncate font-medium text-link hover:underline">
             {m.model}
           </Link>
           <span className="truncate text-xs text-muted-foreground">{[m.info.name && m.info.name !== m.model ? m.info.name : "", m.kind ?? ""].filter(Boolean).join(" · ") || " "}</span>
@@ -94,7 +94,7 @@ export function KnownModels({ onOverride }: { onOverride: (m: Model) => void }) 
     col.accessor(sortPrice("cache_read_tokens"), {
       id: "cacheRead",
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("models.cacheReadPerM")} />,
-      meta: { align: "right" },
+      meta: { align: "right", className: "max-2xl:hidden" },
       cell: ({ row }) => price(row.original, "cache_read_tokens"),
     }),
     col.accessor((m) => m.info.context ?? 0, { id: "context", header: ({ column }) => <DataTableColumnHeader column={column} title={t("models.context")} />, meta: { align: "right" }, cell: ({ getValue }) => (getValue() ? tokens(getValue()) : "—") }),
@@ -104,7 +104,7 @@ export function KnownModels({ onOverride }: { onOverride: (m: Model) => void }) 
       cell: ({ row: { original: m } }) =>
         m.price_source ? (
           <Hint content={m.price_source === "preset" ? t("models.checked", { day: m.checked }) : t("models.wins")}>
-            {m.price_source === "preset" ? <span className="text-muted-foreground">{t(`models.sources.${m.price_source}`)}</span> : <Badge variant={sources[m.price_source]}>{t(`models.sources.${m.price_source}`)}</Badge>}
+            <Badge variant={sources[m.price_source]}>{t(`models.sources.${m.price_source}`)}</Badge>
           </Hint>
         ) : (
           <Badge variant="warning">{t("common.unpriced")}</Badge>
@@ -115,9 +115,9 @@ export function KnownModels({ onOverride }: { onOverride: (m: Model) => void }) 
       header: t("nav.pages.routes"),
       cell: ({ row: { original: m } }) =>
         m.routes?.length ? (
-          <span className="flex flex-wrap gap-1">
+          <span className="flex max-w-36 flex-col gap-0.5">
             {m.routes.map((r) => (
-              <span key={r}>
+              <span key={r} title={r} className="truncate">
                 {r}
               </span>
             ))}

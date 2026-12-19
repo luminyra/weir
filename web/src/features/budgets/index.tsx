@@ -1,10 +1,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Gauge, Pencil, PiggyBank, Plus, Trash2, TriangleAlert, X } from "lucide-react";
+import { Download, Gauge, PiggyBank, Plus, Trash2, TriangleAlert, X, Boxes, FolderKanban, KeyRound, type LucideIcon, UserRound } from "lucide-react";
 import { useState } from "react";
 import { type Control, useFieldArray, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
+
+import { TitleCell } from "@/components/cells";
 
 import { ComboboxDropdown } from "@/components/combobox-dropdown";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -20,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { RowMenu } from "@/components/row-menu";
 import { api, type Budget, enc } from "@/lib/api";
 import { runAll } from "@/lib/bulk";
 import { csv, download } from "@/lib/csv";
@@ -33,6 +36,9 @@ import { isWindow, LimitMeter, spentOf, useWindowName, windows } from "./limits"
 const kinds = ["member", "key", "application", "project"] as const;
 
 type Kind = (typeof kinds)[number];
+
+// kindIcons mark what a budget is for.
+const kindIcons: Record<string, LucideIcon> = { member: UserRound, key: KeyRound, application: Boxes, project: FolderKanban };
 
 const kindOf = (subject: string) => subject.split(":")[0];
 const nameOf = (b: Budget) => b.name ?? b.subject.split(":")[1];
@@ -63,16 +69,13 @@ export function Budgets() {
       id: "who",
       header: t("budgets.who"),
       cell: ({ row: { original: b } }) => (
-        <span className="flex items-center gap-2">
-          <span className="text-muted-foreground">{kindName(kindOf(b.subject))}</span>
-          <span className="font-medium">{nameOf(b)}</span>
-        </span>
+        <TitleCell icon={kindIcons[kindOf(b.subject)] ?? PiggyBank} title={nameOf(b)} sub={kindName(kindOf(b.subject))} />
       ),
     }),
     col.display({
       id: "limits",
       header: t("budgets.limits"),
-      meta: { className: "w-1/2" },
+      meta: { className: "w-1/2 min-w-52", wide: true },
       cell: ({ row: { original: b } }) => (
         <div className="flex flex-col gap-2 py-1">
           {b.limits.map((l) => (
@@ -85,23 +88,7 @@ export function Budgets() {
       id: "actions",
       meta: { align: "right" },
       cell: ({ row: { original: b } }) => (
-        <div className="flex justify-end gap-1.5">
-          <Button size="sm" variant="quiet" onClick={() => edit(b)}>
-            <Pencil />
-            {t("common.edit")}
-          </Button>
-          <ConfirmDialog
-            trigger={
-              <Button size="sm" variant="quietDanger">
-                <Trash2 />
-                {t("common.remove")}
-              </Button>
-            }
-            description={t("budgets.removeConfirm")}
-            confirmLabel={t("common.remove")}
-            onConfirm={() => api.del(`/weir/v1/admin/budgets/${enc(b.subject)}`)}
-          />
-        </div>
+        <RowMenu name={nameOf(b)} onEdit={() => edit(b)} danger={{ label: t("common.remove"), icon: <Trash2 />, confirm: t("budgets.removeConfirm"), confirmLabel: t("common.remove"), onSelect: () => api.del(`/weir/v1/admin/budgets/${enc(b.subject)}`) }} />
       ),
     }),
   ]);

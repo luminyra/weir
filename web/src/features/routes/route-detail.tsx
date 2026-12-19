@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
-import { Pencil, RefreshCw, Trash2, Wand2 } from "lucide-react";
+import { Pencil, RefreshCw, Route as RouteIcon, Trash2, Wand2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -102,23 +102,26 @@ export function RouteDetail() {
             </Section>
             <Section flush title={t("routes.targets")} description={t("routes.targetsNote")}>
                 <Table>
-                  <TableHeader>
+                  <TableHeader className="max-sm:hidden">
                     <TableRow className="border-y hover:bg-transparent">
                       <TableHead className="h-11 pl-6 text-xs font-medium text-muted-foreground">{t("routes.target")}</TableHead>
                       {showPriority && <TableHead className="h-11 text-right text-xs font-medium text-muted-foreground">{t("routes.priority")}</TableHead>}
                       {showWeight && <TableHead className="h-11 pr-6 text-right text-xs font-medium text-muted-foreground">{t("routes.weight")}</TableHead>}
                     </TableRow>
                   </TableHeader>
-                  <TableBody>
+                  <TableBody className="max-sm:border-t">
                     {targets.map((x, i) => (
                       <TableRow key={i}>
-                        <TableCell className="py-3 pl-6">
+                        <TableCell className="py-3 pl-6 max-sm:pr-4 max-sm:pl-4">
                           {x.route ? (
-                            <Link to="/routes/$name" params={{ name: x.route }} className="font-medium text-link hover:underline">
-                              {t("routes.toRoute", { name: x.route })}
-                            </Link>
-                          ) : (
                             <span className="inline-flex items-center gap-2">
+                              <RouteIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                              <Link to="/routes/$name" params={{ name: x.route }} className="text-link hover:underline">
+                                {t("routes.toRoute", { name: x.route })}
+                              </Link>
+                            </span>
+                          ) : (
+                            <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                               <ModelMark model={x.model} provider={x.provider} size="sm" />
                               <Link to="/providers/$name" params={{ name: x.provider ?? "" }} className="text-muted-foreground hover:text-foreground hover:underline">
                                 {x.provider}
@@ -127,9 +130,15 @@ export function RouteDetail() {
                               <span className="font-medium">{x.model}</span>
                             </span>
                           )}
+                          {(showPriority || showWeight) && (
+                            <span className="mt-1 flex gap-3 pl-6 text-xs text-muted-foreground tabular-nums sm:hidden">
+                              {showPriority && <span>{t("routes.priority")} {x.priority ?? 0}</span>}
+                              {showWeight && <span>{t("routes.weight")} {x.weight ?? "—"}</span>}
+                            </span>
+                          )}
                         </TableCell>
-                        {showPriority && <TableCell className="py-3 text-right tabular-nums">{x.priority ?? 0}</TableCell>}
-                        {showWeight && <TableCell className="py-3 pr-6 text-right tabular-nums">{x.weight ?? "—"}</TableCell>}
+                        {showPriority && <TableCell className="py-3 text-right max-sm:hidden tabular-nums">{x.priority ?? 0}</TableCell>}
+                        {showWeight && <TableCell className="py-3 pr-6 text-right max-sm:hidden tabular-nums">{x.weight ?? "—"}</TableCell>}
                       </TableRow>
                     ))}
                   </TableBody>
@@ -176,9 +185,12 @@ export function RouteDetail() {
                             {s.via?.length ? <span>{t("routes.viaRoutes", { via: s.via.join(" → ") })}</span> : null}
                             {s.ttft_ms ? <span>{t("routes.ttftValue", { value: s.ttft_ms })}</span> : null}
                             {s.tokens_per_second ? <span>{t("routes.tpsValue", { value: s.tokens_per_second.toFixed(0) })}</span> : null}
-                            {s.unavailable_reason && <span>{reason(s.unavailable_reason)}</span>}
+                            {(s.unavailable_reason || s.cooling_until) && (
+                              <span className="whitespace-nowrap">
+                                {[s.unavailable_reason && reason(s.unavailable_reason), s.cooling_until && t("routes.until", { when: relative(s.cooling_until) })].filter(Boolean).join(" · ")}
+                              </span>
+                            )}
                             {s.rate_limited && <span>{t("routes.rateLimited")}</span>}
-                            {s.cooling_until && <span>{t("routes.until", { when: relative(s.cooling_until) })}</span>}
                           </p>
                         )}
                       </li>

@@ -9,9 +9,11 @@ export function money(v: string | number | undefined): string {
 
 export function count(n: number | undefined): string {
   if (n === undefined) return "—";
-  if (Math.abs(n) >= 1e9) return (n / 1e9).toFixed(1) + "B";
-  if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(1) + "M";
-  if (Math.abs(n) >= 1e4) return (n / 1e3).toFixed(1) + "k";
+  // One decimal at most, and none when it is zero: 45M, 1.2M, 32k.
+  const short = (v: number, unit: string) => Number(v.toFixed(1)).toString() + unit;
+  if (Math.abs(n) >= 1e9) return short(n / 1e9, "B");
+  if (Math.abs(n) >= 1e6) return short(n / 1e6, "M");
+  if (Math.abs(n) >= 1e4) return short(n / 1e3, "k");
   return n.toLocaleString();
 }
 
