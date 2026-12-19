@@ -354,7 +354,26 @@ or with weir's extension member `weir_web_search`, which every API takes and whi
 | `context_size` | `low`, `medium` or `high` | OpenAI `search_context_size` |
 | `raw` | return the vendor's own payloads (also `X-Weir-Web-Search-Raw: 1`) | — |
 
-An option a vendor has no place for is not sent. Because measurement depends on it, a request with `weir_web_search` goes only to providers that search natively: a target that cannot is left out, and when none is left the client gets 400 naming why for each (`web_search_unsupported`, `web_search_rejected`, `web_search_off`, `web_search_stateful`, `web_search_no_endpoint`), which the usage log records as the error kind. weir never runs a search of its own for a vendor that has none, and never silently answers without searching: a loop whose model answered without the search that `force` required fails with 502.
+An option a vendor has no place for is not sent. Because measurement depends on it, a request with `weir_web_search` goes only to providers that search natively: a target that cannot is left out, and when none is left the client gets 400 naming why for each, which the usage log records as the error kind. weir never runs a search of its own for a vendor that has none, and never silently answers without searching: a loop whose model answered without the search that `force` required fails with 502.
+
+**Errors.** These errors carry a machine-readable code in the client API's own error shape, and the member `weir_web_search` in the error object with the code and, for a refusal, each target left out with its reason:
+
+| Code | Status | Means |
+| --- | --- | --- |
+| `web_search_unsupported` | 400 | the provider has no native search, or its adapter is unknown |
+| `web_search_rejected` | 400 | the provider's or route's `web_search` mode is `reject` |
+| `web_search_off` | 400 | the mode is `off` and `weir_web_search.force` is true |
+| `web_search_stateful` | 400 | a stored Responses conversation, and the adapter speaks another API |
+| `web_search_no_endpoint` | 400 | the provider lacks the endpoint its adapter needs, or it cannot serve the model |
+| `web_search_missing` | 502 | a loop vendor (`kimi`, `kimi-search`, `deepseek`) answered without the search `force` required |
+
+```json
+{"error": {"message": "no provider of model \"web\" can search the web natively for this request (relay/m: web_search_rejected)",
+           "type": "invalid_request_error", "code": "web_search_rejected",
+           "weir_web_search": {"code": "web_search_rejected", "targets": [{"provider": "relay", "model": "m", "reason": "web_search_rejected"}]}}}
+```
+
+The code is OpenAI's `error.code` for Chat Completions and Responses clients, a `code` member beside the standard `error.type` for Anthropic clients, and the `reason` of a `google.rpc.ErrorInfo` entry in `error.details` for Gemini clients; `weir_web_search` is in the error object of each. A refusal's code is the first of `web_search_rejected`, `web_search_off`, `web_search_stateful` and `web_search_no_endpoint` that a target gave, else `web_search_unsupported`; the 502's `weir_web_search` names the `adapter`.
 
 **Providers.** A provider's `web_search` says how it serves these requests:
 
@@ -397,13 +416,13 @@ These reproduce the payloads PeakGEO's measurement sends each vendor; the golden
 A request with `weir_web_search` or a raw header also gets the report `weir_web_search` as a member of the answer body, or as an event `event: weir_web_search` at the end of a stream (before Chat's `data: [DONE]`):
 
 ```json
-{"adapter": "zhipu", "searches": 1, "queries": [],
+{"adapter": "zhipu", "model": "glm-5.3", "searches": 1, "queries": [],
  "sources": [{"url": "https://source.example", "title": "官方资料", "snippet": "…", "page_age": "…"}],
  "citations": [{"url": "https://source.example", "title": "官方资料", "start": 4, "end": 11, "text": "[ref_7]"}],
  "raw": {"responses": [{…the vendor's answer…}], "searches": [{…a search API's answer…}]}}
 ```
 
-`start` and `end` count Unicode code points over the answer's text parts joined; a citation the vendor bound to no span has neither. A vendor's marks bind only to the source with that number (`index`, `refer`, `id`, or the `reference_id` weir gives a search API's result); weir never binds a mark by a source's position. `raw` holds each answer of the model as the vendor sent it (each event's data for a stream), and each answer of a search API weir called, up to 8 MiB, with `truncated` beyond.
+`model` is the model that answered as the vendor names it, such as a dated snapshot, or the model weir sent when the vendor's answer names none (DashScope's native API). `start` and `end` count Unicode code points over the answer's text parts joined; a citation the vendor bound to no span has neither. A vendor's marks bind only to the source with that number (`index`, `refer`, `id`, or the `reference_id` weir gives a search API's result); weir never binds a mark by a source's position. `raw` holds each answer of the model as the vendor sent it (each event's data for a stream), and each answer of a search API weir called, up to 8 MiB, with `truncated` beyond.
 
 Vendors that take the standard tool (`responses`, `ark`, `xai`, `anthropic`, `openai`) stream as they answer, translated event by event. The others answer weir whole, in one or several calls, and weir replays the answer to a streaming client as its API's events, so their streams start when the answer is complete. A same-API request without `weir_web_search` to such a vendor's own endpoint passes through as it came, as every request does.
 
@@ -450,6 +469,8 @@ weir admin providers test anthropic -model claude-sonnet-4-5 -credential team-b
 
 Each request picks a target, then one of its provider's enabled credentials by weight; a sticky session keeps both. A rate limit, a refusal or a 403 concerns the credential that got it, so the next attempt may take another credential of the same provider. Updating a provider's `credential` replaces the secret of its only credential (an empty string removes it); a provider with several changes them one at a time. A new secret turns on a credential weir turned off. Secrets are write-only: the API and the audit log show labels, never secrets. A provider with no credential, such as a local Ollama, sends none.
 
+A provider's `models` lists the models it offers, as the admin chose them, such as from the upstream's own list, which `GET /weir/v1/admin/providers/{id}/models/upstream?credential=LABEL` reads with the named or first enabled credential, through the provider's proxy, without saving anything. Routes may still send a provider a model it does not list.
+
 Set `max_concurrency` on a credential to cap client inference across all model routes and weir instances sharing the PostgreSQL schema. For example:
 
 ```sh
@@ -457,6 +478,31 @@ weir admin providers credentials openai update default max_concurrency=4
 ```
 
 Zero is unlimited, the default. A full credential is skipped even when a session would prefer it. If the eligible credentials are all busy, weir returns 429 with `Retry-After` and records `credential_concurrency`. Each slot is held until the response body closes, including during streaming. An expired slot from a stopped instance becomes available again within a minute. Native token counting also uses slots and can estimate when the upstream has no capacity.
+
+### Pacing
+
+A vendor that limits requests per second or per minute, rather than in flight, is paced: `min_interval_ms` on a credential is the least time between the starts of two upstream model calls on it, across every weir instance sharing the PostgreSQL schema. A limit of N requests a second is `1000/N`, N a minute `60000/N`:
+
+```sh
+weir admin providers credentials ark update default min_interval_ms=1000        # 1 QPS
+weir admin providers credentials kimi update default min_interval_ms=20000 search_min_interval_ms=1000
+```
+
+Each call takes the next free start in turn: the reservations are kept in PostgreSQL, ordered by a row lock, and timed by the database's clock, so instances' clocks need not agree. Every upstream model call counts: a request, and each further call that a [web search](#web-search) loop makes, Kimi's echoes of its `$web_search` calls and the model calls between the searches of `kimi-search` and `deepseek`. `search_min_interval_ms` paces, apart, the calls weir makes to the vendor's own search API (`/tools/search_pro`, `/v1/tools/search`), for a vendor that limits them on their own; zero leaves them unpaced. Both are zero by default, up to 3,600,000.
+
+The first attempt of a request waits for its credential's next start as long as the route's `queue_wait_ms` allows, counted from its arrival, holding the credential's concurrency slot while it waits; its routing events record the wait (`credential_pace`). When the next start is later, the credential is skipped for another target. If none is left, weir returns 429 with `Retry-After`: `route_queue_timeout` on a route with a queue, `credential_pace` on one without, which never waits. A failover attempt takes a paced credential only when it is free at once. The further calls of a web search loop wait for as long as it takes, until the client gives up. Pacing applies to the requests weir forwards; token counts and probes are not paced. A gateway without PostgreSQL, such as in tests, paces in its own process.
+
+### Price rates and spend caps
+
+A credential's `price_rate` multiplies the model's price for the requests it serves, such as `"0.5"` for an account sold at half price or `"1.2"` for a relay that charges more: the cost weir records in the usage log, settles on budgets and counts against spend caps is the price times the rate, in toll's fixed-point decimals. It is a decimal string above 0 and at most 1000 with at most three decimals; empty, the default, is 1, and `""` in a PATCH resets it. A budget reservation uses the rate of the credential chosen for the first attempt.
+
+`spend_cap` (`{"amount", "window"}`) rests a credential once what it spent in its window reaches `amount` dollars. `window` is `day`, `week` or `month`, calendar windows in `budgets.time_zone`, or a rolling duration such as `5h` or `24h`, as for budgets. A capped credential is skipped (`credential_spend_cap` in the routing events) until its window renews, like a spent quota; when every candidate rests, the client gets a 429 with `Retry-After`. `null` in a PATCH removes the cap.
+
+```sh
+weir admin providers credentials relay update team-a price_rate=0.5 spend_cap='{"amount":"20","window":"day"}'
+```
+
+What a credential spent is the sum of `cost` in `usage_logs` for its provider and label, which each instance reads every 30 seconds and adds its own requests to as they finish; another instance's requests count once the usage writer has written them and the next sum has read them, so a busy credential may overrun its cap by up to a minute's spending. Renaming a provider or a credential starts its spending again from nothing, since the log keeps the names it had. Credential JSON shows `spent` in the current window when the credential has a cap, and `capped_until` while the cap holds. When a sum finds a credential at its cap, weir sends `credential.spend_capped`, once per renewal.
 
 ## Routing and failover
 
@@ -527,6 +573,18 @@ A rule applies to a request when its `models` (upstream model names or patterns 
 
 A rule does `remove`, then `default`, `set` and `cap`. The rules of the route the client asked for apply first, then those of each nested route on the way, then the provider's, so the last word is the provider's. Arrays are replaced whole, not addressed inside. The members weir owns, `model`, `stream` and `stream_options`, cannot be changed, nor can the headers that carry credentials or frame the request; headers that rules set are shown by the admin API, so they must not hold secrets. Rules apply to chat, embedding and rerank requests and to their failover attempts, but not to token counting or probes. A rule that raises `max_tokens` is not seen by budgets, which reserve on the client's request, though the settlement charges what was used. A route or a provider has at most 32 rules; the admin API refuses one that changes nothing, a member path that is empty or deeper than 8 names, or a value that is not JSON. The attempt's span counts the rules applied in `weir.rewrite.rules`.
 
+### Vendor members
+
+A request that weir passes to an endpoint of its own API keeps every member as it came. A request weir translates to another API keeps only what loom translates, but a preset lists the vendor's own top-level members that its endpoints take beyond the standard API, and those go along as the client sent them, unless the translated body already has a member of that name:
+
+| Preset | Members |
+| --- | --- |
+| `volcengine` | `thinking` |
+| `bailian` | `enable_thinking`, `thinking_budget` |
+| `zhipu` | `thinking` |
+
+So a Chat Completions request with `"thinking": {"type": "disabled"}` to Doubao keeps it when weir sends it to Ark's Responses API for web search. Other members are dropped in translation, as before; a rewrite rule adds what a provider needs beyond these. `weir admin presets` shows each preset's `passthrough`.
+
 ### Prompt cache breakpoints
 
 The Anthropic API caches a prompt prefix only up to a `cache_control` breakpoint that the request marks. Claude Code marks its own, but a client that speaks the OpenAI APIs, which weir translates, or an SDK that does not bother, pays full price for the same prefix on every turn. With `gateway.auto_cache` on, the default, weir marks breakpoints on a request to an Anthropic endpoint, Claude on Vertex AI and Bedrock included, when it has none:
@@ -556,13 +614,13 @@ weir moves to the next target only before anything has been sent to the client; 
 
 ### Waiting for upstream capacity
 
-Set both `queue_limit` (up to 128 requests per gateway replica) and `queue_wait_ms` (up to 10,000 milliseconds) on the client-facing route. Both default to zero. For example:
+Set both `queue_limit` (up to 128 requests per gateway replica) and `queue_wait_ms` (up to 600,000 milliseconds, ten minutes) on the client-facing route. Both default to zero. For example:
 
 ```sh
 weir admin routes update fast strategy=least_loaded queue_limit=16 queue_wait_ms=1200
 ```
 
-When every usable credential is busy before the first upstream attempt, the request can wait for a concurrency slot. Requests that enter the same route's local queue wait in arrival order, and only its head polls for shared capacity. Requests that find a slot immediately can proceed. The queue keeps the caller's admission slot and reserves a budget only after an upstream slot is found. Client cancellation removes a waiter. A full queue or a wait that times out returns `429` with `Retry-After` and the corresponding reason in recent requests.
+When every usable credential is busy before the first upstream attempt, the request can wait for a concurrency slot. Requests that enter the same route's local queue wait in arrival order, and only its head polls for shared capacity. Requests that find a slot immediately can proceed. The queue keeps the caller's admission slot and reserves a budget only after an upstream slot is found. Client cancellation removes a waiter. A full queue or a wait that times out returns `429` with `Retry-After` and the corresponding reason in recent requests. The same `queue_wait_ms`, counted from the request's arrival, bounds how long a first attempt waits for a [paced credential](#pacing)'s next start.
 
 The capacity dashboard reports queue depth for the instance answering the admin request. Upstream concurrency limits remain shared across replicas. Slot polls keep the candidate set allowed by the routing filters and application grants at request admission. They do not count as upstream attempts.
 
@@ -745,6 +803,7 @@ weir posts alerts to webhooks through a hail queue in PostgreSQL, retried with b
 | `catalog.changed` | a catalog sync added, removed or repriced models, with `catalog.alert` |
 | `provider.quota_low` | a read found a credential's allowance window used to `alerts.quota_threshold` or more, once per window and renewal |
 | `provider.balance_low` | a read found a credential's balance under its quota's `low_balance`, at most once a day |
+| `credential.spend_capped` | a credential reached its `spend_cap`, once per renewal of its window |
 | `alert.test` | `weir admin alerts test NAME` |
 
 An endpoint's `format` is `standard` (Standard Webhooks JSON, `{"type", "timestamp", "data"}`, signed with a `whsec_` secret that weir generates and shows once when none is given), `feishu` (also for Lark, Feishu's international edition), `wecom`, `dingtalk` or `slack`: a chat message that [hail/bot](https://github.com/luminyra/hail#alert-chat-bots) renders, titled `[weir]` and the alert's kind, with its severity as the color or label: a Feishu card with a red (critical), orange (warning), blue (info) or green (enabled again) header, WeCom or DingTalk markdown, or Slack blocks with a plain text fallback. Feishu and DingTalk bots with a signing secret take it as `secret`; weir signs each attempt when it is sent. Feishu, WeCom and DingTalk bots answer HTTP 200 even when they refuse a message, so weir reads their error code and retries a refused alert like a failed one. `events` filters by type, such as `["budget.*"]`. Manage endpoints with `weir admin alerts create name=ops url=https://... format=slack`; the API shows only the URL's host, since bot URLs carry credentials, and never the secret. Endpoints may not resolve to private addresses unless `alerts.allow_private_networks` is set.
@@ -759,13 +818,14 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/me/keys` POST | with a ward token: `{"name", "application", "project", "allowed", "rpm", "tpm", "expires_at"}` makes a key for the caller, never an admin key, and returns it once |
 | `/me/keys/{id}` DELETE | revokes a key of the caller's and returns it |
 | `/admin/apps`, `/admin/members`, `/admin/projects`, `/admin/keys`, `/admin/providers`, `/admin/routes` | GET, POST; `/{id}` GET, PATCH, DELETE; `{id}` is an ID or a name |
-| `/admin/keys` POST | returns the key once, as `key` |
-| `/admin/keys/{id}` PATCH | `{"revoked": true}` revokes |
+| `/admin/keys` POST | returns the key once, as `key`; `"disabled": true` makes it turned off |
+| `/admin/keys/{id}` PATCH | `{"revoked": true}` revokes; `{"disabled": true \| false}` turns the key off and on again, refused like a revoked key while off but keeping its settings; `{"member": ..., "application": ...}` moves the key to another member or application (ID or name; `""` is the default application), its secret unchanged, and the audit entry keeps where it was; an unknown application is 400. A caller cannot revoke, disable, demote or move their own key |
 | `/admin/providers/{id}/test` POST | `{"model": "...", "dialect": "", "credential": ""}` sends a small request to each endpoint, with the named or the first enabled credential, and reports status, latency and the reply; a model of an `embedding` or `rerank` route is tested with an embedding or a rerank |
+| `/admin/providers/{id}/models/upstream` | GET `?credential=`: the models the provider's upstream lists, `{"models": [{"id"}]}`, sorted, read with the named or the first enabled credential through the provider's proxy; nothing is saved. 400 for an endpoint without a list (Vertex AI, Bedrock), 502 with the upstream's status when it fails |
 | `/admin/routes/{id}/status` | GET: each target and credential of the route as this instance sees it: `available`, `cooling_until`, `rate_limited`, and the measured `ttft_ms`, `tokens_per_second`, `samples` and `measured_at` |
 | `/admin/quota`, `/admin/providers/{id}/quota` | GET: the quota of each credential of every provider with a quota source, or of one: `source`, `windows` (`name`, `used`, `limit`, `unit`, `resets_at`, `span`), `balance`, `currency`, `available`, `read_at`, `error`, `error_at`, `exhausted` and `rests_until` |
 | `/admin/providers/{id}/quota/refresh` | POST: reads the provider's quotas now and shows them |
-| `/admin/providers/{id}/credentials` | GET, POST `{"label", "secret", "weight", "disabled"}`; `/{cred}` GET, PATCH, DELETE; `{cred}` is an ID or a label; not paged |
+| `/admin/providers/{id}/credentials` | GET, POST `{"label", "secret", "weight", "disabled", "max_concurrency", "min_interval_ms", "search_min_interval_ms", "price_rate", "spend_cap"}`; `/{cred}` GET, PATCH, DELETE; `{cred}` is an ID or a label; not paged. Credentials with a spend cap show the read-only `spent` and, while capped, `capped_until` |
 | `/admin/models`, `/admin/models/{name}` | GET; PUT replaces `{"price", "context_window", "max_output_tokens"}`, PATCH changes the members it names, DELETE |
 | `/admin/models/unpriced` | GET: route targets whose models have no price |
 | `/admin/alerts`, `/admin/alerts/{id}` | GET, POST; GET, PATCH, DELETE |
@@ -786,7 +846,7 @@ Lists take `?limit=` (default 50, at most 500) and `?after=`, and answer with `n
 
 A route accepts `name`, `kind`, `description`, `strategy`, `stickiness`, `sticky`, `targets`, `rewrite`, `web_search`, `queue_limit` and `queue_wait_ms`. The strategy can be `priority`, `weighted`, `fastest`, `quota` or `least_loaded`. Stickiness can be `auto` (the default), `session` or `off` (see [Sticky sessions](#sticky-sessions)). A target names a `provider` and `model`, or a [nested route](#nested-routes), with optional `priority` and `weight`. The route kind is `chat` by default. Embedding, transcription and speech require an `openai` endpoint, and rerank requires a `rerank` endpoint.
 
-A provider's `quota` is its quota source (see [Quotas](#quotas)); a PATCH replaces it whole, and `null` goes back to the preset's. A provider's `web_search` is `{"mode", "adapter", "options"}` (see [Web search](#web-search)); a PATCH replaces it whole, and `null` goes back to the preset's adapter. A route's or a provider's `rewrite` is its list of [rewrite rules](#rewrite-rules); a PATCH replaces it whole, and `[]` clears it.
+A provider's `quota` is its quota source (see [Quotas](#quotas)); a PATCH replaces it whole, and `null` goes back to the preset's. A provider's `web_search` is `{"mode", "adapter", "options"}` (see [Web search](#web-search)); a PATCH replaces it whole, and `null` goes back to the preset's adapter. A route's or a provider's `rewrite` is its list of [rewrite rules](#rewrite-rules); a PATCH replaces it whole, and `[]` clears it. A provider's `models` (at most 2,000 names of at most 256 bytes, trimmed, without repeats) is replaced whole by a PATCH, and `[]` clears it.
 
 Provider credentials are write-only: the API shows `has_credential` and each credential without its `secret`.
 

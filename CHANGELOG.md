@@ -6,6 +6,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Credential pacing: `min_interval_ms` on a credential is the least time between the starts of two upstream model calls on it, across instances, kept in PostgreSQL and timed by its clock; `search_min_interval_ms` paces apart the calls weir makes to a vendor's search API for web search. Every model call of a web search loop counts. A first attempt waits for the next start as long as the route's `queue_wait_ms` allows, else the credential is skipped and the client gets 429 (`route_queue_timeout`, or `credential_pace` on a route without a queue) with `Retry-After`. The admin API, `weir admin providers credentials` and the console's credentials table set them. Migration `0004_credential_pace` adds the columns and the `credential_pace` table.
+- Web search errors carry a machine-readable code in each client API's error shape: OpenAI's `error.code`, a `code` beside Anthropic's `error.type`, a `google.rpc.ErrorInfo` reason in Gemini's `error.details`, with `weir_web_search` in the error object holding the code and each refused target's provider, model and reason. The codes are `web_search_unsupported`, `web_search_rejected`, `web_search_off`, `web_search_stateful`, `web_search_no_endpoint` (400) and `web_search_missing` (502).
+- The `weir_web_search` report names the `model` that answered, as the vendor's answer names it, or the model weir sent when it names none (DashScope).
+- Keys can be disabled and enabled again: `"disabled"` on key create and PATCH, and in key JSON. A disabled key is refused like a revoked one but keeps its settings, its allowed list included. Migration `0005_key_disabled` adds the column.
+- The audit entry of a key change records its `member_id`, `project_id` and `disabled`, and for a move the `previous_member_id`, `previous_application_id` or `previous_project_id`.
+- A pool of named upstream proxies (`http`, `https`, `socks5`, `socks5h`), with the username and password apart from the URL and the password sealed like a credential: `/weir/v1/admin/proxies` lists, creates, edits and deletes them, `POST /weir/v1/admin/proxies/{id}/test` sends a request through one and records the latency and the exit IP and country, and `POST /weir/v1/admin/proxies/test` tests one before it is saved. A provider uses one by `proxy_id` instead of its own `proxy` URL, so that changing the proxy changes every provider that uses it; a proxy in use cannot be deleted. The console has a Proxies page and a proxy picker in a provider's settings. The `proxies` table and `providers.proxy_id` are in `0001_init`. Migration `0008_proxies` adds the table and `providers.proxy_id`.
+- Members edit their own profile and password, admin or not: `PATCH /weir/v1/me` changes their `name`, `email` and `avatar` (a PNG, JPEG or WebP `data:` URL of at most 96 KiB), and `PUT /weir/v1/me/password` sets their console password, with the `current` one when they have one. A new password ends the member's other console sessions and starts the asking one again; a profile edit ends none. Members whom ward signs in change only their picture. `GET /weir/v1/me` says whether the member has a console `password`. The console's My account page has a profile card with the picture, which it crops and scales in the browser, and the user menu shows it and links there. Migration `0006_member_avatar` adds the column.
+- A provider's `models` lists the models it offers, as the admin chose them; create and PATCH take it, a PATCH replaces it and `[]` clears it. `GET /weir/v1/admin/providers/{id}/models/upstream?credential=` reads the upstream's own models list (OpenAI, Anthropic, with its pages, and Gemini) with the named or first enabled credential through the provider's proxy, without saving it: `{"models": [{"id"}]}`, 400 for Vertex AI and Bedrock, 502 naming the upstream's status when it fails. Routes still take models a provider does not list.
+- A credential's `price_rate` multiplies the model's price for the requests it serves: the recorded cost, budget settlement and the budget reservation of an attempt on it use the price times the rate.
+- A credential's `spend_cap` (`{"amount", "window"}`, with budget windows: `day`, `week`, `month` in `budgets.time_zone`, or a rolling duration) rests it, as routing event `credential_spend_cap`, once its cost in the usage log for its provider and label reaches the amount in the current window, until the window renews. Each instance sums it every 30 seconds and counts its own requests at once. Credential JSON shows `spent` and `capped_until`, and `credential.spend_capped` alerts once per renewal. Credential create and PATCH, and provider create with `credentials`, take both; `null` removes the cap and `""` resets the rate. Migration `0007_credential_spend` adds the columns and an index of `usage_logs` by provider and credential.
+- A preset's `passthrough` lists the vendor's own request members that a request translated to another API keeps: `thinking` for `volcengine` and `zhipu`, `enable_thinking` and `thinking_budget` for `bailian`. A Chat Completions request with `thinking` to Doubao keeps it on Ark's Responses API.
+
+### Changed
+
+- A route's `queue_wait_ms` may be up to 600,000 (ten minutes), so that requests can wait for a credential paced at a few requests a minute.
+- Member and project changes are writ commands, and their audit entry is written in the change's transaction: when it cannot be written, the change fails instead of committing unaudited. The commands are traced (`writ.call.duration`) and logged. Requires `github.com/luminyra/writ` and `writ/otelwrit` v0.1.0.
+- A key create or PATCH naming an unknown application answers 400 `application: names no application`, not 404. A key write naming an unknown member, application or project names which one.
+- A caller can no longer move their own current key to another member, nor disable it.
+- Requires loom with `Options.Passthrough`, `EncodeRequest` and `Error.Code` (unreleased; built through the Luminyra workspace until loom is released).
+
+### Fixed
+
+- The `weir_web_search` report lists as sources the URLs an answer cites that no search listed, after the listed ones. Ark's `web_search_call` carries only the query, and the pages it found are only in `url_citation` annotations, so a Doubao answer with citations had no sources.
+
+- Renaming a provider (PATCH `name`) moves the route targets that name it, in the same change; before, routes kept the old name and stopped resolving. The audit entry records `previous_name`.
+- A provider test goes through the proxy the provider has in the database, so a test right after changing the proxy uses the new one.
+- A credential's concurrency lease survives a failed heartbeat: a refresh error is retried, and a request is cut off only when the lease row is gone or its lease could expire. A lease lost while waiting for a paced credential's next start now skips that credential for another target (`credential_concurrency_unavailable`) instead of failing with 502; one lost mid-stream records `credential_lease_lost`, keeps the budget hold pending and no longer counts against the provider's health.
+
 ## [0.18.0] - 2026-12-19
 
 Released as `v0.18.0`.
