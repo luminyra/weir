@@ -15,6 +15,8 @@ CREATE TABLE members (
 	id UUID PRIMARY KEY,
 	name TEXT NOT NULL,
 	email TEXT NOT NULL DEFAULT '',
+	-- avatar is the member's picture as a data: URL, or empty.
+	avatar TEXT NOT NULL DEFAULT '' CHECK (length(avatar) <= 98304),
 	role TEXT NOT NULL CHECK (role IN ('admin', 'member')),
 	disabled BOOLEAN NOT NULL DEFAULT FALSE,
 	ward_app_id TEXT NOT NULL DEFAULT '',
@@ -77,11 +79,28 @@ CREATE TABLE keys (
 	max_concurrency INTEGER NOT NULL DEFAULT 0 CHECK (max_concurrency >= 0),
 	expires_at TIMESTAMPTZ,
 	revoked_at TIMESTAMPTZ,
+	-- disabled refuses the key like a revoked one, but can be undone.
+	disabled BOOLEAN NOT NULL DEFAULT FALSE,
 	last_used_at TIMESTAMPTZ,
 	created_at TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX keys_member ON keys (member_id);
 CREATE INDEX keys_application ON keys (application_id);
+
+-- Named upstream proxies that providers use by ID. The password is
+-- sealed like a credential's secret; check_result holds the last test.
+CREATE TABLE proxies (
+	id UUID PRIMARY KEY,
+	name TEXT NOT NULL,
+	url TEXT NOT NULL,
+	username TEXT NOT NULL DEFAULT '',
+	password TEXT NOT NULL DEFAULT '',
+	description TEXT NOT NULL DEFAULT '',
+	check_result JSONB,
+	created_at TIMESTAMPTZ NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE UNIQUE INDEX proxies_name ON proxies (lower(name));
 
 -- Upstream accounts. options holds cloud platform settings, such as a
 -- Vertex AI region and project or an Azure OpenAI resource and API
@@ -96,12 +115,18 @@ CREATE TABLE providers (
 	options JSONB NOT NULL DEFAULT '{}',
 	headers JSONB NOT NULL DEFAULT '{}',
 	proxy TEXT NOT NULL DEFAULT '',
+	-- proxy_id names a pool proxy instead of proxy; one in use cannot be deleted.
+	proxy_id UUID REFERENCES proxies (id) ON DELETE RESTRICT,
 	rewrite JSONB NOT NULL DEFAULT '[]',
 	quota JSONB,
 	disabled BOOLEAN NOT NULL DEFAULT FALSE,
 	disabled_reason TEXT NOT NULL DEFAULT '',
 	disabled_by TEXT NOT NULL DEFAULT '',
 	no_probe BOOLEAN NOT NULL DEFAULT FALSE,
+	-- How the provider serves requests that ask to search the web.
+	web_search JSONB,
+	-- The models the provider offers, as the admin chose them.
+	models JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(models) = 'array'),
 	created_at TIMESTAMPTZ NOT NULL,
 	updated_at TIMESTAMPTZ NOT NULL
 );
@@ -119,6 +144,16 @@ CREATE TABLE provider_credentials (
 	disabled_reason TEXT NOT NULL DEFAULT '',
 	disabled_by TEXT NOT NULL DEFAULT '',
 	max_concurrency INTEGER NOT NULL DEFAULT 0 CHECK (max_concurrency >= 0),
+	-- The least time between the starts of two upstream model calls on
+	-- the credential, and between two calls of the vendor's search API
+	-- weir makes for web search, across instances.
+	min_interval_ms INTEGER NOT NULL DEFAULT 0 CHECK (min_interval_ms BETWEEN 0 AND 3600000),
+	search_min_interval_ms INTEGER NOT NULL DEFAULT 0 CHECK (search_min_interval_ms BETWEEN 0 AND 3600000),
+	-- price_rate multiplies the model's price for the requests the
+	-- credential serves; spend_cap rests it once its spending in a window,
+	-- summed from usage_logs, reaches an amount.
+	price_rate TEXT NOT NULL DEFAULT '' CHECK (price_rate ~ '^([0-9]{1,4}(\.[0-9]{1,3})?)?$'),
+	spend_cap JSONB CHECK (spend_cap IS NULL OR jsonb_typeof(spend_cap) = 'object'),
 	created_at TIMESTAMPTZ NOT NULL,
 	updated_at TIMESTAMPTZ NOT NULL
 );
@@ -155,7 +190,9 @@ CREATE TABLE routes (
 	rewrite JSONB NOT NULL DEFAULT '[]',
 	-- Requests that may wait for a target's capacity, and for how long.
 	queue_limit INTEGER NOT NULL DEFAULT 0 CHECK (queue_limit BETWEEN 0 AND 128),
-	queue_wait_ms INTEGER NOT NULL DEFAULT 0 CHECK (queue_wait_ms BETWEEN 0 AND 10000),
+	queue_wait_ms INTEGER NOT NULL DEFAULT 0 CHECK (queue_wait_ms BETWEEN 0 AND 600000),
+	-- A route's override of its providers' web search mode.
+	web_search TEXT NOT NULL DEFAULT '' CHECK (web_search IN ('', 'native', 'off', 'reject')),
 	created_at TIMESTAMPTZ NOT NULL,
 	updated_at TIMESTAMPTZ NOT NULL,
 	CHECK ((queue_limit = 0) = (queue_wait_ms = 0))
@@ -229,6 +266,7 @@ CREATE TABLE usage_logs (
 	audio_seconds BIGINT NOT NULL DEFAULT 0,
 	characters BIGINT NOT NULL DEFAULT 0,
 	cost BIGINT NOT NULL DEFAULT 0,
+	web_search_calls BIGINT NOT NULL DEFAULT 0,
 	unpriced BOOLEAN NOT NULL DEFAULT FALSE,
 	ttft_ms INTEGER NOT NULL DEFAULT 0,
 	duration_ms INTEGER NOT NULL DEFAULT 0,
@@ -244,6 +282,8 @@ CREATE INDEX usage_logs_project ON usage_logs (project_id, created_at);
 CREATE INDEX usage_logs_application ON usage_logs (application_id, created_at);
 CREATE INDEX usage_logs_session ON usage_logs (session, created_at) WHERE session <> '';
 CREATE INDEX usage_logs_trace ON usage_logs (trace_id) WHERE trace_id <> '';
+-- The spend of a credential is summed by provider and credential label.
+CREATE INDEX usage_logs_credential ON usage_logs (provider, credential, created_at) WHERE cost > 0;
 
 -- Creates the monthly partitions of usage_logs from this month to ahead
 -- months later, in UTC, and returns how many it created.
@@ -358,4 +398,27 @@ CREATE UNIQUE INDEX alert_endpoints_name ON alert_endpoints (lower(name));
 CREATE TABLE alert_claims (
 	claim_key TEXT PRIMARY KEY,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Console sign-in: a member's own password, and the sessions it opened.
+CREATE TABLE console_passwords (
+	member_id UUID PRIMARY KEY REFERENCES members (id) ON DELETE CASCADE,
+	salt BYTEA NOT NULL,
+	digest BYTEA NOT NULL
+);
+CREATE TABLE console_sessions (
+	digest BYTEA PRIMARY KEY,
+	member_id UUID NOT NULL REFERENCES console_passwords (member_id) ON DELETE CASCADE,
+	member_version TIMESTAMPTZ NOT NULL,
+	expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX console_sessions_member ON console_sessions (member_id);
+CREATE INDEX console_sessions_expiry ON console_sessions (expires_at);
+
+-- Each paced credential's next free start, per kind of call.
+CREATE TABLE credential_pace (
+	credential_id UUID NOT NULL REFERENCES provider_credentials (id) ON DELETE CASCADE,
+	kind TEXT NOT NULL CHECK (kind IN ('model', 'search')),
+	next_at TIMESTAMPTZ NOT NULL,
+	PRIMARY KEY (credential_id, kind)
 );
