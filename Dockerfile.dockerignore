@@ -9,3 +9,5 @@ weir/web
 site
 theme
 *.md
+# berth is a private repository: public services build without it.
+berth
