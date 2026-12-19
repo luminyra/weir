@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-19
+
+Released as `v0.19.1`.
+
+### Fixed
+
+- weir builds again: it requires loom v0.6.0, which has the `Options.Passthrough`, `EncodeRequest` and `Error.Code` that v0.19.0 uses. v0.19.0 required loom v0.5.0 and did not compile, so it has no image.
+
 ## [0.19.0] - 2026-12-19
 
 Released as `v0.19.0`. The schema is one migration, `0001_init`: a database made by an earlier version is recreated, not upgraded in place (see Changed).
