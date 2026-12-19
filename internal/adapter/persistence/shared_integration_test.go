@@ -17,6 +17,7 @@ import (
 	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
@@ -264,5 +265,45 @@ func TestExpiredCredentialSlotIsReclaimed(t *testing.T) {
 	}
 	if _, release, err := st.HoldCredential(ctx, cred.ID, time.Time{}); err != nil || release != nil {
 		t.Fatalf("releasing the expired lease freed its replacement: %v", err)
+	}
+}
+
+func TestPaceCredential(t *testing.T) {
+	ctx := t.Context()
+	_, st := dbtest.Store(t)
+	p := upstream.Provider{Name: "paced", Preset: "openai"}
+	if err := st.CreateProvider(ctx, &p); err != nil {
+		t.Fatal(err)
+	}
+	cred := upstream.Credential{ProviderID: p.ID, Label: "default", Secret: "test", MinIntervalMillis: 1000, SearchMinIntervalMillis: 500}
+	if err := st.CreateCredential(ctx, &cred); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.Credential(ctx, cred.ID); err != nil || got.MinIntervalMillis != 1000 || got.SearchMinIntervalMillis != 500 {
+		t.Fatalf("stored %+v %v", got, err)
+	}
+	if wait, ok, err := st.PaceCredential(ctx, cred.ID, upstream.PaceModel, time.Second, 0); err != nil || !ok || wait != 0 {
+		t.Fatalf("first %v %v %v", wait, ok, err)
+	}
+	// The next start is a second away: not within no wait, within two.
+	if wait, ok, err := st.PaceCredential(ctx, cred.ID, upstream.PaceModel, time.Second, 0); err != nil || ok || wait < 900*time.Millisecond {
+		t.Errorf("refused %v %v %v", wait, ok, err)
+	}
+	if wait, ok, err := st.PaceCredential(ctx, cred.ID, upstream.PaceModel, time.Second, 2*time.Second); err != nil || !ok || wait < 900*time.Millisecond {
+		t.Errorf("reserved %v %v %v", wait, ok, err)
+	}
+	// The reservation moved the next start a second further.
+	if wait, ok, _ := st.PaceCredential(ctx, cred.ID, upstream.PaceModel, time.Second, 0); ok || wait < 1900*time.Millisecond {
+		t.Errorf("after a reservation %v %v", wait, ok)
+	}
+	// Search calls are paced apart from model calls.
+	if _, ok, err := st.PaceCredential(ctx, cred.ID, upstream.PaceSearch, 500*time.Millisecond, 0); err != nil || !ok {
+		t.Errorf("search %v %v", ok, err)
+	}
+	// A route may queue long enough for a paced credential.
+	rt := routing.Route{Name: "slow", Strategy: routing.StrategyPriority, QueueLimit: 8, QueueWaitMillis: routing.MaxQueueWaitMillis,
+		Targets: []routing.Target{{Provider: "paced", Model: "m"}}}
+	if err := st.CreateRoute(ctx, &rt); err != nil {
+		t.Errorf("route with a long queue: %v", err)
 	}
 }

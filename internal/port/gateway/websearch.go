@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -282,7 +283,7 @@ func (sr *searchRelay) loop(w http.ResponseWriter, a *lane.Attempt, s *attemptSt
 		}
 		for _, q := range queries {
 			u, body := sess.SearchRequest(s.cand.Endpoint.Base, q)
-			status, res, err := sr.call(s, a.Request, u, body)
+			status, res, err := sr.call(s, a.Request, u, body, upstream.PaceSearch)
 			if err != nil {
 				return err
 			}
@@ -298,7 +299,7 @@ func (sr *searchRelay) loop(w http.ResponseWriter, a *lane.Attempt, s *attemptSt
 		if err != nil {
 			return err
 		}
-		status, res, err := sr.call(s, a.Request, a.Request.URL.String(), next)
+		status, res, err := sr.call(s, a.Request, a.Request.URL.String(), next, upstream.PaceModel)
 		if err != nil {
 			return err
 		}
@@ -318,8 +319,16 @@ func (sr *searchRelay) loop(w http.ResponseWriter, a *lane.Attempt, s *attemptSt
 }
 
 // call sends one more request of a loop, as the first was sent: to the
-// same credential, with its headers, and returns the answer.
-func (sr *searchRelay) call(s *attemptState, first *http.Request, url string, body []byte) (int, []byte, error) {
+// same credential, with its headers, and returns the answer. It starts
+// when the credential's pacing of the kind of call allows, however long
+// that takes while the client waits.
+func (sr *searchRelay) call(s *attemptState, first *http.Request, url string, body []byte, kind string) (int, []byte, error) {
+	if _, _, err := sr.g.pace(s.ctx, s.cand, kind, math.MaxInt64); err != nil {
+		if s.ctx.Err() == nil {
+			s.broke = "credential_pace_unavailable"
+		}
+		return 0, nil, err
+	}
 	ctx := s.ctx
 	if d := sr.g.o.StreamIdleTimeout; d > 0 {
 		var cancel context.CancelFunc

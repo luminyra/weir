@@ -112,6 +112,9 @@ type Options struct {
 	Cooldowns CooldownStore
 	// CredentialSlots enforces configured credential concurrency across instances.
 	CredentialSlots CredentialSlots
+	// CredentialPacer spaces the calls on credentials with a minimum
+	// interval across instances; nil paces in this process alone.
+	CredentialPacer CredentialPacer
 	CallerSlots     CallerSlots
 	// Counters shares the keys' request and token rate counts with other
 	// instances; nil counts in this process alone.
@@ -151,6 +154,7 @@ type Gateway struct {
 	tracer   trace.Tracer
 	tokens   *tokenLimits
 	queues   routeQueues
+	pacer    CredentialPacer
 
 	limitMu    sync.Mutex
 	limiters   map[string]*list.Element
@@ -219,7 +223,10 @@ func New(r *inference.Router, o Options) (*Gateway, error) {
 		o.KeyCacheTTL = 30 * time.Second
 	}
 	g := &Gateway{o: o, router: r, health: r.Health(), limiters: map[string]*list.Element{}, tracer: tracerOf(o.TracerProvider),
-		tokens: newTokenLimits(o.Counters)}
+		tokens: newTokenLimits(o.Counters), pacer: o.CredentialPacer}
+	if g.pacer == nil {
+		g.pacer = &localPacer{}
+	}
 	var err error
 	g.keys, err = memo.New(memo.Config[string, *access.Key]{
 		Capacity: 10000, TTL: o.KeyCacheTTL, CacheMissing: true,

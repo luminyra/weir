@@ -19,6 +19,8 @@ type credentialPO struct {
 	Secret         string    `db:"secret"`
 	Weight         int       `db:"weight"`
 	MaxConcurrency int       `db:"max_concurrency"`
+	MinInterval    int       `db:"min_interval_ms"`
+	SearchInterval int       `db:"search_min_interval_ms"`
 	Disabled       bool      `db:"disabled"`
 	DisabledReason string    `db:"disabled_reason"`
 	DisabledBy     string    `db:"disabled_by"`
@@ -33,6 +35,7 @@ func (s *Store) credentialDomain(po credentialPO) (upstream.Credential, error) {
 	}
 	return upstream.Credential{
 		ID: po.ID, ProviderID: po.ProviderID, Label: po.Label, Secret: secret, Weight: po.Weight, MaxConcurrency: po.MaxConcurrency,
+		MinIntervalMillis: po.MinInterval, SearchMinIntervalMillis: po.SearchInterval,
 		Disabled: po.Disabled, DisabledReason: po.DisabledReason, DisabledBy: po.DisabledBy,
 		CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
 	}, nil
@@ -41,6 +44,7 @@ func (s *Store) credentialDomain(po credentialPO) (upstream.Credential, error) {
 func (s *Store) credentialRow(c *upstream.Credential) credentialPO {
 	return credentialPO{
 		ID: c.ID, ProviderID: c.ProviderID, Label: c.Label, Secret: s.keys.SealString(c.Secret, c.ID.String()), Weight: c.Weight, MaxConcurrency: c.MaxConcurrency,
+		MinInterval: c.MinIntervalMillis, SearchInterval: c.SearchMinIntervalMillis,
 		Disabled: c.Disabled, DisabledReason: c.DisabledReason, DisabledBy: c.DisabledBy,
 		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	}
@@ -98,10 +102,10 @@ func (s *Store) UpdateCredential(ctx context.Context, c *upstream.Credential) er
 	c.UpdatedAt = s.stamp()
 	po := s.credentialRow(c)
 	if _, linked := upstream.ParseOAuthGrant(c.Secret); linked {
-		return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Weight, &po.MaxConcurrency, &po.Disabled,
+		return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Weight, &po.MaxConcurrency, &po.MinInterval, &po.SearchInterval, &po.Disabled,
 			&po.DisabledReason, &po.DisabledBy, &po.UpdatedAt))
 	}
-	return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Secret, &po.Weight, &po.MaxConcurrency, &po.Disabled,
+	return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Secret, &po.Weight, &po.MaxConcurrency, &po.MinInterval, &po.SearchInterval, &po.Disabled,
 		&po.DisabledReason, &po.DisabledBy, &po.UpdatedAt))
 }
 

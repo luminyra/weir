@@ -56,6 +56,11 @@ const (
 	KindSpeech = "speech"
 )
 
+// MaxQueueWaitMillis caps how long a route lets a request wait for
+// capacity: ten minutes, which a credential paced a request a minute
+// needs for a few queued requests.
+const MaxQueueWaitMillis = 600000
+
 // Route is a model name that clients ask for, served by one or more
 // targets.
 type Route struct {
@@ -66,7 +71,9 @@ type Route struct {
 	// KindEmbedding, KindRerank, KindTranscription or KindSpeech.
 	Kind     string   `json:"kind"`
 	Strategy Strategy `json:"strategy"`
-	// QueueLimit and QueueWaitMillis bound waiting for upstream capacity.
+	// QueueLimit and QueueWaitMillis bound waiting for upstream capacity:
+	// a credential at its concurrency limit, or the next start a paced
+	// credential allows.
 	QueueLimit      int `json:"queue_limit,omitempty"`
 	QueueWaitMillis int `json:"queue_wait_ms,omitempty"`
 	// Sticky keeps a client's requests on the same target while it can
@@ -151,8 +158,8 @@ func (r *Route) Validate() error {
 	if r.QueueLimit < 0 || r.QueueLimit > 128 {
 		return domain.Invalid("queue_limit", "must be between 0 and 128")
 	}
-	if r.QueueWaitMillis < 0 || r.QueueWaitMillis > 10000 {
-		return domain.Invalid("queue_wait_ms", "must be between 0 and 10000")
+	if r.QueueWaitMillis < 0 || r.QueueWaitMillis > MaxQueueWaitMillis {
+		return domain.Invalid("queue_wait_ms", "must be between 0 and 600000")
 	}
 	if (r.QueueLimit == 0) != (r.QueueWaitMillis == 0) {
 		return domain.Invalid("queue_limit", "set both queue_limit and queue_wait_ms, or use zero for both")

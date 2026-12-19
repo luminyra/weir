@@ -94,7 +94,7 @@ func registerService(c *ioc.Container) {
 			MaxBodyBytes: g.MaxBodyBytes, MaxAttempts: g.MaxAttempts, DefaultMaxTokens: g.DefaultMaxTokens, MaxOutputTokens: g.MaxOutputTokens,
 			StreamIdleTimeout: g.StreamIdleTimeout, DefaultRPM: g.DefaultRPM, DefaultTPM: g.DefaultTPM, AutoCache: g.AutoCache, OverloadCooldown: g.OverloadCooldown, RateLimitCooldown: g.RateLimitCooldown,
 			MaxCooldown: g.MaxCooldown, AllowDirect: g.AllowDirect, KeyCacheTTL: g.KeyCacheTTL,
-			Cooldowns: st, CredentialSlots: st, CallerSlots: st, CacheTTL: g.CacheTTL, Counters: a.counters,
+			Cooldowns: st, CredentialSlots: st, CredentialPacer: st, CallerSlots: st, CacheTTL: g.CacheTTL, Counters: a.counters,
 			Disabler: services.Providers, LimiterConfig: c.Need[*otelresil.Metrics]().SharedLimiterConfig,
 		}
 		if t := c.Need[tracker](); t.Tracker != nil {

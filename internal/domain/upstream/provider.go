@@ -172,6 +172,25 @@ func (p *Provider) FirstSecret() string {
 	return ""
 }
 
+// MaxPaceMillis caps a credential's pacing interval: an hour.
+const MaxPaceMillis = 3600000
+
+// The kinds of upstream call a credential paces apart.
+const (
+	PaceModel  = "model"
+	PaceSearch = "search"
+)
+
+// Pace returns the interval between two calls of a kind on the
+// credential, zero when it does not pace them.
+func (c *Credential) Pace(kind string) time.Duration {
+	ms := c.MinIntervalMillis
+	if kind == PaceSearch {
+		ms = c.SearchMinIntervalMillis
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
 // DefaultCredential labels the credential a provider is created with.
 const DefaultCredential = "default"
 
@@ -189,9 +208,20 @@ type Credential struct {
 	// means 1.
 	Weight int `json:"weight,omitempty"`
 	// MaxConcurrency caps in-flight inference requests across gateway instances.
-	MaxConcurrency int    `json:"max_concurrency,omitempty"`
-	Disabled       bool   `json:"disabled,omitempty"`
-	DisabledReason string `json:"disabled_reason,omitempty"`
+	MaxConcurrency int `json:"max_concurrency,omitempty"`
+	// MinIntervalMillis is the least time, in milliseconds, between the
+	// starts of two upstream model calls on the credential, across
+	// gateway instances: a request, and each further call of a web
+	// search loop. Zero does not pace. A vendor's limit of N requests a
+	// second is 1000/N; N a minute is 60000/N.
+	MinIntervalMillis int `json:"min_interval_ms,omitempty"`
+	// SearchMinIntervalMillis paces, the same way, the calls weir makes
+	// to the vendor's own search API for web search (DeepSeek's and
+	// Moonshot's), for a vendor that limits them apart from its model.
+	// Zero does not pace them.
+	SearchMinIntervalMillis int    `json:"search_min_interval_ms,omitempty"`
+	Disabled                bool   `json:"disabled,omitempty"`
+	DisabledReason          string `json:"disabled_reason,omitempty"`
 	// DisabledBy is DisabledAuto when the upstream refused the secret,
 	// which the prober may undo, or DisabledAdmin.
 	DisabledBy string    `json:"disabled_by,omitempty"`
@@ -212,6 +242,12 @@ func (c *Credential) Validate() error {
 	}
 	if err := domain.ValidateConcurrency(c.MaxConcurrency); err != nil {
 		return err
+	}
+	if c.MinIntervalMillis < 0 || c.MinIntervalMillis > MaxPaceMillis {
+		return domain.Invalid("min_interval_ms", "must be between 0 and 3600000")
+	}
+	if c.SearchMinIntervalMillis < 0 || c.SearchMinIntervalMillis > MaxPaceMillis {
+		return domain.Invalid("search_min_interval_ms", "must be between 0 and 3600000")
 	}
 	if c.Weight < 0 {
 		return domain.Invalid("weight", "must not be negative")

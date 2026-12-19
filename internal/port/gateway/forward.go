@@ -88,6 +88,10 @@ type exchange struct {
 	uncertain              bool
 	busy, slotsUnavailable bool
 	queueError             string
+	// paced reports a target skipped because its credential's next start
+	// came later than the request could wait; paceRetry is the soonest.
+	paced     bool
+	paceRetry time.Duration
 }
 
 // attemptState is weir's part of one attempt: the target it went to and
@@ -174,6 +178,10 @@ func (x *exchange) forward() {
 	case errors.Is(err, lane.ErrUnanswered) && x.last == nil && x.busy:
 		rec.ErrorKind = "credential_concurrency"
 		rec.Status = x.g.fail(x.w, x.dialect, translate.KindRateLimit, http.StatusTooManyRequests, "the available upstream credentials are at their concurrency limit", time.Second)
+	case errors.Is(err, lane.ErrUnanswered) && x.last == nil && x.paced:
+		rec.ErrorKind = "credential_pace"
+		rec.Status = x.g.fail(x.w, x.dialect, translate.KindRateLimit, http.StatusTooManyRequests,
+			"the available upstream credentials are paced, and their next start is later than this route lets a request wait", max(x.paceRetry, time.Second))
 	case errors.Is(err, lane.ErrUnanswered):
 		x.g.giveUp(x.w, x.dialect, rec, x.model, x.last, x.why, x.raw)
 	default:
@@ -236,9 +244,58 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 			skipped(x.span, cand, "credential_concurrency")
 			continue
 		}
+		// A paced credential starts the call when its interval allows: the
+		// first attempt waits for it as long as the route's queue lets a
+		// request wait, counted from its arrival; a failover does not.
+		var paceWait time.Duration
+		if n == 1 && x.route != nil && x.route.QueueWaitMillis > 0 {
+			until := wait.until
+			if until.IsZero() {
+				until = x.begin.Add(time.Duration(x.route.QueueWaitMillis) * time.Millisecond)
+			}
+			paceWait = max(time.Until(until), 0)
+		}
+		waited, paced, err := g.pace(attemptCtx, cand, upstream.PaceModel, paceWait)
+		switch {
+		case ctx.Err() == nil && errors.Is(context.Cause(attemptCtx), inference.ErrSlotLost):
+			// The credential's lease was lost while waiting for its next
+			// start, not the client: skip it as one whose capacity cannot
+			// be checked, and try another.
+			release()
+			x.slotsUnavailable = true
+			x.recordRouting(cand, "skip", "credential_concurrency_unavailable", 0)
+			skipped(x.span, cand, "credential_concurrency_unavailable")
+			continue
+		case attemptCtx.Err() != nil:
+			release()
+			return nil, context.Cause(attemptCtx)
+		case err != nil:
+			release()
+			x.slotsUnavailable = true
+			x.recordRouting(cand, "skip", "credential_pace_unavailable", 0)
+			skipped(x.span, cand, "credential_pace_unavailable")
+			g.o.Logger.WarnContext(ctx, "cannot pace an upstream credential", slog.Any("error", err))
+			continue
+		case !paced:
+			release()
+			x.paced = true
+			if x.paceRetry == 0 || waited < x.paceRetry {
+				x.paceRetry = waited
+			}
+			if paceWait > 0 {
+				x.queueError = "route_queue_timeout"
+			}
+			x.recordRouting(cand, "skip", "credential_pace", 0)
+			skipped(x.span, cand, "credential_pace")
+			continue
+		}
 		wait.admitted(x, cand)
 		wait = capacityWait{}
 		canWait = false
+		if waited > 0 {
+			rec.RoutingEvents = append(rec.RoutingEvents, usage.RoutingEvent{Action: "wait", Reason: "credential_pace",
+				Provider: cand.Up.Name, Credential: cand.Label(), Model: cand.Target.Model, WaitMillis: int(waited.Milliseconds())})
+		}
 		rec.Attempts = n
 		rec.Provider, rec.Credential, rec.UpstreamModel, rec.UpstreamDialect = cand.Up.Name, cand.Label(), cand.Target.Model, cand.Endpoint.Dialect
 		s := &attemptState{cand: cand, errorDialect: x.errorDialect(cand), release: release}
@@ -433,6 +490,11 @@ func (x *exchange) done(a *lane.Attempt) {
 		if a.Err != nil {
 			if a.Kind == lane.Canceled {
 				rec.Status, rec.ErrorKind = 499, "canceled"
+			} else if errors.Is(context.Cause(s.ctx), inference.ErrSlotLost) {
+				// weir lost the credential's lease and cut the stream
+				// itself: the provider did nothing wrong.
+				rec.ErrorKind = "credential_lease_lost"
+				g.o.Logger.WarnContext(s.ctx, "stream ended: credential lease lost")
 			} else {
 				kind, failed := streamOutcome(a.Err, a.Kind)
 				rec.ErrorKind = kind

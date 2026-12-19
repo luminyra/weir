@@ -66,7 +66,7 @@ func (c *Call) Finish(ctx context.Context, now time.Time, sink Recorder, onSpend
 			case r.Cost > 0 || (r.Status >= 200 && r.Status < 300 && r.ErrorKind == ""):
 				c.event = "budget settled"
 				c.err = c.hold.Settle(bg, r.Cost)
-			case r.ErrorKind == "uncertain" || r.ErrorKind == "canceled" || r.ErrorKind == "upstream_read" || r.ErrorKind == "upstream_response" || r.ErrorKind == "stream":
+			case r.ErrorKind == "uncertain" || r.ErrorKind == "canceled" || r.ErrorKind == "upstream_read" || r.ErrorKind == "upstream_response" || r.ErrorKind == "stream" || r.ErrorKind == "credential_lease_lost":
 				c.event = "budget pending"
 			default:
 				c.event = "budget released"
