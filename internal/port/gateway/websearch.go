@@ -2,8 +2,10 @@ package gateway
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"math"
@@ -42,14 +44,25 @@ func (p searchPlans) of(c inference.Candidate) *searchPlan {
 	return p[c.TargetID()]
 }
 
+// searchRefused is a target left out of a request that asks to search,
+// with its reason, one of upstream's Search* codes.
+type searchRefused struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	Reason   string `json:"reason"`
+}
+
 // searchCandidates lists the targets of a route that can serve a request
 // that asks to search, each on the endpoint of its search mechanism, with
-// the reasons of the targets left out.
-func searchCandidates(st *inference.State, rt *routing.Route, client string, ask *websearch.Ask) ([]inference.Candidate, searchPlans, []string) {
+// the targets left out and why.
+func searchCandidates(st *inference.State, rt *routing.Route, client string, ask *websearch.Ask) ([]inference.Candidate, searchPlans, []searchRefused) {
 	plans := searchPlans{}
-	var refused []string
+	var refused []searchRefused
 	refuse := func(up *inference.Upstream, t routing.Target, why string) (upstream.Endpoint, bool) {
-		refused = append(refused, up.Name+"/"+t.Model+": "+why)
+		r := searchRefused{Provider: up.Name, Model: t.Model, Reason: why}
+		if !slices.Contains(refused, r) {
+			refused = append(refused, r)
+		}
 		return upstream.Endpoint{}, false
 	}
 	cands := inference.Expand(st, rt, func(up *inference.Upstream, t routing.Target) (upstream.Endpoint, bool) {
@@ -81,30 +94,79 @@ func searchCandidates(st *inference.State, rt *routing.Route, client string, ask
 		plans[strings.ToLower(up.Name)+"|"+t.Model] = pl
 		return route.Endpoint, true
 	})
+	slices.SortFunc(refused, func(a, b searchRefused) int {
+		return cmp.Or(cmp.Compare(a.Provider, b.Provider), cmp.Compare(a.Model, b.Model), cmp.Compare(a.Reason, b.Reason))
+	})
 	return cands, plans, refused
 }
 
+// searchError is the weir_web_search member of the error object of a
+// request weir refused or answered without the search it required: the
+// code, as in error.code, and the targets left out, each with its reason.
+type searchError struct {
+	Code    string          `json:"code"`
+	Adapter string          `json:"adapter,omitempty"`
+	Targets []searchRefused `json:"targets,omitempty"`
+}
+
 // searchRefusal is the message of a request no target can search for.
-func searchRefusal(model string, refused []string) string {
-	slices.Sort(refused)
-	refused = slices.Compact(refused)
+func searchRefusal(model string, refused []searchRefused) string {
 	msg := "no provider of model " + strconvQuote(model) + " can search the web natively for this request"
 	if len(refused) > 0 {
-		msg += " (" + truncate(strings.Join(refused, "; "), 600) + ")"
+		why := make([]string, len(refused))
+		for i, r := range refused {
+			why[i] = r.Provider + "/" + r.Model + ": " + r.Reason
+		}
+		msg += " (" + truncate(strings.Join(why, "; "), 600) + ")"
 	}
 	return msg
 }
 
-// searchKind is the error kind recorded for a refusal, from its reasons.
-func searchKind(refused []string) string {
+// searchKind is the code of a refusal, from its reasons: the first of
+// rejected, off, stateful and no endpoint that a target gave, else
+// unsupported.
+func searchKind(refused []searchRefused) string {
 	for _, why := range []string{upstream.SearchRejected, upstream.SearchNoForce, upstream.SearchStateful, upstream.SearchNoAdapter} {
 		for _, r := range refused {
-			if strings.HasSuffix(r, ": "+why) {
+			if r.Reason == why {
 				return why
 			}
 		}
 	}
 	return upstream.SearchNoNative
+}
+
+// withSearchError writes e as the weir_web_search member of an error
+// body's error object, leaving the other members' bytes as they are.
+func withSearchError(body []byte, e searchError) []byte {
+	obj, err := rewrite.Members(body)
+	if err != nil || obj == nil {
+		return body
+	}
+	inner, ok := obj.Get("error")
+	if !ok {
+		return body
+	}
+	eo, err := rewrite.Members(inner)
+	if err != nil || eo == nil {
+		return body
+	}
+	b, err := json.Marshal(e, json.Deterministic(true))
+	if err != nil {
+		return body
+	}
+	eo.Set(websearch.Member, b)
+	obj.Set("error", eo.Encode())
+	return obj.Encode()
+}
+
+// refuseSearch answers a request no target can search for: 400 with the
+// code of the refusal and each target's reason.
+func (g *Gateway) refuseSearch(w http.ResponseWriter, d translate.Dialect, model string, refused []searchRefused) (int, string) {
+	code := searchKind(refused)
+	status, body := translate.CodedError(d, translate.KindInvalidRequest, http.StatusBadRequest, searchRefusal(model, refused), code)
+	writeJSON(w, status, withSearchError(body, searchError{Code: code, Targets: refused}))
+	return status, code
 }
 
 // body builds a target's upstream body: translated to the adapter's
@@ -115,7 +177,7 @@ func (pl *searchPlan) body(body []byte, client translate.Dialect, cand inference
 	if pl.ad != nil {
 		wire = translate.For(pl.ad.Wire, cand.Endpoint.Compat)
 	}
-	up, err := translate.Request(body, client, wire, cand.Target.Model, maxTokens, stream)
+	up, err := translate.Request(body, client, wire, cand.Target.Model, maxTokens, stream, cand.Endpoint.Passthrough)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +251,7 @@ func (sr *searchRelay) relay(w http.ResponseWriter, a *lane.Attempt, s *attemptS
 	}
 	var rep *websearch.Report
 	if ans.Response != nil && sr.wantReport() {
-		rep = websearch.NewReport(sr.pl.ad.Name, ans.Response)
+		rep = websearch.NewReport(sr.pl.ad.Name, s.cand.Target.Model, ans.Response)
 		if sr.pl.ask.Raw {
 			rep.AddRaw(data)
 		}
@@ -214,7 +276,7 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 		}
 		if sr.wantReport() {
 			if r, err := translate.Decode(data, from); err == nil {
-				rep := websearch.NewReport(sr.pl.ad.Name, r)
+				rep := websearch.NewReport(sr.pl.ad.Name, s.cand.Target.Model, r)
 				if sr.pl.ask.Raw {
 					rep.AddRaw(data)
 				}
@@ -247,7 +309,7 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 	}
 	var rep *websearch.Report
 	if r, cerr := translate.Collect(bytes.NewReader(tee.Buf.Bytes()), from); cerr == nil {
-		rep = websearch.NewReport(sr.pl.ad.Name, r)
+		rep = websearch.NewReport(sr.pl.ad.Name, s.cand.Target.Model, r)
 		if sr.pl.ask.Raw {
 			rep.AddRaw(tee.Buf.Bytes())
 		}
@@ -310,7 +372,7 @@ func (sr *searchRelay) loop(w http.ResponseWriter, a *lane.Attempt, s *attemptSt
 	}
 	var rep *websearch.Report
 	if ans.Response != nil && sr.wantReport() {
-		rep = websearch.NewReport(sr.pl.ad.Name, ans.Response)
+		rep = websearch.NewReport(sr.pl.ad.Name, s.cand.Target.Model, ans.Response)
 		if sr.pl.ask.Raw {
 			rep.AddRecord(sess.Record)
 		}
@@ -375,11 +437,12 @@ func (sr *searchRelay) deliver(w http.ResponseWriter, s *attemptState, ans *webs
 		if ans.Err.Status == http.StatusBadGateway {
 			status = http.StatusBadGateway
 		}
-		writeJSON(w, status, body)
 		s.status, s.errorKind = status, kindName(ans.Err.Kind)
-		if ans.Response != nil && ans.Response.Usage.WebSearches == 0 && sr.pl.ask.Search.Required {
-			s.errorKind = "web_search_missing"
+		if ans.Err.Code == upstream.SearchMissing {
+			body = withSearchError(body, searchError{Code: upstream.SearchMissing, Adapter: sr.pl.ad.Name})
+			s.errorKind = upstream.SearchMissing
 		}
+		writeJSON(w, status, body)
 		return nil
 	}
 	s.status = http.StatusOK

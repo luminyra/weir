@@ -135,13 +135,17 @@ type SearchRoute struct {
 	Endpoint Endpoint
 }
 
-// Why a provider cannot serve a request that asks to search.
+// Why a provider cannot serve a request that asks to search. They are
+// also the machine-readable codes of the client's error.
 const (
 	SearchRejected  = "web_search_rejected"
 	SearchNoNative  = "web_search_unsupported"
 	SearchNoForce   = "web_search_off"
 	SearchStateful  = "web_search_stateful"
 	SearchNoAdapter = "web_search_no_endpoint"
+	// SearchMissing is the code of an answer a loop vendor gave without
+	// the search the request required.
+	SearchMissing = "web_search_missing"
 )
 
 // ResolveWebSearch decides how provider p, with its resolved endpoints,

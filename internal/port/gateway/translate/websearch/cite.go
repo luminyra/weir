@@ -143,18 +143,30 @@ func searchPart(id, query string, sources []source) loom.Part {
 }
 
 // Sources lists the sources of an answer's searches, each URL once, in
-// the order they came.
+// the order they came, then the URLs the answer cites that no search
+// listed. Some vendors list no results on their search calls and name
+// what they found only in citations: Ark's web_search_call carries just
+// the query, its url_citation annotations the pages.
 func Sources(r *loom.Response) []loom.Source {
 	seen := map[string]bool{}
 	var out []loom.Source
-	for _, p := range r.Parts {
-		if p.Kind != loom.PartWebSearch || p.Search == nil {
-			continue
+	add := func(s loom.Source) {
+		if s.URL != "" && !seen[s.URL] {
+			seen[s.URL] = true
+			out = append(out, s)
 		}
-		for _, s := range p.Search.Sources {
-			if !seen[s.URL] {
-				seen[s.URL] = true
-				out = append(out, s)
+	}
+	for _, p := range r.Parts {
+		if p.Kind == loom.PartWebSearch && p.Search != nil {
+			for _, s := range p.Search.Sources {
+				add(s)
+			}
+		}
+	}
+	for _, p := range r.Parts {
+		if p.Kind == loom.PartText {
+			for _, c := range p.Citations {
+				add(loom.Source{URL: c.URL, Title: c.Title})
 			}
 		}
 	}

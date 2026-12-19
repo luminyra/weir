@@ -88,7 +88,8 @@ func TestWebSearchChatToResponses(t *testing.T) {
 		t.Errorf("answer %s", r.body)
 	}
 	if dig(r.json, websearch.Member, "searches") != float64(1) || dig(r.json, websearch.Member, "sources", 0, "url") != "https://example.com/a" ||
-		dig(r.json, websearch.Member, "citations", 0, "text") != " A" || dig(r.json, websearch.Member, "adapter") != "responses" {
+		dig(r.json, websearch.Member, "citations", 0, "text") != " A" || dig(r.json, websearch.Member, "adapter") != "responses" ||
+		dig(r.json, websearch.Member, "model") != "up-model" {
 		t.Errorf("report %s", jsonText(r.json[websearch.Member]))
 	}
 	if dig(r.json, websearch.Member, "raw") != nil {
@@ -250,7 +251,7 @@ func TestWebSearchKimiLoop(t *testing.T) {
 	if r.status != 200 || !strings.Contains(r.body, `"content":"答案"`) || turns.Load() != 2 {
 		t.Fatalf("status %d turns %d: %s", r.status, turns.Load(), r.body)
 	}
-	if !strings.Contains(r.body, `"raw":{"responses":[{"id":"k1"`) || !strings.Contains(r.body, `"queries":["真实问题"]`) {
+	if !strings.Contains(r.body, `"raw":{"responses":[{"id":"k1"`) || !strings.Contains(r.body, `"queries":["真实问题"]`) || !strings.Contains(r.body, `"model":"kimi"`) {
 		t.Errorf("raw record missing: %s", r.body)
 	}
 	rec := e.rec.last(t)
@@ -263,7 +264,8 @@ func TestWebSearchKimiLoop(t *testing.T) {
 		writeBody(w, 200, `{"id":"k0","model":"kimi","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"from memory"}}]}`)
 	})
 	r = e.post("/v1/chat/completions", searchChat)
-	if r.status != 502 || e.rec.last(t).ErrorKind != "web_search_missing" {
+	if r.status != 502 || e.rec.last(t).ErrorKind != upstream.SearchMissing || dig(r.json, "error", "code") != upstream.SearchMissing ||
+		jsonText(dig(r.json, "error", websearch.Member)) != `{"adapter":"kimi","code":"web_search_missing"}` {
 		t.Errorf("no search %d %s %s", r.status, r.body, e.rec.last(t).ErrorKind)
 	}
 
@@ -329,8 +331,23 @@ func TestWebSearchModes(t *testing.T) {
 	// A provider that cannot search natively refuses weir's extension.
 	e := searchEnv(t, plain, "")
 	r := e.post("/v1/chat/completions", searchChat)
-	if r.status != 400 || !strings.Contains(r.body, "web_search_unsupported") || up.calls.Load() != 0 || e.rec.last(t).ErrorKind != upstream.SearchNoNative {
+	if r.status != 400 || dig(r.json, "error", "code") != upstream.SearchNoNative || up.calls.Load() != 0 || e.rec.last(t).ErrorKind != upstream.SearchNoNative {
 		t.Errorf("unsupported %d %s", r.status, r.body)
+	}
+	if jsonText(dig(r.json, "error", websearch.Member)) != `{"code":"web_search_unsupported","targets":[{"model":"up-model","provider":"plain","reason":"web_search_unsupported"}]}` {
+		t.Errorf("unsupported detail %s", r.body)
+	}
+	// Each client API carries the code in its own error shape.
+	r = e.do(http.MethodPost, "/v1/messages", `{"model":"web","max_tokens":10,"messages":[{"role":"user","content":"q"}],"weir_web_search":{}}`,
+		map[string]string{"X-Api-Key": e.key, "Anthropic-Version": "2023-06-01"})
+	if r.status != 400 || dig(r.json, "error", "type") != "invalid_request_error" || dig(r.json, "error", "code") != upstream.SearchNoNative ||
+		dig(r.json, "error", websearch.Member, "targets", 0, "provider") != "plain" {
+		t.Errorf("anthropic refusal %d %s", r.status, r.body)
+	}
+	r = e.do(http.MethodPost, "/v1beta/models/web:generateContent", `{"contents":[{"role":"user","parts":[{"text":"q"}]}],"weir_web_search":{}}`,
+		map[string]string{"X-Goog-Api-Key": e.key})
+	if r.status != 400 || dig(r.json, "error", "details", 0, "reason") != upstream.SearchNoNative {
+		t.Errorf("gemini refusal %d %s", r.status, r.body)
 	}
 	// Without the extension, the standard tool goes as loom translates it.
 	r = e.post("/v1/chat/completions", `{"model":"web","messages":[{"role":"user","content":"q"}],"web_search_options":{}}`)
@@ -342,7 +359,7 @@ func TestWebSearchModes(t *testing.T) {
 	plain.WebSearch = &upstream.WebSearch{Mode: upstream.WebSearchReject}
 	e = searchEnv(t, plain, "")
 	r = e.post("/v1/chat/completions", `{"model":"web","messages":[{"role":"user","content":"q"}],"web_search_options":{}}`)
-	if r.status != 400 || !strings.Contains(r.body, upstream.SearchRejected) {
+	if r.status != 400 || dig(r.json, "error", "code") != upstream.SearchRejected || dig(r.json, "error", websearch.Member, "targets", 0, "reason") != upstream.SearchRejected {
 		t.Errorf("reject %d %s", r.status, r.body)
 	}
 	e = searchEnv(t, plain, upstream.WebSearchOff)
@@ -352,7 +369,7 @@ func TestWebSearchModes(t *testing.T) {
 		t.Errorf("off %d %s %s", r.status, r.body, jsonText(body))
 	}
 	r = e.post("/v1/chat/completions", searchChat)
-	if r.status != 400 || !strings.Contains(r.body, upstream.SearchNoForce) {
+	if r.status != 400 || dig(r.json, "error", "code") != upstream.SearchNoForce {
 		t.Errorf("off and forced %d %s", r.status, r.body)
 	}
 
@@ -366,7 +383,7 @@ func TestWebSearchModes(t *testing.T) {
 	glm := newProvider("glm", "zhipu", map[string]string{"openai": up.srv.URL + "/v1"})
 	e = searchEnv(t, glm, "")
 	r = e.post("/v1/responses", `{"model":"web","previous_response_id":"resp_0","input":"q","tools":[{"type":"web_search"}]}`)
-	if r.status != 400 || !strings.Contains(r.body, upstream.SearchStateful) {
+	if r.status != 400 || dig(r.json, "error", "code") != upstream.SearchStateful {
 		t.Errorf("stateful %d %s", r.status, r.body)
 	}
 	// Token counting ignores the extension.
@@ -383,4 +400,28 @@ func jsonText(v any) string {
 	}
 	b, _ := json.Marshal(v, json.Deterministic(true))
 	return string(b)
+}
+
+// Doubao: a Chat Completions request goes to Ark's Responses API, and
+// the preset's vendor members, such as thinking, go with it.
+func TestWebSearchArkKeepsThinking(t *testing.T) {
+	up := newFake(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		if r.URL.Path != "/api/v3/responses" {
+			writeBody(w, 404, `{"error":{"message":"not found"}}`)
+			return
+		}
+		writeBody(w, 200, strings.Replace(responsesReply, `"model":"up-model"`, `"model":"doubao-seed-2-0-mini-260428"`, 1))
+	})
+	e := searchEnv(t, newProvider("ark", "volcengine", map[string]string{"openai": up.srv.URL + "/api/v3"}), "")
+	r := e.post("/v1/chat/completions", `{"model":"web","messages":[{"role":"user","content":"q"}],"thinking":{"type":"disabled"},"seed":1,"weir_web_search":{"force":true}}`)
+	if r.status != 200 {
+		t.Fatalf("status %d: %s", r.status, r.body)
+	}
+	_, body := up.request()
+	if jsonText(body["thinking"]) != `{"type":"disabled"}` || body["seed"] != nil || jsonText(body["tools"]) != `[{"type":"web_search"}]` {
+		t.Errorf("upstream body %s", jsonText(body))
+	}
+	if dig(r.json, websearch.Member, "model") != "doubao-seed-2-0-mini-260428" {
+		t.Errorf("report model %s", jsonText(r.json[websearch.Member]))
+	}
 }

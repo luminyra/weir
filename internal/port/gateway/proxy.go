@@ -235,7 +235,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	}
 	var cands []inference.Candidate
 	var plans searchPlans
-	var refused []string
+	var refused []searchRefused
 	if codex {
 		cands = codexCandidates(st, rt, p)
 	} else if chatGPT || claude {
@@ -258,8 +258,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	}
 	resolved(span, rt.Name, len(cands))
 	if len(cands) == 0 && len(refused) > 0 {
-		rec.ErrorKind = searchKind(refused)
-		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, searchRefusal(model, refused), 0)
+		rec.Status, rec.ErrorKind = g.refuseSearch(w, c.dialect, model, refused)
 		return
 	}
 	if len(cands) == 0 {
@@ -352,7 +351,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		if pl := plans.of(cand); pl != nil {
 			upBody, err = pl.body(body, c.dialect, cand, g.maxTokens(cand, info.MaxTokens, input), stream)
 		} else {
-			upBody, err = translate.Request(body, c.dialect, upD, cand.Target.Model, g.maxTokens(cand, info.MaxTokens, input), stream)
+			upBody, err = translate.Request(body, c.dialect, upD, cand.Target.Model, g.maxTokens(cand, info.MaxTokens, input), stream, cand.Endpoint.Passthrough)
 		}
 		if err != nil && translate.IsMalformed(err) {
 			rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, "the request body does not fit the "+c.name+" API: "+err.Error(), 0)

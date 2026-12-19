@@ -447,8 +447,16 @@ func TestReport(t *testing.T) {
 	r := decode(t, upstream.SearchQianfan, qianfanFixture)
 	r.Parts = append([]loom.Part{{Kind: loom.PartWebSearch, Search: &loom.Search{Query: "问题"}}}, r.Parts...)
 	r.Parts = append(r.Parts, loom.Part{Kind: loom.PartText, Text: "再[7]", Citations: []loom.Citation{{URL: "https://source.example/seven", Start: 1, End: 4}, {URL: "https://unbound.example"}}})
-	rep := NewReport(upstream.SearchQianfan, r)
-	if rep.Searches != 1 || len(rep.Sources) != 2 || rep.Sources[0].Title != "七" || !reflect.DeepEqual(rep.Queries, []string{"问题"}) {
+	rep := NewReport(upstream.SearchQianfan, "sent-model", r)
+	if rep.Model != "ernie-5.1" {
+		t.Errorf("the vendor's model is not reported: %q", rep.Model)
+	}
+	// DashScope's native answer names no model: the one sent stands.
+	if d := NewReport(upstream.SearchDashScope, "qwen3.7-plus", decode(t, upstream.SearchDashScope, dashScopeFixture)); d.Model != "qwen3.7-plus" {
+		t.Errorf("dashscope model %q", d.Model)
+	}
+	// A cited URL no search listed is a source too, after the listed ones.
+	if rep.Searches != 1 || len(rep.Sources) != 3 || rep.Sources[0].Title != "七" || rep.Sources[2].URL != "https://unbound.example" || !reflect.DeepEqual(rep.Queries, []string{"问题"}) {
 		t.Errorf("report %+v", rep)
 	}
 	last := rep.Citations[len(rep.Citations)-2]

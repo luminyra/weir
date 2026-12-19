@@ -69,8 +69,10 @@ func Peek(body []byte) (Info, error) { return loom.Peek(body) }
 // upstream model. maxTokens is the output limit for an upstream that
 // requires one when the request has none. stream matters for a Gemini
 // client, which asks for a stream in its URL rather than its body.
-func Request(body []byte, from, to Dialect, model string, maxTokens int, stream bool) ([]byte, error) {
-	opts := loom.Options{Model: model, MaxTokens: maxTokens}
+// passthrough names the vendor members the request keeps when it is
+// translated to another dialect.
+func Request(body []byte, from, to Dialect, model string, maxTokens int, stream bool, passthrough []string) ([]byte, error) {
+	opts := loom.Options{Model: model, MaxTokens: maxTokens, Passthrough: passthrough}
 	if from.Name() != upstream.DialectGemini || loom.Same(from, to) {
 		return loom.TranslateRequest(body, from, to, opts)
 	}
@@ -80,7 +82,7 @@ func Request(body []byte, from, to Dialect, model string, maxTokens int, stream 
 	}
 	req.Model, req.Stream = model, stream
 	req.Messages = loom.PairToolCalls(req.Messages)
-	return to.EncodeRequest(req, &opts)
+	return loom.EncodeRequest(req, to, opts)
 }
 
 // Response turns an upstream's response body into the client's, naming
@@ -113,10 +115,17 @@ func Classify(status int, body []byte, from Dialect) (Kind, string) {
 // Error renders weir's own error in a dialect, with its status. A zero
 // status uses the kind's usual one.
 func Error(to Dialect, kind Kind, status int, message string) (int, []byte) {
+	return CodedError(to, kind, status, message, "")
+}
+
+// CodedError renders weir's own error with a machine-readable code, in
+// the dialect's place for it: OpenAI's error.code, a code member beside
+// Anthropic's error.type, a google.rpc.ErrorInfo reason in Gemini.
+func CodedError(to Dialect, kind Kind, status int, message, code string) (int, []byte) {
 	if status == 0 {
 		status = loom.StatusOf(kind)
 	}
-	return to.EncodeError(&loom.Error{Kind: kind, Status: status, Message: message})
+	return to.EncodeError(&loom.Error{Kind: kind, Status: status, Message: message, Code: code})
 }
 
 // StatusOf returns the usual HTTP status of an error kind.

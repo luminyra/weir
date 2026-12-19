@@ -75,6 +75,7 @@ auth = "both"
 endpoints.openai = "https://open.bigmodel.cn/api/paas/v4"
 endpoints.anthropic = "https://open.bigmodel.cn/api/anthropic"
 web_search.openai = "zhipu"
+passthrough = ["thinking"]
 
 [[presets]]
 id = "bailian"
@@ -83,6 +84,7 @@ auth = "both"
 endpoints.openai = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 endpoints.anthropic = "https://dashscope.aliyuncs.com/apps/anthropic"
 web_search.openai = "dashscope"
+passthrough = ["enable_thinking", "thinking_budget"]
 
 [[presets]]
 id = "volcengine"
@@ -90,6 +92,8 @@ name = "Volcengine Ark"
 endpoints.openai = "https://ark.cn-beijing.volces.com/api/v3"
 # Ark's Responses API, at /responses of the same base, has the search tool.
 web_search.openai = "ark"
+# Chat Completions and Responses both take thinking: {"type": "disabled"}.
+passthrough = ["thinking"]
 
 [[presets]]
 id = "minimax"

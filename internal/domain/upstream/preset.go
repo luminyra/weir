@@ -35,4 +35,10 @@ type Preset struct {
 	// WebSearch names the web search adapter of each endpoint dialect
 	// that searches natively, such as {"openai": "zhipu"}.
 	WebSearch map[string]string `toml:"web_search" json:"web_search,omitempty"`
+	// Passthrough names the vendor's own top-level request members, such
+	// as Ark's "thinking", that its endpoints accept beyond the standard
+	// API. A request weir translates to another dialect for the provider
+	// keeps them as the client sent them; others such members are
+	// dropped. A same-dialect request passes through whole anyway.
+	Passthrough []string `toml:"passthrough" json:"passthrough,omitempty"`
 }

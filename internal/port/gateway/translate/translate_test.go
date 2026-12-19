@@ -29,7 +29,7 @@ func TestRequestAndResponse(t *testing.T) {
 	if err != nil || info.Model != "route" {
 		t.Fatalf("%+v %v", info, err)
 	}
-	out, err := Request(body, oa, an, "up", 100, false)
+	out, err := Request(body, oa, an, "up", 100, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,12 +39,12 @@ func TestRequestAndResponse(t *testing.T) {
 		t.Errorf("anthropic request %s", out)
 	}
 	// Same dialect: only the model changes.
-	out, err = Request(body, oa, oa, "up", 100, false)
+	out, err = Request(body, oa, oa, "up", 100, false, nil)
 	if err != nil || !strings.Contains(string(out), `"up"`) {
 		t.Errorf("passthrough %s %v", out, err)
 	}
 	// A Gemini client's model and stream come from the URL.
-	out, err = Request([]byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`), gm, an, "up", 50, true)
+	out, err = Request([]byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`), gm, an, "up", 50, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestRequestAndResponse(t *testing.T) {
 	if m["model"] != "up" || m["stream"] != true {
 		t.Errorf("gemini to anthropic %s", out)
 	}
-	if _, err := Request([]byte(`{"contents":5}`), gm, an, "up", 50, false); err == nil || !IsMalformed(err) {
+	if _, err := Request([]byte(`{"contents":5}`), gm, an, "up", 50, false, nil); err == nil || !IsMalformed(err) {
 		t.Errorf("malformed: %v", err)
 	}
 

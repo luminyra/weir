@@ -135,7 +135,7 @@ func isCounting(d string) bool {
 // countUpstream asks one target's counting endpoint.
 func (g *Gateway) countUpstream(r *http.Request, cand inference.Candidate, c clientAPI, body []byte) (int, bool) {
 	upD := translate.For(cand.Endpoint.Dialect, cand.Endpoint.Compat)
-	upBody, err := translate.Request(body, c.dialect, upD, cand.Target.Model, 1, false)
+	upBody, err := translate.Request(body, c.dialect, upD, cand.Target.Model, 1, false, cand.Endpoint.Passthrough)
 	if err != nil {
 		return 0, false
 	}

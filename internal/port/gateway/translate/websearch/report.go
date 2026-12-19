@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
+	"strings"
 
 	"github.com/luminyra/loom"
 
@@ -25,6 +26,10 @@ type Report struct {
 	// Adapter is the vendor mechanism that searched, empty for a request
 	// weir translated without an adapter.
 	Adapter string `json:"adapter,omitempty"`
+	// Model is the model that answered, as the vendor names it in its
+	// answer, such as a dated snapshot; the model weir sent when the
+	// answer names none, as DashScope's native API does not.
+	Model string `json:"model,omitempty"`
 	// Searches counts the searches, as they are billed.
 	Searches int64 `json:"searches"`
 	// Queries are the queries searched, where the vendor says.
@@ -69,9 +74,14 @@ type Raw struct {
 	Truncated bool `json:"truncated,omitempty"`
 }
 
-// NewReport summarizes an answer's searches and citations.
-func NewReport(adapter string, r *loom.Response) *Report {
-	rep := &Report{Adapter: adapter, Searches: r.Usage.WebSearches, Sources: []ReportSource{}, Citations: []ReportCitation{}}
+// NewReport summarizes an answer's searches and citations. sent is the
+// model weir asked the vendor for.
+func NewReport(adapter, sent string, r *loom.Response) *Report {
+	model := strings.TrimSpace(r.Model)
+	if model == "" {
+		model = sent
+	}
+	rep := &Report{Adapter: adapter, Model: model, Searches: r.Usage.WebSearches, Sources: []ReportSource{}, Citations: []ReportCitation{}}
 	for _, s := range Sources(r) {
 		rep.Sources = append(rep.Sources, ReportSource(s))
 	}

@@ -134,7 +134,7 @@ func (g *Gateway) probeEndpoint(ctx context.Context, client *http.Client, p *ups
 			"query": jsontext.Value(`"ping"`), "documents": jsontext.Value(`["pong"]`), "top_n": jsontext.Value(`1`),
 		}, model, p.Preset == "voyage")
 	default:
-		body, err = translate.Request([]byte(probeBody), from, to, model, 16, false)
+		body, err = translate.Request([]byte(probeBody), from, to, model, 16, false, nil)
 	}
 	if err != nil {
 		res.Error = "cannot build the request: " + err.Error()

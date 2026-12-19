@@ -56,6 +56,9 @@ type Endpoint struct {
 	// WebSearch names the adapter of the endpoint's native web search,
 	// from the preset; empty when it has none.
 	WebSearch string
+	// Passthrough names the vendor members a translated request keeps,
+	// from the preset.
+	Passthrough []string
 }
 
 // Serves reports whether the endpoint can serve a model. Vertex AI serves
