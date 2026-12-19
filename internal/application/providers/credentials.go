@@ -2,8 +2,12 @@ package providers
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"strings"
+	"time"
+
+	"github.com/luminyra/toll"
 
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
@@ -21,7 +25,35 @@ type CredentialChange struct {
 	SearchInterval *int    `json:"search_min_interval_ms"`
 	Disabled       *bool   `json:"disabled"`
 	DisabledReason *string `json:"disabled_reason"`
+	// PriceRate sets the price rate; "" resets it to 1.
+	PriceRate *string `json:"price_rate"`
+	// SpendCap sets the spend cap when present; null removes it.
+	SpendCap SpendCapChange `json:"spend_cap"`
 }
+
+// SpendCapChange is a credential's spend cap in a change: Set when the
+// change names it, Cap nil when it removes it.
+type SpendCapChange struct {
+	Set bool
+	Cap *upstream.SpendCap
+}
+
+// UnmarshalJSON reads a spend cap, or null.
+func (c *SpendCapChange) UnmarshalJSON(data []byte) error {
+	c.Set, c.Cap = true, nil
+	if string(data) == "null" {
+		return nil
+	}
+	var v upstream.SpendCap
+	if err := json.Unmarshal(data, &v, json.RejectUnknownMembers(true)); err != nil {
+		return err
+	}
+	c.Cap = &v
+	return nil
+}
+
+// MarshalJSON writes the spend cap, or null.
+func (c SpendCapChange) MarshalJSON() ([]byte, error) { return json.Marshal(c.Cap) }
 
 // apply sets the change on c, noting who turned it off.
 func (ch *CredentialChange) apply(c *upstream.Credential, actor access.Actor) {
@@ -46,6 +78,12 @@ func (ch *CredentialChange) apply(c *upstream.Credential, actor access.Actor) {
 	}
 	if ch.SearchInterval != nil {
 		c.SearchMinIntervalMillis = *ch.SearchInterval
+	}
+	if ch.PriceRate != nil {
+		c.PriceRate = *ch.PriceRate
+	}
+	if ch.SpendCap.Set {
+		c.SpendCap = ch.SpendCap.Cap
 	}
 	if ch.Disabled != nil {
 		switch {
@@ -82,7 +120,7 @@ func (s *Service) Credentials(ctx context.Context, ref string) ([]upstream.Crede
 	if err != nil {
 		return nil, err
 	}
-	list := hideSecrets(p.Credentials)
+	list := s.shownAll(p.Credentials)
 	if list == nil {
 		list = []upstream.Credential{}
 	}
@@ -92,8 +130,41 @@ func (s *Service) Credentials(ctx context.Context, ref string) ([]upstream.Crede
 // Credential returns a credential of a provider without its secret.
 func (s *Service) Credential(ctx context.Context, ref, cred string) (upstream.Credential, error) {
 	_, c, err := s.credential(ctx, ref, cred)
-	c.Secret = ""
-	return c, err
+	if err != nil {
+		return upstream.Credential{}, err
+	}
+	return s.shown(c), nil
+}
+
+// shown is a credential as the API shows it: without its secret, and
+// with what it spent in its cap's window and until when the cap holds.
+func (s *Service) shown(c upstream.Credential) upstream.Credential {
+	c.Secret, c.Spent, c.CappedUntil = "", "", nil
+	if c.SpendCap == nil {
+		return c
+	}
+	var spent toll.Amount
+	if s.Runtime != nil {
+		var until time.Time
+		var ok bool
+		if spent, until, ok = s.Runtime.SpendStatus(c); ok && !until.IsZero() {
+			c.CappedUntil = &until
+		}
+	}
+	c.Spent = spent.String()
+	return c
+}
+
+// shownAll shows each of a list of credentials.
+func (s *Service) shownAll(list []upstream.Credential) []upstream.Credential {
+	if list == nil {
+		return nil
+	}
+	out := make([]upstream.Credential, len(list))
+	for i, c := range list {
+		out[i] = s.shown(c)
+	}
+	return out
 }
 
 // CreateCredential adds a credential to the provider ref names; without
@@ -118,9 +189,9 @@ func (s *Service) CreateCredential(ctx context.Context, actor access.Actor, ref 
 		return upstream.Credential{}, err
 	}
 	s.Changes.Record(ctx, actor, "create", "credential", c.ID.String(), map[string]any{"provider": p.Name, "label": c.Label, "max_concurrency": c.MaxConcurrency,
-		"min_interval_ms": c.MinIntervalMillis, "search_min_interval_ms": c.SearchMinIntervalMillis})
-	c.Secret = ""
-	return c, nil
+		"min_interval_ms": c.MinIntervalMillis, "search_min_interval_ms": c.SearchMinIntervalMillis,
+		"price_rate": c.PriceRate, "spend_cap": c.SpendCap})
+	return s.shown(c), nil
 }
 
 // UpdateCredential changes a credential of a provider. Turning it off
@@ -140,15 +211,15 @@ func (s *Service) UpdateCredential(ctx context.Context, actor access.Actor, ref,
 	}
 	s.Changes.Record(ctx, actor, "update", "credential", c.ID.String(), map[string]any{"provider": p.Name, "label": c.Label,
 		"secret_changed": ch.Secret != nil, "disabled": c.Disabled, "max_concurrency": c.MaxConcurrency,
-		"min_interval_ms": c.MinIntervalMillis, "search_min_interval_ms": c.SearchMinIntervalMillis})
+		"min_interval_ms": c.MinIntervalMillis, "search_min_interval_ms": c.SearchMinIntervalMillis,
+		"price_rate": c.PriceRate, "spend_cap": c.SpendCap})
 	switch {
 	case wasDisabled && !c.Disabled:
 		s.emit(ctx, alert.CredentialRecoveredEvent(p.Name, c.Label))
 	case !wasDisabled && c.Disabled:
 		s.emit(ctx, alert.CredentialDisabledEvent(p.Name, c.Label, c.DisabledReason))
 	}
-	c.Secret = ""
-	return c, nil
+	return s.shown(c), nil
 }
 
 // DeleteCredential deletes a credential of a provider.

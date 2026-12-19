@@ -23,7 +23,9 @@ const adminUsage = `usage: weir admin <resource> <command> [flags]
                                           refresh reads them now
   routes status <id>                      each target and credential: available, cooling, speed
   providers credentials <id>              list | get <cred> | add [data] | update <cred> [data] | remove <cred>:
-                                          the provider's key pool; data: label, secret, weight, disabled
+                                          the provider's key pool; data: label, secret, weight, disabled,
+                                          max_concurrency, min_interval_ms, search_min_interval_ms,
+                                          price_rate, spend_cap
   models                                  list | unpriced | set <name> [data] | update <name> [data] | delete <name>:
                                           price, context_window, max_output_tokens; set replaces, update merges
   alerts                                  list | get | create | update | delete, as above; test <id>
@@ -389,6 +391,10 @@ func budgets(verb, base string, pos []string, body func([]string) ([]byte, error
 	return "", "", nil, usageErr("unknown command %q for budgets", verb)
 }
 
+// stringFields are the fields whose values are strings even when they
+// look like numbers, such as price_rate=0.5.
+var stringFields = []string{"price_rate"}
+
 // requestBody builds a JSON body from -data, -f or field=value pairs.
 func requestBody(data, file string, fields []string, stdin io.Reader) ([]byte, error) {
 	switch {
@@ -417,7 +423,7 @@ func requestBody(data, file string, fields []string, stdin io.Reader) ([]byte, e
 			return nil, usageErr("expected field=value, not %q", f)
 		}
 		val := jsontext.Value(v)
-		if !val.IsValid() {
+		if !val.IsValid() || slices.Contains(stringFields, k) {
 			val, _ = json.Marshal(v)
 		}
 		if !slices.Contains(names, k) {

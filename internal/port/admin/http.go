@@ -19,6 +19,20 @@ func badRequest(msg string) error {
 	return errs.New(msg, trans.Status(trans.InvalidArgument), errs.Public.Attr(msg))
 }
 
+// badGateway reports that an upstream failed, as 502 with a message.
+func badGateway(msg string) error { return gatewayError(msg) }
+
+// gatewayError is an upstream's failure, which the client sees as 502
+// with its message; trans has no code that maps to 502.
+type gatewayError string
+
+func (e gatewayError) Error() string { return string(e) }
+
+// Problem is the error's public form.
+func (e gatewayError) Problem() *trans.Problem {
+	return &trans.Problem{Status: http.StatusBadGateway, Code: trans.Unavailable, Message: string(e)}
+}
+
 const maxBody = 1 << 20
 
 // readBody reads a JSON request body.

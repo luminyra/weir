@@ -367,21 +367,35 @@ func probeError(status int, err error) error {
 // listModels asks an endpoint for its models with a credential and
 // returns the status.
 func (g *Gateway) listModels(ctx context.Context, up *inference.Upstream, ep upstream.Endpoint, cred *upstream.Credential) (int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.o.Wire.URL(ep, upstream.OpModels, "", false), nil)
+	status, _, err := g.getModels(ctx, up, ep, cred, g.o.Wire.URL(ep, upstream.OpModels, "", false), 0)
+	return status, err
+}
+
+// getModels sends a models list request to a URL with a credential and
+// returns the status and up to limit bytes of the body.
+func (g *Gateway) getModels(ctx context.Context, up *inference.Upstream, ep upstream.Endpoint, cred *upstream.Credential, u string, limit int64) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	c := inference.Candidate{Up: up, Endpoint: ep, Cred: cred}
 	g.headers(req, &http.Request{Header: http.Header{}}, c, false)
 	req.Header.Del("Content-Type")
 	if err := g.o.Wire.Authorize(ctx, req, up.Client, ep, c.Secret(), nil, g.o.now()); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	resp, err := up.Client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	var body []byte
+	if limit > 0 {
+		body, err = io.ReadAll(io.LimitReader(resp.Body, limit))
+		if err != nil {
+			return resp.StatusCode, nil, err
+		}
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorBody))
-	resp.Body.Close()
-	return resp.StatusCode, nil
+	return resp.StatusCode, body, nil
 }

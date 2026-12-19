@@ -3,6 +3,7 @@ package inference
 import (
 	"github.com/luminyra/toll"
 
+	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/domain/usage"
 )
 
@@ -74,4 +75,11 @@ func EstimateUsage(price toll.Price, found bool, u toll.Usage) toll.Amount {
 		return 0
 	}
 	return b.Total
+}
+
+// Rated is a cost at a credential's price rate: what a request served by
+// cred costs, the model's price times the rate, rounded to a nano-dollar.
+// A nil credential, or one without a rate, leaves the cost unchanged.
+func Rated(cost toll.Amount, cred *upstream.Credential) toll.Amount {
+	return upstream.Scale(cost, cred.Rate())
 }

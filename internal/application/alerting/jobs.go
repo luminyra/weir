@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
 
 	"github.com/luminyra/weir/internal/domain/alert"
@@ -163,4 +164,13 @@ func (w *Watch) QuotaRead(ctx context.Context, src upstream.QuotaSource, _, cur 
 		w.Sender.Emit(ctx, alert.BalanceLowEvent(cur.Provider, cur.Credential, *cur.Balance, src.LowBalance, cur.Currency,
 			cur.ReadAt.UTC().Format(time.DateOnly)))
 	}
+}
+
+// SpendCapped alerts that a credential reached its spend cap, once per
+// renewal of its window.
+func (w *Watch) SpendCapped(ctx context.Context, provider, credential string, spent, limit toll.Amount, window string, until time.Time) {
+	if !w.Sender.On() {
+		return
+	}
+	w.Sender.Emit(ctx, alert.CredentialSpendCappedEvent(provider, credential, window, spent, limit, until))
 }

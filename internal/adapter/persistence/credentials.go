@@ -13,19 +13,21 @@ import (
 )
 
 type credentialPO struct {
-	ID             uuid.UUID `db:"id,pk"`
-	ProviderID     uuid.UUID `db:"provider_id"`
-	Label          string    `db:"label"`
-	Secret         string    `db:"secret"`
-	Weight         int       `db:"weight"`
-	MaxConcurrency int       `db:"max_concurrency"`
-	MinInterval    int       `db:"min_interval_ms"`
-	SearchInterval int       `db:"search_min_interval_ms"`
-	Disabled       bool      `db:"disabled"`
-	DisabledReason string    `db:"disabled_reason"`
-	DisabledBy     string    `db:"disabled_by"`
-	CreatedAt      time.Time `db:"created_at"`
-	UpdatedAt      time.Time `db:"updated_at"`
+	ID             uuid.UUID                     `db:"id,pk"`
+	ProviderID     uuid.UUID                     `db:"provider_id"`
+	Label          string                        `db:"label"`
+	Secret         string                        `db:"secret"`
+	Weight         int                           `db:"weight"`
+	MaxConcurrency int                           `db:"max_concurrency"`
+	MinInterval    int                           `db:"min_interval_ms"`
+	SearchInterval int                           `db:"search_min_interval_ms"`
+	PriceRate      string                        `db:"price_rate"`
+	SpendCap       *cask.JSON[upstream.SpendCap] `db:"spend_cap"`
+	Disabled       bool                          `db:"disabled"`
+	DisabledReason string                        `db:"disabled_reason"`
+	DisabledBy     string                        `db:"disabled_by"`
+	CreatedAt      time.Time                     `db:"created_at"`
+	UpdatedAt      time.Time                     `db:"updated_at"`
 }
 
 func (s *Store) credentialDomain(po credentialPO) (upstream.Credential, error) {
@@ -36,6 +38,7 @@ func (s *Store) credentialDomain(po credentialPO) (upstream.Credential, error) {
 	return upstream.Credential{
 		ID: po.ID, ProviderID: po.ProviderID, Label: po.Label, Secret: secret, Weight: po.Weight, MaxConcurrency: po.MaxConcurrency,
 		MinIntervalMillis: po.MinInterval, SearchMinIntervalMillis: po.SearchInterval,
+		PriceRate: po.PriceRate, SpendCap: jsonPtr(po.SpendCap),
 		Disabled: po.Disabled, DisabledReason: po.DisabledReason, DisabledBy: po.DisabledBy,
 		CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
 	}, nil
@@ -45,6 +48,7 @@ func (s *Store) credentialRow(c *upstream.Credential) credentialPO {
 	return credentialPO{
 		ID: c.ID, ProviderID: c.ProviderID, Label: c.Label, Secret: s.keys.SealString(c.Secret, c.ID.String()), Weight: c.Weight, MaxConcurrency: c.MaxConcurrency,
 		MinInterval: c.MinIntervalMillis, SearchInterval: c.SearchMinIntervalMillis,
+		PriceRate: c.PriceRate, SpendCap: toJSONPtr(c.SpendCap),
 		Disabled: c.Disabled, DisabledReason: c.DisabledReason, DisabledBy: c.DisabledBy,
 		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	}
@@ -102,10 +106,10 @@ func (s *Store) UpdateCredential(ctx context.Context, c *upstream.Credential) er
 	c.UpdatedAt = s.stamp()
 	po := s.credentialRow(c)
 	if _, linked := upstream.ParseOAuthGrant(c.Secret); linked {
-		return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Weight, &po.MaxConcurrency, &po.MinInterval, &po.SearchInterval, &po.Disabled,
+		return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Weight, &po.MaxConcurrency, &po.MinInterval, &po.SearchInterval, &po.PriceRate, &po.SpendCap, &po.Disabled,
 			&po.DisabledReason, &po.DisabledBy, &po.UpdatedAt))
 	}
-	return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Secret, &po.Weight, &po.MaxConcurrency, &po.MinInterval, &po.SearchInterval, &po.Disabled,
+	return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Secret, &po.Weight, &po.MaxConcurrency, &po.MinInterval, &po.SearchInterval, &po.PriceRate, &po.SpendCap, &po.Disabled,
 		&po.DisabledReason, &po.DisabledBy, &po.UpdatedAt))
 }
 
@@ -154,6 +158,11 @@ func (s *Store) ResealCredentials(ctx context.Context) (int, error) {
 			return n, err
 		}
 		n += int(changed)
+	}
+	m, err := s.resealProxies(ctx)
+	n += m
+	if err != nil {
+		return n, err
 	}
 	alerts, err := s.db.List[alertEndpointPO](ctx, "SELECT * FROM alert_endpoints")
 	if err != nil {

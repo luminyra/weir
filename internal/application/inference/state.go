@@ -82,7 +82,7 @@ func Build(d Data, r Resolver, clients Clients) *State {
 			s.Problems = append(s.Problems, fmt.Sprintf("provider %s: %v", p.Name, err))
 			continue
 		}
-		client, err := clients(p.Proxy)
+		client, err := clients(p.UpstreamProxy())
 		if err != nil {
 			s.Problems = append(s.Problems, fmt.Sprintf("provider %s: proxy: %v", p.Name, err))
 			continue

@@ -20,6 +20,7 @@ type providerPO struct {
 	Headers        cask.JSON[map[string]string]     `db:"headers"`
 	Options        cask.JSON[map[string]string]     `db:"options"`
 	Proxy          string                           `db:"proxy"`
+	ProxyID        *uuid.UUID                       `db:"proxy_id"`
 	Disabled       bool                             `db:"disabled"`
 	DisabledReason string                           `db:"disabled_reason"`
 	DisabledBy     string                           `db:"disabled_by"`
@@ -27,6 +28,7 @@ type providerPO struct {
 	Quota          *cask.JSON[upstream.QuotaSource] `db:"quota"`
 	Rewrite        cask.JSON[[]rewrite.Rule]        `db:"rewrite"`
 	WebSearch      *cask.JSON[upstream.WebSearch]   `db:"web_search"`
+	Models         cask.JSON[[]string]              `db:"models"`
 	CreatedAt      time.Time                        `db:"created_at"`
 	UpdatedAt      time.Time                        `db:"updated_at"`
 }
@@ -34,9 +36,9 @@ type providerPO struct {
 func (po providerPO) domain() upstream.Provider {
 	return upstream.Provider{
 		ID: po.ID, Name: po.Name, Preset: po.Preset, Endpoints: po.Endpoints.V,
-		Headers: po.Headers.V, Options: po.Options.V, Proxy: po.Proxy, Disabled: po.Disabled, DisabledReason: po.DisabledReason,
+		Headers: po.Headers.V, Options: po.Options.V, Proxy: po.Proxy, ProxyID: po.ProxyID, Disabled: po.Disabled, DisabledReason: po.DisabledReason,
 		DisabledBy: po.DisabledBy, NoProbe: po.NoProbe, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
-		Quota: jsonPtr(po.Quota), Rewrite: po.Rewrite.V, WebSearch: jsonPtr(po.WebSearch),
+		Quota: jsonPtr(po.Quota), Rewrite: po.Rewrite.V, WebSearch: jsonPtr(po.WebSearch), Models: emptyNil(po.Models.V),
 	}
 }
 
@@ -54,10 +56,27 @@ func providerRow(p *upstream.Provider) providerPO {
 	return providerPO{
 		ID: p.ID, Name: p.Name, Preset: p.Preset, Endpoints: cask.JSON[map[string]string]{V: endpoints},
 		Headers: cask.JSON[map[string]string]{V: headers},
-		Options: cask.JSON[map[string]string]{V: options}, Proxy: p.Proxy, Disabled: p.Disabled, DisabledReason: p.DisabledReason,
+		Options: cask.JSON[map[string]string]{V: options}, Proxy: p.Proxy, ProxyID: p.ProxyID, Disabled: p.Disabled, DisabledReason: p.DisabledReason,
 		DisabledBy: p.DisabledBy, NoProbe: p.NoProbe, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 		Quota: toJSONPtr(p.Quota), Rewrite: cask.JSON[[]rewrite.Rule]{V: rules(p.Rewrite)}, WebSearch: toJSONPtr(p.WebSearch),
+		Models: cask.JSON[[]string]{V: models(p.Models)},
 	}
+}
+
+// models stores no models as an empty list, as the column's default does.
+func models(m []string) []string {
+	if m == nil {
+		return []string{}
+	}
+	return m
+}
+
+// emptyNil reads an empty list as none.
+func emptyNil(m []string) []string {
+	if len(m) == 0 {
+		return nil
+	}
+	return m
 }
 
 // rules stores no rules as an empty list, as the column's default does.
@@ -118,7 +137,33 @@ func (s *Store) Providers(ctx context.Context) ([]upstream.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.withCredentials(ctx, mapRows(rows, providerPO.domain))
+	list, err := s.withCredentials(ctx, mapRows(rows, providerPO.domain))
+	if err != nil {
+		return nil, err
+	}
+	return list, s.withProxies(ctx, list)
+}
+
+// withProxies fills in the address of each provider's pool proxy.
+func (s *Store) withProxies(ctx context.Context, list []upstream.Provider) error {
+	var proxies map[uuid.UUID]string
+	for i := range list {
+		if list[i].ProxyID == nil {
+			continue
+		}
+		if proxies == nil {
+			all, err := s.Proxies(ctx)
+			if err != nil {
+				return err
+			}
+			proxies = make(map[uuid.UUID]string, len(all))
+			for _, p := range all {
+				proxies[p.ID] = p.Address()
+			}
+		}
+		list[i].ProxyAddress = proxies[*list[i].ProxyID]
+	}
+	return nil
 }
 
 // Provider returns a provider by ID, with its decrypted credentials.
@@ -131,7 +176,7 @@ func (s *Store) Provider(ctx context.Context, id uuid.UUID) (upstream.Provider, 
 	if err != nil {
 		return upstream.Provider{}, err
 	}
-	return list[0], nil
+	return list[0], s.withProxies(ctx, list)
 }
 
 // CreateProvider inserts p and its credentials, setting their IDs and
@@ -172,6 +217,21 @@ func (s *Store) CreateProvider(ctx context.Context, p *upstream.Provider) error 
 	})
 }
 
+// RenameTargets points the route targets that name the provider old, in
+// any case, at new, keeping each route's targets in order.
+func (s *Store) RenameTargets(ctx context.Context, old, new string) (int, error) {
+	res, err := s.db.Exec(ctx, `UPDATE routes SET updated_at = now(), targets = (
+		SELECT jsonb_agg(CASE WHEN lower(t->>'provider') = lower(@old) THEN jsonb_set(t, '{provider}', to_jsonb(@new::text)) ELSE t END ORDER BY n)
+		FROM jsonb_array_elements(targets) WITH ORDINALITY AS x(t, n))
+		WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(targets) t WHERE lower(t->>'provider') = lower(@old))`,
+		cask.Args{"old": old, "new": new})
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 // UpdateProvider writes p's own fields; its credentials change with
 // [Store.UpdateCredential] and the like.
 func (s *Store) UpdateProvider(ctx context.Context, p *upstream.Provider) error {
@@ -181,7 +241,7 @@ func (s *Store) UpdateProvider(ctx context.Context, p *upstream.Provider) error 
 	p.UpdatedAt = s.stamp()
 	po := providerRow(p)
 	return mapErr(s.providers.Update(ctx, &po, &po.Name, &po.Preset, &po.Endpoints, &po.Headers,
-		&po.Options, &po.Proxy, &po.Disabled, &po.DisabledReason, &po.DisabledBy, &po.NoProbe, &po.Quota, &po.Rewrite, &po.WebSearch, &po.UpdatedAt))
+		&po.Options, &po.Proxy, &po.ProxyID, &po.Disabled, &po.DisabledReason, &po.DisabledBy, &po.NoProbe, &po.Quota, &po.Rewrite, &po.WebSearch, &po.Models, &po.UpdatedAt))
 }
 
 // DisableProvider turns a provider off with a reason, unless it is off.

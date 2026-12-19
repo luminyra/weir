@@ -28,6 +28,7 @@ type Health struct {
 	outlier  *resil.OutlierDetector[string]
 	speeds   *speeds
 	quotas   *quotas
+	spends   *spends
 	now      func() time.Time
 }
 
@@ -42,7 +43,8 @@ func newHealth(cfg resil.OutlierConfig[string], now func() time.Time) (*Health, 
 	if err != nil {
 		return nil, err
 	}
-	return &Health{cools: map[string]Cooling{}, off: map[string]bool{}, offCreds: map[uuid.UUID]bool{}, outlier: d, speeds: newSpeeds(), quotas: &quotas{m: map[uuid.UUID]upstream.Quota{}}, now: now}, nil
+	return &Health{cools: map[string]Cooling{}, off: map[string]bool{}, offCreds: map[uuid.UUID]bool{}, outlier: d, speeds: newSpeeds(), quotas: &quotas{m: map[uuid.UUID]upstream.Quota{}},
+		spends: &spends{m: map[uuid.UUID]capSpend{}}, now: now}, nil
 }
 
 // Available reports whether c may take a request, and when not because it
@@ -90,6 +92,14 @@ func (h *Health) availability(c Candidate) (ok bool, until time.Time, rateLimit 
 			return false, rest, rateLimit || !cooled, "quota_exhausted"
 		}
 		return false, until, cooled && rateLimit, "quota_exhausted"
+	}
+	if capped, rest := h.capped(c, now); capped {
+		// A credential at its spend cap waits for its window to renew
+		// like a rate limit.
+		if !cooled || rest.After(until) {
+			return false, rest, rateLimit || !cooled, "credential_spend_cap"
+		}
+		return false, until, rateLimit, "credential_spend_cap"
 	}
 	if cooled {
 		reason := "cooldown"

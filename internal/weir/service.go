@@ -293,6 +293,7 @@ func addWorkers(c *ioc.Container, lifecycle *srv.App, a *runtime) {
 	if !cfg.Quota.Disabled {
 		lifecycle.Add(srv.Worker("quota", a.poller.Run))
 	}
+	lifecycle.Add(srv.Worker("spend-caps", c.Need[*inference.SpendCaps]().Run))
 	if p := cfg.Probe; !p.Disabled {
 		probe := leases{st: st, name: probeLease, instance: c.Need[instance]()}
 		prober := a.gw.NewProber(gateway.ProberOptions{

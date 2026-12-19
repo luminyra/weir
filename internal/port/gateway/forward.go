@@ -301,7 +301,7 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 		s := &attemptState{cand: cand, errorDialect: x.errorDialect(cand), release: release}
 		s.price, s.found, s.fallback = g.router.Price(cand.Target.Model, cand.Up.Preset, x.start)
 		if !x.call.Reserved() && g.o.Budget != nil {
-			if !g.reserve(ctx, x.w, x.dialect, x.call, x.st, x.estimate(s.price, s.found)) {
+			if !g.reserve(ctx, x.w, x.dialect, x.call, x.st, inference.Rated(x.estimate(s.price, s.found), cand.Cred)) {
 				release()
 				return nil, errAnswered
 			}
@@ -482,6 +482,8 @@ func (x *exchange) done(a *lane.Attempt) {
 	} else {
 		rec.Cost, rec.Unpriced = inference.Cost(s.price, s.found, usage.Tokens(u))
 	}
+	// The credential's price rate scales what the request cost.
+	rec.Cost = inference.Rated(rec.Cost, s.cand.Cred)
 	rec.Unpriced = rec.Unpriced || s.fallback
 	switch {
 	case a.Written():

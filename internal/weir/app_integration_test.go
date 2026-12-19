@@ -553,4 +553,29 @@ func testConsoleLogin(t *testing.T, base, key string, root access.Member) {
 	cookie = do("POST", login, credentials, nil, 204)
 	set()
 	do("GET", me, "", cookie, 401)
+
+	// Members change their own profile and password. A profile change
+	// keeps the session; a password change ends the others and starts
+	// the asking one again.
+	cookie = do("POST", login, credentials, nil, 204)
+	other := do("POST", login, credentials, nil, 204)
+	do("PATCH", me, `{"email":"root@example.com","avatar":"data:image/png;base64,iVBORw0KGgo="}`, cookie, 200)
+	do("PATCH", me, `{"avatar":"javascript:alert(1)"}`, cookie, 400)
+	do("PATCH", me, `{"role":"member"}`, cookie, 400)
+	do("GET", me, "", cookie, 200)
+	const change = "/weir/v1/me/password"
+	do("PUT", change, `{"current":"wrong password","password":"another test password"}`, cookie, 400)
+	do("PUT", change, `{"current":"a test password","password":"short"}`, cookie, 400)
+	renewed := do("PUT", change, `{"current":"a test password","password":"another test password"}`, cookie, 204)
+	if renewed == nil {
+		t.Fatal("password change set no cookie")
+	}
+	do("GET", me, "", renewed, 200)
+	do("GET", me, "", cookie, 401)
+	do("GET", me, "", other, 401)
+	// The old password is no longer the current one.
+	do("PUT", change, `{"current":"a test password","password":"a third test password"}`, renewed, 400)
+	if code, body := call(t, key, "GET", base+me, ""); code != 200 || !strings.Contains(body, `"password":true`) || !strings.Contains(body, `"avatar":"data:image/png`) {
+		t.Fatalf("me: %d %s", code, body)
+	}
 }

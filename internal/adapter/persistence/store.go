@@ -37,6 +37,7 @@ type Store struct {
 	usage        *cask.Table[usagePO]
 	audit        *cask.Table[auditPO]
 	alerts       *cask.Table[alertEndpointPO]
+	proxies      *cask.Table[proxyPO]
 }
 
 // New returns a store on db that seals credentials with keys.
@@ -55,6 +56,7 @@ func New(db *cask.DB, keys *safe.Keyring) *Store {
 		usage:        db.Table[usagePO]("usage_logs"),
 		audit:        db.Table[auditPO]("audit_log"),
 		alerts:       db.Table[alertEndpointPO]("alert_endpoints"),
+		proxies:      db.Table[proxyPO]("proxies"),
 	}
 }
 

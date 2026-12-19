@@ -80,7 +80,10 @@ const (
 	CatalogChanged      = "catalog.changed"
 	QuotaLow            = "provider.quota_low"
 	BalanceLow          = "provider.balance_low"
-	Test                = "alert.test"
+	// CredentialSpendCapped tells that a credential reached its spend
+	// cap and rests until its window renews.
+	CredentialSpendCapped = "credential.spend_capped"
+	Test                  = "alert.test"
 )
 
 // Severity is how urgent an alert is, from least to most.

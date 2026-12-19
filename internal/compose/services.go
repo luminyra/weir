@@ -6,6 +6,7 @@ package compose
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/luminyra/obs/telemetry"
@@ -56,6 +57,9 @@ type Deps struct {
 	Prices  *pricing.Prices
 	Catalog *catalog.Catalog
 	Syncer  routes.Syncer
+	// Clients returns the HTTP client for a proxy URL, for provider
+	// tests; nil uses each provider's running client.
+	Clients func(proxy string) (*http.Client, error)
 	// Alerts configures the alert jobs and the catalog alert.
 	Alerts AlertSettings
 }
@@ -97,7 +101,7 @@ func NewServices(d Deps) *Services {
 	s.AppCommands = apps.Commands{Repository: st, Wards: d.Wards}
 	s.AppQueries = apps.Queries{Reader: st}
 	s.Keys = apps.Keys{DefaultRPM: d.DefaultRPM, DefaultTPM: d.DefaultTPM, Repository: st, Directory: s.Members, Prefix: gateway.KeyPrefix, Ward: d.Ward}
-	s.Providers = &providers.Service{Repo: st, Endpoints: provider.Resolver{}, Alerts: sender, Changes: s.Changes}
+	s.Providers = &providers.Service{Repo: st, Endpoints: provider.Resolver{}, Alerts: sender, Changes: s.Changes, Clients: d.Clients}
 	s.Routes = &routes.Service{Repo: st, Endpoints: provider.Resolver{}, Syncer: d.Syncer, Alerts: sender, Changes: s.Changes,
 		AlertCatalog: d.Alerts.Catalog, Logger: d.Logger}
 	if d.Prices != nil {

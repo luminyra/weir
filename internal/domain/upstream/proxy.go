@@ -1,0 +1,103 @@
+package upstream
+
+import (
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+	"uuid"
+
+	"github.com/luminyra/weir/internal/domain"
+)
+
+// ProxySchemes are the kinds of proxy weir sends upstream requests
+// through: an HTTP proxy, reached in plain HTTP or over TLS, or a SOCKS5
+// proxy, which resolves names itself with socks5h.
+var ProxySchemes = []string{"http", "https", "socks5", "socks5h"}
+
+// Proxy is a named upstream proxy that providers use by its ID, so that
+// changing it changes every provider that uses it. Its password is sealed
+// in the database and never returned by the admin API.
+type Proxy struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+	// URL is the proxy's address, scheme://host:port, without credentials.
+	URL         string `json:"url"`
+	Username    string `json:"username,omitempty"`
+	Password    string `json:"password,omitempty"`
+	Description string `json:"description,omitempty"`
+	// Check is the result of the last test.
+	Check     *ProxyCheck `json:"check,omitempty"`
+	CreatedAt time.Time   `json:"created_at"`
+	UpdatedAt time.Time   `json:"updated_at"`
+}
+
+// ProxyCheck is what a test of a proxy found.
+type ProxyCheck struct {
+	At        time.Time `json:"at"`
+	OK        bool      `json:"ok"`
+	LatencyMS int64     `json:"latency_ms,omitzero"`
+	// IP is the address the far side saw: the proxy's exit.
+	IP      string `json:"ip,omitempty"`
+	Country string `json:"country,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+// Validate checks the proxy's fields.
+func (p *Proxy) Validate() error {
+	if err := domain.ValidateName("name", p.Name); err != nil {
+		return err
+	}
+	if err := ValidateProxyURL(p.URL); err != nil {
+		return err
+	}
+	u, _ := url.Parse(p.URL)
+	if u.User != nil {
+		return domain.Invalid("url", "give the username and password apart from the URL")
+	}
+	if p.Password != "" && p.Username == "" {
+		return domain.Invalid("username", "is required with a password")
+	}
+	if len(p.Username) > 256 || len(p.Password) > 256 || len(p.Description) > 1024 {
+		return domain.Invalid("password", "username and password must be at most 256 bytes, the description 1024")
+	}
+	return nil
+}
+
+// Address is the proxy's URL with its credentials, for the HTTP client.
+func (p *Proxy) Address() string {
+	if p.Username == "" {
+		return p.URL
+	}
+	u, err := url.Parse(p.URL)
+	if err != nil {
+		return p.URL
+	}
+	if p.Password != "" {
+		u.User = url.UserPassword(p.Username, p.Password)
+	} else {
+		u.User = url.User(p.Username)
+	}
+	return u.String()
+}
+
+// ValidateProxyURL checks a proxy address: one of [ProxySchemes], a host
+// and nothing past the port.
+func ValidateProxyURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.Hostname() == "" {
+		return domain.Invalid("url", "must be a URL such as http://127.0.0.1:7890 or socks5://proxy:1080")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	ok := false
+	for _, s := range ProxySchemes {
+		ok = ok || s == scheme
+	}
+	if !ok {
+		return domain.Invalid("url", fmt.Sprintf("scheme must be one of %s", strings.Join(ProxySchemes, ", ")))
+	}
+	if strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return domain.Invalid("url", "must have no path or query")
+	}
+	return nil
+}

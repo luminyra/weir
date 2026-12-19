@@ -22,6 +22,7 @@ import (
 	"github.com/luminyra/memo"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/seal"
+	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
 	"go.opentelemetry.io/otel/trace"
 
@@ -317,6 +318,12 @@ func (g *Gateway) ApplyQuotas(qs ...upstream.Quota) { g.router.ApplyQuotas(qs...
 // Quotas lists the quotas of the providers that have a quota source, or
 // of the one named; see [inference.Router.Quotas].
 func (g *Gateway) Quotas(name string) []inference.QuotaStatus { return g.router.Quotas(name) }
+
+// SpendStatus says what a credential with a spend cap spent in its
+// window, as this instance last summed it, and until when its cap holds.
+func (g *Gateway) SpendStatus(c upstream.Credential) (toll.Amount, time.Time, bool) {
+	return g.router.SpendStatus(c)
+}
 
 // RouteStatus returns the status of each target and credential of a
 // route; see [inference.Router.RouteStatus].

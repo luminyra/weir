@@ -248,16 +248,17 @@ func (n *Notifier) endpoint(ep alert.Endpoint) (hail.Endpoint, error) {
 
 // titles are the headlines of the alert types.
 var titles = map[string]string{
-	alert.ProviderDisabled:    "Provider disabled",
-	alert.ProviderRecovered:   "Provider enabled again",
-	alert.CredentialDisabled:  "Credential disabled",
-	alert.CredentialRecovered: "Credential enabled again",
-	alert.BudgetThreshold:     "Budget threshold reached",
-	alert.KeyExpiring:         "Key expiring",
-	alert.CatalogChanged:      "Model catalog changed",
-	alert.QuotaLow:            "Allowance running low",
-	alert.BalanceLow:          "Balance low",
-	alert.Test:                "Test alert",
+	alert.ProviderDisabled:      "Provider disabled",
+	alert.ProviderRecovered:     "Provider enabled again",
+	alert.CredentialDisabled:    "Credential disabled",
+	alert.CredentialRecovered:   "Credential enabled again",
+	alert.BudgetThreshold:       "Budget threshold reached",
+	alert.KeyExpiring:           "Key expiring",
+	alert.CatalogChanged:        "Model catalog changed",
+	alert.QuotaLow:              "Allowance running low",
+	alert.BalanceLow:            "Balance low",
+	alert.CredentialSpendCapped: "Credential spend cap reached",
+	alert.Test:                  "Test alert",
 }
 
 // alert is the event as hail/bot renders it, from weir, at a time.

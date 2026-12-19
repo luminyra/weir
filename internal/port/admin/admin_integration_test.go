@@ -375,6 +375,91 @@ func TestMembersAndProjects(t *testing.T) {
 	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/projects/web", ""))
 }
 
+func TestKeyDisableAndMove(t *testing.T) {
+	h := newHarness(t)
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/members", `{"name":"dave"}`))
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/members", `{"name":"erin"}`))
+	r := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/keys", `{"member":"dave","name":"cli","allowed":["claude-*"]}`))
+	key, id := str(r.v, "key"), str(r.v, "record", "id")
+	h.must(200, h.call(key, "GET", "/weir/v1/me", ""))
+
+	// A disabled key is refused like a revoked one, and works again once
+	// enabled, with its allowed list.
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/keys/"+id, `{"disabled":true}`))
+	if r.v["disabled"] != true {
+		t.Errorf("disabled key: %s", r.body)
+	}
+	h.must(401, h.call(key, "GET", "/weir/v1/me", ""))
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/keys/"+id, `{"disabled":false}`))
+	if r.v["disabled"] == true || len(list(r.v, "allowed")) != 1 {
+		t.Errorf("enabled key: %s", r.body)
+	}
+	h.must(200, h.call(key, "GET", "/weir/v1/me", ""))
+	r = h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/keys", `{"member":"dave","disabled":true}`))
+	if str(r.v, "record", "id") == "" || r.v["record"].(map[string]any)["disabled"] != true {
+		t.Errorf("created disabled: %s", r.body)
+	}
+	h.must(401, h.call(str(r.v, "key"), "GET", "/weir/v1/me", ""))
+
+	// An unknown application is invalid, unlike an unknown key.
+	r = h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/keys/"+id, `{"application":"nowhere"}`))
+	if !strings.Contains(r.body, "names no application") {
+		t.Errorf("unknown application: %s", r.body)
+	}
+	r = h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/keys", `{"member":"dave","application":"nowhere"}`))
+	if !strings.Contains(r.body, "names no application") {
+		t.Errorf("create in unknown application: %s", r.body)
+	}
+	h.must(404, h.call(h.admin, "PATCH", "/weir/v1/admin/keys/missing", `{"name":"x"}`))
+
+	// A move is audited with where the key was.
+	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/keys/"+id, `{"member":"erin"}`))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/audit?limit=1", ""))
+	detail, _ := list(r.v, "entries")[0].(map[string]any)["detail"].(map[string]any)
+	dave := str(h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/members/dave", "")).v, "id")
+	erin := str(h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/members/erin", "")).v, "id")
+	if detail["member_id"] != erin || detail["previous_member_id"] != dave || detail["disabled"] != false {
+		t.Errorf("move audit: %s", r.body)
+	}
+
+	// The caller's own key can be neither disabled nor moved.
+	self := str(h.must(200, h.call(h.admin, "GET", "/weir/v1/me", "")).v, "key", "id")
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/keys/"+self, `{"disabled":true}`))
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/members", `{"name":"boss","role":"admin"}`))
+	r = h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/keys/"+self, `{"member":"boss"}`))
+	if !strings.Contains(r.body, "cannot move the current key") {
+		t.Errorf("move own key: %s", r.body)
+	}
+	h.must(200, h.call(h.admin, "GET", "/weir/v1/me", ""))
+}
+
+func TestMemberChangesAudited(t *testing.T) {
+	h := newHarness(t)
+	r := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/members", `{"name":"frank"}`))
+	id := str(r.v, "id")
+	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/members/frank", `{"disabled":true}`))
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/members/frank", `{"role":"king"}`))
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/projects", `{"name":"labs"}`))
+	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/projects/labs", `{"description":"x"}`))
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/projects/labs", ""))
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/members/frank", ""))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/audit?limit=100", ""))
+	var got []string
+	for _, e := range list(r.v, "entries") {
+		if res := str(e, "resource"); res == "member" || res == "project" {
+			got = append(got, str(e, "action")+" "+res)
+		}
+		if str(e, "resource") == "member" && str(e, "resource_id") != id {
+			t.Errorf("entry of another member: %v", e)
+		}
+	}
+	slices.Reverse(got)
+	want := []string{"create member", "update member", "create project", "update project", "delete project", "delete member"}
+	if !slices.Equal(got, want) {
+		t.Errorf("audit %v, want %v", got, want)
+	}
+}
+
 // upstream is an OpenAI-compatible fake.
 func fakeUpstream(t *testing.T) *httptest.Server {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

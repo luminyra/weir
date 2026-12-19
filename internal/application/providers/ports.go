@@ -3,7 +3,10 @@ package providers
 import (
 	"context"
 	"net/http"
+	"time"
 	"uuid"
+
+	"github.com/luminyra/toll"
 
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain/access"
@@ -19,6 +22,9 @@ type Repository interface {
 	ProvidersPage(ctx context.Context, q page.Query) (page.Page[upstream.Provider], error)
 	CreateProvider(ctx context.Context, p *upstream.Provider) error
 	UpdateProvider(ctx context.Context, p *upstream.Provider) error
+	// RenameTargets points the route targets that name the provider old
+	// at the provider new, and reports how many routes it changed.
+	RenameTargets(ctx context.Context, old, new string) (int, error)
 	DeleteProvider(ctx context.Context, id uuid.UUID) error
 	// DisableProvider and EnableProvider report whether they changed the
 	// provider.
@@ -32,6 +38,16 @@ type Repository interface {
 	// the credential.
 	DisableCredential(ctx context.Context, id uuid.UUID, reason string) (bool, error)
 	EnableCredential(ctx context.Context, id uuid.UUID) (bool, error)
+
+	Proxies(ctx context.Context) ([]upstream.Proxy, error)
+	Proxy(ctx context.Context, id uuid.UUID) (upstream.Proxy, error)
+	CreateProxy(ctx context.Context, p *upstream.Proxy) error
+	UpdateProxy(ctx context.Context, p *upstream.Proxy) error
+	// DeleteProxy refuses a proxy a provider uses.
+	DeleteProxy(ctx context.Context, id uuid.UUID) error
+	SetProxyCheck(ctx context.Context, id uuid.UUID, c upstream.ProxyCheck) error
+	// ProxyUsers names the providers that use a proxy.
+	ProxyUsers(ctx context.Context, id uuid.UUID) ([]string, error)
 
 	Tx(ctx context.Context, fn func(context.Context) error) error
 }
@@ -54,6 +70,14 @@ type Runtime interface {
 	// Quotas lists the quotas of the named provider's credentials, or of
 	// every provider with a quota source when name is empty.
 	Quotas(name string) []QuotaStatus
+	// SpendStatus says what a credential with a spend cap spent in its
+	// window and, while the cap holds, until when; ok is false before
+	// it was summed.
+	SpendStatus(c upstream.Credential) (spent toll.Amount, until time.Time, ok bool)
+	// ListModels asks p's upstream for its models with a credential, by
+	// ID or label or the first enabled one when empty; client nil uses
+	// the provider's client.
+	ListModels(ctx context.Context, p upstream.Provider, credential string, client *http.Client) ([]string, error)
 }
 
 // QuotaReader reads a provider's quotas at once. *inference.QuotaPoller

@@ -31,6 +31,7 @@ func registerUseCases(root *ioc.Container) {
 			Store:      c.Need[*persistence.Store](), Ward: cfg.Ward.Enabled(), Logger: c.Need[*slog.Logger](),
 			Instruments: c.Need[*telemetry.Instruments](),
 			Prices:      c.Need[*pricing.Prices](), Catalog: c.Need[*catalog.Catalog](), Syncer: c.Need[*catalog.Syncer](),
+			Clients: c.Need[*clients]().get,
 			Alerts: compose.AlertSettings{Catalog: cfg.Catalog.Alert, Levels: cfg.Alerts.Levels(),
 				KeyExpiryWarning: cfg.Alerts.KeyExpiryWarning, QuotaThreshold: cfg.Alerts.QuotaThreshold},
 			// Each change reloads this instance's runtime, built later. The
@@ -80,6 +81,15 @@ func registerUseCases(root *ioc.Container) {
 		return c.Need[*inference.Router]().NewQuotaPoller(inference.QuotaOptions{
 			Interval: cfg.Quota.Interval, Refresh: cfg.Quota.Refresh, Timeout: cfg.Quota.Timeout,
 			Save: st.SaveQuota, Read: c.Need[*compose.Services]().Watch.QuotaRead, Lease: lease.claim, Release: lease.release,
+		}), nil
+	})
+	// Sums the spending of the credentials with a spend cap, in each
+	// instance, so that routing reads it without the database.
+	c.Provide(func(c *ioc.Container) (*inference.SpendCaps, error) {
+		cfg := c.Need[*config.Config]()
+		loc, _ := cfg.Budgets.Location() // validated
+		return c.Need[*inference.Router]().NewSpendCaps(inference.SpendCapOptions{
+			Reader: c.Need[*persistence.Store](), Location: loc, Capped: c.Need[*compose.Services]().Watch.SpendCapped,
 		}), nil
 	})
 	// Signs ward's users in, when ward is the identity source; nil

@@ -100,3 +100,17 @@ func BalanceLowEvent(provider, credential string, balance, threshold float64, cu
 		Once: fmt.Sprintf("balance|%s|%s|%s", provider, credential, day),
 	}
 }
+
+// CredentialSpendCappedEvent tells that a credential spent its cap in a
+// window and rests until it renews, once per renewal.
+func CredentialSpendCappedEvent(provider, credential, window string, spent, limit toll.Amount, until time.Time) Event {
+	return Event{
+		Type:     CredentialSpendCapped,
+		Severity: Warning,
+		Text: fmt.Sprintf("credential %s of provider %s has spent $%s of its %s cap of $%s; it rests until %s",
+			credential, provider, spent, window, limit, until.UTC().Format(time.RFC3339)),
+		Data: map[string]any{"provider": provider, "credential": credential, "window": window, "spent": spent, "limit": limit,
+			"capped_until": until.UTC()},
+		Once: fmt.Sprintf("spendcap|%s|%s|%s|%d", provider, credential, window, until.Unix()),
+	}
+}

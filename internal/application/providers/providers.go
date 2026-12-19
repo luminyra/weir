@@ -30,8 +30,14 @@ type Service struct {
 	Quota   QuotaReader
 	Alerts  Alerts
 	Changes Changes
-	// Client sends provider tests; nil uses each provider's client.
+	// Client sends provider tests; nil uses Clients.
 	Client *http.Client
+	// Clients returns the HTTP client for a proxy URL, so that a test
+	// goes through the proxy the provider has now, even before this
+	// instance's runtime reloads; nil uses each provider's running client.
+	Clients func(proxy string) (*http.Client, error)
+	// ProxyTrace is the page proxy tests fetch; empty uses [ProxyTrace].
+	ProxyTrace string
 }
 
 // View is a provider as the API shows it: without its secrets.
@@ -44,23 +50,11 @@ type View struct {
 func (s *Service) view(p upstream.Provider) View {
 	v := View{Provider: p, HasCredential: len(p.Pool()) > 0}
 	v.Credential = ""
-	v.Credentials = hideSecrets(p.Credentials)
+	v.Credentials = s.shownAll(p.Credentials)
 	if eps, err := s.Endpoints.Endpoints(&p); err == nil {
 		v.ResolvedEndpoints = eps
 	}
 	return v
-}
-
-// hideSecrets copies credentials without their secrets.
-func hideSecrets(list []upstream.Credential) []upstream.Credential {
-	if list == nil {
-		return nil
-	}
-	out := slices.Clone(list)
-	for i := range out {
-		out[i].Secret = ""
-	}
-	return out
 }
 
 // Presets lists the built-in provider templates.
@@ -101,8 +95,10 @@ func (s *Service) Get(ctx context.Context, ref string) (View, error) {
 	return s.view(p), nil
 }
 
-// check validates a provider and its endpoints.
+// check validates a provider and its endpoints, and tidies its model
+// list.
 func (s *Service) check(p *upstream.Provider) error {
+	p.Models = upstream.NormalizeModels(p.Models)
 	if err := p.Validate(); err != nil {
 		return err
 	}
@@ -122,7 +118,7 @@ func (s *Service) Create(ctx context.Context, actor access.Actor, p upstream.Pro
 	}
 	for i := range p.Credentials {
 		c := &p.Credentials[i]
-		c.DisabledBy = ""
+		c.DisabledBy, c.Spent, c.CappedUntil = "", "", nil
 		if c.Disabled {
 			c.DisabledBy = upstream.DisabledAdmin
 		}
@@ -130,10 +126,13 @@ func (s *Service) Create(ctx context.Context, actor access.Actor, p upstream.Pro
 	if err := s.check(&p); err != nil {
 		return View{}, err
 	}
+	if err := s.checkProxy(ctx, &p); err != nil {
+		return View{}, err
+	}
 	if err := s.Repo.CreateProvider(ctx, &p); err != nil {
 		return View{}, err
 	}
-	s.Changes.Record(ctx, actor, "create", "provider", p.ID.String(), map[string]any{"name": p.Name, "preset": p.Preset, "credentials": len(p.Credentials)})
+	s.Changes.Record(ctx, actor, "create", "provider", p.ID.String(), map[string]any{"name": p.Name, "preset": p.Preset, "credentials": len(p.Credentials), "models": len(p.Models)})
 	return s.view(p), nil
 }
 
@@ -170,7 +169,10 @@ func (s *Service) Update(ctx context.Context, actor access.Actor, ref string, pa
 	if present["web_search"] {
 		p.WebSearch = nil
 	}
-	id, created, wasDisabled, disabledBy := p.ID, p.CreatedAt, p.Disabled, p.DisabledBy
+	if present["models"] {
+		p.Models = nil
+	}
+	id, created, wasDisabled, disabledBy, oldName := p.ID, p.CreatedAt, p.Disabled, p.DisabledBy, p.Name
 	oldPreset := p.Preset
 	if err := patch.Apply(&p); err != nil {
 		return View{}, err
@@ -191,12 +193,28 @@ func (s *Service) Update(ctx context.Context, actor access.Actor, ref string, pa
 	default:
 		p.DisabledBy = disabledBy
 	}
+	if present["proxy_id"] && !present["proxy"] && p.ProxyID != nil {
+		p.Proxy = "" // choosing a pool proxy replaces the provider's own
+	}
+	if present["proxy"] && !present["proxy_id"] && p.Proxy != "" {
+		p.ProxyID = nil
+	}
 	if err := s.check(&p); err != nil {
+		return View{}, err
+	}
+	if err := s.checkProxy(ctx, &p); err != nil {
 		return View{}, err
 	}
 	err = s.Repo.Tx(ctx, func(ctx context.Context) error {
 		if err := s.Repo.UpdateProvider(ctx, &p); err != nil {
 			return err
+		}
+		// Routes name their targets' providers: a rename moves them along,
+		// in the same transaction, so no route is left pointing at nothing.
+		if !strings.EqualFold(oldName, p.Name) {
+			if _, err := s.Repo.RenameTargets(ctx, oldName, p.Name); err != nil {
+				return err
+			}
 		}
 		if present["credential"] {
 			return s.replaceCredential(ctx, &p)
@@ -207,6 +225,9 @@ func (s *Service) Update(ctx context.Context, actor access.Actor, ref string, pa
 		return View{}, err
 	}
 	changes := map[string]any{"name": p.Name}
+	if oldName != p.Name {
+		changes["previous_name"] = oldName
+	}
 	for k := range present {
 		if k != "credential" {
 			changes["set_"+k] = true
@@ -286,7 +307,54 @@ func (s *Service) Test(ctx context.Context, ref string, t Test) ([]ProbeResult, 
 	if t.Model == "" {
 		return nil, domain.Violation("model is required")
 	}
-	return s.Runtime.Probe(ctx, p, t.Credential, t.Dialect, t.Model, s.Client)
+	client := s.Client
+	if client == nil && s.Clients != nil {
+		if client, err = s.Clients(p.UpstreamProxy()); err != nil {
+			return nil, domain.Invalid("proxy", err.Error())
+		}
+	}
+	return s.Runtime.Probe(ctx, p, t.Credential, t.Dialect, t.Model, client)
+}
+
+// UpstreamError is an upstream's failure to list its models: the status
+// it answered, zero when it could not be reached, and why.
+type UpstreamError struct {
+	Status  int
+	Message string
+}
+
+func (e *UpstreamError) Error() string { return e.Message }
+
+// UpstreamModel is a model an upstream lists.
+type UpstreamModel struct {
+	ID string `json:"id"`
+}
+
+// UpstreamModels asks the upstream of the provider ref names for its
+// models, with the named credential or the first enabled one, through
+// the proxy the provider has now. It saves nothing.
+func (s *Service) UpstreamModels(ctx context.Context, ref, credential string) ([]UpstreamModel, error) {
+	p, err := s.provider(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	client := s.Client
+	if client == nil && s.Clients != nil {
+		if client, err = s.Clients(p.UpstreamProxy()); err != nil {
+			return nil, domain.Invalid("proxy", err.Error())
+		}
+	}
+	ids, err := s.Runtime.ListModels(ctx, p, credential, client)
+	if err != nil {
+		return nil, err
+	}
+	ids = upstream.NormalizeModels(ids)
+	slices.Sort(ids)
+	out := make([]UpstreamModel, len(ids))
+	for i, id := range ids {
+		out[i] = UpstreamModel{ID: id}
+	}
+	return out, nil
 }
 
 // Quotas lists the quotas of every provider that has a quota source.

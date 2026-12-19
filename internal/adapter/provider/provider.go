@@ -316,7 +316,7 @@ func Authorize(e Endpoint, h http.Header, credential string) {
 // own. It fails for an unknown preset or a provider with no endpoint.
 func Endpoints(p *upstream.Provider) (map[string]Endpoint, error) {
 	if p.Preset == upstream.PresetCodex || upstream.BrowserLinked(p.Preset) {
-		if len(p.Endpoints) != 0 || len(p.Options) != 0 || len(p.Headers) != 0 || p.Proxy != "" || p.Quota != nil {
+		if len(p.Endpoints) != 0 || len(p.Options) != 0 || len(p.Headers) != 0 || p.Proxy != "" || p.ProxyID != nil || p.Quota != nil {
 			return nil, domain.Invalid("preset", "this preset requires its fixed endpoint without provider overrides")
 		}
 		if p.Credential != "" || (p.Preset == upstream.PresetCodex && len(p.Credentials) != 0) {

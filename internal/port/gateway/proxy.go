@@ -642,6 +642,9 @@ func (g *Gateway) finish(ctx context.Context, call *inference.Call, metricRoute 
 	} else if event != "" {
 		trace.SpanFromContext(ctx).AddEvent(event)
 	}
+	if rec := call.Record; rec.Cost > 0 && rec.Credential != "" {
+		g.router.AddSpend(rec.Provider, rec.Credential, rec.CreatedAt, rec.Cost)
+	}
 	labels := *call.Record
 	switch {
 	case metricRoute == nil:

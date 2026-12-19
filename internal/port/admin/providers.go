@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/luminyra/weir/internal/application/inference"
@@ -68,6 +69,20 @@ func (a *API) testProvider(w http.ResponseWriter, r *http.Request, _ *inference.
 		return fail(err)
 	}
 	return reply(w, http.StatusOK, map[string]any{"results": results})
+}
+
+// upstreamModels asks a provider's upstream for its models, saving
+// nothing.
+func (a *API) upstreamModels(w http.ResponseWriter, r *http.Request, _ *inference.Principal) error {
+	list, err := a.svc.Providers.UpstreamModels(r.Context(), r.PathValue("id"), r.URL.Query().Get("credential"))
+	var ue *providers.UpstreamError
+	if errors.As(err, &ue) {
+		return badGateway(ue.Message)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	return reply(w, http.StatusOK, map[string]any{"models": list})
 }
 
 // --- quotas ---

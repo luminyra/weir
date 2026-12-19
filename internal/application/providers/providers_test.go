@@ -8,7 +8,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
+
+	"github.com/luminyra/toll"
 
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
@@ -25,10 +28,17 @@ type world struct {
 	spread    int
 	read      []upstream.Quota
 	probed    string
+	renamed   []string
 	fail      error
+	proxies   map[uuid.UUID]upstream.Proxy
+	listed    []string
+	listErr   error
+	listedFor string
 }
 
-func newWorld() *world { return &world{providers: map[uuid.UUID]upstream.Provider{}} }
+func newWorld() *world {
+	return &world{providers: map[uuid.UUID]upstream.Provider{}, proxies: map[uuid.UUID]upstream.Proxy{}}
+}
 
 func (w *world) Provider(_ context.Context, id uuid.UUID) (upstream.Provider, error) {
 	if p, ok := w.providers[id]; ok {
@@ -60,6 +70,11 @@ func (w *world) CreateProvider(_ context.Context, p *upstream.Provider) error {
 	}
 	w.providers[p.ID] = *p
 	return nil
+}
+
+func (w *world) RenameTargets(_ context.Context, old, new string) (int, error) {
+	w.renamed = append(w.renamed, old+"->"+new)
+	return 1, nil
 }
 
 func (w *world) UpdateProvider(_ context.Context, p *upstream.Provider) error {
@@ -165,6 +180,18 @@ func (w *world) Probe(_ context.Context, p upstream.Provider, credential, dialec
 	return []ProbeResult{{Dialect: upstream.DialectOpenAI, OK: true}}, nil
 }
 
+func (w *world) SpendStatus(c upstream.Credential) (toll.Amount, time.Time, bool) {
+	if c.Label == "capped" {
+		return 7 * toll.Dollar, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), true
+	}
+	return 0, time.Time{}, false
+}
+
+func (w *world) ListModels(_ context.Context, p upstream.Provider, credential string, _ *http.Client) ([]string, error) {
+	w.listedFor = p.Name + "/" + credential
+	return w.listed, w.listErr
+}
+
 func (w *world) Quotas(name string) []QuotaStatus {
 	return []QuotaStatus{{Provider: name}}
 }
@@ -262,6 +289,17 @@ func TestProviders(t *testing.T) {
 		t.Error("bad body")
 	}
 
+	// A rename moves the routes' targets along; keeping the name does not.
+	if _, err := s.Update(ctx, root, "openai", patch(`{"name":"openai-main"}`)); err != nil || len(w.renamed) != 1 || w.renamed[0] != "openai->openai-main" {
+		t.Fatalf("rename %v %v", w.renamed, err)
+	}
+	if _, err := s.Update(ctx, root, "openai-main", patch(`{"name":"OpenAI-Main"}`)); err != nil || len(w.renamed) != 1 {
+		t.Errorf("case-only rename %v %v", w.renamed, err)
+	}
+	if _, err := s.Update(ctx, root, "OpenAI-Main", patch(`{"name":"openai"}`)); err != nil {
+		t.Fatal(err)
+	}
+
 	// The credential replaces the secret of the only credential, and an
 	// empty one removes it.
 	if v, err = s.Update(ctx, root, "openai", patch(`{"credential":"sk-2"}`)); err != nil || len(w.providers[v.ID].Credentials) != 1 || w.providers[v.ID].Credentials[0].Secret != "sk-2" {
@@ -286,7 +324,7 @@ func TestProviders(t *testing.T) {
 	if err := s.Delete(ctx, root, "openai"); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("delete again %v", err)
 	}
-	if len(w.changes) != 8 {
+	if len(w.changes) != 11 { // three of them the renames
 		t.Errorf("changes %v", w.changes)
 	}
 	w.fail = errors.New("down")
@@ -312,6 +350,22 @@ func TestTestAndQuotas(t *testing.T) {
 	}
 	if _, err := s.Test(ctx, "q", Test{Model: "m"}); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("unknown %v", err)
+	}
+
+	// A test goes through the proxy the provider has now.
+	var asked []string
+	s.Clients = func(proxy string) (*http.Client, error) {
+		asked = append(asked, proxy)
+		if proxy == "bad" {
+			return nil, errors.New("not a URL")
+		}
+		return http.DefaultClient, nil
+	}
+	if _, err := s.Update(ctx, root, "p", patch(`{"proxy":"http://127.0.0.1:7890"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Test(ctx, "p", Test{Model: "m"}); err != nil || len(asked) != 1 || asked[0] != "http://127.0.0.1:7890" {
+		t.Errorf("proxy %v %v", asked, err)
 	}
 	if len(s.Quotas()) != 1 {
 		t.Error("quotas")
@@ -449,5 +503,84 @@ func TestHealth(t *testing.T) {
 	s.Alerts = nil
 	if ok, _ := s.DisableProvider(ctx, p.ID, "refused"); !ok {
 		t.Error("without alerts")
+	}
+}
+
+func TestCredentialPriceAndCap(t *testing.T) {
+	s, _ := newService()
+	ctx := t.Context()
+	if _, err := s.Create(ctx, root, upstream.Provider{Name: "p", Preset: "openai"}); err != nil {
+		t.Fatal(err)
+	}
+	rate := "0.5"
+	var ch CredentialChange
+	if err := json.Unmarshal([]byte(`{"label":"capped","secret":"sk","price_rate":"0.5","spend_cap":{"amount":"10","window":"month"}}`), &ch); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.CreateCredential(ctx, root, "p", ch)
+	if err != nil || c.PriceRate != rate || c.SpendCap == nil || c.SpendCap.Amount != "10" || c.Spent != "7.00" || c.CappedUntil == nil {
+		t.Fatalf("create %+v %v", c, err)
+	}
+	// Absent leaves the cap; null removes it; "" resets the rate.
+	ch = CredentialChange{}
+	if err := json.Unmarshal([]byte(`{"weight":2}`), &ch); err != nil || ch.SpendCap.Set {
+		t.Fatalf("absent %+v %v", ch, err)
+	}
+	if c, err = s.UpdateCredential(ctx, root, "p", "capped", ch); err != nil || c.SpendCap == nil {
+		t.Fatalf("keep %+v %v", c, err)
+	}
+	ch = CredentialChange{}
+	if err := json.Unmarshal([]byte(`{"spend_cap":null,"price_rate":""}`), &ch); err != nil || !ch.SpendCap.Set {
+		t.Fatalf("null %+v %v", ch, err)
+	}
+	if c, err = s.UpdateCredential(ctx, root, "p", "capped", ch); err != nil || c.SpendCap != nil || c.PriceRate != "" || c.Spent != "" || c.CappedUntil != nil {
+		t.Fatalf("clear %+v %v", c, err)
+	}
+	if err := json.Unmarshal([]byte(`{"spend_cap":{"amount":"1","window":"day","extra":1}}`), &ch); err == nil {
+		t.Error("unknown member of a cap accepted")
+	}
+	// The provider view shows what capped credentials spent.
+	ch = CredentialChange{}
+	_ = json.Unmarshal([]byte(`{"spend_cap":{"amount":"10","window":"day"}}`), &ch)
+	if _, err := s.UpdateCredential(ctx, root, "p", "capped", ch); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.Get(ctx, "p")
+	if err != nil || len(v.Credentials) != 1 || v.Credentials[0].Spent != "7.00" || v.Credentials[0].Secret != "" {
+		t.Errorf("view %+v %v", v.Credentials, err)
+	}
+}
+
+func TestUpstreamModels(t *testing.T) {
+	s, w := newService()
+	ctx := t.Context()
+	if _, err := s.Create(ctx, root, upstream.Provider{Name: "p", Preset: "openai", Models: []string{" a ", "b", "a", ""}}); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.Get(ctx, "p"); !slices.Equal(v.Models, []string{"a", "b"}) {
+		t.Errorf("models normalized %v", v.Models)
+	}
+	w.listed = []string{"z", "a", "z", " "}
+	list, err := s.UpstreamModels(ctx, "p", "k")
+	if err != nil || len(list) != 2 || list[0].ID != "a" || list[1].ID != "z" || w.listedFor != "p/k" {
+		t.Errorf("listed %+v %v %s", list, err, w.listedFor)
+	}
+	if v, _ := s.Get(ctx, "p"); !slices.Equal(v.Models, []string{"a", "b"}) {
+		t.Errorf("listing saved %v", v.Models)
+	}
+	w.listErr = &UpstreamError{Status: 401, Message: "the upstream answered 401"}
+	var ue *UpstreamError
+	if _, err := s.UpstreamModels(ctx, "p", ""); !errors.As(err, &ue) || ue.Status != 401 {
+		t.Errorf("upstream error %v", err)
+	}
+	if _, err := s.UpstreamModels(ctx, "q", ""); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("unknown %v", err)
+	}
+	// A PATCH replaces the list; [] clears it.
+	if v, err := s.Update(ctx, root, "p", patch(`{"models":["c"]}`)); err != nil || !slices.Equal(v.Models, []string{"c"}) {
+		t.Errorf("replace %v %v", v.Models, err)
+	}
+	if v, err := s.Update(ctx, root, "p", patch(`{"models":[]}`)); err != nil || len(v.Models) != 0 {
+		t.Errorf("clear %v %v", v.Models, err)
 	}
 }

@@ -83,6 +83,7 @@ func TestAdminCommands(t *testing.T) {
 		{[]string{"providers", "credentials", "a", "get", "k1"}, "GET", "/weir/v1/admin/providers/a/credentials/k1", ""},
 		{[]string{"providers", "credentials", "a", "add", "label=k2", "secret=sk-2", "weight=2"}, "POST", "/weir/v1/admin/providers/a/credentials", `{"label":"k2","secret":"sk-2","weight":2}`},
 		{[]string{"providers", "credentials", "a", "update", "k2", "disabled=true"}, "PATCH", "/weir/v1/admin/providers/a/credentials/k2", `{"disabled":true}`},
+		{[]string{"providers", "credentials", "a", "update", "k2", "price_rate=0.5", `spend_cap={"amount":"5","window":"day"}`}, "PATCH", "/weir/v1/admin/providers/a/credentials/k2", `{"price_rate":"0.5","spend_cap":{"amount":"5","window":"day"}}`},
 		{[]string{"providers", "credentials", "a", "remove", "k2"}, "DELETE", "/weir/v1/admin/providers/a/credentials/k2", ""},
 		{[]string{"routes", "show", "chat"}, "GET", "/weir/v1/admin/routes/chat", ""},
 		{[]string{"routes", "status", "chat"}, "GET", "/weir/v1/admin/routes/chat/status", ""},

@@ -158,6 +158,7 @@ func New(o Options) *API {
 	admin("PATCH /weir/v1/admin/providers/{id}", a.updateProvider)
 	admin("DELETE /weir/v1/admin/providers/{id}", a.deleteProvider)
 	admin("POST /weir/v1/admin/providers/{id}/test", a.testProvider)
+	admin("GET /weir/v1/admin/providers/{id}/models/upstream", a.upstreamModels)
 	admin("GET /weir/v1/admin/providers/{id}/quota", a.providerQuota)
 	admin("POST /weir/v1/admin/providers/{id}/quota/refresh", a.refreshQuota)
 	admin("GET /weir/v1/admin/quota", a.allQuotas)
@@ -168,6 +169,14 @@ func New(o Options) *API {
 	admin("GET /weir/v1/admin/providers/{id}/credentials/{cred}", a.getCredential)
 	admin("PATCH /weir/v1/admin/providers/{id}/credentials/{cred}", a.updateCredential)
 	admin("DELETE /weir/v1/admin/providers/{id}/credentials/{cred}", a.deleteCredential)
+
+	admin("GET /weir/v1/admin/proxies", a.listProxies)
+	admin("POST /weir/v1/admin/proxies", a.createProxy)
+	admin("POST /weir/v1/admin/proxies/test", a.testNewProxy)
+	admin("GET /weir/v1/admin/proxies/{id}", a.getProxy)
+	admin("PATCH /weir/v1/admin/proxies/{id}", a.updateProxy)
+	admin("DELETE /weir/v1/admin/proxies/{id}", a.deleteProxy)
+	admin("POST /weir/v1/admin/proxies/{id}/test", a.testProxy)
 
 	admin("GET /weir/v1/admin/routes", a.listRoutes)
 	admin("POST /weir/v1/admin/routes", a.createRoute)

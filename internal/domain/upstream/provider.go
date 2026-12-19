@@ -72,9 +72,14 @@ type Provider struct {
 	// for Vertex AI and Bedrock, resource and api_version for Azure
 	// OpenAI. See ProviderOptions.
 	Options map[string]string `json:"options,omitempty"`
-	// Proxy is an HTTP proxy URL for this provider; empty uses the
-	// environment's.
-	Proxy          string `json:"proxy,omitempty"`
+	// Proxy is a proxy URL for this provider; empty uses the
+	// environment's. ProxyID names a proxy of the pool instead; the two
+	// are not set together.
+	Proxy   string     `json:"proxy,omitempty"`
+	ProxyID *uuid.UUID `json:"proxy_id,omitempty"`
+	// ProxyAddress is the address of the pool proxy ProxyID names, with
+	// its credentials, filled in when the provider is read for serving.
+	ProxyAddress   string `json:"-"`
 	Disabled       bool   `json:"disabled,omitempty"`
 	DisabledReason string `json:"disabled_reason,omitempty"`
 	// DisabledBy says who turned the provider off: DisabledAuto when it
@@ -92,8 +97,12 @@ type Provider struct {
 	// WebSearch says how the provider serves requests that ask to search
 	// the web; nil uses its preset's adapter.
 	WebSearch *WebSearch `json:"web_search,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	// Models lists the models the provider offers, as the admin chose
+	// them, such as from its upstream's list. Routes may still send it
+	// models it does not list.
+	Models    []string  `json:"models,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Validate checks the provider's own fields; the gateway checks it against
@@ -104,6 +113,14 @@ func (p *Provider) Validate() error {
 	}
 	if strings.Contains(p.Name, "/") {
 		return domain.Invalid("name", "must not contain /")
+	}
+	if p.Proxy != "" && p.ProxyID != nil {
+		return domain.Invalid("proxy", "set either proxy or proxy_id")
+	}
+	if p.Proxy != "" {
+		if err := ValidateProxyURL(p.Proxy); err != nil {
+			return domain.Invalid("proxy", "must be a URL such as http://127.0.0.1:7890 or socks5://user:pass@proxy:1080")
+		}
 	}
 	for d, u := range p.Endpoints {
 		if !slices.Contains(Dialects, d) && d != EndpointRerank {
@@ -130,6 +147,9 @@ func (p *Provider) Validate() error {
 		}
 	}
 	if err := rewrite.Validate(p.Rewrite); err != nil {
+		return err
+	}
+	if err := validateModels(p.Models); err != nil {
 		return err
 	}
 	if p.WebSearch != nil {
@@ -219,9 +239,23 @@ type Credential struct {
 	// to the vendor's own search API for web search (DeepSeek's and
 	// Moonshot's), for a vendor that limits them apart from its model.
 	// Zero does not pace them.
-	SearchMinIntervalMillis int    `json:"search_min_interval_ms,omitempty"`
-	Disabled                bool   `json:"disabled,omitempty"`
-	DisabledReason          string `json:"disabled_reason,omitempty"`
+	SearchMinIntervalMillis int `json:"search_min_interval_ms,omitempty"`
+	// PriceRate multiplies the model's price for the requests the
+	// credential serves, such as "0.5" for a discounted account: their
+	// recorded cost, and so budgets and spend caps, is the price times
+	// the rate. Empty is 1. See ParsePriceRate.
+	PriceRate string `json:"price_rate,omitempty"`
+	// SpendCap rests the credential once what it spent in its window
+	// reaches an amount; nil has no cap.
+	SpendCap *SpendCap `json:"spend_cap,omitempty"`
+	// Spent is what the credential spent in its cap's current window, as
+	// the gateway last summed it; read only, set when it has a cap.
+	Spent string `json:"spent,omitempty"`
+	// CappedUntil is when the credential's cap stops holding it, while it
+	// does; read only.
+	CappedUntil    *time.Time `json:"capped_until,omitempty"`
+	Disabled       bool       `json:"disabled,omitempty"`
+	DisabledReason string     `json:"disabled_reason,omitempty"`
 	// DisabledBy is DisabledAuto when the upstream refused the secret,
 	// which the prober may undo, or DisabledAdmin.
 	DisabledBy string    `json:"disabled_by,omitempty"`
@@ -252,6 +286,16 @@ func (c *Credential) Validate() error {
 	if c.Weight < 0 {
 		return domain.Invalid("weight", "must not be negative")
 	}
+	rate, err := NormalizePriceRate(c.PriceRate)
+	if err != nil {
+		return err
+	}
+	c.PriceRate = rate
+	if c.SpendCap != nil {
+		if err := c.SpendCap.Validate(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -265,4 +309,13 @@ type Cooldown struct {
 	RateLimit bool      `json:"rate_limit"`
 	// Clear ends the target's cooldown early, after a probe succeeded.
 	Clear bool `json:"clear,omitempty"`
+}
+
+// UpstreamProxy is the proxy the provider's requests go through: its
+// pool proxy, or its own URL; empty uses the environment's.
+func (p *Provider) UpstreamProxy() string {
+	if p.ProxyID != nil {
+		return p.ProxyAddress
+	}
+	return p.Proxy
 }

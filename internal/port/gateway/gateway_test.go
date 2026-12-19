@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/luminyra/lane"
 	"github.com/luminyra/loom"
@@ -851,5 +852,37 @@ func TestStreamHealthAndClassification(t *testing.T) {
 		if got := e.rec.last(t).ErrorKind; got != tc.kind {
 			t.Errorf("%s got %s", tc.event, got)
 		}
+	}
+}
+
+func TestCredentialPriceRate(t *testing.T) {
+	up := newFake(t, anthropicUpstream)
+	p := newProvider("a", "anthropic-compatible", map[string]string{"anthropic": up.srv.URL})
+	p.Credential = ""
+	p.Credentials = []upstream.Credential{{ID: uuid.NewV7(), ProviderID: p.ID, Label: "half", Secret: "sk", PriceRate: "0.5"}}
+	var tracker *budget.Tracker
+	e := newEnv(t, []upstream.Provider{p},
+		[]routing.Route{newRoute("m", routing.StrategyPriority, target("a", "up-model", 0, 0))},
+		func(o *Options) {
+			var err error
+			tracker, err = budget.New(&budget.MemoryStore{}, budget.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.Budget = tracker
+		})
+	t.Cleanup(func() { _ = tracker.Close() })
+	sub := spend.Subject(spend.SubjectMember, e.member.ID.String())
+	e.setBudget(spend.Budget{Subject: sub, Limits: []spend.Limit{{Window: "day", Max: toll.Dollar}}})
+	e.apply()
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(messagesBody, "m")); r.status != 200 {
+		t.Fatalf("status %d %s", r.status, r.body)
+	}
+	// Half of 10 × $3/M + 5 × $15/M.
+	if rec := e.rec.last(t); rec.Cost != 52_500 || rec.Credential != "half" {
+		t.Errorf("cost %v of %q", rec.Cost, rec.Credential)
+	}
+	if sp, err := tracker.Spent(t.Context(), sub, budget.Day); err != nil || sp.Spent != 52_500 {
+		t.Errorf("settled %+v %v", sp, err)
 	}
 }

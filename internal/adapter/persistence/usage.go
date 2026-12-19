@@ -195,3 +195,32 @@ func isForeignKey(err error) bool {
 	var state interface{ SQLState() string }
 	return errors.As(err, &state) && state.SQLState() == "23503"
 }
+
+// CredentialSpend sums the cost of the requests a provider's credential
+// served, by the names the usage log records them under, in n buckets of
+// bucket from from: the first sum is of [from, from+bucket). A renamed
+// provider or credential starts again from nothing, since the log keeps
+// the names it had.
+func (s *Store) CredentialSpend(ctx context.Context, provider, credential string, from time.Time, bucket time.Duration, n int) ([]toll.Amount, error) {
+	out := make([]toll.Amount, n)
+	if n <= 0 || bucket <= 0 {
+		return out, nil
+	}
+	rows, err := s.db.List[struct {
+		Bucket int         `db:"bucket"`
+		Cost   toll.Amount `db:"cost"`
+	}](ctx, `SELECT floor(extract(epoch FROM created_at - @from) / @secs)::int AS bucket, sum(cost)::bigint AS cost
+		FROM usage_logs WHERE provider = @provider AND credential = @credential AND cost > 0
+		AND created_at >= @from AND created_at < @to GROUP BY 1`,
+		cask.Args{"provider": provider, "credential": credential, "from": from.UTC(), "to": from.Add(time.Duration(n) * bucket).UTC(),
+			"secs": bucket.Seconds()})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		if r.Bucket >= 0 && r.Bucket < n {
+			out[r.Bucket] += r.Cost
+		}
+	}
+	return out, nil
+}
