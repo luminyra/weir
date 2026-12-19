@@ -6,8 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-19
+
+Released as `v0.19.0`. The schema is one migration, `0001_init`: a database made by an earlier version is recreated, not upgraded in place (see Changed).
+
 ### Added
 
+- The console has an accounts page: every provider credential and subscription with its use and trend, the tightest allowance window its vendor reports, its spend cap and its state, the ones running out first. The overview charts requests by weekday and hour, the cache hit rate and the cost by provider or model; the usage page the latency distribution and why requests failed. Lists fit phones as cards, and table cells show icons, status dots, meters and trends.
 - `POST /v1/decisions` passes OpenAI's Decisions API through, for chat routes, to the targets whose provider has a `decisions` endpoint; the `openai` preset has one, and `endpoints.decisions` sets one on another provider. It routes, fails over, paces, limits concurrency and budgets like the other passthrough APIs and replaces only `model`. The usage log names the API `decisions` and counts `usage.input_tokens` as input, cache reads (`cached_tokens`) and five-minute cache writes (`cache_write_tokens`), priced at the model's rates, with no output tokens. Rewrite rules may name the `decisions` API, and a provider test may pick its `decisions` endpoint. No schema change.
 - Credential pacing: `min_interval_ms` on a credential is the least time between the starts of two upstream model calls on it, across instances, kept in PostgreSQL and timed by its clock; `search_min_interval_ms` paces apart the calls weir makes to a vendor's search API for web search. Every model call of a web search loop counts. A first attempt waits for the next start as long as the route's `queue_wait_ms` allows, else the credential is skipped and the client gets 429 (`route_queue_timeout`, or `credential_pace` on a route without a queue) with `Retry-After`. The admin API, `weir admin providers credentials` and the console's credentials table set them.
 - Web search errors carry a machine-readable code in each client API's error shape: OpenAI's `error.code`, a `code` beside Anthropic's `error.type`, a `google.rpc.ErrorInfo` reason in Gemini's `error.details`, with `weir_web_search` in the error object holding the code and each refused target's provider, model and reason. The codes are `web_search_unsupported`, `web_search_rejected`, `web_search_off`, `web_search_stateful`, `web_search_no_endpoint` (400) and `web_search_missing` (502).
