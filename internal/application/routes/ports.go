@@ -6,6 +6,7 @@ import (
 	"uuid"
 
 	"github.com/luminyra/toll"
+	"github.com/luminyra/writ"
 
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain/access"
@@ -93,9 +94,16 @@ type Alerts interface {
 	Emit(ctx context.Context, e alert.Event)
 }
 
-// Changes records and spreads a change. *changes.Service implements it.
+// Changes commits, records and spreads changes. *changes.Service
+// implements it.
 type Changes interface {
+	// Commit is the transaction layer of a command: it runs the command
+	// in a transaction, audits the changes it raised with changes.Raise
+	// in the same transaction and spreads them after the commit.
+	Commit() writ.Middleware
+	// Record audits a catalog sync an admin asked for, after it ran.
 	Record(ctx context.Context, actor access.Actor, action, resource, id string, detail map[string]any)
+	// Spread tells every instance to reload.
 	Spread(ctx context.Context) error
 }
 

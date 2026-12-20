@@ -6,6 +6,7 @@ import (
 	"uuid"
 
 	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/writ"
 
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain/access"
@@ -50,9 +51,12 @@ type Names interface {
 	SubjectName(subject string) string
 }
 
-// Changes records and spreads a change. *changes.Service implements it.
+// Changes commits changes. *changes.Service implements it.
 type Changes interface {
-	Record(ctx context.Context, actor access.Actor, action, resource, id string, detail map[string]any)
+	// Commit is the transaction layer of a command: it runs the command
+	// in a transaction, audits the changes it raised with changes.Raise
+	// in the same transaction and spreads them after the commit.
+	Commit() writ.Middleware
 }
 
 // Patch is a partial change from a request.

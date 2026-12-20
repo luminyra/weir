@@ -3,7 +3,6 @@ package providers
 import (
 	"context"
 	"encoding/json/v2"
-	"fmt"
 	"strings"
 	"time"
 
@@ -170,70 +169,32 @@ func (s *Service) shownAll(list []upstream.Credential) []upstream.Credential {
 // CreateCredential adds a credential to the provider ref names; without
 // a label it is the next "key-N".
 func (s *Service) CreateCredential(ctx context.Context, actor access.Actor, ref string, ch CredentialChange) (upstream.Credential, error) {
-	p, err := s.provider(ctx, ref)
+	c, err := s.commands().createCredential.Handle(ctx, CreateCredential{By: actor, Ref: ref, Change: ch})
 	if err != nil {
 		return upstream.Credential{}, err
 	}
-	if p.Preset == upstream.PresetCodex {
-		return upstream.Credential{}, domain.Invalid("credential", "Codex uses the caller's ChatGPT sign-in")
-	}
-	if upstream.BrowserLinked(p.Preset) {
-		return upstream.Credential{}, domain.Invalid("credential", "use browser authorization to link this account")
-	}
-	if p.Preset == upstream.PresetGrok {
-		return upstream.Credential{}, domain.Invalid("credential", "link a Grok account by device authorization")
-	}
-	c := upstream.Credential{ProviderID: p.ID}
-	if ch.Label == nil {
-		c.Label = fmt.Sprintf("key-%d", len(p.Credentials)+1)
-	}
-	ch.apply(&c, actor)
-	if err := s.Repo.CreateCredential(ctx, &c); err != nil {
-		return upstream.Credential{}, err
-	}
-	s.Changes.Record(ctx, actor, "create", "credential", c.ID.String(), map[string]any{"provider": p.Name, "label": c.Label, "max_concurrency": c.MaxConcurrency,
-		"min_interval_ms": c.MinIntervalMillis, "search_min_interval_ms": c.SearchMinIntervalMillis,
-		"price_rate": c.PriceRate, "spend_cap": c.SpendCap})
 	return s.shown(c), nil
 }
 
 // UpdateCredential changes a credential of a provider. Turning it off
 // or on alerts.
 func (s *Service) UpdateCredential(ctx context.Context, actor access.Actor, ref, cred string, ch CredentialChange) (upstream.Credential, error) {
-	p, c, err := s.credential(ctx, ref, cred)
+	out, err := s.commands().updateCredential.Handle(ctx, UpdateCredential{By: actor, Ref: ref, Credential: cred, Change: ch})
 	if err != nil {
 		return upstream.Credential{}, err
 	}
-	wasDisabled := c.Disabled
-	if (upstream.BrowserLinked(p.Preset) || p.Preset == upstream.PresetGrok) && ch.Secret != nil {
-		return upstream.Credential{}, domain.Invalid("credential", "use browser authorization to link this account")
-	}
-	ch.apply(&c, actor)
-	if err := s.Repo.UpdateCredential(ctx, &c); err != nil {
-		return upstream.Credential{}, err
-	}
-	s.Changes.Record(ctx, actor, "update", "credential", c.ID.String(), map[string]any{"provider": p.Name, "label": c.Label,
-		"secret_changed": ch.Secret != nil, "disabled": c.Disabled, "max_concurrency": c.MaxConcurrency,
-		"min_interval_ms": c.MinIntervalMillis, "search_min_interval_ms": c.SearchMinIntervalMillis,
-		"price_rate": c.PriceRate, "spend_cap": c.SpendCap})
+	c := out.Value
 	switch {
-	case wasDisabled && !c.Disabled:
-		s.emit(ctx, alert.CredentialRecoveredEvent(p.Name, c.Label))
-	case !wasDisabled && c.Disabled:
-		s.emit(ctx, alert.CredentialDisabledEvent(p.Name, c.Label, c.DisabledReason))
+	case out.WasDisabled && !c.Disabled:
+		s.emit(ctx, alert.CredentialRecoveredEvent(out.Provider, c.Label))
+	case !out.WasDisabled && c.Disabled:
+		s.emit(ctx, alert.CredentialDisabledEvent(out.Provider, c.Label, c.DisabledReason))
 	}
 	return s.shown(c), nil
 }
 
 // DeleteCredential deletes a credential of a provider.
 func (s *Service) DeleteCredential(ctx context.Context, actor access.Actor, ref, cred string) error {
-	p, c, err := s.credential(ctx, ref, cred)
-	if err != nil {
-		return err
-	}
-	if err := s.Repo.DeleteCredential(ctx, c.ID); err != nil {
-		return err
-	}
-	s.Changes.Record(ctx, actor, "delete", "credential", c.ID.String(), map[string]any{"provider": p.Name, "label": c.Label})
-	return nil
+	_, err := s.commands().deleteCredential.Handle(ctx, DeleteCredential{By: actor, Ref: ref, Credential: cred})
+	return err
 }

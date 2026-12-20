@@ -11,11 +11,14 @@ import (
 	"uuid"
 
 	"github.com/luminyra/toll"
+	"github.com/luminyra/writ"
 
+	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/alert"
+	"github.com/luminyra/weir/internal/domain/audit"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
@@ -154,6 +157,18 @@ func (w *world) Spread(context.Context) error {
 	w.spread++
 	return nil
 }
+
+// Commit runs the commands as package changes does, over the world.
+func (w *world) Commit() writ.Middleware { return (&changes.Service{Store: w}).Commit() }
+
+func (w *world) Audit(_ context.Context, e audit.Entry) error {
+	w.changes = append(w.changes, e.Action+" "+e.Resource)
+	return nil
+}
+
+func (w *world) Notify(context.Context) error { return nil }
+
+func (w *world) Tx(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
 
 // prices prices models in the world.
 type prices struct{ w *world }
@@ -396,5 +411,24 @@ func TestSummary(t *testing.T) {
 	r := SyncReport{Source: "litellm", Added: []string{"a", "b", "c", "d", "e", "f"}, Removed: []string{"z"}}
 	if got := Summary([]SyncReport{r, {Source: "first", First: true}}); got != "litellm: 6 new (a, b, c, d, e and 1 more), 1 removed (z)" {
 		t.Errorf("summary %q", got)
+	}
+}
+
+func TestCommandsNeedAdmin(t *testing.T) {
+	s, w := newService()
+	ctx, member := t.Context(), access.Actor{Member: uuid.NewV7()}
+	_, cerr := s.Create(ctx, member, route("fast", routing.Target{Provider: "chat", Model: "m"}))
+	_, uerr := s.Update(ctx, member, "fast", patch(`{}`))
+	derr := s.Delete(ctx, member, "fast")
+	_, perr := s.PutModel(ctx, member, "m", ModelSettings{})
+	_, merr := s.PatchModel(ctx, member, "m", patch(`{}`))
+	dmerr := s.DeleteModel(ctx, member, "m")
+	for i, err := range []error{cerr, uerr, derr, perr, merr, dmerr} {
+		if !errors.Is(err, writ.ErrForbidden) {
+			t.Errorf("command %d: %v", i, err)
+		}
+	}
+	if len(w.changes) != 0 || len(w.routes) != 0 || len(w.models) != 0 {
+		t.Errorf("changes %v", w.changes)
 	}
 }

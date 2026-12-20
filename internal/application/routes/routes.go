@@ -1,6 +1,13 @@
 // Package routes manages how weir routes requests: routes and their
 // targets, the settings and prices of models, and the public model
 // catalogs weir syncs.
+//
+// An admin's changes of routes and model settings are writ commands in
+// files of their own (create_route.go, ...), built once in the layers
+// that package changes describes, so that a change and its audit entry
+// commit in one transaction. A catalog sync is not: it fetches the public
+// catalogs over the network and stores each as it comes, so it is audited
+// after it ran.
 package routes
 
 import (
@@ -8,9 +15,13 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"uuid"
 
+	"github.com/luminyra/writ"
+
+	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
@@ -41,6 +52,32 @@ type Service struct {
 	Logger       *slog.Logger
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// Layers are the outermost layers of every command, such as
+	// otelwrit's middleware and writ.Log; nil adds none.
+	Layers []writ.Layer
+
+	once sync.Once
+	cmd  struct {
+		createRoute writ.Command[CreateRoute, routing.Route]
+		updateRoute writ.Command[UpdateRoute, routing.Route]
+		deleteRoute writ.Command[DeleteRoute, struct{}]
+		putModel    writ.Command[PutModel, routing.Model]
+		patchModel  writ.Command[PatchModel, routing.Model]
+		deleteModel writ.Command[DeleteModel, struct{}]
+	}
+}
+
+func (s *Service) commands() *Service {
+	s.once.Do(func() {
+		layers := changes.Layers(s.Layers, s.Changes.Commit(), true)
+		s.cmd.createRoute = writ.NewCommand("routes.CreateRoute", createRoute{s}, layers...)
+		s.cmd.updateRoute = writ.NewCommand("routes.UpdateRoute", updateRoute{s}, layers...)
+		s.cmd.deleteRoute = writ.NewCommand("routes.DeleteRoute", deleteRoute{s}, layers...)
+		s.cmd.putModel = writ.NewCommand("routes.PutModel", putModel{s}, layers...)
+		s.cmd.patchModel = writ.NewCommand("routes.PatchModel", patchModel{s}, layers...)
+		s.cmd.deleteModel = writ.NewCommand("routes.DeleteModel", deleteModel{s}, layers...)
+	})
+	return s
 }
 
 func (s *Service) now() time.Time {
@@ -185,67 +222,22 @@ func targetedBy(list []routing.Route, name string) string {
 
 // Create adds a route.
 func (s *Service) Create(ctx context.Context, actor access.Actor, rt routing.Route) (routing.Route, error) {
-	if err := s.check(ctx, &rt, ""); err != nil {
-		return rt, err
-	}
-	if err := s.Repo.CreateRoute(ctx, &rt); err != nil {
-		return rt, err
-	}
-	s.Changes.Record(ctx, actor, "create", "route", rt.ID.String(), map[string]any{"name": rt.Name, "targets": len(rt.Targets), "strategy": rt.Strategy, "queue_limit": rt.QueueLimit, "queue_wait_ms": rt.QueueWaitMillis})
-	return rt, nil
+	return s.commands().cmd.createRoute.Handle(ctx, CreateRoute{By: actor, Route: rt})
 }
 
 // Update changes the route ref names. Targets the patch sets are
 // replaced, not merged; sticky alone sets the stickiness too.
 func (s *Service) Update(ctx context.Context, actor access.Actor, ref string, patch Patch) (routing.Route, error) {
-	rt, err := s.Get(ctx, ref)
-	if err != nil {
-		return rt, err
-	}
-	id, created, was := rt.ID, rt.CreatedAt, rt.Name
-	present, err := patch.Fields()
-	if err != nil {
-		return rt, err
-	}
-	if present["targets"] {
-		rt.Targets = nil
-	}
-	if present["rewrite"] {
-		rt.Rewrite = nil
-	}
-	if present["sticky"] && !present["stickiness"] {
-		rt.Stickiness = "" // taken from sticky
-	}
-	if err := patch.Apply(&rt); err != nil {
-		return rt, err
-	}
-	rt.ID, rt.CreatedAt = id, created
-	if err := s.check(ctx, &rt, was); err != nil {
-		return rt, err
-	}
-	if err := s.Repo.UpdateRoute(ctx, &rt); err != nil {
-		return rt, err
-	}
-	s.Changes.Record(ctx, actor, "update", "route", rt.ID.String(), map[string]any{"name": rt.Name, "targets": len(rt.Targets), "strategy": rt.Strategy, "queue_limit": rt.QueueLimit, "queue_wait_ms": rt.QueueWaitMillis})
-	return rt, nil
+	return s.commands().cmd.updateRoute.Handle(ctx, UpdateRoute{By: actor, Ref: ref, Patch: patch})
 }
 
 // Delete deletes the route ref names, unless another route targets it.
 func (s *Service) Delete(ctx context.Context, actor access.Actor, ref string) error {
-	rt, err := s.Get(ctx, ref)
-	if err != nil {
-		return err
-	}
-	list, err := s.Repo.Routes(ctx)
-	if err != nil {
-		return err
-	}
-	if by := targetedBy(list, rt.Name); by != "" {
-		return domain.Invalid("route", "route "+by+" targets route "+rt.Name+"; change that target first")
-	}
-	if err := s.Repo.DeleteRoute(ctx, rt.ID); err != nil {
-		return err
-	}
-	s.Changes.Record(ctx, actor, "delete", "route", rt.ID.String(), map[string]any{"name": rt.Name})
-	return nil
+	_, err := s.commands().cmd.deleteRoute.Handle(ctx, DeleteRoute{By: actor, Ref: ref})
+	return err
+}
+
+// routeDetail is the audit detail of a route written.
+func routeDetail(rt routing.Route) map[string]any {
+	return map[string]any{"name": rt.Name, "targets": len(rt.Targets), "strategy": rt.Strategy, "queue_limit": rt.QueueLimit, "queue_wait_ms": rt.QueueWaitMillis}
 }

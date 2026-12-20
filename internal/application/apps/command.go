@@ -6,19 +6,36 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"slices"
-	"uuid"
+	"sync"
 
+	"github.com/luminyra/writ"
+
+	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/app"
 )
 
-// Commands runs the application commands.
+// Commands runs the application commands. Each is a writ command in a
+// file of its own (create_application.go, ...), built once in the layers
+// that package changes describes, so that a change, its workspace
+// revision and its audit entry commit in one transaction.
 type Commands struct {
 	Repository Repository
 	// Wards checks the ward apps that applications link to; nil refuses
 	// every link. A link never grants access.
-	Wards Wards
+	Wards   Wards
+	Changes Changes
+	// Layers are the outermost layers of every command, such as
+	// otelwrit's middleware and writ.Log; nil adds none.
+	Layers []writ.Layer
+
+	once sync.Once
+	cmd  struct {
+		create writ.Command[CreateApplication, app.Application]
+		update writ.Command[UpdateApplication, app.Application]
+		delete writ.Command[DeleteApplication, struct{}]
+	}
 }
 
 // Wards checks with ward that an app exists and that weir may act for it.
@@ -38,19 +55,54 @@ type Change struct {
 	WardAppID        *string        `json:"ward_app_id"`
 }
 
+// grants reads the provider grants the change sets, nil when it sets
+// none.
+func (c Change) grants() ([]string, error) {
+	if len(c.AllowedProviders) == 0 {
+		return nil, nil
+	}
+	var grants []string
+	if err := json.Unmarshal(c.AllowedProviders, &grants); err != nil || grants == nil {
+		return nil, domain.Invalid("allowed_providers", "provide a list of provider UUIDs or [\"*\"]")
+	}
+	return grants, nil
+}
+
+// Validate checks the provider grants; the changed application is
+// validated as a whole by the command.
+func (c Change) Validate() error {
+	_, err := c.grants()
+	return err
+}
+
+func (c *Commands) commands() *Commands {
+	c.once.Do(func() {
+		layers := changes.Layers(c.Layers, c.Changes.Commit(), true)
+		c.cmd.create = writ.NewCommand("apps.CreateApplication", createApplication{c}, layers...)
+		c.cmd.update = writ.NewCommand("apps.UpdateApplication", updateApplication{c}, layers...)
+		c.cmd.delete = writ.NewCommand("apps.DeleteApplication", deleteApplication{c}, layers...)
+	})
+	return c
+}
+
 // Save creates an application, when ref is empty, or changes the one ref
 // names. A Ward link must be one the operator trusts.
-func (c Commands) Save(ctx context.Context, actor access.Actor, ref string, change Change) (app.Application, error) {
-	a := app.Application{ID: uuid.NewV7(), Allowed: []string{}, AllowedProviders: []string{"*"}}
-	action := "create"
-	if ref != "" {
-		var err error
-		a, err = c.Repository.Application(ctx, ref)
-		if err != nil {
-			return app.Application{}, err
-		}
-		action = "update"
+func (c *Commands) Save(ctx context.Context, actor access.Actor, ref string, change Change) (app.Application, error) {
+	if ref == "" {
+		return c.commands().cmd.create.Handle(ctx, CreateApplication{By: actor, Change: change})
 	}
+	return c.commands().cmd.update.Handle(ctx, UpdateApplication{By: actor, Ref: ref, Change: change})
+}
+
+// Delete deletes an application other than the default and the caller's.
+func (c *Commands) Delete(ctx context.Context, actor access.Actor, ref string) error {
+	_, err := c.commands().cmd.delete.Handle(ctx, DeleteApplication{By: actor, Ref: ref})
+	return err
+}
+
+// apply sets change on a and checks the result for actor, asking ward
+// about a link the change sets.
+func (c *Commands) apply(ctx context.Context, actor access.Actor, a *app.Application, change Change) error {
 	if change.Name != nil {
 		a.Name = *change.Name
 	}
@@ -60,11 +112,11 @@ func (c Commands) Save(ctx context.Context, actor access.Actor, ref string, chan
 	if change.Allowed != nil {
 		a.Allowed = slices.Clone(*change.Allowed)
 	}
-	if len(change.AllowedProviders) != 0 {
-		var grants []string
-		if err := json.Unmarshal(change.AllowedProviders, &grants); err != nil || grants == nil {
-			return app.Application{}, domain.Invalid("allowed_providers", "provide a list of provider UUIDs or [\"*\"]")
-		}
+	grants, err := change.grants()
+	if err != nil {
+		return err
+	}
+	if grants != nil {
 		a.AllowedProviders = grants
 	}
 	if change.MaxConcurrency != nil {
@@ -77,31 +129,29 @@ func (c Commands) Save(ctx context.Context, actor access.Actor, ref string, chan
 		a.WardAppID = *change.WardAppID
 	}
 	if err := a.Validate(); err != nil {
-		return app.Application{}, err
+		return err
 	}
 	if a.Disabled && actor.Application == a.ID {
-		return app.Application{}, domain.Invalid("disabled", "cannot disable your own application")
+		return domain.Invalid("disabled", "cannot disable your own application")
 	}
 	if a.WardIssuer != "" && (change.WardIssuer != nil || change.WardAppID != nil) {
 		if c.Wards == nil {
-			return app.Application{}, domain.Invalid("ward_app_id", "weir cannot check ward apps: set ward.address and ward.secret_keys")
+			return domain.Invalid("ward_app_id", "weir cannot check ward apps: set ward.address and ward.secret_keys")
 		}
 		if err := c.Wards.VerifyApp(ctx, a.WardIssuer, a.WardAppID); err != nil {
-			return app.Application{}, fmt.Errorf("ward_app_id: %w", err)
+			return fmt.Errorf("ward_app_id: %w", err)
 		}
 	}
-	err := c.Repository.Commit(ctx, actor, action, &a)
-	return a, err
+	return nil
 }
 
-// Delete deletes an application other than the default and the caller's.
-func (c Commands) Delete(ctx context.Context, actor access.Actor, ref string) error {
-	a, err := c.Repository.Application(ctx, ref)
-	if err != nil {
+// write writes a change of an application and raises it.
+func (c *Commands) write(ctx context.Context, actor access.Actor, action string, a *app.Application) error {
+	if err := c.Repository.WriteApplication(ctx, action, a); err != nil {
 		return err
 	}
-	if a.ID == app.DefaultID || a.ID == actor.Application {
-		return domain.Invalid("application", "cannot delete the default or calling application")
-	}
-	return c.Repository.Commit(ctx, actor, "delete", &a)
+	changes.Raise(ctx, actor, action, "application", a.ID.String(), map[string]any{"name": a.Name, "disabled": a.Disabled,
+		"allowed": a.Allowed, "allowed_providers": a.AllowedProviders, "max_concurrency": a.MaxConcurrency,
+		"ward_issuer": a.WardIssuer, "ward_app_id": a.WardAppID, "revision": a.Revision})
+	return nil
 }

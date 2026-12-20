@@ -1,6 +1,14 @@
 // Package providers manages the upstreams weir forwards to: providers
 // and their credentials, their tests and quotas, and turning them off and
 // on again, by an admin or when the upstream refuses them.
+//
+// An admin's changes of providers, credentials and pool proxies are writ
+// commands in files of their own (create_provider.go, ...), built once in
+// the layers that package changes describes, so that a change and its
+// audit entry commit in one transaction; alerts about what changed go out
+// after the commit. What weir does by itself, turning off what the
+// upstream refuses, bringing back what recovers and the proxy checks,
+// changes the repository directly and spreads the change unaudited.
 package providers
 
 import (
@@ -10,8 +18,12 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"uuid"
 
+	"github.com/luminyra/writ"
+
+	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
@@ -38,6 +50,54 @@ type Service struct {
 	Clients func(proxy string) (*http.Client, error)
 	// ProxyTrace is the page proxy tests fetch; empty uses [ProxyTrace].
 	ProxyTrace string
+	// Layers are the outermost layers of every command, such as
+	// otelwrit's middleware and writ.Log; nil adds none.
+	Layers []writ.Layer
+
+	once sync.Once
+	cmd  commands
+}
+
+type commands struct {
+	createProvider   writ.Command[CreateProvider, upstream.Provider]
+	updateProvider   writ.Command[UpdateProvider, updated[upstream.Provider]]
+	deleteProvider   writ.Command[DeleteProvider, struct{}]
+	createCredential writ.Command[CreateCredential, upstream.Credential]
+	updateCredential writ.Command[UpdateCredential, updated[upstream.Credential]]
+	deleteCredential writ.Command[DeleteCredential, struct{}]
+	linkOAuth        writ.Command[LinkOAuth, upstream.Credential]
+	linkShared       writ.Command[LinkShared, upstream.Credential]
+	createProxy      writ.Command[CreateProxy, upstream.Proxy]
+	updateProxy      writ.Command[UpdateProxy, upstream.Proxy]
+	deleteProxy      writ.Command[DeleteProxy, struct{}]
+}
+
+// updated is what a command changed, with the provider it belongs to
+// and whether it was off before, for the alerts after the commit.
+type updated[T any] struct {
+	Value       T
+	Provider    string
+	WasDisabled bool
+}
+
+func (s *Service) commands() *commands {
+	s.once.Do(func() {
+		layers := changes.Layers(s.Layers, s.Changes.Commit(), true)
+		s.cmd = commands{
+			createProvider:   writ.NewCommand("providers.CreateProvider", createProvider{s}, layers...),
+			updateProvider:   writ.NewCommand("providers.UpdateProvider", updateProvider{s}, layers...),
+			deleteProvider:   writ.NewCommand("providers.DeleteProvider", deleteProvider{s}, layers...),
+			createCredential: writ.NewCommand("providers.CreateCredential", createCredential{s}, layers...),
+			updateCredential: writ.NewCommand("providers.UpdateCredential", updateCredential{s}, layers...),
+			deleteCredential: writ.NewCommand("providers.DeleteCredential", deleteCredential{s}, layers...),
+			linkOAuth:        writ.NewCommand("providers.LinkOAuth", linkOAuth{s}, layers...),
+			linkShared:       writ.NewCommand("providers.LinkShared", linkShared{s}, layers...),
+			createProxy:      writ.NewCommand("providers.CreateProxy", createProxy{s}, layers...),
+			updateProxy:      writ.NewCommand("providers.UpdateProxy", updateProxy{s}, layers...),
+			deleteProxy:      writ.NewCommand("providers.DeleteProxy", deleteProxy{s}, layers...),
+		}
+	})
+	return &s.cmd
 }
 
 // View is a provider as the API shows it: without its secrets.
@@ -109,30 +169,10 @@ func (s *Service) check(p *upstream.Provider) error {
 // Create adds a provider with its credentials. What is disabled is
 // noted as disabled by an admin.
 func (s *Service) Create(ctx context.Context, actor access.Actor, p upstream.Provider) (View, error) {
-	if upstream.BrowserLinked(p.Preset) && (p.Credential != "" || len(p.Credentials) != 0) {
-		return View{}, domain.Invalid("credential", "use browser authorization to link this account")
-	}
-	p.DisabledBy = ""
-	if p.Disabled {
-		p.DisabledBy = upstream.DisabledAdmin
-	}
-	for i := range p.Credentials {
-		c := &p.Credentials[i]
-		c.DisabledBy, c.Spent, c.CappedUntil = "", "", nil
-		if c.Disabled {
-			c.DisabledBy = upstream.DisabledAdmin
-		}
-	}
-	if err := s.check(&p); err != nil {
+	p, err := s.commands().createProvider.Handle(ctx, CreateProvider{By: actor, Provider: p})
+	if err != nil {
 		return View{}, err
 	}
-	if err := s.checkProxy(ctx, &p); err != nil {
-		return View{}, err
-	}
-	if err := s.Repo.CreateProvider(ctx, &p); err != nil {
-		return View{}, err
-	}
-	s.Changes.Record(ctx, actor, "create", "provider", p.ID.String(), map[string]any{"name": p.Name, "preset": p.Preset, "credentials": len(p.Credentials), "models": len(p.Models)})
 	return s.view(p), nil
 }
 
@@ -140,106 +180,15 @@ func (s *Service) Create(ctx context.Context, actor access.Actor, p upstream.Pro
 // replaced, not merged; its credential, when set, replaces the secret of
 // the provider's only credential. Turning the provider off or on alerts.
 func (s *Service) Update(ctx context.Context, actor access.Actor, ref string, patch Patch) (View, error) {
-	p, err := s.provider(ctx, ref)
+	out, err := s.commands().updateProvider.Handle(ctx, UpdateProvider{By: actor, Ref: ref, Patch: patch})
 	if err != nil {
 		return View{}, err
 	}
-	present, err := patch.Fields()
-	if err != nil {
-		return View{}, err
-	}
-	if present["credentials"] {
-		return View{}, domain.Violation("change credentials with /weir/v1/admin/providers/{id}/credentials")
-	}
-	if present["endpoints"] {
-		p.Endpoints = nil
-	}
-	if present["headers"] {
-		p.Headers = nil
-	}
-	if present["options"] {
-		p.Options = nil
-	}
-	if present["quota"] {
-		p.Quota = nil
-	}
-	if present["rewrite"] {
-		p.Rewrite = nil
-	}
-	if present["web_search"] {
-		p.WebSearch = nil
-	}
-	if present["models"] {
-		p.Models = nil
-	}
-	id, created, wasDisabled, disabledBy, oldName := p.ID, p.CreatedAt, p.Disabled, p.DisabledBy, p.Name
-	oldPreset := p.Preset
-	if err := patch.Apply(&p); err != nil {
-		return View{}, err
-	}
-	if p.Preset != oldPreset && (upstream.BrowserLinked(p.Preset) || upstream.BrowserLinked(oldPreset)) {
-		return View{}, domain.Invalid("preset", "create a separate provider when changing browser authentication")
-	}
-	if upstream.BrowserLinked(p.Preset) && present["credential"] {
-		return View{}, domain.Invalid("credential", "use browser authorization to link this account")
-	}
-	p.ID, p.CreatedAt = id, created
+	p := out.Value
 	switch {
-	case wasDisabled && !p.Disabled:
-		p.DisabledReason, p.DisabledBy = "", ""
-	case !wasDisabled && p.Disabled:
-		// The prober leaves a provider an admin turned off alone.
-		p.DisabledBy = upstream.DisabledAdmin
-	default:
-		p.DisabledBy = disabledBy
-	}
-	if present["proxy_id"] && !present["proxy"] && p.ProxyID != nil {
-		p.Proxy = "" // choosing a pool proxy replaces the provider's own
-	}
-	if present["proxy"] && !present["proxy_id"] && p.Proxy != "" {
-		p.ProxyID = nil
-	}
-	if err := s.check(&p); err != nil {
-		return View{}, err
-	}
-	if err := s.checkProxy(ctx, &p); err != nil {
-		return View{}, err
-	}
-	err = s.Repo.Tx(ctx, func(ctx context.Context) error {
-		if err := s.Repo.UpdateProvider(ctx, &p); err != nil {
-			return err
-		}
-		// Routes name their targets' providers: a rename moves them along,
-		// in the same transaction, so no route is left pointing at nothing.
-		if !strings.EqualFold(oldName, p.Name) {
-			if _, err := s.Repo.RenameTargets(ctx, oldName, p.Name); err != nil {
-				return err
-			}
-		}
-		if present["credential"] {
-			return s.replaceCredential(ctx, &p)
-		}
-		return nil
-	})
-	if err != nil {
-		return View{}, err
-	}
-	changes := map[string]any{"name": p.Name}
-	if oldName != p.Name {
-		changes["previous_name"] = oldName
-	}
-	for k := range present {
-		if k != "credential" {
-			changes["set_"+k] = true
-		} else {
-			changes["credential_changed"] = true
-		}
-	}
-	s.Changes.Record(ctx, actor, "update", "provider", p.ID.String(), changes)
-	switch {
-	case wasDisabled && !p.Disabled:
+	case out.WasDisabled && !p.Disabled:
 		s.emit(ctx, alert.ProviderRecoveredEvent(p.Name))
-	case !wasDisabled && p.Disabled:
+	case !out.WasDisabled && p.Disabled:
 		s.emit(ctx, alert.ProviderDisabledEvent(p.Name, cmp.Or(p.DisabledReason, "disabled by "+actor.Name)))
 	}
 	return s.view(p), nil
@@ -279,15 +228,8 @@ func (s *Service) replaceCredential(ctx context.Context, p *upstream.Provider) e
 
 // Delete deletes the provider ref names.
 func (s *Service) Delete(ctx context.Context, actor access.Actor, ref string) error {
-	p, err := s.provider(ctx, ref)
-	if err != nil {
-		return err
-	}
-	if err := s.Repo.DeleteProvider(ctx, p.ID); err != nil {
-		return err
-	}
-	s.Changes.Record(ctx, actor, "delete", "provider", p.ID.String(), map[string]any{"name": p.Name})
-	return nil
+	_, err := s.commands().deleteProvider.Handle(ctx, DeleteProvider{By: actor, Ref: ref})
+	return err
 }
 
 // Test asks for a test of a provider.

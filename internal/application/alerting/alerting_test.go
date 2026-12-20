@@ -12,11 +12,14 @@ import (
 
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/writ"
 
+	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/alert"
+	"github.com/luminyra/weir/internal/domain/audit"
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
@@ -95,9 +98,14 @@ func (w *world) Spent(context.Context, string, budget.Window) (budget.Spend, err
 
 func (w *world) MemberName(uuid.UUID) string { return "alice" }
 func (w *world) SubjectName(string) string   { return "alice" }
-func (w *world) Record(_ context.Context, _ access.Actor, action, resource, _ string, _ map[string]any) {
-	w.changes = append(w.changes, action+" "+resource)
+func (w *world) Audit(_ context.Context, e audit.Entry) error {
+	w.changes = append(w.changes, e.Action+" "+e.Resource)
+	return nil
 }
+
+func (w *world) Notify(context.Context) error { return nil }
+
+func (w *world) Tx(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
 
 // patch is a JSON body as a Patch.
 type patch string
@@ -132,9 +140,12 @@ func TestSender(t *testing.T) {
 
 func TestEndpoints(t *testing.T) {
 	w := newWorld()
-	s := &Endpoints{Repo: w, Sender: &Sender{Notifier: w, Logger: quiet}, Changes: w}
+	s := &Endpoints{Repo: w, Sender: &Sender{Notifier: w, Logger: quiet}, Changes: &changes.Service{Store: w}}
 	ctx := t.Context()
-	actor := access.Actor{Member: uuid.NewV7()}
+	if _, _, err := s.Create(ctx, access.Actor{}, alert.Endpoint{Name: "ops", URL: "https://x", Format: alert.FormatSlack}); !errors.Is(err, writ.ErrForbidden) {
+		t.Errorf("not an admin %v", err)
+	}
+	actor := access.Actor{Member: uuid.NewV7(), Admin: true}
 	v, secret, err := s.Create(ctx, actor, alert.Endpoint{Name: "ops", URL: "https://hooks.example.com/x?token=t", Format: alert.FormatStandard})
 	if err != nil || !strings.HasPrefix(secret, "whsec_") || !v.HasSecret || v.Secret != "" || strings.Contains(v.URL, "token") {
 		t.Fatalf("create %+v %q %v", v, secret, err)

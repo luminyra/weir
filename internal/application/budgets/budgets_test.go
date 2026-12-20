@@ -8,11 +8,14 @@ import (
 	"uuid"
 
 	"github.com/luminyra/toll/budget"
+	"github.com/luminyra/writ"
 
+	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/app"
+	"github.com/luminyra/weir/internal/domain/audit"
 	"github.com/luminyra/weir/internal/domain/spend"
 )
 
@@ -24,6 +27,7 @@ type world struct {
 	key     access.Key
 	app     app.Application
 	changes []string
+	txs     int
 	fail    error
 }
 
@@ -93,8 +97,16 @@ func (w *world) Spent(_ context.Context, _ string, win budget.Window) (budget.Sp
 	return budget.Spend{Spent: 5, Reserved: 1}, nil
 }
 
-func (w *world) Record(_ context.Context, _ access.Actor, action, resource, id string, _ map[string]any) {
-	w.changes = append(w.changes, action+" "+resource+" "+id)
+func (w *world) Audit(_ context.Context, e audit.Entry) error {
+	w.changes = append(w.changes, e.Action+" "+e.Resource+" "+e.ResourceID)
+	return nil
+}
+
+func (w *world) Notify(context.Context) error { return nil }
+
+func (w *world) Tx(ctx context.Context, fn func(context.Context) error) error {
+	w.txs++
+	return fn(ctx)
 }
 
 func newService() (*Service, *world) {
@@ -104,7 +116,7 @@ func newService() (*Service, *world) {
 		app:     app.Application{ID: uuid.NewV7(), Name: "tool"},
 		key:     access.Key{ID: "k1", Name: "laptop"}}
 	w.key.MemberID, w.key.ApplicationID, w.key.ProjectID = w.member.ID, w.app.ID, &w.project.ID
-	return &Service{Repo: w, Directory: w, Tracker: w, Changes: w}, w
+	return &Service{Repo: w, Directory: w, Tracker: w, Changes: &changes.Service{Store: w}}, w
 }
 
 func TestSubjects(t *testing.T) {
@@ -135,7 +147,13 @@ func TestSubjects(t *testing.T) {
 func TestBudgets(t *testing.T) {
 	s, w := newService()
 	ctx := t.Context()
-	actor := access.Actor{Member: uuid.NewV7()}
+	actor := access.Actor{Member: uuid.NewV7(), Admin: true}
+	if _, err := s.Put(ctx, access.Actor{}, "member:alice", []spend.Limit{{Window: "day", Max: 1}}); !errors.Is(err, writ.ErrForbidden) || w.txs != 0 {
+		t.Errorf("not an admin %v", err)
+	}
+	if err := s.Delete(ctx, access.Actor{}, "member:alice"); !errors.Is(err, writ.ErrForbidden) {
+		t.Errorf("not an admin %v", err)
+	}
 	if _, err := s.Put(ctx, actor, "member:alice", nil); err == nil || !strings.Contains(err.Error(), "must not be empty") {
 		t.Errorf("no limits %v", err)
 	}
@@ -183,7 +201,7 @@ func TestBudgets(t *testing.T) {
 	if err := s.Delete(ctx, actor, "nope"); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("bad subject %v", err)
 	}
-	if len(w.changes) != 2 || !s.Enabled() {
+	if len(w.changes) != 2 || w.changes[0] != "put budget member:"+w.member.ID.String() || !s.Enabled() {
 		t.Errorf("changes %v", w.changes)
 	}
 

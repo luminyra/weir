@@ -13,11 +13,14 @@ import (
 	"uuid"
 
 	"github.com/luminyra/toll"
+	"github.com/luminyra/writ"
 
+	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/alert"
+	"github.com/luminyra/weir/internal/domain/audit"
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
@@ -25,6 +28,7 @@ import (
 type world struct {
 	providers map[uuid.UUID]upstream.Provider
 	changes   []string
+	auditFail error
 	events    []string
 	spread    int
 	read      []upstream.Quota
@@ -202,9 +206,18 @@ func (w *world) ReadProvider(context.Context, string) []upstream.Quota { return 
 
 func (w *world) Emit(_ context.Context, e alert.Event) { w.events = append(w.events, e.Type) }
 
-func (w *world) Record(_ context.Context, _ access.Actor, action, resource, _ string, _ map[string]any) {
-	w.changes = append(w.changes, action+" "+resource)
+// Commit runs the commands as package changes does, over the world.
+func (w *world) Commit() writ.Middleware { return (&changes.Service{Store: w}).Commit() }
+
+func (w *world) Audit(_ context.Context, e audit.Entry) error {
+	if w.auditFail != nil {
+		return w.auditFail
+	}
+	w.changes = append(w.changes, e.Action+" "+e.Resource)
+	return nil
 }
+
+func (w *world) Notify(context.Context) error { return nil }
 
 func (w *world) Spread(context.Context) error {
 	w.spread++
@@ -584,5 +597,59 @@ func TestUpstreamModels(t *testing.T) {
 	}
 	if v, err := s.Update(ctx, root, "p", patch(`{"models":[]}`)); err != nil || len(v.Models) != 0 {
 		t.Errorf("clear %v %v", v.Models, err)
+	}
+}
+
+func TestCommandsNeedAdmin(t *testing.T) {
+	s, w := newService()
+	ctx, member := t.Context(), access.Actor{Member: uuid.NewV7(), Name: "ann"}
+	p, err := s.Create(ctx, root, upstream.Provider{Name: "relay", Endpoints: map[string]string{"openai": "https://relay.example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, perr := s.Create(ctx, member, upstream.Provider{Name: "x"})
+	_, uerr := s.Update(ctx, member, "relay", patch(`{"disabled":true}`))
+	derr := s.Delete(ctx, member, "relay")
+	_, ccerr := s.CreateCredential(ctx, member, "relay", CredentialChange{})
+	_, cuerr := s.UpdateCredential(ctx, member, "relay", "key-1", CredentialChange{})
+	cderr := s.DeleteCredential(ctx, member, "relay", "key-1")
+	_, lerr := s.LinkOAuth(ctx, member, p.ID, "me", upstream.OAuthGrant{})
+	_, serr := s.LinkShared(ctx, member, p.ID, CredentialChange{}, upstream.OAuthGrant{})
+	_, xcerr := s.CreateProxy(ctx, member, upstream.Proxy{Name: "tokyo"})
+	_, xuerr := s.UpdateProxy(ctx, member, "tokyo", patch(`{}`))
+	xderr := s.DeleteProxy(ctx, member, "tokyo")
+	for i, err := range []error{perr, uerr, derr, ccerr, cuerr, cderr, lerr, serr, xcerr, xuerr, xderr} {
+		if !errors.Is(err, writ.ErrForbidden) {
+			t.Errorf("command %d: %v", i, err)
+		}
+	}
+	if len(w.changes) != 1 || len(w.events) != 0 {
+		t.Errorf("changes %v, events %v", w.changes, w.events)
+	}
+}
+
+func TestAlertsAfterCommit(t *testing.T) {
+	s, w := newService()
+	ctx := t.Context()
+	if _, err := s.Create(ctx, root, upstream.Provider{Name: "relay", Endpoints: map[string]string{"openai": "https://relay.example.com"}, Credential: "sk"}); err != nil {
+		t.Fatal(err)
+	}
+	// A change whose audit entry cannot be written fails and alerts nothing.
+	w.auditFail = errors.New("down")
+	if _, err := s.Update(ctx, root, "relay", patch(`{"disabled":true}`)); err != w.auditFail {
+		t.Errorf("provider %v", err)
+	}
+	on := true
+	if _, err := s.UpdateCredential(ctx, root, "relay", upstream.DefaultCredential, CredentialChange{Disabled: &on}); err != w.auditFail {
+		t.Errorf("credential %v", err)
+	}
+	if len(w.events) != 0 {
+		t.Errorf("events %v", w.events)
+	}
+	// The fake kept the failed writes, which a database rolls back.
+	w.auditFail = nil
+	off := false
+	if _, err := s.UpdateCredential(ctx, root, "relay", upstream.DefaultCredential, CredentialChange{Disabled: &off}); err != nil || len(w.events) != 1 {
+		t.Errorf("credential %v, events %v", err, w.events)
 	}
 }

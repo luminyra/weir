@@ -1,15 +1,23 @@
 // Package budgets manages spending limits: the budgets of keys, members,
 // applications and projects, and what each has spent against them.
+//
+// Setting and deleting a budget are writ commands in files of their own
+// (put_budget.go, delete_budget.go), built once in the layers that
+// package changes describes, so that a budget and its audit entry commit
+// in one transaction. Queries read the repository directly.
 package budgets
 
 import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/luminyra/toll"
+	"github.com/luminyra/writ"
 
+	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
@@ -23,6 +31,24 @@ type Service struct {
 	// Tracker reads spending; nil when budgets are off.
 	Tracker Tracker
 	Changes Changes
+	// Layers are the outermost layers of every command, such as
+	// otelwrit's middleware and writ.Log; nil adds none.
+	Layers []writ.Layer
+
+	once sync.Once
+	cmd  struct {
+		put    writ.Command[PutBudget, View]
+		delete writ.Command[DeleteBudget, struct{}]
+	}
+}
+
+func (s *Service) commands() *Service {
+	s.once.Do(func() {
+		layers := changes.Layers(s.Layers, s.Changes.Commit(), true)
+		s.cmd.put = writ.NewCommand("budgets.PutBudget", putBudget{s}, layers...)
+		s.cmd.delete = writ.NewCommand("budgets.DeleteBudget", deleteBudget{s}, layers...)
+	})
+	return s
 }
 
 // View is a budget with the spending in each window.
@@ -138,37 +164,19 @@ func (s *Service) Get(ctx context.Context, ref string) (View, error) {
 
 // Put replaces the limits of the subject ref names.
 func (s *Service) Put(ctx context.Context, actor access.Actor, ref string, limits []spend.Limit) (View, error) {
-	subject, name, err := s.Subject(ctx, ref)
+	put, err := s.commands().cmd.put.Handle(ctx, PutBudget{By: actor, Ref: ref, Limits: limits})
 	if err != nil {
 		return View{}, err
 	}
-	b := spend.Budget{Subject: subject, Limits: limits}
-	if err := b.Validate(); err != nil {
-		return View{}, err
-	}
-	if len(b.Limits) == 0 {
-		return View{}, domain.Violation("limits must not be empty; delete the budget to remove it")
-	}
-	if err := s.Repo.PutBudget(ctx, &b); err != nil {
-		return View{}, err
-	}
-	s.Changes.Record(ctx, actor, "put", "budget", subject, map[string]any{"limits": b.Limits})
-	v, err := s.view(ctx, subject)
-	v.Name = name
+	v, err := s.view(ctx, put.Subject)
+	v.Name = put.Name
 	return v, err
 }
 
 // Delete deletes the budget of the subject ref names.
 func (s *Service) Delete(ctx context.Context, actor access.Actor, ref string) error {
-	subject, _, err := s.Subject(ctx, ref)
-	if err != nil {
-		return err
-	}
-	if err := s.Repo.DeleteBudget(ctx, subject); err != nil {
-		return err
-	}
-	s.Changes.Record(ctx, actor, "delete", "budget", subject, nil)
-	return nil
+	_, err := s.commands().cmd.delete.Handle(ctx, DeleteBudget{By: actor, Ref: ref})
+	return err
 }
 
 // OfKey lists the budgets that limit a key: its own and those of its

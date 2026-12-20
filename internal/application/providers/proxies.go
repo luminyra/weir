@@ -100,11 +100,10 @@ func (s *Service) GetProxy(ctx context.Context, ref string) (ProxyView, error) {
 
 // CreateProxy adds a proxy.
 func (s *Service) CreateProxy(ctx context.Context, actor access.Actor, p upstream.Proxy) (ProxyView, error) {
-	p.ResetHealth()
-	if err := s.Repo.CreateProxy(ctx, &p); err != nil {
+	p, err := s.commands().createProxy.Handle(ctx, CreateProxy{By: actor, Proxy: p})
+	if err != nil {
 		return ProxyView{}, err
 	}
-	s.Changes.Record(ctx, actor, "create", "proxy", p.ID.String(), map[string]any{"name": p.Name, "url": p.URL})
 	return s.proxyView(ctx, p)
 }
 
@@ -112,46 +111,17 @@ func (s *Service) CreateProxy(ctx context.Context, actor access.Actor, p upstrea
 // patch is kept; an empty one removes it. Every provider that uses the
 // proxy sends through the changed one from the next reload.
 func (s *Service) UpdateProxy(ctx context.Context, actor access.Actor, ref string, patch Patch) (ProxyView, error) {
-	p, err := s.proxy(ctx, ref)
+	p, err := s.commands().updateProxy.Handle(ctx, UpdateProxy{By: actor, Ref: ref, Patch: patch})
 	if err != nil {
 		return ProxyView{}, err
 	}
-	present, err := patch.Fields()
-	if err != nil {
-		return ProxyView{}, err
-	}
-	id, created, check, failures, down, oldURL, oldUser := p.ID, p.CreatedAt, p.Check, p.Failures, p.DownSince, p.URL, p.Username
-	if err := patch.Apply(&p); err != nil {
-		return ProxyView{}, err
-	}
-	p.ID, p.CreatedAt, p.Check, p.Failures, p.DownSince = id, created, check, failures, down
-	if p.URL != oldURL || p.Username != oldUser || present["password"] {
-		// A test of what it was says nothing of what it is: its
-		// providers take requests again until a test finds it down.
-		p.ResetHealth()
-	}
-	if err := s.Repo.UpdateProxy(ctx, &p); err != nil {
-		return ProxyView{}, err
-	}
-	detail := map[string]any{"name": p.Name}
-	for k := range present {
-		detail["set_"+k] = true
-	}
-	s.Changes.Record(ctx, actor, "update", "proxy", p.ID.String(), detail)
 	return s.proxyView(ctx, p)
 }
 
 // DeleteProxy deletes the proxy ref names, which no provider may use.
 func (s *Service) DeleteProxy(ctx context.Context, actor access.Actor, ref string) error {
-	p, err := s.proxy(ctx, ref)
-	if err != nil {
-		return err
-	}
-	if err := s.Repo.DeleteProxy(ctx, p.ID); err != nil {
-		return err
-	}
-	s.Changes.Record(ctx, actor, "delete", "proxy", p.ID.String(), map[string]any{"name": p.Name})
-	return nil
+	_, err := s.commands().deleteProxy.Handle(ctx, DeleteProxy{By: actor, Ref: ref})
+	return err
 }
 
 // TestProxy sends a request through the proxy ref names, records what it

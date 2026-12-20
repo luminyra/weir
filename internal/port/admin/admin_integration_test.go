@@ -460,6 +460,44 @@ func TestMemberChangesAudited(t *testing.T) {
 	}
 }
 
+// TestChangesAudited checks that the changes of applications, proxies,
+// budgets and alert endpoints each leave an audit entry, written in the
+// change's transaction, and that the application commands keep their
+// workspace revision.
+func TestChangesAudited(t *testing.T) {
+	h := newHarness(t)
+	r := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/apps", `{"name":"tool"}`))
+	revision := r.v["revision"]
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/apps/tool", `{"max_concurrency":2}`))
+	if r.v["max_concurrency"] != float64(2) || r.v["revision"] == revision {
+		t.Errorf("update app: %s", r.body)
+	}
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/apps/tool", `{"allowed_providers":"all"}`))
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/proxies", `{"name":"tokyo","url":"http://127.0.0.1:9"}`))
+	h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/proxies/tokyo", `{"name":"osaka"}`))
+	h.must(200, h.call(h.admin, "PUT", "/weir/v1/admin/budgets/application:tool", `{"limits":[{"window":"day","max":"1"}]}`))
+	h.must(400, h.call(h.admin, "DELETE", "/weir/v1/admin/apps/tool", "")) // its budget first
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/budgets/application:tool", ""))
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/alerts", `{"name":"ops","url":"https://hooks.example.com/x","format":"feishu"}`))
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/alerts/ops", ""))
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/proxies/osaka", ""))
+	h.must(204, h.call(h.admin, "DELETE", "/weir/v1/admin/apps/tool", ""))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/audit?limit=100", ""))
+	var got []string
+	for _, e := range list(r.v, "entries") {
+		switch str(e, "resource") {
+		case "application", "proxy", "budget", "alert":
+			got = append(got, str(e, "action")+" "+str(e, "resource"))
+		}
+	}
+	slices.Reverse(got)
+	want := []string{"create application", "update application", "create proxy", "update proxy", "put budget", "delete budget",
+		"create alert", "delete alert", "delete proxy", "delete application"}
+	if !slices.Equal(got, want) {
+		t.Errorf("audit %v, want %v", got, want)
+	}
+}
+
 // upstream is an OpenAI-compatible fake.
 func fakeUpstream(t *testing.T) *httptest.Server {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

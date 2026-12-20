@@ -2,23 +2,56 @@ package alerting
 
 import (
 	"context"
+	"sync"
 	"uuid"
 
 	"github.com/luminyra/hail"
 	"github.com/luminyra/hail/bot"
+	"github.com/luminyra/writ"
 
+	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/alert"
 )
 
-// Endpoints runs the alert endpoint use cases.
+// Endpoints runs the alert endpoint use cases. Each change is a writ
+// command in a file of its own (create_endpoint.go, ...), built once in
+// the layers that package changes describes, so that a change and its
+// audit entry commit in one transaction.
 type Endpoints struct {
 	Repo Repository
 	// Sender sends the tests; one without a notifier refuses them.
 	Sender  *Sender
 	Changes Changes
+	// Layers are the outermost layers of every command, such as
+	// otelwrit's middleware and writ.Log; nil adds none.
+	Layers []writ.Layer
+
+	once sync.Once
+	cmd  struct {
+		create writ.Command[CreateEndpoint, Saved]
+		update writ.Command[UpdateEndpoint, Saved]
+		delete writ.Command[DeleteEndpoint, struct{}]
+	}
+}
+
+func (s *Endpoints) commands() *Endpoints {
+	s.once.Do(func() {
+		layers := changes.Layers(s.Layers, s.Changes.Commit(), true)
+		s.cmd.create = writ.NewCommand("alerting.CreateEndpoint", createEndpoint{s}, layers...)
+		s.cmd.update = writ.NewCommand("alerting.UpdateEndpoint", updateEndpoint{s}, layers...)
+		s.cmd.delete = writ.NewCommand("alerting.DeleteEndpoint", deleteEndpoint{s}, layers...)
+	})
+	return s
+}
+
+// Saved is an endpoint a command wrote and the secret it generated for
+// it, which is shown once; empty when it generated none.
+type Saved struct {
+	Endpoint alert.Endpoint
+	Secret   string
 }
 
 // View is an alert endpoint as the API shows it: the URL without its
@@ -87,72 +120,27 @@ func checkSecret(e *alert.Endpoint) (string, error) {
 // Create adds an alert endpoint. It returns the secret it generated for
 // a standard endpoint without one, which is shown once.
 func (s *Endpoints) Create(ctx context.Context, actor access.Actor, e alert.Endpoint) (View, string, error) {
-	if err := e.Validate(); err != nil {
-		return View{}, "", err
-	}
-	secret, err := checkSecret(&e)
-	if err != nil {
-		return View{}, "", err
-	}
-	if err := s.Repo.CreateAlertEndpoint(ctx, &e); err != nil {
-		return View{}, "", err
-	}
-	s.Changes.Record(ctx, actor, "create", "alert", e.ID.String(), map[string]any{"name": e.Name, "format": e.Format})
-	return view(e), secret, nil
+	return saved(s.commands().cmd.create.Handle(ctx, CreateEndpoint{By: actor, Endpoint: e}))
 }
 
 // Update changes the alert endpoint ref names: events the patch sets are
 // replaced, and a new format drops a secret the patch does not set. It
 // returns a generated secret as Create does.
 func (s *Endpoints) Update(ctx context.Context, actor access.Actor, ref string, patch Patch) (View, string, error) {
-	e, err := s.endpoint(ctx, ref)
+	return saved(s.commands().cmd.update.Handle(ctx, UpdateEndpoint{By: actor, Ref: ref, Patch: patch}))
+}
+
+func saved(out Saved, err error) (View, string, error) {
 	if err != nil {
 		return View{}, "", err
 	}
-	present, err := patch.Fields()
-	if err != nil {
-		return View{}, "", err
-	}
-	if present["events"] {
-		e.Events = nil
-	}
-	id, created, format := e.ID, e.CreatedAt, e.Format
-	if err := patch.Apply(&e); err != nil {
-		return View{}, "", err
-	}
-	e.ID, e.CreatedAt = id, created
-	if e.Format != format && !present["secret"] {
-		e.Secret = "" // a secret means something else in another format
-	}
-	if err := e.Validate(); err != nil {
-		return View{}, "", err
-	}
-	secret, err := checkSecret(&e)
-	if err != nil {
-		return View{}, "", err
-	}
-	if err := s.Repo.UpdateAlertEndpoint(ctx, &e); err != nil {
-		return View{}, "", err
-	}
-	changes := map[string]any{"name": e.Name}
-	for k := range present {
-		changes["set_"+k] = true
-	}
-	s.Changes.Record(ctx, actor, "update", "alert", e.ID.String(), changes)
-	return view(e), secret, nil
+	return view(out.Endpoint), out.Secret, nil
 }
 
 // Delete deletes the alert endpoint ref names.
 func (s *Endpoints) Delete(ctx context.Context, actor access.Actor, ref string) error {
-	e, err := s.endpoint(ctx, ref)
-	if err != nil {
-		return err
-	}
-	if err := s.Repo.DeleteAlertEndpoint(ctx, e.ID); err != nil {
-		return err
-	}
-	s.Changes.Record(ctx, actor, "delete", "alert", e.ID.String(), map[string]any{"name": e.Name})
-	return nil
+	_, err := s.commands().cmd.delete.Handle(ctx, DeleteEndpoint{By: actor, Ref: ref})
+	return err
 }
 
 // Test sends a test alert to the endpoint ref names at once and says what

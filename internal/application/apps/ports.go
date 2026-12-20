@@ -4,6 +4,8 @@ import (
 	"context"
 	"uuid"
 
+	"github.com/luminyra/writ"
+
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/app"
@@ -19,9 +21,11 @@ type Reader interface {
 // Repository keeps applications. *persistence.Store implements it.
 type Repository interface {
 	Reader
-	// Commit checks the loaded revision and persists the change, audit
-	// and notification atomically.
-	Commit(ctx context.Context, actor access.Actor, action string, a *app.Application) error
+	// WriteApplication writes a "create", "update" or "delete" of a,
+	// refusing an update or delete of a revision other than the one
+	// stored, with a new workspace revision, which it sets on a, and a
+	// notification. It joins the transaction ctx carries.
+	WriteApplication(ctx context.Context, action string, a *app.Application) error
 }
 
 // KeyRepository keeps keys. *persistence.Store implements it.
@@ -32,9 +36,11 @@ type KeyRepository interface {
 	// ApplicationKeys lists keys newest first, of a member and an
 	// application when they are not nil.
 	ApplicationKeys(ctx context.Context, member, application *uuid.UUID, q page.Query) (page.Page[access.Key], error)
-	// WriteKey locks the current record before applying a partial
-	// update, and audits the change with it.
-	WriteKey(ctx context.Context, actor access.Actor, action, id string, apply func(context.Context, *access.Key) error) (access.Key, error)
+	// WriteKey writes a "create", "update" or "delete" of the key id,
+	// locking the stored key and applying apply to it first, when apply
+	// is not nil, with a new workspace revision, which it returns. It
+	// joins the transaction ctx carries.
+	WriteKey(ctx context.Context, action, id string, apply func(context.Context, *access.Key) error) (access.Key, int64, error)
 }
 
 // Directory resolves members and projects by ID or name.
@@ -45,6 +51,14 @@ type Directory interface {
 	// ProjectByWard returns the project of a ward organization, or an
 	// error matching domain.ErrNotFound.
 	ProjectByWard(ctx context.Context, organizationID string) (access.Project, error)
+}
+
+// Changes commits changes. *changes.Service implements it.
+type Changes interface {
+	// Commit is the transaction layer of a command: it runs the command
+	// in a transaction, audits the changes it raised with changes.Raise
+	// in the same transaction and spreads them after the commit.
+	Commit() writ.Middleware
 }
 
 // KeyCache forgets a key, so that the next request reads it again.

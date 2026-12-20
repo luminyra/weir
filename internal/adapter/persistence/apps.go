@@ -15,7 +15,6 @@ import (
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/app"
-	"github.com/luminyra/weir/internal/domain/audit"
 	"github.com/luminyra/weir/internal/domain/spend"
 )
 
@@ -63,7 +62,10 @@ func (s *Store) revise(ctx context.Context) (int64, error) {
 	return row.Revision, err
 }
 
-func (s *Store) Commit(ctx context.Context, actor access.Actor, action string, a *app.Application) error {
+// WriteApplication writes a create, update or delete of a with a new
+// workspace revision, which it sets on a, refusing a change of a revision
+// other than the one stored. The command around it audits the change.
+func (s *Store) WriteApplication(ctx context.Context, action string, a *app.Application) error {
 	return s.Tx(ctx, func(ctx context.Context) error {
 		rev, err := s.revise(ctx)
 		if err != nil {
@@ -125,10 +127,7 @@ func (s *Store) Commit(ctx context.Context, actor access.Actor, action string, a
 		default:
 			return domain.Invalid("action", "unknown application command")
 		}
-		if err != nil {
-			return mapErr(err)
-		}
-		return s.Audit(ctx, audit.Entry{ActorKeyID: actor.Key, ActorMemberID: &actor.Member, Action: action, Resource: "application", ResourceID: a.ID.String(), Detail: map[string]any{"name": a.Name, "disabled": a.Disabled, "allowed": a.Allowed, "allowed_providers": a.AllowedProviders, "max_concurrency": a.MaxConcurrency, "ward_issuer": a.WardIssuer, "ward_app_id": a.WardAppID, "revision": rev}})
+		return mapErr(err)
 	})
 }
 
@@ -177,14 +176,18 @@ func (s *Store) Access(ctx context.Context, id string) (inference.Principal, err
 	}, nil
 }
 
-// WriteKey serializes policy changes with their audit and revision. A partial
-// update always applies to the latest committed key, including revocation.
-func (s *Store) WriteKey(ctx context.Context, actor access.Actor, action, id string, apply func(context.Context, *access.Key) error) (access.Key, error) {
+// WriteKey writes a create, update or delete of the key id with a new
+// workspace revision, which it returns. An update or delete locks the
+// stored key and applies apply to it, so that a partial update, a
+// revocation included, applies to the latest committed key. The command
+// around it audits the change.
+func (s *Store) WriteKey(ctx context.Context, action, id string, apply func(context.Context, *access.Key) error) (access.Key, int64, error) {
 	var key access.Key
+	var revision int64
 	err := s.Tx(ctx, func(ctx context.Context) error {
 		key = access.Key{} // a retried transaction starts over
-		revision, err := s.revise(ctx)
-		if err != nil {
+		var err error
+		if revision, err = s.revise(ctx); err != nil {
 			return err
 		}
 		if action != "create" {
@@ -194,7 +197,6 @@ func (s *Store) WriteKey(ctx context.Context, actor access.Actor, action, id str
 			}
 			key = row.domain()
 		}
-		previous := key
 		if apply != nil {
 			if err := apply(ctx, &key); err != nil {
 				return err
@@ -202,45 +204,13 @@ func (s *Store) WriteKey(ctx context.Context, actor access.Actor, action, id str
 		}
 		switch action {
 		case "create":
-			err = s.CreateKey(ctx, &key)
+			return s.CreateKey(ctx, &key)
 		case "update":
-			err = s.UpdateKey(ctx, &key)
+			return s.UpdateKey(ctx, &key)
 		case "delete":
-			err = s.DeleteKey(ctx, id)
-		default:
-			return domain.Invalid("action", "unknown key command")
+			return s.DeleteKey(ctx, id)
 		}
-		if err != nil {
-			return err
-		}
-		return s.Audit(ctx, audit.Entry{ActorKeyID: actor.Key, ActorMemberID: &actor.Member, Action: action, Resource: "key", ResourceID: id,
-			Detail: keyDetail(revision, action, previous, key)})
+		return domain.Invalid("action", "unknown key command")
 	})
-	return key, err
-}
-
-// keyDetail is the audit detail of a key change: the key as written and,
-// for an update that moved it, the member, application or project it
-// had, so that a move can be traced.
-func keyDetail(revision int64, action string, previous, key access.Key) map[string]any {
-	d := map[string]any{"revision": revision, "member_id": key.MemberID, "application_id": key.ApplicationID, "project_id": key.ProjectID,
-		"name": key.Name, "admin": key.Admin, "revoked": key.RevokedAt != nil, "disabled": key.Disabled,
-		"allowed": key.Allowed, "deny_all": key.DenyAll, "max_concurrency": key.MaxConcurrency}
-	if action != "update" {
-		return d
-	}
-	if previous.MemberID != key.MemberID {
-		d["previous_member_id"] = previous.MemberID
-	}
-	if previous.ApplicationID != key.ApplicationID {
-		d["previous_application_id"] = previous.ApplicationID
-	}
-	if !sameProject(previous.ProjectID, key.ProjectID) {
-		d["previous_project_id"] = previous.ProjectID
-	}
-	return d
-}
-
-func sameProject(a, b *uuid.UUID) bool {
-	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+	return key, revision, err
 }

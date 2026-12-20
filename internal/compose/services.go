@@ -80,9 +80,9 @@ type AlertSettings struct {
 type Services struct {
 	Changes     *changes.Service
 	Members     *members.Service
-	AppCommands apps.Commands
+	AppCommands *apps.Commands
 	AppQueries  apps.Queries
-	Keys        apps.Keys
+	Keys        *apps.Keys
 	Providers   *providers.Service
 	Routes      *routes.Service
 	Budgets     *budgets.Service
@@ -97,21 +97,23 @@ func NewServices(d Deps) *Services {
 	st := d.Store
 	sender := &alerting.Sender{Notifier: d.Notifier, Logger: d.Logger}
 	s := &Services{Changes: &changes.Service{Store: st, Reload: d.Reload, Logger: d.Logger}}
-	s.Members = &members.Service{Repo: st, Changes: s.Changes, Prefix: gateway.KeyPrefix, Ward: d.Ward, Layers: commandLayers(d)}
-	s.AppCommands = apps.Commands{Repository: st, Wards: d.Wards}
+	layers := commandLayers(d)
+	s.Members = &members.Service{Repo: st, Changes: s.Changes, Prefix: gateway.KeyPrefix, Ward: d.Ward, Layers: layers}
+	s.AppCommands = &apps.Commands{Repository: st, Wards: d.Wards, Changes: s.Changes, Layers: layers}
 	s.AppQueries = apps.Queries{Reader: st}
-	s.Keys = apps.Keys{DefaultRPM: d.DefaultRPM, DefaultTPM: d.DefaultTPM, Repository: st, Directory: s.Members, Prefix: gateway.KeyPrefix, Ward: d.Ward}
-	s.Providers = &providers.Service{Repo: st, Endpoints: provider.Resolver{}, Alerts: sender, Changes: s.Changes, Clients: d.Clients}
+	s.Keys = &apps.Keys{DefaultRPM: d.DefaultRPM, DefaultTPM: d.DefaultTPM, Repository: st, Directory: s.Members, Prefix: gateway.KeyPrefix, Ward: d.Ward,
+		Changes: s.Changes, Layers: layers}
+	s.Providers = &providers.Service{Repo: st, Endpoints: provider.Resolver{}, Alerts: sender, Changes: s.Changes, Clients: d.Clients, Layers: layers}
 	s.Routes = &routes.Service{Repo: st, Endpoints: provider.Resolver{}, Syncer: d.Syncer, Alerts: sender, Changes: s.Changes,
-		AlertCatalog: d.Alerts.Catalog, Logger: d.Logger}
+		AlertCatalog: d.Alerts.Catalog, Logger: d.Logger, Layers: layers}
 	if d.Prices != nil {
 		s.Routes.Prices, s.Routes.Presets = d.Prices, d.Prices
 	}
 	if d.Catalog != nil {
 		s.Routes.Catalog = d.Catalog
 	}
-	s.Budgets = &budgets.Service{Repo: st, Directory: s.Members, Changes: s.Changes}
-	s.Alerts = &alerting.Endpoints{Repo: st, Sender: sender, Changes: s.Changes}
+	s.Budgets = &budgets.Service{Repo: st, Directory: s.Members, Changes: s.Changes, Layers: layers}
+	s.Alerts = &alerting.Endpoints{Repo: st, Sender: sender, Changes: s.Changes, Layers: layers}
 	s.Watch = &alerting.Watch{Repo: st, Sender: sender, Levels: d.Alerts.Levels, Location: d.Alerts.Location,
 		KeyExpiryWarning: d.Alerts.KeyExpiryWarning, QuotaThreshold: d.Alerts.QuotaThreshold, Logger: d.Logger}
 	s.Reports = &reports.Service{Repo: st, Operations: st, Directory: s.Members, Budgets: d.Tracker != nil}

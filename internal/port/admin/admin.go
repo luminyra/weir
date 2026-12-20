@@ -67,9 +67,9 @@ type Tokens interface {
 
 // Services are the application services the API calls.
 type Services struct {
-	AppCommands apps.Commands
+	AppCommands *apps.Commands
 	AppQueries  apps.Queries
-	Keys        apps.Keys
+	Keys        *apps.Keys
 	Members     *members.Service
 	Providers   *providers.Service
 	Routes      *routes.Service

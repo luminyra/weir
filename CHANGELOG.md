@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Every admin change is now a writ command, as member and project changes became in v0.20.0: applications, keys (an admin's and a member's own), providers, credentials and linked accounts (ChatGPT and Claude plans, Grok subscriptions), pool proxies, routes, model settings, budgets and alert endpoints. Each is traced (`writ.call.duration`) and logged, refused before any I/O when the caller is not an admin or the input is invalid, and runs in one transaction with its audit entry: a change whose audit entry cannot be written fails instead of committing unaudited. Alerts about what a change turned off or on go out after it committed. Application and key changes still take a new workspace revision in the same transaction. The admin API and the console are unchanged.
+
 ## [0.20.0] - 2026-12-20
 
 Released as `v0.20.0`. `0001_init` changed in place: a database made by v0.19 is recreated, not upgraded (see Changed).

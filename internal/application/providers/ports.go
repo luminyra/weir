@@ -7,9 +7,9 @@ import (
 	"uuid"
 
 	"github.com/luminyra/toll"
+	"github.com/luminyra/writ"
 
 	"github.com/luminyra/weir/internal/application/page"
-	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/alert"
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
@@ -51,8 +51,6 @@ type Repository interface {
 	RecordProxyCheck(ctx context.Context, id uuid.UUID, c upstream.ProxyCheck) (upstream.Proxy, upstream.ProxyMove, error)
 	// ProxyUsers names the providers that use a proxy.
 	ProxyUsers(ctx context.Context, id uuid.UUID) ([]string, error)
-
-	Tx(ctx context.Context, fn func(context.Context) error) error
 }
 
 // Endpoints resolves the endpoints of providers and lists the built-in
@@ -94,9 +92,14 @@ type Alerts interface {
 	Emit(ctx context.Context, e alert.Event)
 }
 
-// Changes records and spreads a change. *changes.Service implements it.
+// Changes commits and spreads changes. *changes.Service implements it.
 type Changes interface {
-	Record(ctx context.Context, actor access.Actor, action, resource, id string, detail map[string]any)
+	// Commit is the transaction layer of a command: it runs the command
+	// in a transaction, audits the changes it raised with changes.Raise
+	// in the same transaction and spreads them after the commit.
+	Commit() writ.Middleware
+	// Spread tells every instance to reload, after a change weir made by
+	// itself.
 	Spread(ctx context.Context) error
 }
 
