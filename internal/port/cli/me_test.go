@@ -41,8 +41,23 @@ func TestMe(t *testing.T) {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
+	// A -key flag wins over WEIR_TOKEN.
+	if err := Me(t.Context(), []string{"-key", "weir_k_s"}, env); err != nil || a.last().auth != "Bearer weir_k_s" {
+		t.Errorf("-key: %v %+v", err, a.last())
+	}
 	bare, _, _ := testEnv(t, map[string]string{"WEIR_SERVER": a.srv.URL})
 	if err := Me(t.Context(), nil, bare); !errors.Is(err, ErrUsage) {
 		t.Errorf("no credential: %v", err)
+	}
+}
+
+func TestConnectionHelpHidesSecrets(t *testing.T) {
+	env, _, errOut := testEnv(t, map[string]string{"WEIR_KEY": "weir_secret_key", "WEIR_TOKEN": "secret.token"})
+	var conn connection
+	fs := newFlags("test", env)
+	conn.flags(fs, env)
+	fs.PrintDefaults()
+	if s := errOut.String(); strings.Contains(s, "secret") || !strings.Contains(s, "WEIR_KEY") {
+		t.Errorf("help:\n%s", s)
 	}
 }

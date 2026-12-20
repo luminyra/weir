@@ -58,11 +58,17 @@ func ParseModelsDev(data []byte) (map[string]Info, error) {
 	}
 	out := map[string]Info{}
 	for _, pid := range slices.Sorted(maps.Keys(doc)) {
-		for id, m := range doc[pid].Models {
+		// In order, so that of IDs differing only in case the same one
+		// wins every time.
+		models := doc[pid].Models
+		for _, id := range slices.Sorted(maps.Keys(models)) {
+			m := models[id]
 			key := strings.ToLower(id)
 			if info, ok := out[key]; ok {
-				info.Providers = append(info.Providers, pid)
-				out[key] = info
+				if info.Providers[len(info.Providers)-1] != pid {
+					info.Providers = append(info.Providers, pid)
+					out[key] = info
+				}
 				continue
 			}
 			out[key] = Info{

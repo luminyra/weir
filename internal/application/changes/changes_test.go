@@ -60,6 +60,13 @@ func TestRecord(t *testing.T) {
 	if err := s.Spread(t.Context()); err == nil || reloads != 3 {
 		t.Errorf("spread %v, reloads %d", err, reloads)
 	}
+	// A request that went away still spreads its committed change.
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	s.Reload = func(ctx context.Context) error { return ctx.Err() }
+	if err := s.Spread(gone); err != nil {
+		t.Errorf("spread after the caller left: %v", err)
+	}
 	s.Reload = nil
 	if err := s.Spread(t.Context()); err != nil {
 		t.Error(err)

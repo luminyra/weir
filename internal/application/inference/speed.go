@@ -152,6 +152,18 @@ func (s *speeds) best(cands []Candidate, now time.Time) (Speed, bool) {
 	return out, found
 }
 
+// speedForget is how long a measurement is kept after its last sample:
+// long past speedStale, so that status still shows it, but bounded, so
+// that the IDs of direct calls, which any model name makes, do not pile up.
+const speedForget = time.Hour
+
+// prune forgets the measurements last taken before t.
+func (s *speeds) prune(t time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.m, func(_ string, sp Speed) bool { return sp.At.Before(t) })
+}
+
 // snapshot copies the measurements, for metrics and status.
 func (s *speeds) snapshot() map[string]Speed {
 	s.mu.Lock()

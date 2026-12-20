@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
+	"log/slog"
 	"time"
 	"uuid"
 
@@ -64,8 +65,23 @@ func (s *Store) oauthToken(ctx context.Context, id uuid.UUID, preset string, mat
 		return upstream.OAuthGrant{}, err
 	}
 	prev := grant
+	// One refresh per credential at a time in this instance; the others
+	// wait here, without a connection, then read what it stored.
+	lock, _ := s.refreshing.LoadOrStore(id, make(chan struct{}, 1))
+	select {
+	case lock.(chan struct{}) <- struct{}{}:
+		defer func() { <-lock.(chan struct{}) }()
+	case <-ctx.Done():
+		return upstream.OAuthGrant{}, ctx.Err()
+	}
+	if po, err := s.credentials.Get(ctx, id); err == nil {
+		if g, err := read(po); err == nil && time.Until(g.Expires) > ahead {
+			return g, nil
+		}
+	}
 	renew, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
+	refreshed := false
 	err = s.db.TxWith(renew, sql.TxOptions{Isolation: sql.LevelReadCommitted}, func(ctx context.Context) error {
 		current, err := s.db.Get[credentialPO](ctx, "SELECT * FROM provider_credentials WHERE id=@id FOR UPDATE", cask.Args{"id": id})
 		if err != nil {
@@ -79,6 +95,7 @@ func (s *Store) oauthToken(ctx context.Context, id uuid.UUID, preset string, mat
 		if err != nil {
 			return err
 		}
+		refreshed = true
 		encoded, err := json.Marshal(grant)
 		if err != nil {
 			return err
@@ -86,6 +103,12 @@ func (s *Store) oauthToken(ctx context.Context, id uuid.UUID, preset string, mat
 		current.Secret = s.keys.SealString(string(encoded), id.String())
 		return mapErr(s.credentials.Update(ctx, &current, &current.Secret))
 	})
+	if err != nil && refreshed {
+		// The upstream may have rotated the refresh token, which is now
+		// lost: the credential needs linking again if the old one fails.
+		slog.ErrorContext(ctx, "cannot store a refreshed OAuth token", slog.String("credential", id.String()),
+			slog.String("preset", preset), slog.Any("error", err))
+	}
 	if err != nil {
 		// Refreshing early failed for a passing reason: the token still works.
 		if _, refused := errors.AsType[*upstream.CredentialError](err); !refused && time.Until(prev.Expires) > 30*time.Second {

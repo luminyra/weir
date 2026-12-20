@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/luminyra/weir/internal/domain"
@@ -297,5 +298,34 @@ func TestCheckProxies(t *testing.T) {
 	}
 	if state("nowhere") != upstream.ProxyDown {
 		t.Fatal("a patch brought nowhere up")
+	}
+}
+
+func TestProbeProxyFailures(t *testing.T) {
+	s, _ := newService()
+	s.Clients = func(string) (*http.Client, error) { return http.DefaultClient, nil }
+	// A body cut short is a broken connection, not a working proxy.
+	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, "ip=192.0.2.1\n")
+	}))
+	defer cut.Close()
+	s.ProxyTrace = cut.URL
+	if c := s.probeProxy(t.Context(), "http://proxy.invalid", time.Second); c.OK || c.Error == "" {
+		t.Errorf("cut body: %+v", c)
+	}
+	// A long page still came through.
+	long := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ip=192.0.2.1\n"+strings.Repeat("x=y\n", 2000))
+	}))
+	defer long.Close()
+	s.ProxyTrace = long.URL
+	if c := s.probeProxy(t.Context(), "http://proxy.invalid", time.Second); !c.OK || c.IP != "192.0.2.1" {
+		t.Errorf("long page: %+v", c)
+	}
+	// An invalid test page fails instead of panicking.
+	s.ProxyTrace = "http://[::1"
+	if c := s.probeProxy(t.Context(), "http://proxy.invalid", time.Second); c.OK || c.Error == "" {
+		t.Errorf("bad URL: %+v", c)
 	}
 }

@@ -6,6 +6,7 @@ package persistence
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/luminyra/cask"
@@ -38,6 +39,11 @@ type Store struct {
 	audit        *cask.Table[auditPO]
 	alerts       *cask.Table[alertEndpointPO]
 	proxies      *cask.Table[proxyPO]
+
+	// refreshing holds a lock per OAuth credential being refreshed, so
+	// that the requests of one instance wait for one refresh instead of
+	// each holding a connection while it waits for the row lock.
+	refreshing sync.Map // uuid.UUID → chan struct{}
 }
 
 // New returns a store on db that seals credentials with keys.

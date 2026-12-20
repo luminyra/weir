@@ -108,3 +108,55 @@ func TestSpendCapRests(t *testing.T) {
 		t.Error("kept the spending of an uncapped credential")
 	}
 }
+
+// lagSpend answers what the usage log holds, which lags what the
+// instance served, and runs during, before it answers.
+type lagSpend struct {
+	spent  toll.Amount
+	during func()
+}
+
+func (f *lagSpend) CredentialSpend(_ context.Context, _, _ string, _ time.Time, _ time.Duration, n int) ([]toll.Amount, error) {
+	if f.during != nil {
+		f.during()
+	}
+	out := make([]toll.Amount, n)
+	out[n-1] = f.spent
+	return out, nil
+}
+
+func TestSpendCapKeepsLocalSpend(t *testing.T) {
+	now := time.Date(2026, 12, 19, 10, 0, 30, 0, time.UTC)
+	capped := upstream.Credential{ID: uuid.NewV7(), Label: "a", SpendCap: &upstream.SpendCap{Amount: "5", Window: "1h"}}
+	p := upstream.Provider{Name: "p", Credentials: []upstream.Credential{capped}}
+	st := &State{upstreams: map[string]*Upstream{"p": {Provider: p, Pool: p.Credentials}}}
+	r, err := NewRouter(st, RouterOptions{Now: func() time.Time { return now }, Outlier: resil.OutlierConfig[string]{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &lagSpend{spent: toll.Dollar}
+	caps := r.NewSpendCaps(SpendCapOptions{Reader: f})
+	caps.Round(t.Context())
+	// Spent here, not yet written to the usage log.
+	r.AddSpend("p", "a", now, 3*toll.Dollar)
+	// Spent while the next sum runs.
+	f.during = func() { r.AddSpend("p", "a", now, toll.Dollar) }
+	caps.Round(t.Context())
+	if spent, _, _ := r.SpendStatus(capped); spent != 5*toll.Dollar {
+		t.Fatalf("spent %v after a lagging sum, want 5.00", spent)
+	}
+	// Once the log has more than was counted here, the log wins; a rolling
+	// window that moved on keeps the buckets it still covers.
+	f.during = nil
+	f.spent = 6 * toll.Dollar
+	caps.Round(t.Context())
+	if spent, _, _ := r.SpendStatus(capped); spent != 6*toll.Dollar {
+		t.Fatalf("spent %v, want the log's 6.00", spent)
+	}
+	now = now.Add(5 * time.Minute)
+	f.spent = 0
+	caps.Round(t.Context())
+	if spent, _, _ := r.SpendStatus(capped); spent != 6*toll.Dollar {
+		t.Fatalf("spent %v after the window moved one bucket, want 6.00", spent)
+	}
+}

@@ -192,8 +192,11 @@ func (s *Store) SummarizeUsage(ctx context.Context, q reports.UsageQuery) ([]rep
 
 // isForeignKey reports a PostgreSQL foreign key violation.
 func isForeignKey(err error) bool {
-	var state interface{ SQLState() string }
-	return errors.As(err, &state) && state.SQLState() == "23503"
+	state, ok := errors.AsType[interface {
+		error
+		SQLState() string
+	}](err)
+	return ok && state.SQLState() == "23503"
 }
 
 // CredentialSpend sums the cost of the requests a provider's credential

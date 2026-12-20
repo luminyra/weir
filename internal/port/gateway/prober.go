@@ -393,6 +393,10 @@ func (g *Gateway) getModels(ctx context.Context, up *inference.Upstream, ep upst
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
+	if cred != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+		// A refused token is read from the store again next time.
+		g.shared.forget(cred.ID)
+	}
 	var body []byte
 	if limit > 0 {
 		body, err = io.ReadAll(io.LimitReader(resp.Body, limit))

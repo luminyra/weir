@@ -426,7 +426,12 @@ func requestKey(r *http.Request) string {
 			return strings.TrimSpace(v)
 		}
 	}
-	return r.URL.Query().Get("key")
+	// Only Gemini's API puts the key in the URL, where proxies and access
+	// logs record it.
+	if strings.HasPrefix(r.URL.Path, "/v1beta/") {
+		return r.URL.Query().Get("key")
+	}
+	return ""
 }
 
 // limit admits a request of the key under its requests-per-minute cap.

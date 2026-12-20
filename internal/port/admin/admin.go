@@ -261,11 +261,11 @@ func (a *API) authenticate(r *http.Request) (*inference.Principal, error) {
 
 // fail maps domain errors to API errors.
 func fail(err error) error {
-	var fe *domain.FieldError
+	fe, isField := errors.AsType[*domain.FieldError](err)
 	switch {
 	case err == nil:
 		return nil
-	case errors.As(err, &fe):
+	case isField:
 		return errs.Wrap(err, "invalid", trans.Status(trans.InvalidArgument), errs.Public.Attr(fe.Error()))
 	case errors.Is(err, domain.ErrNotFound):
 		return errs.Wrap(err, "not found", trans.Status(trans.NotFound), errs.Public.Attr("not found"))

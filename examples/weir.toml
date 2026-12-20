@@ -1,6 +1,9 @@
 # A minimal weir configuration. Members, keys, providers, routes and budgets
 # live in the database; manage them with `weir admin`.
 listen = ":8080"
+# Reverse proxies in front of weir, whose X-Forwarded-For names the client
+# for the console's login limits and the usage log.
+# trusted_proxies = ["10.0.0.0/8"]
 
 [internal]
 # Probes and Prometheus metrics. Keep it off the public network.

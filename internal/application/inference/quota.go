@@ -257,6 +257,10 @@ func (p *QuotaPoller) lead(ctx context.Context) bool {
 	return ok
 }
 
+// saveTimeout bounds saving one quota, so that a database that hangs
+// cannot stall the poller.
+const saveTimeout = 10 * time.Second
+
 // Round reads the credentials that are due, or with all every one, and
 // returns what it read.
 func (p *QuotaPoller) Round(ctx context.Context, all bool) []upstream.Quota {
@@ -295,7 +299,10 @@ func (p *QuotaPoller) read(ctx context.Context, name string, all bool) []upstrea
 			cur := p.readOne(ctx, src, u, c, prev, now)
 			p.r.ApplyQuotas(cur)
 			if p.o.Save != nil {
-				if err := p.o.Save(ctx, cur); err != nil {
+				saveCtx, cancel := context.WithTimeout(ctx, saveTimeout)
+				err := p.o.Save(saveCtx, cur)
+				cancel()
+				if err != nil {
 					p.r.o.Logger.WarnContext(ctx, "cannot save a quota", slog.String("provider", up.Name), slog.Any("error", err))
 				}
 			}

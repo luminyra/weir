@@ -321,6 +321,14 @@ func TestSpeech(t *testing.T) {
 	if r := e.post("/v1/audio/speech", `{"model":"tts","input":"hi","voice":"alloy","response_format":"pcm"}`); r.status != 200 || e.rec.last(t).AudioSeconds != 3 {
 		t.Errorf("pcm: %d %+v", r.status, e.rec.last(t))
 	}
+	// A huge sample_rate, which OpenAI ignores, does not shrink the
+	// seconds; a lower one bills the longer audio it means.
+	if r := e.post("/v1/audio/speech", `{"model":"tts","input":"hi","voice":"alloy","response_format":"pcm","sample_rate":2000000000}`); r.status != 200 || e.rec.last(t).AudioSeconds != 3 {
+		t.Errorf("pcm at a forged rate: %d %+v", r.status, e.rec.last(t))
+	}
+	if r := e.post("/v1/audio/speech", `{"model":"tts","input":"hi","voice":"alloy","response_format":"pcm","sample_rate":8000}`); r.status != 200 || e.rec.last(t).AudioSeconds != 9 {
+		t.Errorf("pcm at 8 kHz: %d %+v", r.status, e.rec.last(t))
+	}
 
 	// GPT speech in events reports its tokens.
 	up.setHandler(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
@@ -526,6 +534,26 @@ func TestProbeAudio(t *testing.T) {
 		if err := pr.probeTarget(t.Context(), up2, model, kind, nil); err != nil {
 			t.Errorf("probe %s target: %v", kind, err)
 		}
+	}
+}
+
+// A forged container cannot bill an upload for less than its size plays.
+func TestTranscriptionForgedDuration(t *testing.T) {
+	up := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) { writeBody(w, 200, `{"text":"x"}`) })
+	e := newEnv(t, []upstream.Provider{newProvider("a", "openai", map[string]string{"openai": up.srv.URL + "/v1"})},
+		[]routing.Route{kindRoute("stt", routing.KindTranscription, target("a", "whisper-1", 0, 0))})
+	// Ten seconds of 16 kHz mono WAV, a real recording, bills ten seconds.
+	clip := wav(10 * time.Second)
+	ct, body := form(clip, "model", "stt")
+	if r := e.upload("/v1/audio/transcriptions", ct, body); r.status != 200 || e.rec.last(t).AudioSeconds != 10 {
+		t.Errorf("real wav: %d %+v", r.status, e.rec.last(t))
+	}
+	// The same file claiming a byte rate of 100 MB/s plays 3 ms by its
+	// header; it bills what 320 kB plays at 192 kB/s.
+	binary.LittleEndian.PutUint32(clip[28:], 100_000_000)
+	ct, body = form(clip, "model", "stt")
+	if r := e.upload("/v1/audio/transcriptions", ct, body); r.status != 200 || e.rec.last(t).AudioSeconds != 2 {
+		t.Errorf("forged wav: %d %+v", r.status, e.rec.last(t))
 	}
 }
 

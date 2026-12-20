@@ -62,6 +62,7 @@ func TestValidation(t *testing.T) {
 		&routing.Route{Name: "r", Strategy: "random", Targets: []routing.Target{{Provider: "p", Model: "m"}}},
 		&routing.Route{Name: "r", Targets: []routing.Target{{Provider: "p"}}},
 		&routing.Route{Name: "r", Targets: []routing.Target{{Provider: "p", Model: "m", Weight: -1}}},
+		&routing.Route{Name: "r", Targets: []routing.Target{{Provider: "p", Model: "m", Weight: routing.MaxWeight + 1}}},
 		&routing.Route{Name: ""},
 		&routing.Model{Name: ""},
 		&routing.Model{Name: "m", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: -1}}},
@@ -129,6 +130,7 @@ func TestBudget(t *testing.T) {
 func TestCredentialPool(t *testing.T) {
 	for _, c := range []upstream.Credential{
 		{Label: "", Secret: "s"}, {Label: "a/b", Secret: "s"}, {Label: "a|b", Secret: "s"}, {Label: "a"}, {Label: "a", Secret: "s", Weight: -1},
+		{Label: "a", Secret: "s", Weight: upstream.MaxWeight + 1},
 	} {
 		if err := c.Validate(); !errors.Is(err, domain.ErrInvalid) {
 			t.Errorf("%+v: %v", c, err)

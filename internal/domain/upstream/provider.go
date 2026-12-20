@@ -290,8 +290,8 @@ func (c *Credential) Validate() error {
 	if c.SearchMinIntervalMillis < 0 || c.SearchMinIntervalMillis > MaxPaceMillis {
 		return domain.Invalid("search_min_interval_ms", "must be between 0 and 3600000")
 	}
-	if c.Weight < 0 {
-		return domain.Invalid("weight", "must not be negative")
+	if c.Weight < 0 || c.Weight > MaxWeight {
+		return domain.Invalid("weight", "must be between 0 and 1000000")
 	}
 	rate, err := NormalizePriceRate(c.PriceRate)
 	if err != nil {
@@ -326,3 +326,7 @@ func (p *Provider) UpstreamProxy() string {
 	}
 	return p.Proxy
 }
+
+// MaxWeight is the largest credential weight, which keeps the sum of a
+// pool's weights far from overflowing.
+const MaxWeight = 1_000_000

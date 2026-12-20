@@ -29,20 +29,44 @@ type sharedToken struct {
 // again; the store should refresh it within the same margin.
 const SharedAhead = 10 * time.Minute
 
-func (t *sharedTokens) get(id uuid.UUID) (string, bool) {
+// maxSharedTokens bounds the cache.
+const maxSharedTokens = 1024
+
+func (t *sharedTokens) get(id uuid.UUID, now time.Time) (string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	v, ok := t.tokens[id]
-	return v.access, ok && time.Until(v.expires) > SharedAhead
+	return v.access, ok && v.expires.Sub(now) > SharedAhead
 }
 
-func (t *sharedTokens) put(id uuid.UUID, access string, expires time.Time) {
+func (t *sharedTokens) put(id uuid.UUID, access string, expires, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.tokens == nil || len(t.tokens) >= 1024 {
+	if t.tokens == nil {
 		t.tokens = map[uuid.UUID]sharedToken{}
 	}
+	if _, ok := t.tokens[id]; !ok && len(t.tokens) >= maxSharedTokens {
+		// Drop the tokens get would not return; only when that frees
+		// nothing, all of them.
+		for k, v := range t.tokens {
+			if v.expires.Sub(now) <= SharedAhead {
+				delete(t.tokens, k)
+			}
+		}
+		if len(t.tokens) >= maxSharedTokens {
+			clear(t.tokens)
+		}
+	}
 	t.tokens[id] = sharedToken{access, expires}
+}
+
+// forget drops the token of a credential the upstream refused, so that
+// the next request or probe reads the store again, as after the account
+// was linked again.
+func (t *sharedTokens) forget(id uuid.UUID) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.tokens, id)
 }
 
 // authorize sets the credential of an upstream request for c: a shared
@@ -58,14 +82,14 @@ func (g *Gateway) authorize(ctx context.Context, req *http.Request, c inference.
 	if g.o.SharedToken == nil {
 		return errors.New("this weir cannot use linked Grok accounts")
 	}
-	token, ok := g.shared.get(c.Cred.ID)
+	token, ok := g.shared.get(c.Cred.ID, g.o.now())
 	if !ok {
 		grant, err := g.o.SharedToken(ctx, c.Cred.ID, c.Up.Client)
 		if err != nil {
 			return err
 		}
 		token = grant.Access
-		g.shared.put(c.Cred.ID, token, grant.Expires)
+		g.shared.put(c.Cred.ID, token, grant.Expires, g.o.now())
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	for k, v := range upstream.GrokHeaders {

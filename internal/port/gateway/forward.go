@@ -616,17 +616,23 @@ func (r *streamRelay) Write(p []byte) (int, error) {
 type streamWriter struct {
 	http.ResponseWriter
 	timeout time.Duration
+	rc      *http.ResponseController
+}
+
+// newStreamWriter returns a streamWriter of w, each write and flush of
+// which may take timeout.
+func newStreamWriter(w http.ResponseWriter, timeout time.Duration) streamWriter {
+	return streamWriter{w, timeout, http.NewResponseController(w)}
 }
 
 func (w streamWriter) Write(p []byte) (int, error) {
-	rc := http.NewResponseController(w.ResponseWriter)
-	_ = rc.SetWriteDeadline(time.Now().Add(w.timeout))
-	defer rc.SetWriteDeadline(time.Time{})
+	_ = w.rc.SetWriteDeadline(time.Now().Add(w.timeout))
+	defer w.rc.SetWriteDeadline(time.Time{})
 	return w.ResponseWriter.Write(p)
 }
+
 func (w streamWriter) Flush() error {
-	rc := http.NewResponseController(w.ResponseWriter)
-	_ = rc.SetWriteDeadline(time.Now().Add(w.timeout))
-	defer rc.SetWriteDeadline(time.Time{})
-	return rc.Flush()
+	_ = w.rc.SetWriteDeadline(time.Now().Add(w.timeout))
+	defer w.rc.SetWriteDeadline(time.Time{})
+	return w.rc.Flush()
 }

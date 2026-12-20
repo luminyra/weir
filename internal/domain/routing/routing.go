@@ -121,6 +121,7 @@ type Target struct {
 	// Priority orders targets for StrategyPriority: higher goes first.
 	Priority int `json:"priority,omitempty"`
 	// Weight shares requests among targets of one priority; zero means 1.
+	// It is at most MaxWeight.
 	Weight int `json:"weight,omitempty"`
 }
 
@@ -191,8 +192,8 @@ func (r *Route) Validate() error {
 		case t.Route == "" && (t.Provider == "" || t.Model == ""):
 			return domain.Invalid(field, "needs a provider and a model, or a route")
 		}
-		if t.Weight < 0 {
-			return domain.Invalid(field+".weight", "must not be negative")
+		if t.Weight < 0 || t.Weight > MaxWeight {
+			return domain.Invalid(field+".weight", "must be between 0 and 1000000")
 		}
 	}
 	return rewrite.Validate(r.Rewrite)
@@ -278,3 +279,7 @@ func (m *Model) Validate() error {
 	}
 	return nil
 }
+
+// MaxWeight is the largest target weight, which keeps the sum of a
+// route's weights far from overflowing.
+const MaxWeight = 1_000_000

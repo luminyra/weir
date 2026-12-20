@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -56,11 +57,26 @@ func (f *Flow) post(ctx context.Context, path string, form url.Values, out any) 
 		return failed
 	}
 	defer resp.Body.Close()
+	if refused(resp.StatusCode) {
+		return &refusedError{failed}
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 65537))
 	if err != nil || len(data) > 65536 || resp.StatusCode/100 != 2 || json.Unmarshal(data, out) != nil {
 		return failed
 	}
 	return nil
+}
+
+// refusedError is a request Claude's OAuth server rejected rather than
+// failed to answer; it reads as the error it holds.
+type refusedError struct{ error }
+
+func (e *refusedError) Unwrap() error { return e.error }
+
+// refused reports whether an OAuth endpoint's status rejects the request
+// itself, as invalid_grant (400) or a revoked client (401, 403) do.
+func refused(status int) bool {
+	return status == http.StatusBadRequest || status == http.StatusUnauthorized || status == http.StatusForbidden
 }
 
 func (f *Flow) Begin(ctx context.Context, owner, provider uuid.UUID, profile string) (string, error) {
@@ -124,11 +140,18 @@ func (f *Flow) Complete(ctx context.Context, owner, provider uuid.UUID, input st
 	return f.exchange(ctx, upstream.OAuthGrant{Preset: upstream.PresetClaude, Owner: owner, ClientID: f.id}, url.Values{"grant_type": {"authorization_code"}, "redirect_uri": {callback}, "code": {q.Get("code")}, "code_verifier": {a.verifier}})
 }
 
+// Refresh exchanges a grant's refresh token. A grant of another client, or
+// a refresh token Claude rejects, fails with an [upstream.CredentialError],
+// so the credential is turned off until the organization is linked again.
 func (f *Flow) Refresh(ctx context.Context, g upstream.OAuthGrant) (upstream.OAuthGrant, error) {
 	if g.ProviderPreset() != upstream.PresetClaude || g.ClientID != f.id || g.Refresh == "" {
-		return upstream.OAuthGrant{}, domain.Invalid("oauth", "link this Claude organization again")
+		return upstream.OAuthGrant{}, &upstream.CredentialError{Err: domain.Invalid("oauth", "link this Claude organization again")}
 	}
-	return f.exchange(ctx, g, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {g.Refresh}})
+	g, err := f.exchange(ctx, g, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {g.Refresh}})
+	if _, ok := errors.AsType[*refusedError](err); ok {
+		return g, &upstream.CredentialError{Err: errors.New("the Claude OAuth server refused to refresh the organization's sign-in; link it again")}
+	}
+	return g, err
 }
 
 func (f *Flow) exchange(ctx context.Context, g upstream.OAuthGrant, form url.Values) (upstream.OAuthGrant, error) {

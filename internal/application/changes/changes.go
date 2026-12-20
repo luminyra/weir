@@ -74,6 +74,9 @@ func (s *Service) logger() *slog.Logger {
 	return s.Logger
 }
 
+// spreadTimeout bounds spreading a change.
+const spreadTimeout = 30 * time.Second
+
 // Record audits a change an actor made and spreads it. A failure is
 // logged, not returned: the change itself is done.
 func (s *Service) Record(ctx context.Context, actor access.Actor, action, resource, id string, detail map[string]any) {
@@ -85,8 +88,11 @@ func (s *Service) Record(ctx context.Context, actor access.Actor, action, resour
 
 // Spread tells the other instances to reload and reloads this one,
 // returning the reload's error. A failed notification is only logged:
-// the others catch up on their next refresh.
+// the others catch up on their next refresh. The change is committed, so
+// a caller that went away does not stop it from spreading.
 func (s *Service) Spread(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), spreadTimeout)
+	defer cancel()
 	if err := s.Store.Notify(ctx); err != nil {
 		s.logger().WarnContext(ctx, "cannot notify other instances", slog.Any("error", err))
 	}

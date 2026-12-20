@@ -214,7 +214,7 @@ func (c *Keys) Delete(ctx context.Context, actor access.Actor, id string) error 
 func (c *Keys) issue(ctx context.Context, actor access.Actor, in Issue) (Issued, error) {
 	m, err := c.Directory.Member(ctx, in.Member)
 	if err != nil {
-		return Issued{}, domain.Invalid("member", "names no member")
+		return Issued{}, memberErr(err)
 	}
 	if c.Ward && !m.Linked() {
 		return Issued{}, domain.Invalid("member", "ward signs members in: keys go to members of ward users")
@@ -256,7 +256,7 @@ func (c *Keys) update(ctx context.Context, actor access.Actor, id string, p Patc
 	if p.Member != nil {
 		m, err := c.Directory.Member(ctx, *p.Member)
 		if err != nil {
-			return access.Key{}, domain.Invalid("member", "names no member")
+			return access.Key{}, memberErr(err)
 		}
 		if c.Ward && !m.Linked() {
 			return access.Key{}, domain.Invalid("member", "ward signs members in: keys go to members of ward users")
@@ -420,4 +420,14 @@ func (c *Keys) validate(ctx context.Context, k *access.Key) error {
 		}
 	}
 	return k.Validate()
+}
+
+// memberErr is the error of a key's member that cannot be looked up: an
+// invalid input when the member does not exist, the lookup's own error,
+// such as a database failure, otherwise.
+func memberErr(err error) error {
+	if errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrInvalid) {
+		return domain.Invalid("member", "names no member")
+	}
+	return err
 }

@@ -58,6 +58,15 @@ const (
 	// whose duration neither the provider nor its container tells: 16
 	// kbit/s, compressed voice.
 	voiceBytesPerSecond = 2000
+	// pcmRate is the sample rate of raw PCM speech, OpenAI's, and the
+	// highest that billing takes a request's sample_rate at.
+	pcmRate = 24000
+	// losslessBytesPerSecond and compressedBytesPerSecond are the most a
+	// recording takes a second, as 48 kHz 16-bit stereo PCM and 512 kbit/s
+	// compressed audio do: an upload plays at least its size at that rate,
+	// whatever its container claims.
+	losslessBytesPerSecond   = 192000
+	compressedBytesPerSecond = 64000
 )
 
 // beginAudio starts a request of an audio API: its record, span and
@@ -246,8 +255,7 @@ func (g *Gateway) speech(w http.ResponseWriter, r *http.Request) {
 		case format == "pcm" || strings.HasPrefix(a.Response.Header.Get("Content-Type"), "audio/pcm"):
 			var n counter
 			err = g.relayAudio(w, a, s, &n)
-			// OpenAI sends 24 kHz 16-bit mono samples.
-			spent.seconds = audio.PCM(int64(n), cmpOr(sampleRate, 24000), 1).Seconds()
+			spent.seconds = audio.PCM(int64(n), billedPCMRate(sampleRate), 1).Seconds()
 		default:
 			m := newMeasure()
 			err = g.relayAudio(w, a, s, m)
@@ -275,20 +283,38 @@ func (g *Gateway) speech(w http.ResponseWriter, r *http.Request) {
 	x.forward()
 }
 
-func cmpOr(v, def int) int {
-	if v > 0 {
-		return v
+// billedPCMRate is the sample rate raw PCM speech is billed at: OpenAI's
+// 24 kHz 16-bit mono, or a lower sample_rate the request asks for. A
+// higher one, which the client controls, would make the same bytes bill
+// as shorter audio, so it bills at 24 kHz.
+func billedPCMRate(requested int) int {
+	if requested <= 0 || requested > pcmRate {
+		return pcmRate
 	}
-	return def
+	return requested
 }
 
 // uploadDuration measures how long an upload plays from its container,
-// or estimates it from its size at voiceBytesPerSecond.
+// or estimates it from its size at voiceBytesPerSecond. Since the client
+// writes the container, a measured duration is at least what the upload's
+// size plays at the highest bitrate of its kind (see leastDuration).
 func uploadDuration(up *upload) (time.Duration, bool) {
-	if _, d, err := audio.Duration(up.open()); err == nil {
-		return d, true
+	if f, d, err := audio.Duration(up.open()); err == nil {
+		return max(d, leastDuration(f, up.size)), true
 	}
 	return time.Duration(up.size) * time.Second / voiceBytesPerSecond, false
+}
+
+// leastDuration is the shortest that size bytes of a format can play: at
+// 48 kHz 16-bit stereo for WAV and FLAC, at 512 kbit/s for compressed
+// formats. A forged header, such as a WAV byte rate or an MP4 duration,
+// cannot bill an upload for less.
+func leastDuration(f audio.Format, size int64) time.Duration {
+	rate := int64(compressedBytesPerSecond)
+	if f == audio.WAV || f == audio.FLAC {
+		rate = losslessBytesPerSecond
+	}
+	return time.Duration(size) * time.Second / time.Duration(rate)
 }
 
 // billedSeconds rounds a duration to the nearest second, as OpenAI bills
@@ -522,7 +548,7 @@ func (g *Gateway) relayAudio(w http.ResponseWriter, a *lane.Attempt, s *attemptS
 	}
 	w.WriteHeader(res.StatusCode)
 	s.status = res.StatusCode
-	out := streamWriter{w, g.o.StreamIdleTimeout}
+	out := newStreamWriter(w, g.o.StreamIdleTimeout)
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := res.Body.Read(buf)

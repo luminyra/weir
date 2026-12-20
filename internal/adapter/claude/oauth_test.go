@@ -3,12 +3,15 @@ package claude
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 	"uuid"
+
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 type transport func(*http.Request) (*http.Response, error)
@@ -73,5 +76,26 @@ func TestLinkedBilling(t *testing.T) {
 	g, err = f.Refresh(ctx, g)
 	if err != nil || g.Access != "C" || g.Refresh != "D" || g.Subject != "ocon_1" {
 		t.Fatal("refresh failed", err)
+	}
+}
+
+func TestRefreshRefused(t *testing.T) {
+	f := New("clid_test", "secret")
+	grant := upstream.OAuthGrant{Preset: upstream.PresetClaude, ClientID: "clid_test", Subject: "ocon_1", Refresh: "B"}
+	for status, credential := range map[int]bool{400: true, 401: true, 403: true, 500: false, 429: false} {
+		f.client.Transport = transport(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"error":"invalid_grant"}`))}, nil
+		})
+		_, err := f.Refresh(t.Context(), grant)
+		if _, ok := errors.AsType[*upstream.CredentialError](err); err == nil || ok != credential {
+			t.Errorf("status %d: %v, credential error %v", status, err, ok)
+		}
+	}
+	other := grant
+	other.ClientID = "clid_other"
+	if _, err := f.Refresh(t.Context(), other); err == nil {
+		t.Error("refreshed another client's grant")
+	} else if _, ok := errors.AsType[*upstream.CredentialError](err); !ok {
+		t.Errorf("another client's grant: %v", err)
 	}
 }

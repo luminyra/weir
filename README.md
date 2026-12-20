@@ -97,7 +97,7 @@ Commands that call the API read `WEIR_SERVER` (default `http://localhost:8080`) 
 
 The web console is a single-page application in [web/](web), built and deployed on its own: any static host, a CDN, or the nginx image that [web/Dockerfile](web/Dockerfile) builds. weir serves no pages. Sign in with a local member name and password, a weir key or a ward access token. For first setup, sign in with the bootstrap admin key and choose **Members → … → Set password** on your own row. An admin can set or reset a password for each local member. Ward manages its own users. There is no public registration.
 
-Password login requires a same-origin HTTPS console and API. A secure HttpOnly cookie holds a random session identifier. Sessions last up to 12 hours, or 30 days with Remember enabled. Signing out revokes the current session. Resetting the password or editing the member invalidates previous sessions. Keep using scoped keys for model API calls.
+Password login requires a same-origin HTTPS console and API. Each client address may try 20 logins a minute, and 6 for one name; an IPv6 client counts by its /64. There is no limit across clients, so failed logins from elsewhere never lock an admin out; at most two password checks run at once. Behind a reverse proxy, list it in `trusted_proxies` so that the limits count the client rather than the proxy. Changing one's own password allows 6 tries of the current one a minute. A secure HttpOnly cookie holds a random session identifier. Sessions last up to 12 hours, or 30 days with Remember enabled. Signing out revokes the current session. Resetting the password or editing the member invalidates previous sessions. Keep using scoped keys for model API calls.
 
 An admin key manages the whole gateway: an overview of the last 7, 30 or 90 days that opens with what needs attention and a flow of requests from applications through routes to the providers that served them, then charts of requests and failures, cost, cost by model and latency, usage by any dimension charted by day with the recent requests, providers and their credential pools, quotas, traffic and test requests, routes with their live status and traffic, capacity and routing events, the built-in models and your prices, members, keys, applications, projects, budgets, alert endpoints and the audit log. Any other key sees its own keys, budgets and usage. The token stays in the tab's session storage unless you ask the console to remember it on that device.
 
@@ -110,6 +110,7 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `listen` | `:8080` | the model APIs and the admin API |
+| `trusted_proxies` | none | CIDR prefixes of the reverse proxies in front of weir, such as `["10.0.0.0/8"]`; a request from one is attributed to the rightmost `X-Forwarded-For` address outside them, for the console's login limits, the usage log's `client_ip` and the access log |
 | `admin.cors_origins` | none | origins of web pages, such as the [web console](#web-console)'s, that may call the admin API |
 | `internal.address` | `127.0.0.1:9902` | `/livez`, `/readyz` and `/metrics`; `internal.disabled` turns it off |
 | `database.url` | required | PostgreSQL connection URL; `database.password` adds the password to it; pool sizes as in cask |
@@ -243,8 +244,10 @@ minutes on the replica that generated the link.
 Create a chat route pointing to that provider. Use your own member's Weir
 key at `/v1/chatgpt/responses` with `stream: true`. Weir uses the linked
 account only for keys owned by the member who authorized it, keeps its
-tokens in the sealed credential store and renews them server-side. Weir
-sends these requests to the official Responses API with `store: false`.
+tokens in the sealed credential store and renews them server-side, one
+refresh at a time per account in each instance. When OpenAI refuses the
+refresh (400, 401 or 403), weir turns the credential off; link the account
+again then. Weir sends these requests to the official Responses API with `store: false`.
 If several linked accounts can serve a route, select one with
 `X-Weir-Account: provider:label`.
 There is no fallback from this endpoint to an API key billed to another
@@ -258,7 +261,7 @@ The **Claude OAuth (linked billing)** preset uses [Claude Platform OAuth](https:
 1. Register a confidential Claude Platform OAuth app for Linked billing with offline access and a default workspace. Register `http://127.0.0.1:1456/claude/callback`. Create one Claude user profile per billed organization. During testing, add the approving user to the app's test users.
 2. Configure `WEIR_GATEWAY_CLAUDE_CLIENT_ID` and `WEIR_GATEWAY_CLAUDE_CLIENT_SECRET` on the server and restart it. Keep the secret out of the web configuration.
 3. Create the provider, select **Link Claude organization**, enter the Claude user profile ID (`uprof_…`) and generate the link. Approve as a Claude organization admin or billing user. Paste the full loopback URL from the address bar even if the browser cannot load it. Complete on the same Weir instance within ten minutes.
-4. Create a chat route to the provider. Use a key of the authorizing Weir member with `GET /v1/claude/models` and `POST /v1/claude/messages`. Select `X-Weir-Account: provider:label` if multiple accounts qualify. These endpoints only use linked Claude credentials. Weir seals and rotates the tokens. Removing the local credential stops its use in Weir. Revoke the connection in Claude to end the grant.
+4. Create a chat route to the provider. Use a key of the authorizing Weir member with `GET /v1/claude/models` and `POST /v1/claude/messages`. Select `X-Weir-Account: provider:label` if multiple accounts qualify. These endpoints only use linked Claude credentials. Weir seals and rotates the tokens; when Claude refuses a refresh (400, 401 or 403), weir turns the credential off until the organization is linked again. Removing the local credential stops its use in Weir. Revoke the connection in Claude to end the grant.
 
 ### Linking a Grok subscription by device sign-in
 
@@ -285,7 +288,7 @@ The **Grok subscription (device authorization)** preset (`grok-oauth`) calls a S
 | `POST /v1/audio/speech` | OpenAI text-to-speech, for `speech` routes |
 | `GET /v1/models`, `GET /v1beta/models` | the chat routes the key may use, in OpenAI, Anthropic (with `Anthropic-Version`) or Gemini form |
 
-A key goes in `Authorization: Bearer`, `x-api-key`, `x-goog-api-key` or `?key=`, so each SDK works unchanged. Errors, weir's own included, come in the API the client called.
+A key goes in `Authorization: Bearer`, `x-api-key` or `x-goog-api-key`, or, on Gemini's `/v1beta/` paths only, `?key=`, so each SDK works unchanged; elsewhere a key in the URL is ignored, since proxies and access logs record URLs. Errors, weir's own included, come in the API the client called.
 
 The `model` a client sends names a route, or `provider/model` for direct access. A key's `allowed` list (patterns such as `claude-*`) limits the routes it may use.
 
@@ -344,7 +347,7 @@ Speech is metered by what the provider bills it by, in toll's meters:
 | transcription, translation | `input_tokens` (text), `audio_input_tokens`, `output_tokens` from the answer's `usage`, or the `usage` of the stream's `transcript.text.done` event | `audio_seconds`: the answer's `usage.seconds` or `duration`, else the duration of the uploaded file |
 | speech | `input_tokens` (text) and `audio_output_tokens` of the `speech.audio.done` event of `stream_format: "sse"` | `input_characters` of `input`, and `seconds` of the generated audio |
 
-Seconds are rounded to the nearest second, and to one for any shorter audio, as OpenAI bills them. weir measures audio by reading its container, without decoding: WAV, MP3, AAC in ADTS, MP4 and M4A (fragmented ones too), FLAC, Ogg (Opus, Vorbis, FLAC) and WebM or Matroska, the last from its `Duration` or, as browsers' recorders leave it out, from its last block. Raw PCM speech (`response_format: "pcm"`) is taken as 24 kHz 16-bit mono, as OpenAI sends it, or at the request's `sample_rate`. A file weir cannot measure counts as 16 kbit/s compressed voice, which errs on the long side for voice and short for uncompressed audio.
+Seconds are rounded to the nearest second, and to one for any shorter audio, as OpenAI bills them. weir measures audio by reading its container, without decoding: WAV, MP3, AAC in ADTS, MP4 and M4A (fragmented ones too), FLAC, Ogg (Opus, Vorbis, FLAC) and WebM or Matroska, the last from its `Duration` or, as browsers' recorders leave it out, from its last block. Raw PCM speech (`response_format: "pcm"`) is taken as 24 kHz 16-bit mono, as OpenAI sends it, or at the request's `sample_rate` when that is lower; a higher `sample_rate` still bills at 24 kHz, so a client cannot shrink the measured seconds by naming a large one. Since the client writes an upload's container, a transcription billed by its file's duration bills at least what the file's size plays at the highest bitrate of its kind, 48 kHz 16-bit stereo (192 kB/s) for WAV and FLAC and 512 kbit/s for compressed formats: a forged WAV byte rate or MP4 duration cannot bill less, while real recordings, which stay under those rates, bill their own duration. A file weir cannot measure counts as 16 kbit/s compressed voice, which errs on the long side for voice and short for uncompressed audio.
 
 Price a speech model by one of these: `audio_seconds` for Whisper (`toll.PerMinute` turns $0.006 a minute into a rate), `input_characters` for `tts-1`, or tokens for the GPT models, as LiteLLM's catalog does (`input_cost_per_second`, `input_cost_per_character`, `input_cost_per_audio_token`, `output_cost_per_audio_token`). Since a request is metered by tokens or by duration, never both, a price may carry both kinds of rate: a GPT transcription model with a per-second rate is priced even when it answers in `text`, which reports no tokens. A request whose meters have no rate is logged `unpriced`; the characters and seconds of speech count as one, priced when either is. Budgets reserve a generous estimate: the measured duration at 25 audio tokens and 10 text tokens a second for a transcription, and for speech its characters at two a second.
 
@@ -484,7 +487,7 @@ Bedrock does not count tokens through weir, so counting against it is estimated.
 
 ## Credentials
 
-A provider holds a pool of credentials: API keys of one account or of several, each sealed with its own ID, with a `label`, an optional `weight` and its own `disabled` state. `credential` when creating a provider adds one labelled `default`; `credentials` adds several:
+A provider holds a pool of credentials: API keys of one account or of several, each sealed with its own ID, with a `label`, an optional `weight` (0 to 1000000) and its own `disabled` state. `credential` when creating a provider adds one labelled `default`; `credentials` adds several:
 
 ```sh
 weir admin providers create -data '{"name":"anthropic","preset":"anthropic","credentials":[{"label":"team-a","secret":"sk-ant-..."},{"label":"team-b","secret":"sk-ant-...","weight":2}]}'
@@ -883,7 +886,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 
 Lists take `?limit=` (default 50, at most 500) and `?after=`, and answer with `next`, the cursor of the following page, until the last one.
 
-A route accepts `name`, `kind`, `description`, `strategy`, `stickiness`, `sticky`, `targets`, `rewrite`, `web_search`, `queue_limit` and `queue_wait_ms`. The strategy can be `priority`, `weighted`, `fastest`, `quota` or `least_loaded`. Stickiness can be `auto` (the default), `session` or `off` (see [Sticky sessions](#sticky-sessions)). A target names a `provider` and `model`, or a [nested route](#nested-routes), with optional `priority` and `weight`. The route kind is `chat` by default. Embedding, transcription and speech require an `openai` endpoint, and rerank requires a `rerank` endpoint.
+A route accepts `name`, `kind`, `description`, `strategy`, `stickiness`, `sticky`, `targets`, `rewrite`, `web_search`, `queue_limit` and `queue_wait_ms`. The strategy can be `priority`, `weighted`, `fastest`, `quota` or `least_loaded`. Stickiness can be `auto` (the default), `session` or `off` (see [Sticky sessions](#sticky-sessions)). A target names a `provider` and `model`, or a [nested route](#nested-routes), with optional `priority` and `weight` (0 to 1000000, 0 meaning 1). The route kind is `chat` by default. Embedding, transcription and speech require an `openai` endpoint, and rerank requires a `rerank` endpoint.
 
 A provider's `quota` is its quota source (see [Quotas](#quotas)); a PATCH replaces it whole, and `null` goes back to the preset's. A provider's `web_search` is `{"mode", "adapter", "options"}` (see [Web search](#web-search)); a PATCH replaces it whole, and `null` goes back to the preset's adapter. A route's or a provider's `rewrite` is its list of [rewrite rules](#rewrite-rules); a PATCH replaces it whole, and `[]` clears it. A provider's `models` (at most 2,000 names of at most 256 bytes, trimmed, without repeats) is replaced whole by a PATCH, and `[]` clears it.
 

@@ -263,7 +263,9 @@ func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 	}
 	mux.Handle(admin.Prefix, api)
 	mux.Handle("/", a.gw)
-	handler := http.Handler(mux)
+	// Inside the access log, so that it records the client a trusted
+	// proxy names.
+	handler := trans.TrustProxies(cfg.TrustedProxies...)(mux)
 	if cfg.AccessLog {
 		handler = sl.HTTPMiddleware(logger, sl.HTTPConfig{SecretKeys: []string{"key"}, RequestIDHeader: "X-Request-Id"})(handler)
 	}

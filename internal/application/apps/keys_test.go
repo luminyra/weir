@@ -25,6 +25,7 @@ type keyStore struct {
 	forgot   []string
 	listed   [2]*uuid.UUID
 	revision int64
+	fail     error // when set, Member fails with it
 }
 
 func (s *keyStore) Application(_ context.Context, ref string) (app.Application, error) {
@@ -38,6 +39,9 @@ func (s *keyStore) Application(_ context.Context, ref string) (app.Application, 
 }
 
 func (s *keyStore) Member(_ context.Context, ref string) (access.Member, error) {
+	if s.fail != nil {
+		return access.Member{}, s.fail
+	}
 	for _, m := range s.members {
 		if m.Name == ref || m.ID.String() == ref {
 			return m, nil
@@ -129,6 +133,13 @@ func TestKeys(t *testing.T) {
 	if _, _, err := keys.Issue(ctx, adm, Issue{Member: "bob"}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("unknown member %v", err)
 	}
+	// A failing lookup is not the caller's mistake.
+	down := errors.New("database down")
+	s.fail = down
+	if _, _, err := keys.Issue(ctx, adm, Issue{Member: "alice"}); !errors.Is(err, down) || errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("failed member lookup %v", err)
+	}
+	s.fail = nil
 	if _, _, err := keys.Issue(ctx, adm, Issue{Member: "alice", Project: "nope"}); err == nil || !strings.Contains(err.Error(), "names no project") {
 		t.Errorf("unknown project %v", err)
 	}

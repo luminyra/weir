@@ -6,6 +6,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-20
+
+Released as `v0.22.0`. The schema is unchanged.
+
+### Added
+
+- `trusted_proxies` (`WEIR_TRUSTED_PROXIES`): CIDR prefixes of the reverse proxies in front of weir. A request from one is attributed to the rightmost `X-Forwarded-For` address outside them, for the console's login limits, the usage log's `client_ip` and the access log.
+
+### Changed
+
+- Billing of audio no longer trusts what the client controls. Raw PCM speech bills at the request's `sample_rate` only when that is below 24 kHz; a higher one bills at 24 kHz, so a huge `sample_rate` cannot shrink the billed seconds to zero. A transcription billed by its uploaded file's duration (the provider reported none, as with `text`, `srt` and `vtt`) bills at least what the file's size plays at the highest bitrate of its kind, 192 kB/s for WAV and FLAC and 512 kbit/s for compressed formats, so a forged WAV byte rate or MP4 duration cannot bill less; real recordings stay under those rates and bill as before. Budget holds use the same duration.
+- Console login limits count per client address instead of across all clients: 20 attempts a minute from one address (an IPv6 /64) and 6 for one name from one address. The global cap of 60 a minute, which let anyone lock every admin out by failing to log in, is gone; at most two password checks still run at once. Changing one's own password keeps its limit of 6 tries a minute per member.
+- `?key=` authenticates only on Gemini's `/v1beta/` paths; elsewhere a key in the URL is ignored. Use `Authorization`, `x-api-key` or `x-goog-api-key`.
+- Route target and credential weights are at most 1000000; larger ones are refused, as their sum could overflow and fail every request of the route.
+- `weir` CLI: `-key` and `-token` no longer show `WEIR_KEY` and `WEIR_TOKEN` as their defaults in `-h`; the variables are read after parsing, and a flag wins over either variable. `weir connect claude-code` makes `~/.claude/settings.json`, which then holds the key, readable by its owner only (0600), and syncs it to disk before replacing it.
+
+### Fixed
+
+- A spend cap summed from the usage log no longer forgets spending the log does not hold yet: each bucket keeps what this instance counted when that is more, including what `AddSpend` added while the sum ran and what the usage writer had not written. A burst could otherwise run a credential past its cap.
+- A refused ChatGPT or Claude token refresh (400, 401 or 403, or a ChatGPT grant without plan usage) turns the credential off, as a refused Grok refresh does, instead of failing every request with a new refresh.
+- OAuth refreshes of one credential run one at a time in each instance; the other requests wait without holding a database connection, then read the stored token, instead of each holding a connection on the row lock, which a shared Grok credential's burst could exhaust the pool with. A refreshed token that cannot be stored is logged at error level, since the upstream may have rotated the refresh token.
+- A Grok token the upstream refuses is dropped from the cache when the credential is turned off or a probe is refused, so a credential linked again is not probed with the old token forever. A full token cache drops lapsed tokens before all of them.
+- Issuing or updating a key returns the member lookup's real error, such as a database failure, instead of 400 "names no member".
+- Testing a proxy with an invalid test page URL fails instead of panicking, and a test page cut short counts as a failure.
+- Alerts to configuration endpoints no longer append to the shared list of them, a data race between concurrent alerts.
+- Of models.dev IDs differing only in case, the same one wins on every sync, and a provider is not listed twice.
+- A committed admin change spreads to the other instances even when the request that made it is cancelled.
+- Spend cap sums and quota saves time out after 10 seconds instead of stalling their loop on a hung database.
+- Speed measurements not sampled for an hour are forgotten, bounding the memory that direct calls to many model names take.
+- Streamed writes reuse one `http.ResponseController` per response.
+
+
 ## [0.21.2] - 2026-12-20
 
 Released as `v0.21.2`. The schema is unchanged.

@@ -250,6 +250,7 @@ func (h *Health) Reset() {
 		}
 	}
 	h.mu.Unlock()
+	h.speeds.prune(now.Add(-speedForget))
 }
 
 func (h *Health) Success(c Candidate) { h.outlier.Success(strings.ToLower(c.Up.Name)) }

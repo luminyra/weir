@@ -256,7 +256,11 @@ func (s *Service) probeProxy(ctx context.Context, address string, timeout time.D
 	if trace == "" {
 		trace = ProxyTrace
 	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, trace, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, trace, nil)
+	if err != nil {
+		c.Error = "invalid test page URL: " + err.Error()
+		return c
+	}
 	start := time.Now()
 	res, err := client.Do(req)
 	if err != nil {
@@ -277,6 +281,14 @@ func (s *Service) probeProxy(ctx context.Context, address string, timeout time.D
 			c.IP = v
 		case "loc":
 			c.Country = v
+		}
+	}
+	// A page longer than what is read still came through the proxy; a
+	// connection that broke while it did not.
+	if err := sc.Err(); err != nil {
+		if _, tooLong := errors.AsType[*http.MaxBytesError](err); !tooLong {
+			c.Error = proxyError(err, timeout)
+			return c
 		}
 	}
 	c.OK = true

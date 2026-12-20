@@ -75,7 +75,7 @@ func (a Application) Allows(alias string) bool {
 		return false
 	}
 	for _, grant := range a.Allowed {
-		if grant == "*" || strings.ToLower(grant) == strings.ToLower(alias) {
+		if grant == "*" || strings.EqualFold(grant, alias) {
 			return true
 		}
 	}

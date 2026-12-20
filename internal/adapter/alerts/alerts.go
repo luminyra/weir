@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -158,7 +159,7 @@ func (n *Notifier) Emit(ctx context.Context, e alert.Event) error {
 	}
 	at := n.cfg.now().UTC()
 	var events []hail.Event
-	for _, ep := range append(n.cfg.Static, stored...) {
+	for _, ep := range slices.Concat(n.cfg.Static, stored) {
 		if ep.Disabled || !accepts(ep.Events, e.Type) {
 			continue
 		}

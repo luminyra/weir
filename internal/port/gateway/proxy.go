@@ -403,7 +403,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		h.Set("X-Accel-Buffering", "no")
 		w.WriteHeader(http.StatusOK)
 		s.status = http.StatusOK
-		relay := &streamRelay{src: events, streamWriter: streamWriter{w, g.o.StreamIdleTimeout}, attempt: a}
+		relay := &streamRelay{src: events, streamWriter: newStreamWriter(w, g.o.StreamIdleTimeout), attempt: a}
 		usage, err := translate.Stream(s.ctx, relay, from, c.dialect, relay, named(s.cand), info.IncludeUsage)
 		s.usage = usage
 		if err != nil {
@@ -473,9 +473,9 @@ func (g *Gateway) unpriced(w http.ResponseWriter, d translate.Dialect, rec *usag
 func (g *Gateway) reserve(ctx context.Context, w http.ResponseWriter, d translate.Dialect, call *inference.Call, st *inference.State, estimate toll.Amount) bool {
 	rec := call.Record
 	err := call.Reserve(ctx, g.o.Budget, estimate)
-	var exceeded *budget.Exceeded
+	exceeded, isExceeded := errors.AsType[*budget.Exceeded](err)
 	switch {
-	case errors.As(err, &exceeded):
+	case isExceeded:
 		rec.ErrorKind = "budget"
 		rec.Status = g.fail(w, d, translate.KindRateLimit, http.StatusTooManyRequests,
 			budgetMessage(exceeded, st), exceeded.RetryAfter(g.o.now()))
@@ -608,6 +608,7 @@ func (g *Gateway) disable(ctx context.Context, c inference.Candidate, reason str
 	if c.Cred != nil {
 		note(ctx, attrDisabled.String("credential"))
 		g.health.DisableCred(c.Cred.ID)
+		g.shared.forget(c.Cred.ID)
 		g.o.Metrics.disableCredential(ctx, c.Up.Name, c.Cred.Label)
 		g.o.Logger.WarnContext(ctx, "credential disabled", slog.String("provider", c.Up.Name),
 			slog.String("credential", c.Cred.Label), slog.String("reason", reason))

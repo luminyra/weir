@@ -297,7 +297,7 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 	events := sr.g.o.Wire.Events(s.cand.Endpoint, a.Response.Body)
 	startStream(w)
 	s.status = http.StatusOK
-	relay := &streamRelay{src: events, streamWriter: streamWriter{w, sr.g.o.StreamIdleTimeout}, attempt: a}
+	relay := &streamRelay{src: events, streamWriter: newStreamWriter(w, sr.g.o.StreamIdleTimeout), attempt: a}
 	if !sr.wantReport() {
 		u, err := translate.Stream(s.ctx, relay, from, sr.client, relay, sr.clientModel, sr.includeUsage)
 		s.usage = u
@@ -495,7 +495,7 @@ func (sr *searchRelay) deliver(w http.ResponseWriter, s *attemptState, ans *webs
 		return nil
 	}
 	startStream(w)
-	sw := streamWriter{w, sr.g.o.StreamIdleTimeout}
+	sw := newStreamWriter(w, sr.g.o.StreamIdleTimeout)
 	out := &websearch.HoldDone{W: sw}
 	if err := translate.Replay(out, ans.Response, sr.client, sr.clientModel, sr.includeUsage); err != nil {
 		return err

@@ -73,3 +73,19 @@ func TestSpeedsObserve(t *testing.T) {
 		t.Errorf("speed %+v", sp)
 	}
 }
+
+func TestSpeedsPrune(t *testing.T) {
+	s := newSpeeds()
+	up := &Upstream{}
+	up.Name = "p"
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s.observe(Candidate{Up: up, Target: routing.Target{Provider: "p", Model: "old"}}, now.Add(-2*speedForget), time.Second, 0, 0)
+	s.observe(Candidate{Up: up, Target: routing.Target{Provider: "p", Model: "new"}}, now.Add(-speedStale), time.Second, 0, 0)
+	s.prune(now.Add(-speedForget))
+	if _, ok := s.get("p|old"); ok {
+		t.Error("kept a measurement past speedForget")
+	}
+	if _, ok := s.get("p|new"); !ok {
+		t.Error("forgot a recent measurement")
+	}
+}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -33,6 +34,7 @@ func Connect(_ context.Context, args []string, env Env) error {
 	if _, err := parse(fset, args); err != nil {
 		return err
 	}
+	conn.key = cmp.Or(conn.key, env.get("WEIR_KEY"))
 	server := strings.TrimRight(conn.server, "/")
 	switch tool {
 	case "claude-code", "claude":
@@ -130,7 +132,8 @@ func connectClaude(path, server, key string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	return writeFile(path, out, mode)
+	// The file now holds the key: only its owner may read it.
+	return writeFile(path, out, mode&^0o077)
 }
 
 func undoClaude(path string) error {
@@ -489,6 +492,12 @@ func writeFile(path string, data []byte, mode fs.FileMode) error {
 		return err
 	}
 	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	// On disk before the rename, so that a crash leaves the old file or
+	// the whole new one.
+	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return err
 	}

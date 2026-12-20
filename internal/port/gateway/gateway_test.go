@@ -201,8 +201,9 @@ func TestAuthentication(t *testing.T) {
 			t.Errorf("%s: status %d", name, r.status)
 		}
 	}
-	if r := e.do(http.MethodPost, "/v1/chat/completions?key="+e.key, body, nil); r.status != 200 {
-		t.Errorf("query key: status %d", r.status)
+	// Only Gemini's API takes the key in the URL.
+	if r := e.do(http.MethodPost, "/v1/chat/completions?key="+e.key, body, nil); r.status != 401 {
+		t.Errorf("query key outside Gemini's API: status %d", r.status)
 	}
 
 	r := e.do(http.MethodPost, "/v1/chat/completions", body, map[string]string{"Authorization": "Bearer weir_nope_nope"})

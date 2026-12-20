@@ -234,20 +234,19 @@ func (d *disabled) DisableProvider(_ context.Context, id uuid.UUID, _ string) (b
 
 // env is a gateway with members, keys and fake upstreams.
 type env struct {
-	t       *testing.T
-	gw      *Gateway
-	keys    *keyStore
-	rec     *recorder
-	dis     *disabled
-	data    inference.Data
-	member  access.Member
-	key     string // the member's key
-	keyRec  access.Key
-	admin   string
-	clock   *clock
-	budgets *budget.Tracker
-	srv     *httptest.Server
-	prices  *pricing.Prices
+	t      *testing.T
+	gw     *Gateway
+	keys   *keyStore
+	rec    *recorder
+	dis    *disabled
+	data   inference.Data
+	member access.Member
+	key    string // the member's key
+	keyRec access.Key
+	admin  string
+	clock  *clock
+	srv    *httptest.Server
+	prices *pricing.Prices
 }
 
 type clock struct {

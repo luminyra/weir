@@ -4,6 +4,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -68,15 +69,15 @@ func (c *connection) flags(fs *flag.FlagSet, env Env) {
 		server = "http://localhost:8080"
 	}
 	fs.StringVar(&c.server, "server", server, "weir's address (WEIR_SERVER)")
-	fs.StringVar(&c.key, "key", env.get("WEIR_KEY"), "API key (WEIR_KEY)")
-	fs.StringVar(&c.token, "token", env.get("WEIR_TOKEN"), "ward access token, when ward signs weir's members in (WEIR_TOKEN)")
+	// The secrets are read from the environment after parsing, so that
+	// -h does not print them as defaults.
+	fs.StringVar(&c.key, "key", "", "API key (default WEIR_KEY)")
+	fs.StringVar(&c.token, "token", "", "ward access token, when ward signs weir's members in (default WEIR_TOKEN)")
 }
 
 func (c *connection) client(env Env) (*client, error) {
-	credential := c.key
-	if credential == "" {
-		credential = c.token
-	}
+	// A flag wins over the environment; a key over a token.
+	credential := cmp.Or(c.key, c.token, env.get("WEIR_KEY"), env.get("WEIR_TOKEN"))
 	if credential == "" {
 		return nil, usageErr("an API key or a ward access token is required: set WEIR_KEY or WEIR_TOKEN, or pass -key or -token")
 	}

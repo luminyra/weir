@@ -37,6 +37,23 @@ func (s capSpend) settle(c upstream.SpendCap) (toll.Amount, time.Time) {
 	return s.span.Settle(s.buckets, c.Max())
 }
 
+// merge raises each bucket of a fresh sum to what prev, the last sum with
+// what was added to it since, holds for the same stretch of time.
+func (s *capSpend) merge(prev capSpend) {
+	if prev.span.Bucket != s.span.Bucket || s.span.Bucket <= 0 {
+		return
+	}
+	for i := range s.buckets {
+		off := s.span.From.Add(time.Duration(i) * s.span.Bucket).Sub(prev.span.From)
+		if off < 0 || off%prev.span.Bucket != 0 {
+			continue
+		}
+		if j := int(off / prev.span.Bucket); j < len(prev.buckets) {
+			s.buckets[i] = max(s.buckets[i], prev.buckets[j])
+		}
+	}
+}
+
 // spends holds the spending of capped credentials, by credential ID.
 type spends struct {
 	mu sync.Mutex
@@ -159,9 +176,17 @@ func (p *SpendCaps) Run(ctx context.Context) error {
 	}
 }
 
+// sumTimeout bounds one credential's sum, so that a database that hangs
+// cannot stall the reader.
+const sumTimeout = 10 * time.Second
+
 // Round sums the spending of every capped credential now, keeping the
 // last sum of one whose sum fails, and forgets the credentials no longer
-// capped.
+// capped. Each bucket of a sum keeps what this instance counted for it
+// when that is more: what AddSpend added while the sum ran, and what the
+// usage writer has yet to write, are not in the usage log. A request that
+// finishes just as its record is summed may so count twice until its
+// bucket leaves the window, which errs toward resting the credential.
 func (p *SpendCaps) Round(ctx context.Context) {
 	st := p.r.State()
 	now := p.r.o.Now()
@@ -185,15 +210,19 @@ func (p *SpendCaps) Round(ctx context.Context) {
 		if !ok {
 			continue
 		}
-		buckets, err := p.o.Reader.CredentialSpend(ctx, j.up.Name, j.cred.Label, span.From, span.Bucket, span.N)
+		sumCtx, cancel := context.WithTimeout(ctx, sumTimeout)
+		buckets, err := p.o.Reader.CredentialSpend(sumCtx, j.up.Name, j.cred.Label, span.From, span.Bucket, span.N)
+		cancel()
 		if err != nil {
 			p.r.o.Logger.WarnContext(ctx, "cannot sum a credential's spending", slog.String("provider", j.up.Name),
 				slog.String("credential", j.cred.Label), slog.Any("error", err))
 			continue
 		}
-		cur := capSpend{window: j.cred.SpendCap.Window, span: span, buckets: buckets}
-		if prev, had := s.get(j.cred.ID); had && prev.window == cur.window {
+		cur := capSpend{window: j.cred.SpendCap.Window, span: span, buckets: slices.Clone(buckets)}
+		s.mu.Lock()
+		if prev, had := s.m[j.cred.ID]; had && prev.window == cur.window {
 			cur.alerted = prev.alerted
+			cur.merge(prev)
 		}
 		spent, until := cur.settle(*j.cred.SpendCap)
 		// A sum that finds the credential capped alerts once, until the
@@ -202,7 +231,6 @@ func (p *SpendCaps) Round(ctx context.Context) {
 		if alert {
 			cur.alerted = until
 		}
-		s.mu.Lock()
 		s.m[j.cred.ID] = cur
 		s.mu.Unlock()
 		if !alert || p.o.Capped == nil {

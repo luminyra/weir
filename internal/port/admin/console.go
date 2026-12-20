@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -32,12 +33,29 @@ type ConsoleStore interface {
 
 type console struct {
 	ConsoleStore
-	mu       sync.Mutex
-	until    time.Time
-	attempts map[string]int
-	total    int
-	slots    chan struct{}
+	mu      sync.Mutex
+	until   time.Time
+	sources map[netip.Prefix]int // attempts by client address, see allow
+	pairs   map[loginPair]int    // attempts by client address and name
+	slots   chan struct{}
 }
+
+// loginPair is a client address and a member name that it tried.
+type loginPair struct {
+	source netip.Prefix
+	name   string
+}
+
+// Login attempts allowed per minute: from one client address, and from
+// one client address for one name. There is no limit across clients, so
+// that nobody can lock the admins out by failing to log in; the two
+// argon2 slots bound the work all clients can cause.
+const (
+	loginsPerSource = 20
+	loginsPerName   = 6
+	// maxLoginSources bounds the addresses remembered within a minute.
+	maxLoginSources = 10000
+)
 
 const sessionCookie = "__Host-weir"
 
@@ -80,20 +98,51 @@ func (c *console) principal(r *http.Request) (*inference.Principal, error) {
 	return &inference.Principal{Console: true, Member: m, Key: &access.Key{MemberID: m.ID, Admin: m.Role == access.RoleAdmin}}, nil
 }
 
-func (c *console) allow(name string) bool {
+// allow reports whether a login attempt from the client address remote,
+// as in http.Request.RemoteAddr, for name may go ahead, and counts it.
+// IPv6 clients count by their /64, which one host usually holds whole.
+// An empty remote counts by name alone, across clients.
+func (c *console) allow(remote, name string, now time.Time) bool {
+	var source netip.Prefix
+	if remote != "" {
+		source = loginSource(remote)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if time.Now().After(c.until) {
-		c.until = time.Now().Add(time.Minute)
-		c.attempts = make(map[string]int)
-		c.total = 0
+	if now.After(c.until) {
+		c.until = now.Add(time.Minute)
+		c.sources = make(map[netip.Prefix]int)
+		c.pairs = make(map[loginPair]int)
 	}
-	if c.total >= 60 || c.attempts[name] >= 6 {
+	pair := loginPair{source, name}
+	if c.pairs[pair] >= loginsPerName {
 		return false
 	}
-	c.total++
-	c.attempts[name]++
+	if remote != "" {
+		n, known := c.sources[source]
+		if n >= loginsPerSource || (!known && len(c.sources) >= maxLoginSources) {
+			return false
+		}
+		c.sources[source]++
+	}
+	c.pairs[pair]++
 	return true
+}
+
+// loginSource is the client of a request as allow counts it.
+func loginSource(remote string) netip.Prefix {
+	ap, err := netip.ParseAddrPort(remote)
+	addr := ap.Addr()
+	if err != nil {
+		addr, _ = netip.ParseAddr(remote)
+	}
+	addr = addr.Unmap()
+	bits := addr.BitLen()
+	if addr.Is6() {
+		bits = 64
+	}
+	p, _ := addr.Prefix(bits)
+	return p
 }
 
 func passwordHash(password string, salt []byte) []byte {
@@ -112,7 +161,7 @@ func (c *console) login(w http.ResponseWriter, r *http.Request) error {
 		return badRequest("invalid login request")
 	}
 	name := strings.ToLower(strings.TrimSpace(in.Name))
-	if !c.allow(name) {
+	if !c.allow(r.RemoteAddr, name, time.Now()) {
 		w.Header().Set("Retry-After", "60")
 		w.WriteHeader(429)
 		return nil
@@ -219,7 +268,7 @@ func (c *console) changePassword(w http.ResponseWriter, r *http.Request, p *infe
 	// Guesses at the current password count apart from sign-ins, by
 	// member: the caller holds a session already.
 	name := strings.ToLower(p.Member.Name)
-	if !c.allow("me:" + p.Member.ID.String()) {
+	if !c.allow("", "me:"+p.Member.ID.String(), time.Now()) {
 		w.Header().Set("Retry-After", "60")
 		w.WriteHeader(429)
 		return nil

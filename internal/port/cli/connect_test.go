@@ -43,7 +43,8 @@ func TestConnectClaudeCode(t *testing.T) {
 	if strings.Index(s, `"model"`) > strings.Index(s, `"env"`) || strings.Index(s, `"env"`) > strings.Index(s, `"permissions"`) {
 		t.Errorf("member order changed:\n%s", s)
 	}
-	if info, _ := os.Stat(path); info.Mode().Perm() != 0o640 {
+	// The file holds the key now: others may no longer read it.
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v", info.Mode().Perm())
 	}
 	if !strings.Contains(out.String(), "now uses weir") {

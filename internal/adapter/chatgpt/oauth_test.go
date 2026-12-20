@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,8 @@ import (
 	"uuid"
 
 	"github.com/luminyra/seal"
+
+	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
 type oauthTransport func(*http.Request) (*http.Response, error)
@@ -81,5 +84,29 @@ func TestBrowserAuthorization(t *testing.T) {
 	}
 	if _, err := f.Complete(t.Context(), owner, provider, pasted); err == nil || redeemed != 1 {
 		t.Fatal("callback could be replayed")
+	}
+}
+
+func TestRefreshRefused(t *testing.T) {
+	previous := client
+	t.Cleanup(func() { client = previous })
+	grant := upstream.OAuthGrant{ClientID: "oaiapp_test", Refresh: "r"}
+	for status, credential := range map[int]bool{400: true, 401: true, 403: true, 500: false, 429: false} {
+		client = &http.Client{Transport: oauthTransport(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"error":"invalid_grant"}`))}, nil
+		})}
+		_, err := Refresh(t.Context(), grant)
+		if _, ok := errors.AsType[*upstream.CredentialError](err); err == nil || ok != credential {
+			t.Errorf("status %d: %v, credential error %v", status, err, ok)
+		}
+	}
+	client = &http.Client{Transport: oauthTransport(func(*http.Request) (*http.Response, error) {
+		body := `{"access_token":"a","scope":"openid","expires_in":3600}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	if _, err := Refresh(t.Context(), grant); err == nil {
+		t.Error("accepted a grant without plan usage")
+	} else if _, ok := errors.AsType[*upstream.CredentialError](err); !ok {
+		t.Errorf("grant without plan usage: %v", err)
 	}
 }

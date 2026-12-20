@@ -118,8 +118,7 @@ func (w *Wire) Authorize(ctx context.Context, req *http.Request, client *http.Cl
 			return &upstream.CredentialError{Err: err}
 		}
 		tok, err := ts.Token(ctx)
-		var te *cloud.TokenError
-		if errors.As(err, &te) && te.Status/100 == 4 && te.Status != http.StatusTooManyRequests {
+		if te, ok := errors.AsType[*cloud.TokenError](err); ok && te.Status/100 == 4 && te.Status != http.StatusTooManyRequests {
 			return &upstream.CredentialError{Err: err}
 		}
 		if err != nil {

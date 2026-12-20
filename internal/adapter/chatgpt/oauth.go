@@ -166,6 +166,9 @@ func exchange(ctx context.Context, q url.Values) (tokenResponse, error) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
+		if refused(res.StatusCode) {
+			return t, errRefused
+		}
 		return t, errors.New("OpenAI token service refused the grant")
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
@@ -175,20 +178,36 @@ func exchange(ctx context.Context, q url.Values) (tokenResponse, error) {
 	return t, nil
 }
 
+// errRefused is a grant the token service rejected, rather than failed to
+// answer.
+var errRefused = errors.New("OpenAI token service refused the grant")
+
+// refused reports whether an OAuth token endpoint's status rejects the
+// grant itself, as invalid_grant (400) or a revoked client (401, 403) do.
+func refused(status int) bool {
+	return status == http.StatusBadRequest || status == http.StatusUnauthorized || status == http.StatusForbidden
+}
+
 func expires(seconds int64) time.Time {
 	return time.Now().Add(time.Duration(min(seconds, 86400)) * time.Second)
 }
 
-// Refresh exchanges a stored refresh token for a current grant.
+// Refresh exchanges a stored refresh token for a current grant. A refresh
+// token OpenAI rejects, or a grant without plan usage, fails with an
+// [upstream.CredentialError], so the credential is turned off until the
+// account is linked again.
 func Refresh(ctx context.Context, grant upstream.OAuthGrant) (upstream.OAuthGrant, error) {
 	t, err := exchange(ctx, url.Values{
 		"grant_type": {"refresh_token"}, "client_id": {grant.ClientID}, "refresh_token": {grant.Refresh}, "resource": {resource},
 	})
+	if errors.Is(err, errRefused) {
+		return grant, &upstream.CredentialError{Err: errors.New("OpenAI refused to refresh the ChatGPT sign-in; link the account again")}
+	}
 	if err != nil {
 		return grant, err
 	}
 	if t.Scope != "" && !slices.Contains(strings.Fields(t.Scope), scope) {
-		return grant, errors.New("ChatGPT plan usage is no longer authorized")
+		return grant, &upstream.CredentialError{Err: errors.New("ChatGPT plan usage is no longer authorized; link the account again")}
 	}
 	grant.Access, grant.Expires = t.Access, expires(t.Lifetime)
 	if t.Refresh != "" {
