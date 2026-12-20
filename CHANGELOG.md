@@ -6,7 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-The schema changes in place (pre-1.0, one `0001_init.sql`): `provider_credentials.balance`, and `provider_quotas.estimated`, `low_balance` and `plan`. Recreate the database of an instance that ran an earlier version.
+## [0.23.0] - 2026-12-21
+
+Released as `v0.23.0`. The schema changes in place (pre-1.0, one `0001_init.sql`): `provider_credentials.balance`, and `provider_quotas.estimated`, `low_balance` and `plan`. Recreate the database of an instance that ran an earlier version.
 
 ### Added
 
