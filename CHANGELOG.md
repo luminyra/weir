@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-21
+
+Released as `v0.22.1`. The schema is unchanged.
+
+### Changed
+
+- Alert endpoint and ward webhook secrets must decode to at least 16 bytes (hail v0.9.1): a shorter `whsec_` secret in `alerts.endpoints`, `ward.webhook.secrets` or `ward.webhook.app_secrets` stops weir at startup, `weir admin alerts create` refuses one, and an endpoint already stored with one fails each send until its secret is replaced. Secrets that weir and ward generate are long enough.
+- The dove consumer metrics of `oteldove` v0.3.0 carry `messaging.destination.template` instead of `messaging.destination.name`; update dashboards and alert rules that filter on the old attribute.
+- Built against the latest Luminyra libraries (cask v0.7.0, codec v0.6.0, conc v0.5.1, conf v0.5.1, disc v0.5.2, dove v0.5.2, dove/nats v0.7.2, hail v0.9.2, ioc v0.4.0, lane v0.7.1, loom v0.6.1, memo v0.9.2, mint v0.2.1, obs/oteltrans v0.5.0, obs/oteldove v0.3.0, obs/telemetry v0.8.1, resil v0.7.1, seal v0.9.1, sl v0.7.1, srv v0.8.2, toll v0.4.4, trans v0.7.1, trans/rpc v0.7.1, ward/sdk v0.8.1, writ v0.5.0, writ/otelwrit v0.3.0).
+
+### Fixed
+
+- A Chat Completions stream passed through to the same dialect no longer leaks the usage-only chunk the client did not ask for when the upstream spaces its JSON differently (loom v0.6.1).
+- A gRPC call to weir with more than one `authorization` value is refused as unauthenticated (trans/rpc v0.7.1).
+- `lane` reports a path with a backslash as `INVALID_PATH` (lane v0.7.1).
+- An API key check whose request ends while the key store is still answering fails as unavailable instead of unauthenticated, and a JWKS that publishes duplicate key IDs ignores only those keys instead of failing as a whole (seal v0.9.1).
+- Refused admin commands no longer mark their spans as errors (writ/otelwrit v0.3.0).
+- The ward client's machine tokens renew without holding every caller (ward/sdk v0.8.1).
+
+
 ## [0.22.0] - 2026-12-20
 
 Released as `v0.22.0`. The schema is unchanged.
