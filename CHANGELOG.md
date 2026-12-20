@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-20
+
+Released as `v0.21.1`. The schema is unchanged.
+
+### Changed
+
+- Requires `github.com/luminyra/writ` v0.2.0. The commands log the domain's refusals (not found, conflict, invalid) at info level through `writ.Log` with `writ.RefusedWhen`, instead of a layer that gave those errors an HTTP status, and clear the key cache with `writ.After`. The audit commit layer stays weir's own rather than `writsql.CommitTo`: it runs over a store interface that the use cases' tests fake without a database, and spreads a change only when a command raised one. The admin API and the console are unchanged.
+
 ## [0.21.0] - 2026-12-20
 
 Released as `v0.21.0`. The schema is unchanged.
