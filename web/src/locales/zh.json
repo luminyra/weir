@@ -508,7 +508,21 @@
     "searchIntervalOf": "{{label}} 的搜索间隔",
     "proxyDownTitle": "代理 {{name}} 已断开",
     "proxyDownBody": "此供应商暂停使用，恢复后自动启用。",
-    "proxyDownState": "代理断开"
+    "proxyDownState": "代理断开",
+    "editBalance": "设置余额…",
+    "balanceOf": "{{label}} 的余额",
+    "balanceNote": "适用于 weir 读不到余额的供应商，比如 OpenAI 或 Anthropic 的 API Key：填写账户当前的余额，weir 此后按价格倍率扣减这个凭据的花费，显示估算的剩余。充值后请重新设置。",
+    "balanceAmount": "当前余额",
+    "currency": "币种",
+    "lowBalance": "低于此值告警",
+    "lowBalanceNote": "估算余额低于该值时每天最多发送一次 provider.balance_low。",
+    "balanceSince": "从 {{when}} 起累计花费。",
+    "removeBalance": "移除余额",
+    "balanceRemoved": "已移除余额",
+    "estimated": "估算",
+    "plan": "套餐 {{plan}}",
+    "lowMark": "低于 {{value}}",
+    "restsUntil": "暂停至 {{when}}"
   },
   "proxies": {
     "description": "服务商可选用的上游代理。在这里修改一个代理，所有使用它的服务商会在下次重载时改走新地址。密码加密存储在数据库中，保存后不再显示。每个代理会在后台定时检测，连续两次失败即判定断开，使用它的供应商暂停接收请求；检测成功一次即自动恢复。",
@@ -1085,7 +1099,11 @@
       "siliconflow": "硅基流动余额",
       "minimax": "MiniMax Token Plan",
       "sub2api": "sub2api 中转",
-      "json": "自定义 JSON 接口"
+      "json": "自定义 JSON 接口",
+      "grok": "Grok 订阅额度",
+      "zhipu": "GLM Coding Plan（智谱 / Z.ai）",
+      "kimi": "Kimi Code 套餐",
+      "newapi": "new-api / one-api 中转"
     },
     "url": "查询地址",
     "urlHint": "一般不用填，默认按供应商地址推算。",

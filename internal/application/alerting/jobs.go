@@ -148,7 +148,7 @@ func (w *Watch) KeysExpiring(ctx context.Context) {
 
 // QuotaRead alerts when a read finds a window used past the quota
 // threshold, once per window and renewal, or a balance below the
-// source's low balance, at most once a day.
+// source's or the admin's low balance, at most once a day.
 func (w *Watch) QuotaRead(ctx context.Context, src upstream.QuotaSource, _, cur upstream.Quota) {
 	if !w.Sender.On() || !cur.Known() {
 		return
@@ -160,8 +160,12 @@ func (w *Watch) QuotaRead(ctx context.Context, src upstream.QuotaSource, _, cur 
 			}
 		}
 	}
-	if src.LowBalance > 0 && cur.Balance != nil && *cur.Balance < src.LowBalance {
-		w.Sender.Emit(ctx, alert.BalanceLowEvent(cur.Provider, cur.Credential, *cur.Balance, src.LowBalance, cur.Currency,
+	low := src.LowBalance
+	if cur.LowBalance != nil {
+		low = *cur.LowBalance
+	}
+	if low > 0 && cur.Balance != nil && *cur.Balance < low {
+		w.Sender.Emit(ctx, alert.BalanceLowEvent(cur.Provider, cur.Credential, *cur.Balance, low, cur.Currency, cur.Estimated,
 			cur.ReadAt.UTC().Format(time.DateOnly)))
 	}
 }

@@ -53,6 +53,7 @@ type Router struct {
 	state    atomic.Pointer[State]
 	health   *Health
 	affinity *Affinity
+	observed observedQuotas
 }
 
 // NewRouter returns a router serving st.

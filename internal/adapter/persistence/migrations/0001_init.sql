@@ -155,9 +155,12 @@ CREATE TABLE provider_credentials (
 	search_min_interval_ms INTEGER NOT NULL DEFAULT 0 CHECK (search_min_interval_ms BETWEEN 0 AND 3600000),
 	-- price_rate multiplies the model's price for the requests the
 	-- credential serves; spend_cap rests it once its spending in a window,
-	-- summed from usage_logs, reaches an amount.
+	-- summed from usage_logs, reaches an amount. balance is what an admin
+	-- says the account had left at a moment, less what usage_logs records
+	-- the credential spent since.
 	price_rate TEXT NOT NULL DEFAULT '' CHECK (price_rate ~ '^([0-9]{1,4}(\.[0-9]{1,3})?)?$'),
 	spend_cap JSONB CHECK (spend_cap IS NULL OR jsonb_typeof(spend_cap) = 'object'),
+	balance JSONB CHECK (balance IS NULL OR jsonb_typeof(balance) = 'object'),
 	created_at TIMESTAMPTZ NOT NULL,
 	updated_at TIMESTAMPTZ NOT NULL
 );
@@ -172,6 +175,11 @@ CREATE TABLE provider_quotas (
 	balance DOUBLE PRECISION,
 	currency TEXT NOT NULL DEFAULT '',
 	available BOOLEAN,
+	-- estimated: the balance is an admin's balance less the spending
+	-- since; low_balance alerts; plan is the subscription the vendor names.
+	estimated BOOLEAN NOT NULL DEFAULT false,
+	low_balance DOUBLE PRECISION,
+	plan TEXT NOT NULL DEFAULT '',
 	read_at TIMESTAMPTZ,
 	error TEXT NOT NULL DEFAULT '',
 	error_at TIMESTAMPTZ

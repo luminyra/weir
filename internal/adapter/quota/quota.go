@@ -5,6 +5,7 @@
 package quota
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -75,6 +76,23 @@ func defaultURL(kind string, eps map[string]provider.Endpoint) string {
 			}
 		}
 		return "https://" + host + "/backend/account/token_plan/remains_percent"
+	case upstream.QuotaGrok:
+		return suffix(base, "/billing?format=credits")
+	case upstream.QuotaZhipu:
+		host := "https://open.bigmodel.cn"
+		for _, e := range eps {
+			if u, err := url.Parse(e.Base); err == nil && (u.Hostname() == "api.z.ai" || strings.HasSuffix(u.Hostname(), "bigmodel.cn")) {
+				host = u.Scheme + "://" + u.Host
+			}
+		}
+		return host + "/api/monitor/usage/quota/limit"
+	case upstream.QuotaKimi:
+		return "https://api.kimi.com/coding/v1/usages"
+	case upstream.QuotaNewAPI:
+		if base == "" {
+			return ""
+		}
+		return strings.TrimSuffix(base, "/v1") + "/v1/dashboard/billing/subscription"
 	case upstream.QuotaSub2API:
 		if base != "" {
 			return base + "/usage"
@@ -93,10 +111,14 @@ func suffix(base, path string) string {
 	return base + path
 }
 
-// Read reads one credential's quota at u with its secret, at now. The
-// result's ReadAt is set; its IDs and names are the caller's to set.
-func Read(ctx context.Context, client *http.Client, src upstream.QuotaSource, u, secret string, now time.Time) (upstream.Quota, error) {
-	data, err := fetch(ctx, client, src, u, secret)
+// Read reads one credential's quota at u with its secret or access
+// token, at now. The result's ReadAt is set; its IDs and names are the
+// caller's to set.
+func Read(ctx context.Context, client *http.Client, src upstream.QuotaSource, u string, auth upstream.QuotaAuth, now time.Time) (upstream.Quota, error) {
+	if src.Kind == upstream.QuotaNewAPI {
+		return newAPI(ctx, client, src, u, auth, now)
+	}
+	data, err := fetch(ctx, client, src, u, auth)
 	if err != nil {
 		return upstream.Quota{}, err
 	}
@@ -112,6 +134,12 @@ func Read(ctx context.Context, client *http.Client, src upstream.QuotaSource, u,
 		err = siliconFlow(data, &q)
 	case upstream.QuotaMiniMax:
 		err = miniMax(data, &q)
+	case upstream.QuotaGrok:
+		err = grok(data, &q)
+	case upstream.QuotaZhipu:
+		err = zhipu(data, &q)
+	case upstream.QuotaKimi:
+		err = kimi(data, &q)
 	case upstream.QuotaSub2API:
 		err = sub2api(data, &q)
 	case upstream.QuotaJSON:
@@ -130,16 +158,22 @@ func Read(ctx context.Context, client *http.Client, src upstream.QuotaSource, u,
 	return q, nil
 }
 
-func fetch(ctx context.Context, client *http.Client, src upstream.QuotaSource, u, secret string) ([]byte, error) {
+func fetch(ctx context.Context, client *http.Client, src upstream.QuotaSource, u string, auth upstream.QuotaAuth) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	if secret != "" {
-		switch src.Auth {
-		case "none":
-		case "x-api-key":
+	for k, v := range auth.Headers {
+		req.Header.Set(k, v)
+	}
+	if secret := auth.Token; secret != "" {
+		switch {
+		case src.Kind == upstream.QuotaZhipu:
+			// Zhipu's monitor takes the key bare, without Bearer.
+			req.Header.Set("Authorization", secret)
+		case src.Auth == "none":
+		case src.Auth == "x-api-key":
 			req.Header.Set("X-Api-Key", secret)
 		default:
 			req.Header.Set("Authorization", "Bearer "+secret)
@@ -477,6 +511,281 @@ func sub2api(data []byte, q *upstream.Quota) error {
 	return nil
 }
 
+// grok reads the Grok CLI chat proxy's GET /v1/billing?format=credits,
+// in proto3 JSON: the share of the subscription's credits used in its
+// current period, its tier, and a prepaid balance in cents. xAI does not
+// document it; the Grok CLI shows it.
+func grok(data []byte, q *upstream.Quota) error {
+	type money struct {
+		Val any `json:"val"`
+	}
+	type config struct {
+		CreditUsagePercent any `json:"creditUsagePercent"`
+		CurrentPeriod      *struct {
+			Type  string `json:"type"`
+			Start string `json:"start"`
+			End   string `json:"end"`
+		} `json:"currentPeriod"`
+		SubscriptionTier string `json:"subscriptionTier"`
+		PrepaidBalance   *money `json:"prepaidBalance"`
+	}
+	var a struct {
+		SubscriptionTier string  `json:"subscriptionTier"`
+		Config           *config `json:"config"`
+	}
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	if a.Config == nil {
+		return fmt.Errorf("the answer has no config: %s", snippet(data))
+	}
+	c := a.Config
+	q.Plan = cmp.Or(a.SubscriptionTier, c.SubscriptionTier)
+	used, _ := number(c.CreditUsagePercent) // proto3 JSON omits a zero
+	w := upstream.QuotaWindow{Name: "period", Used: used, Limit: 100, Unit: "%"}
+	if p := c.CurrentPeriod; p != nil {
+		switch strings.TrimPrefix(p.Type, "USAGE_PERIOD_TYPE_") {
+		case "DAILY":
+			w.Name = "day"
+		case "WEEKLY":
+			w.Name = "week"
+		case "MONTHLY":
+			w.Name = "month"
+		}
+		start, okStart := instant(p.Start)
+		end, okEnd := instant(p.End)
+		if okEnd {
+			w.ResetsAt = &end
+		}
+		if okStart && okEnd && end.After(start) {
+			w.Span = int64(end.Sub(start) / time.Second)
+		}
+	}
+	if w.Span == 0 {
+		w.Span = int64(upstream.SpanOf(w.Name) / time.Second)
+	}
+	q.Windows = append(q.Windows, w)
+	if c.PrepaidBalance != nil {
+		if cents, ok := number(c.PrepaidBalance.Val); ok {
+			q.Balance, q.Currency = new(cents/100), "USD"
+		}
+	}
+	return nil
+}
+
+// zhipu reads a GLM Coding Plan's GET /api/monitor/usage/quota/limit, as
+// Zhipu's own coding tools do (github.com/zai-org/ZCode): limits of
+// prompt tokens over five hours and a week and of tool calls over a
+// month, each with the share used and the next reset in milliseconds. It
+// answers HTTP 200 with an error code in the body.
+func zhipu(data []byte, q *upstream.Quota) error {
+	var a struct {
+		Code    any    `json:"code"`
+		Msg     string `json:"msg"`
+		Success *bool  `json:"success"`
+		Data    *struct {
+			Level  string `json:"level"`
+			Limits []struct {
+				Type          string `json:"type"`
+				Unit          int    `json:"unit"`
+				Number        int    `json:"number"`
+				Percentage    any    `json:"percentage"`
+				NextResetTime any    `json:"nextResetTime"`
+				Usage         any    `json:"usage"`
+				CurrentValue  any    `json:"currentValue"`
+			} `json:"limits"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	if code, _ := number(a.Code); a.Success != nil && !*a.Success || code != 0 && code != 200 || a.Data == nil {
+		return fmt.Errorf("code %v: %s", a.Code, cmp.Or(a.Msg, snippet(data)))
+	}
+	q.Plan = a.Data.Level
+	for _, l := range a.Data.Limits {
+		n := max(l.Number, 1)
+		var span time.Duration
+		var name string
+		switch l.Unit {
+		case 3:
+			span, name = time.Duration(n)*time.Hour, fmt.Sprintf("%dh", n)
+		case 6:
+			span, name = time.Duration(n)*7*24*time.Hour, "week"
+		case 5:
+			span, name = time.Duration(n)*30*24*time.Hour, "month"
+		default:
+			name = "period"
+		}
+		switch l.Type {
+		case "TIME_LIMIT":
+			name = "tools " + name
+		case "CREDIT_LIMIT":
+			name = "credits " + name
+		}
+		w := upstream.QuotaWindow{Name: name, Span: int64(span / time.Second)}
+		total, hasTotal := number(l.Usage)
+		cur, hasCur := number(l.CurrentValue)
+		if hasTotal && hasCur && total > 0 {
+			w.Used, w.Limit, w.Unit = cur, total, "calls"
+		} else {
+			w.Used, _ = number(l.Percentage)
+			w.Limit, w.Unit = 100, "%"
+		}
+		if t, ok := instant(l.NextResetTime); ok {
+			w.ResetsAt = &t
+		}
+		q.Windows = append(q.Windows, w)
+	}
+	if len(q.Windows) == 0 {
+		return errors.New("the answer has no limits")
+	}
+	return nil
+}
+
+// kimi reads a Kimi Code plan's GET /coding/v1/usages, as the official
+// Kimi CLI does (github.com/MoonshotAI/kimi-cli): the windows of usages
+// as shares used, or of limits and usage as counts.
+func kimi(data []byte, q *upstream.Quota) error {
+	type ratio struct {
+		UsedRatio any    `json:"used_ratio"`
+		ResetTime string `json:"reset_time"`
+	}
+	type detail struct {
+		Limit      any    `json:"limit"`
+		Used       any    `json:"used"`
+		Remaining  any    `json:"remaining"`
+		ResetTime  string `json:"resetTime"`
+		ResetTime2 string `json:"reset_time"`
+		ResetAt    string `json:"resetAt"`
+		ResetAt2   string `json:"reset_at"`
+	}
+	var a struct {
+		Usages map[string]ratio `json:"usages"`
+		Usage  *detail          `json:"usage"`
+		Limits []struct {
+			Window struct {
+				Duration int    `json:"duration"`
+				TimeUnit string `json:"timeUnit"`
+			} `json:"window"`
+			Detail detail `json:"detail"`
+		} `json:"limits"`
+	}
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	count := func(name string, span time.Duration, d detail) {
+		limit, ok := number(d.Limit)
+		if !ok || limit <= 0 {
+			return
+		}
+		used, ok := number(d.Used)
+		if !ok {
+			left, _ := number(d.Remaining)
+			used = max(limit-left, 0)
+		}
+		w := upstream.QuotaWindow{Name: name, Used: used, Limit: limit, Span: int64(span / time.Second)}
+		if t, ok := instant(cmp.Or(d.ResetTime, d.ResetTime2, d.ResetAt, d.ResetAt2)); ok {
+			w.ResetsAt = &t
+		}
+		q.Windows = append(q.Windows, w)
+	}
+	names := []struct{ key, name string }{{"limit_5h", "5h"}, {"limit_7d", "week"}, {"limit_month_total", "month"}, {"limit_month_code", "month code"}}
+	for _, n := range names {
+		r, ok := a.Usages[n.key]
+		if !ok {
+			continue
+		}
+		share, ok := number(r.UsedRatio)
+		if !ok {
+			continue
+		}
+		w := upstream.QuotaWindow{Name: n.name, Used: share * 100, Limit: 100, Unit: "%",
+			Span: int64(upstream.SpanOf(strings.Fields(n.name)[0]) / time.Second)}
+		if t, ok := instant(r.ResetTime); ok {
+			w.ResetsAt = &t
+		}
+		q.Windows = append(q.Windows, w)
+	}
+	if len(q.Windows) == 0 {
+		for _, l := range a.Limits {
+			unit := map[string]time.Duration{"TIME_UNIT_MINUTE": time.Minute, "TIME_UNIT_HOUR": time.Hour, "TIME_UNIT_DAY": 24 * time.Hour}[l.Window.TimeUnit]
+			span := time.Duration(l.Window.Duration) * unit
+			name := "period"
+			switch {
+			case span == 0:
+			case span%(24*time.Hour) == 0 && span == 7*24*time.Hour:
+				name = "week"
+			case span%(24*time.Hour) == 0:
+				name = fmt.Sprintf("%dd", span/(24*time.Hour))
+			case span%time.Hour == 0:
+				name = fmt.Sprintf("%dh", span/time.Hour)
+			default:
+				name = fmt.Sprintf("%dm", span/time.Minute)
+			}
+			count(name, span, l.Detail)
+		}
+		if a.Usage != nil {
+			count("week", 7*24*time.Hour, *a.Usage)
+		}
+	}
+	if len(q.Windows) == 0 {
+		return fmt.Errorf("the answer has no usage: %s", snippet(data))
+	}
+	return nil
+}
+
+// unlimitedUSD is the hard limit new-api and one-api report for a key
+// without one.
+const unlimitedUSD = 1e8
+
+// newAPI reads a new-api or one-api relay key's limit from GET
+// /v1/dashboard/billing/subscription (hard_limit_usd) and what it used
+// from /v1/dashboard/billing/usage (total_usage, in cents), the
+// OpenAI-style endpoints both relays serve to sk- keys
+// (github.com/QuantumNous/new-api, controller/billing.go). The rest is
+// the key's balance; a key without a limit has none.
+func newAPI(ctx context.Context, client *http.Client, src upstream.QuotaSource, u string, auth upstream.QuotaAuth, now time.Time) (upstream.Quota, error) {
+	data, err := fetch(ctx, client, src, u, auth)
+	if err != nil {
+		return upstream.Quota{}, err
+	}
+	var sub struct {
+		Object       string   `json:"object"`
+		HardLimitUSD *float64 `json:"hard_limit_usd"`
+	}
+	if err := json.Unmarshal(data, &sub); err != nil {
+		return upstream.Quota{}, err
+	}
+	if sub.HardLimitUSD == nil {
+		return upstream.Quota{}, fmt.Errorf("not a billing subscription answer: %s", snippet(data))
+	}
+	q := upstream.Quota{Currency: cmp.Or(src.Currency, "USD")}
+	at := now
+	q.ReadAt = &at
+	if *sub.HardLimitUSD >= unlimitedUSD {
+		return q, nil
+	}
+	usage := strings.TrimSuffix(u, "/subscription") + "/usage"
+	day := now.UTC().Format(time.DateOnly)
+	usage += "?start_date=" + now.UTC().AddDate(0, 0, -99).Format(time.DateOnly) + "&end_date=" + day
+	data, err = fetch(ctx, client, src, usage, auth)
+	if err != nil {
+		return upstream.Quota{}, err
+	}
+	var use struct {
+		TotalUsage *float64 `json:"total_usage"`
+	}
+	if err := json.Unmarshal(data, &use); err != nil {
+		return upstream.Quota{}, err
+	}
+	if use.TotalUsage == nil {
+		return upstream.Quota{}, fmt.Errorf("not a billing usage answer: %s", snippet(data))
+	}
+	q.Balance = new(*sub.HardLimitUSD - *use.TotalUsage/100)
+	return q, nil
+}
+
 // generic reads the windows and balance a source's paths locate.
 func generic(data []byte, src upstream.QuotaSource, q *upstream.Quota) error {
 	var doc any
@@ -582,6 +891,6 @@ func (Reader) Source(p *upstream.Provider, eps map[string]upstream.Endpoint) (up
 }
 
 // Read reads one credential's quota; see [Read].
-func (Reader) Read(ctx context.Context, client *http.Client, src upstream.QuotaSource, u, secret string, now time.Time) (upstream.Quota, error) {
-	return Read(ctx, client, src, u, secret, now)
+func (Reader) Read(ctx context.Context, client *http.Client, src upstream.QuotaSource, u string, auth upstream.QuotaAuth, now time.Time) (upstream.Quota, error) {
+	return Read(ctx, client, src, u, auth, now)
 }

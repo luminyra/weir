@@ -29,13 +29,17 @@ func (h updateCredential) Handle(ctx context.Context, in UpdateCredential) (upda
 	if (upstream.BrowserLinked(p.Preset) || p.Preset == upstream.PresetGrok) && in.Change.Secret != nil {
 		return none, domain.Invalid("credential", "use browser authorization to link this account")
 	}
+	prevBalance := c.Balance
 	in.Change.apply(&c, in.By)
+	if err := in.Change.stampBalance(&c, prevBalance, h.s.now()); err != nil {
+		return none, err
+	}
 	if err := h.s.Repo.UpdateCredential(ctx, &c); err != nil {
 		return none, err
 	}
 	changes.Raise(ctx, in.By, "update", "credential", c.ID.String(), map[string]any{"provider": p.Name, "label": c.Label,
 		"secret_changed": in.Change.Secret != nil, "disabled": c.Disabled, "max_concurrency": c.MaxConcurrency,
 		"min_interval_ms": c.MinIntervalMillis, "search_min_interval_ms": c.SearchMinIntervalMillis,
-		"price_rate": c.PriceRate, "spend_cap": c.SpendCap})
+		"price_rate": c.PriceRate, "spend_cap": c.SpendCap, "balance": c.Balance})
 	return updated[upstream.Credential]{Value: c, Provider: p.Name, WasDisabled: wasDisabled}, nil
 }

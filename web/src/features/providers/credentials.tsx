@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation } from "@tanstack/react-query";
-import { Ban, CircleDollarSign, Ellipsis, KeyRound, Pencil, Plus, Power, Timer, Trash2 } from "lucide-react";
+import { Ban, CircleDollarSign, Ellipsis, Wallet, KeyRound, Pencil, Plus, Power, Timer, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -25,6 +25,7 @@ import { api, type Credential, enc, type Provider } from "@/lib/api";
 import { isRate, rate } from "@/lib/credential";
 import { required, whole } from "@/lib/schemas";
 
+import { BalanceDialog } from "./balance";
 import { BrowserLink } from "./browser-link";
 import { GrokLink } from "./grok-link";
 import { CapCell, CapDialog, CapFields, capOf, capShape, capValues, checkCap } from "./spend-cap";
@@ -45,6 +46,7 @@ export function Credentials({ provider, path, platform }: { provider: Provider; 
   const [removing, setRemoving] = useState<Credential | null>(null);
   const [relabeling, setRelabeling] = useState<Credential | null>(null);
   const [capping, setCapping] = useState<Credential | null>(null);
+  const [balancing, setBalancing] = useState<Credential | null>(null);
   const [pacing, setPacing] = useState<Credential | null>(null);
   const update = useMutation({ mutationFn: ({ c, patch }: { c: Credential; patch: Record<string, unknown> }) => api.patch(`${base}/${enc(c.label)}`, patch) });
   const save = (c: Credential, patch: Record<string, unknown>) => update.mutateAsync({ c, patch });
@@ -104,6 +106,10 @@ export function Credentials({ provider, path, platform }: { provider: Provider; 
               <DropdownMenuItem onClick={() => setCapping(c)}>
                 <CircleDollarSign />
                 {t("providers.editCap")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setBalancing(c)}>
+                <Wallet />
+                {t("providers.editBalance")}
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => {
@@ -216,6 +222,7 @@ export function Credentials({ provider, path, platform }: { provider: Provider; 
         </FormField>
       </FormDialog>
       <CapDialog credential={capping} base={base} onClose={() => setCapping(null)} />
+      <BalanceDialog credential={balancing} base={base} onClose={() => setBalancing(null)} />
       <FormDialog form={searchForm} open={pacing !== null} onOpenChange={(next) => !next && setPacing(null)} title={t("providers.searchIntervalOf", { label: pacing?.label ?? "" })} onSubmit={(v) => api.patch(`${base}/${enc(pacing?.label ?? "")}`, { search_min_interval_ms: v.search_min_interval_ms ?? 0 })}>
         <FormField control={searchForm.control} name="search_min_interval_ms" label={t("providers.searchInterval")} description={t("providers.searchIntervalHint")}>
           {(field) => <Input {...field} inputMode="numeric" placeholder="0" />}

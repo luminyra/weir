@@ -95,3 +95,39 @@ groups:
         annotations:
           summary: Spending is over $50 an hour
           description: "weir charged ${{ $value | humanize }} in the last hour; budgets cap members, keys and projects, not the whole team."
+
+      - alert: WeirQuotaWindowHigh
+        expr: max by (provider, credential, window) (weir_quota_window_used_ratio) >= 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Credential {{ $labels.credential }} of {{ $labels.provider }} has used 90% of its {{ $labels.window }} allowance
+          description: "{{ $value | humanizePercentage }} of the {{ $labels.window }} window is used; the quota strategy puts the credential behind others, and it rests once the window is spent."
+
+      - alert: WeirQuotaExhausted
+        expr: max by (provider, credential) (weir_quota_exhausted) == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Credential {{ $labels.credential }} of {{ $labels.provider }} rests on a spent quota
+          description: Its plan window, balance or subscription is used up; weir skips it until the window renews or a read finds something left.
+
+      - alert: WeirBalanceLow
+        expr: max by (provider, credential) (weir_quota_balance_low) == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Credential {{ $labels.credential }} of {{ $labels.provider }} is under its low balance
+          description: Top the account up; for an admin's balance, set it again afterwards so that weir counts from the new amount.
+
+      - alert: WeirQuotaReadFailing
+        expr: max by (provider, credential, source) (weir_quota_read_failing) == 1
+        for: 30m
+        labels:
+          severity: info
+        annotations:
+          summary: weir cannot read the {{ $labels.source }} quota of {{ $labels.provider }} credential {{ $labels.credential }}
+          description: The last windows and balance no longer steer routing. Check the error with weir admin providers quota; a linked subscription may need linking again.

@@ -20,13 +20,24 @@ const (
 	QuotaSiliconFlow = "siliconflow"
 	QuotaMiniMax     = "minimax"
 	QuotaSub2API     = "sub2api"
-	QuotaJSON        = "json"
+	// QuotaGrok reads a Grok subscription's credit use in its period
+	// from the Grok CLI's chat proxy.
+	QuotaGrok = "grok"
+	// QuotaZhipu reads a GLM Coding Plan's five-hour, weekly and monthly
+	// tool allowances from Zhipu's (or Z.ai's) monitor endpoint.
+	QuotaZhipu = "zhipu"
+	// QuotaKimi reads a Kimi Code plan's windows.
+	QuotaKimi = "kimi"
+	// QuotaNewAPI reads a new-api or one-api relay key's limit and use
+	// from the OpenAI-style dashboard billing endpoints.
+	QuotaNewAPI = "newapi"
+	QuotaJSON   = "json"
 	// QuotaOff turns off a reader the provider's preset declares.
 	QuotaOff = "off"
 )
 
 // QuotaKinds lists the readers.
-var QuotaKinds = []string{QuotaDeepSeek, QuotaMoonshot, QuotaOpenRouter, QuotaSiliconFlow, QuotaMiniMax, QuotaSub2API, QuotaJSON, QuotaOff}
+var QuotaKinds = []string{QuotaDeepSeek, QuotaMoonshot, QuotaOpenRouter, QuotaSiliconFlow, QuotaMiniMax, QuotaGrok, QuotaZhipu, QuotaKimi, QuotaSub2API, QuotaNewAPI, QuotaJSON, QuotaOff}
 
 // QuotaSource says how weir reads what a provider's credentials have
 // left: a balance, and allowance windows that renew, such as a coding
@@ -53,6 +64,14 @@ type QuotaSource struct {
 	// LowBalance is the balance below which a provider.balance_low alert
 	// is sent; zero sends none.
 	LowBalance float64 `json:"low_balance,omitempty"`
+}
+
+// QuotaAuth is how a quota read authenticates: the credential's secret,
+// or the current access token of a linked account, and the headers the
+// vendor wants besides, such as the ChatGPT account of a plan.
+type QuotaAuth struct {
+	Token   string
+	Headers map[string]string
 }
 
 // QuotaPaths locate one allowance window in a JSON answer. A path is
@@ -175,6 +194,16 @@ type Quota struct {
 	// Available is false when the vendor says the credential cannot be
 	// used for want of balance.
 	Available *bool `json:"available,omitempty"`
+	// Estimated says the balance is weir's estimate: an admin's balance
+	// less what the credential spent since. An estimated balance never
+	// rests the credential.
+	Estimated bool `json:"estimated,omitempty"`
+	// LowBalance is the balance under which provider.balance_low alerts,
+	// from the quota source or the admin's balance; nil alerts never.
+	LowBalance *float64 `json:"low_balance,omitempty"`
+	// Plan is the subscription plan the vendor reports, such as "plus",
+	// "pro" or "max".
+	Plan string `json:"plan,omitempty"`
 	// ReadAt is when the windows and balance were read.
 	ReadAt *time.Time `json:"read_at,omitempty"`
 	// Error is why the last read failed, and ErrorAt when; a failed
@@ -207,7 +236,7 @@ func (q *Quota) Exhausted(t time.Time) (bool, time.Time) {
 			until = *w.ResetsAt
 		}
 	}
-	if q.Balance != nil && *q.Balance <= 0 || q.Available != nil && !*q.Available {
+	if q.Balance != nil && *q.Balance <= 0 && !q.Estimated || q.Available != nil && !*q.Available {
 		spent, unknown = true, true
 	}
 	if unknown {
@@ -267,7 +296,11 @@ func (q *Quota) String() string {
 		parts = append(parts, s)
 	}
 	if q.Balance != nil {
-		parts = append(parts, fmt.Sprintf("balance %g %s", *q.Balance, q.Currency))
+		s := fmt.Sprintf("balance %g %s", *q.Balance, q.Currency)
+		if q.Estimated {
+			s += " (estimated)"
+		}
+		parts = append(parts, s)
 	}
 	return strings.Join(parts, "; ")
 }

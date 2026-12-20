@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+	"uuid"
 
 	"github.com/luminyra/obs/telemetry"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -69,5 +71,55 @@ func TestRequestRouteLabels(t *testing.T) {
 	got := w.Body.String()
 	if strings.Contains(got, "random") || strings.Contains(got, `route="KNOWN"`) || !strings.Contains(got, `route="known"`) || !strings.Contains(got, `route="unknown"`) {
 		t.Error("route label was not normalized")
+	}
+}
+
+// TestQuotaMetrics checks the quota gauges: the windows and balance of
+// a credential a reader read, and an admin's balance weir estimates.
+func TestQuotaMetrics(t *testing.T) {
+	prom := telemetry.NewPrometheus()
+	m, err := NewMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(prom)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := newProvider("ds", "deepseek", map[string]string{"openai": "http://127.0.0.1:1/v1"})
+	read.Credential = ""
+	read.Credentials = []upstream.Credential{{ID: uuid.NewV7(), ProviderID: read.ID, Label: "plan", Secret: "sk-1"}}
+	manual := newProvider("oa", "openai", map[string]string{"openai": "http://127.0.0.1:1/v1"})
+	manual.Credential = ""
+	manual.Credentials = []upstream.Credential{{ID: uuid.NewV7(), ProviderID: manual.ID, Label: "team", Secret: "sk-2",
+		Balance: &upstream.Balance{Amount: "50", Currency: "USD", Low: "100"}}}
+	e := newEnv(t, []upstream.Provider{read, manual}, nil, func(o *Options) { o.Metrics = m })
+	now := time.Now()
+	resets := now.Add(time.Hour)
+	e.gw.Router().ApplyQuotas(
+		upstream.Quota{ProviderID: read.ID, CredentialID: read.Credentials[0].ID, ReadAt: &now, Plan: "pro",
+			Windows: []upstream.QuotaWindow{{Name: "5h", Used: 100, Limit: 100, ResetsAt: &resets}}, Error: ""},
+		upstream.Quota{ProviderID: manual.ID, CredentialID: manual.Credentials[0].ID, ReadAt: &now,
+			Balance: new(42.5), Currency: "USD", Estimated: true, LowBalance: new(100.0)},
+	)
+	w := httptest.NewRecorder()
+	prom.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	got := w.Body.String()
+	for _, want := range []string{
+		`weir_quota_window_used_ratio{credential="plan",`,
+		`weir_quota_window_resets_in_seconds{credential="plan",`,
+		`weir_quota_exhausted{credential="plan",`,
+		`weir_quota_balance{credential="team",currency="USD",estimated="true",`,
+		`weir_quota_balance_low{credential="team",`,
+		`weir_quota_read_failing{credential="team",`,
+		`weir_quota_read_age_seconds{credential="team",`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %s in\n%s", want, got)
+		}
+	}
+	for line := range strings.SplitSeq(got, "\n") {
+		switch {
+		case strings.HasPrefix(line, `weir_quota_exhausted{credential="plan"`) && !strings.HasSuffix(line, " 1"),
+			strings.HasPrefix(line, `weir_quota_balance_low{credential="team"`) && !strings.HasSuffix(line, " 1"),
+			strings.HasPrefix(line, `weir_quota_window_used_ratio{credential="plan"`) && (!strings.HasSuffix(line, " 1") || !strings.Contains(line, `plan="pro"`)):
+			t.Errorf("unexpected %s", line)
+		}
 	}
 }

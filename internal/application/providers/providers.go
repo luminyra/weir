@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"uuid"
 
 	"github.com/luminyra/writ"
@@ -50,12 +51,22 @@ type Service struct {
 	Clients func(proxy string) (*http.Client, error)
 	// ProxyTrace is the page proxy tests fetch; empty uses [ProxyTrace].
 	ProxyTrace string
+	// Now is the clock that stamps credential balances; nil is
+	// time.Now.
+	Now func() time.Time
 	// Layers are the outermost layers of every command, such as
 	// otelwrit's middleware and writ.Log; nil adds none.
 	Layers []writ.Layer
 
 	once sync.Once
 	cmd  commands
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
 }
 
 type commands struct {

@@ -1,7 +1,7 @@
 import { type FormError, isNumber, rowId } from "./kv.ts";
 
 // The quota readers weir has; "" keeps the preset's, "off" reads none.
-export const quotaKinds = ["", "off", "deepseek", "moonshot", "openrouter", "siliconflow", "minimax", "sub2api", "json"] as const;
+export const quotaKinds = ["", "off", "deepseek", "moonshot", "openrouter", "siliconflow", "minimax", "grok", "zhipu", "kimi", "sub2api", "newapi", "json"] as const;
 export type QuotaKind = (typeof quotaKinds)[number];
 
 export interface WindowDraft {

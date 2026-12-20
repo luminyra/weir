@@ -204,6 +204,16 @@ export interface Credential {
   // while it is over the cap.
   spent?: string;
   capped_until?: string;
+  balance?: Balance;
+}
+
+// Balance is what an admin says a credential's account had left at since,
+// in USD or CNY; weir subtracts what the credential spends from then on.
+export interface Balance {
+  amount: string;
+  currency?: string;
+  low?: string;
+  since?: string;
 }
 
 // SpendCap stops a credential once it has spent amount (USD) in window:
@@ -444,7 +454,13 @@ export interface Quota {
   windows?: QuotaWindow[];
   balance?: number;
   currency?: string;
+  // estimated: the balance is an admin's less the spending since.
+  estimated?: boolean;
+  low_balance?: number;
+  // plan is the subscription the vendor names, such as plus or max.
+  plan?: string;
   exhausted?: boolean;
+  rests_until?: string;
   read_at?: string;
   error?: string;
 }

@@ -22,6 +22,9 @@ type quotaPO struct {
 	Balance      *float64                          `db:"balance"`
 	Currency     string                            `db:"currency"`
 	Available    *bool                             `db:"available"`
+	Estimated    bool                              `db:"estimated"`
+	LowBalance   *float64                          `db:"low_balance"`
+	Plan         string                            `db:"plan"`
 	ReadAt       *time.Time                        `db:"read_at"`
 	Error        string                            `db:"error"`
 	ErrorAt      *time.Time                        `db:"error_at"`
@@ -47,17 +50,19 @@ func (s *Store) SaveQuota(ctx context.Context, q upstream.Quota) error {
 	}
 	_, err = s.db.Exec(ctx, `
 WITH up AS (
-    INSERT INTO provider_quotas (credential_id, provider_id, windows, balance, currency, available, read_at, error, error_at)
-    SELECT @credential_id, @provider_id, @windows, @balance, @currency, @available, @read_at, @error, @error_at
+    INSERT INTO provider_quotas (credential_id, provider_id, windows, balance, currency, available, estimated, low_balance, plan, read_at, error, error_at)
+    SELECT @credential_id, @provider_id, @windows, @balance, @currency, @available, @estimated, @low_balance, @plan, @read_at, @error, @error_at
     WHERE EXISTS (SELECT 1 FROM providers WHERE id = @provider_id)
     ON CONFLICT (credential_id) DO UPDATE SET provider_id = EXCLUDED.provider_id, windows = EXCLUDED.windows,
         balance = EXCLUDED.balance, currency = EXCLUDED.currency, available = EXCLUDED.available,
+        estimated = EXCLUDED.estimated, low_balance = EXCLUDED.low_balance, plan = EXCLUDED.plan,
         read_at = EXCLUDED.read_at, error = EXCLUDED.error, error_at = EXCLUDED.error_at
     RETURNING 1
 )
 SELECT pg_notify('`+QuotaChannel+`', @payload) FROM up`,
 		cask.Args{"credential_id": q.CredentialID, "provider_id": q.ProviderID, "windows": cask.JSON[[]upstream.QuotaWindow]{V: windows},
-			"balance": q.Balance, "currency": q.Currency, "available": q.Available, "read_at": utc(q.ReadAt),
+			"balance": q.Balance, "currency": q.Currency, "available": q.Available,
+			"estimated": q.Estimated, "low_balance": q.LowBalance, "plan": q.Plan, "read_at": utc(q.ReadAt),
 			"error": q.Error, "error_at": utc(q.ErrorAt), "payload": string(payload)})
 	return err
 }
@@ -71,7 +76,7 @@ func (s *Store) Quotas(ctx context.Context) ([]upstream.Quota, error) {
 	out := make([]upstream.Quota, len(rows))
 	for i, r := range rows {
 		out[i] = upstream.Quota{ProviderID: r.ProviderID, CredentialID: r.CredentialID, Windows: r.Windows.V, Balance: r.Balance,
-			Currency: r.Currency, Available: r.Available, ReadAt: r.ReadAt, Error: r.Error, ErrorAt: r.ErrorAt}
+			Currency: r.Currency, Available: r.Available, Estimated: r.Estimated, LowBalance: r.LowBalance, Plan: r.Plan, ReadAt: r.ReadAt, Error: r.Error, ErrorAt: r.ErrorAt}
 	}
 	return out, nil
 }

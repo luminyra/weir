@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+The schema changes in place (pre-1.0, one `0001_init.sql`): `provider_credentials.balance`, and `provider_quotas.estimated`, `low_balance` and `plan`. Recreate the database of an instance that ran an earlier version.
+
+### Added
+
+- Subscription usage: the `grok` quota reader, on by default for the `grok-oauth` preset, reads a Grok subscription's credit use in its period, its renewal and tier; the `zhipu` reader reads a GLM Coding Plan's five-hour, weekly and monthly tool allowances (Zhipu and Z.ai); the `kimi` reader reads a Kimi Code plan's windows.
+- ChatGPT plan windows from the `x-codex-*` headers of every answer: for Codex clients signed in with ChatGPT, by member and account in each instance, and passed on to the Codex client; for linked ChatGPT plans, as the credential's quota, saved for every instance, so that a spent window rests the credential until it renews. Both alert like a quota read, at most once a minute an account.
+- The `newapi` quota reader: a new-api or one-api relay key's limit less its use, as a dollar balance.
+- Balances set by hand: a credential's `balance` (`{"amount", "currency", "low"}`, USD or CNY) for vendors whose balance weir cannot read, such as OpenAI and Anthropic API keys; weir subtracts the credential's spending since from the usage log, shows the estimate with source `manual`, and sends `provider.balance_low` under `low`. An estimate never rests a credential. The console sets it from a credential's menu.
+- Quota metrics: `weir_quota_window_used_ratio`, `weir_quota_window_resets_in_seconds`, `weir_quota_balance`, `weir_quota_balance_low`, `weir_quota_exhausted`, `weir_quota_read_failing` and `weir_quota_read_age_seconds`, a Quotas and balances row in the Grafana dashboard, and the `WeirQuotaWindowHigh`, `WeirQuotaExhausted`, `WeirBalanceLow` and `WeirQuotaReadFailing` alert rules.
+- Quotas show the vendor's `plan`, whether a balance is `estimated`, and its `low_balance`.
+
+### Changed
+
+- `provider.balance_low` says when a balance is an estimate and carries `estimated` in its data.
+
 ## [0.22.1] - 2026-12-21
 
 Released as `v0.22.1`. The schema is unchanged.

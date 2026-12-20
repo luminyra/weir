@@ -40,6 +40,14 @@ func (h createProvider) Handle(ctx context.Context, in CreateProvider) (upstream
 		if c.Disabled {
 			c.DisabledBy = upstream.DisabledAdmin
 		}
+		if c.Balance != nil {
+			b := *c.Balance
+			if err := b.Validate(); err != nil {
+				return upstream.Provider{}, err
+			}
+			b.Stamp(nil, h.s.now())
+			c.Balance = &b
+		}
 	}
 	if err := h.s.check(&p); err != nil {
 		return upstream.Provider{}, err

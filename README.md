@@ -11,7 +11,7 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 - rewrite rules on routes and providers that set, default, cap or remove members of the upstream request and its headers, and prompt cache breakpoints marked on Anthropic requests that have none;
 - providers from built-in presets (Anthropic, OpenAI, Gemini, DeepSeek, Moonshot, Zhipu, Bailian, MiniMax, Volcengine, SiliconFlow, OpenRouter, xAI, Mistral, Groq, Ollama, Voyage AI, Jina AI, Cohere, Tencent TokenHub, Baidu Qianfan, iFlytek Spark), the cloud platforms (Claude and Gemini on Vertex AI, Claude on Amazon Bedrock, Azure OpenAI) or any OpenAI- or Anthropic-compatible endpoint, each with a pool of credentials sealed in the database;
 - per-credential concurrency limits across replicas, cooldowns from provider rate-limit headers, outlier ejection, and credentials turned off when a provider refuses them;
-- balances and plan allowance windows read from the vendors' usage endpoints, or any relay's through JSON paths, so that a spent credential rests until its window renews and low balances alert;
+- balances and plan allowance windows read from the vendors' usage endpoints, subscription windows (ChatGPT through Codex, Grok, GLM Coding Plan, Kimi Code, MiniMax), new-api and sub2api relays or any relay's through JSON paths, and balances an admin sets for vendors that tell none, so that a spent credential rests until its window renews, low balances alert, and Prometheus gauges and alert rules watch them;
 - spending limits per application, key, member and project, by day, week, month or a rolling window, reserved before a request and settled at its real cost ([toll](https://github.com/luminyra/toll)), and requests and tokens per minute per key;
 - shared concurrency limits per application, member and key, with the rejecting scope shown in recent requests;
 - a usage log of every request with tokens, cost and latency, and Prometheus metrics;
@@ -693,11 +693,15 @@ Many upstreams sold as plans or prepaid accounts say what a key has left: a bala
 | `openrouter` | the key's credit limit as a window (`total`, or `daily`, `weekly`, `monthly` renewing at the next UTC day, Monday or month) and each of its `budgets` with their `resets_at` ([Get current API key](https://openrouter.ai/docs/api-reference/api-keys/get-current-key)) | `GET …/api/v1/key` |
 | `siliconflow` | `totalBalance` ([Get user info](https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info)) | `GET …/v1/user/info` |
 | `minimax` | the Token Plan's five-hour and weekly windows, in percent ([usage rules, API query](https://platform.minimax.io/docs/m-plan/usage-rules)); needs the plan's key | `GET https://api.minimax.cn/backend/account/token_plan/remains_percent`, `api.minimax.io` for a provider on `minimax.io` |
+| `grok` | a Grok subscription's share of credits used in its period (`week`, `month`), when it renews, its tier as `plan`, and a prepaid balance; the Grok CLI's own reading, which xAI does not document | `GET https://cli-chat-proxy.grok.com/v1/billing?format=credits` |
+| `zhipu` | a GLM Coding Plan's `5h` and `week` prompt allowances and its monthly tool calls (`tools month`), its level as `plan`; the endpoint Zhipu's own coding tools read ([ZCode](https://github.com/zai-org/ZCode)), with the key sent bare | `GET https://open.bigmodel.cn/api/monitor/usage/quota/limit`, `api.z.ai` for a provider on it |
+| `kimi` | a Kimi Code plan's `5h`, `week` and `month` windows, as the official [Kimi CLI](https://github.com/MoonshotAI/kimi-cli) reads them | `GET https://api.kimi.com/coding/v1/usages` |
 | `sub2api` | a [sub2api](https://github.com/Wei-Shaw/sub2api) relay key's quota, 5-hour, daily and weekly limits, a subscription's daily, weekly and monthly limits, or a wallet balance | `GET …/v1/usage` |
+| `newapi` | a [new-api](https://github.com/QuantumNous/new-api) or one-api relay key's limit less what it used, as its balance in dollars; a key without a limit has none | `GET …/v1/dashboard/billing/subscription` and `…/usage` |
 | `json` | any JSON endpoint, through paths | `url`, required |
 | `off` | nothing, turning off the preset's reader | |
 
-The `deepseek`, `moonshot`, `siliconflow` and `openrouter` presets read their quota without being asked; set `quota` to `{"kind":"off"}` to stop it. Other readers are set on the provider:
+The `deepseek`, `moonshot`, `siliconflow`, `openrouter` and `grok-oauth` presets read their quota without being asked; set `quota` to `{"kind":"off"}` to stop it. Other readers are set on the provider, such as `quota='{"kind":"zhipu"}'` on a provider of a GLM Coding Plan key. A plan sold for one person's use in the vendor's own coding tools may not allow a shared gateway; check its terms before routing a team through it.
 
 ```sh
 weir admin providers update minimax quota='{"kind":"minimax","low_balance":0}'
@@ -722,6 +726,32 @@ One instance reads, holding the `quota` lease like the prober: every `quota.inte
 Ties go by weight, as `weighted` does. Spent credentials rest and are not ranked at all. Priorities play no part.
 
 `weir admin providers quota [NAME]` shows each credential's windows, balance, last read and error, and whether it rests and until when; `weir admin providers quota NAME refresh` reads them now.
+
+### Subscriptions
+
+What weir can tell of a subscription depends on what the vendor lets a program read:
+
+| Subscription | What weir shows | How |
+| --- | --- | --- |
+| ChatGPT plan through [Codex with ChatGPT sign-in](#codex-with-chatgpt-sign-in) | the plan's five-hour and weekly windows used and when they renew, and credits left, for each member's ChatGPT account | the `x-codex-*` headers ChatGPT's Codex backend puts on every answer, which weir also passes on to the Codex client for its status |
+| [Linked ChatGPT plan](#linking-a-chatgpt-plan-in-the-browser) | the same windows, if the answers carry those headers | OpenAI offers this sign-in no usage API and asks apps to link to [ChatGPT's usage page](https://chatgpt.com/settings/usage) instead |
+| [Grok subscription](#linking-a-grok-subscription-by-device-sign-in) | the share of credits used in the period, its renewal and tier | the `grok` reader, by default |
+| GLM Coding Plan, Kimi Code, MiniMax Token Plan | their windows | the `zhipu`, `kimi` and `minimax` readers |
+| [Claude organization linked for billing](#linking-a-claude-organization-in-the-browser) | nothing read: Claude Platform shows an app neither the organization's spend nor its cap | set a [balance by hand](#balances-set-by-hand) if the organization prepays |
+| Claude Pro, Max or Team subscriptions | not supported | Anthropic permits their sign-in only in Claude Code and Anthropic's own apps and does not allow a gateway to route requests through those credentials; use API keys or a linked organization |
+
+Windows that answers carry are read with every answer; weir keeps those of a stored credential in the database, once a minute, so that every instance sees them and a spent window rests the credential until it renews, and those of a Codex client's own account in each instance's memory, for the quota view, the gauges and alerts, named by member and the start of the account ID. Either alerts like a read, at most once a minute an account. `weir admin providers quota codex` lists the accounts this instance has seen.
+
+### Balances set by hand
+
+Some vendors tell no program what an account has left: OpenAI and Anthropic API keys, Gemini, Mistral, Groq and the cloud platforms among them. For those, an admin sets a credential's `balance` to what the vendor's console shows now, and weir counts down from it: every quota round it subtracts the cost of the credential's requests since then, summed from `usage_logs` at the credential's `price_rate`, converting dollars to yuan at `pricing.cny_per_usd` for a balance in `CNY`.
+
+```sh
+weir admin providers credentials openai update default balance='{"amount":"120","currency":"USD","low":"20"}'
+weir admin providers credentials openai update default balance=null   # stop counting
+```
+
+`balance` is `{"amount", "currency", "low"}`: the amount, a decimal string not below zero; `USD` (the default) or `CNY`; and the estimate under which `provider.balance_low` alerts, at most once a day. weir stamps `since` when the amount or currency changes, so after a top-up set the new balance again; changing only `low` keeps counting. The credential then shows in `weir admin providers quota` and on the dashboard with its estimate, `estimated: true` and source `manual`, beside the vendor's own reader if the provider has one; a reader's balance takes precedence over the estimate. An estimate is only as good as weir's prices, and requests that did not go through weir are not counted, so an estimate at or under zero alerts but never rests the credential; use a `spend_cap` to stop spending.
 
 ## Applications and model grants
 
@@ -841,7 +871,7 @@ weir posts alerts to webhooks through a hail queue in PostgreSQL, retried with b
 | `key.expiring` | a key expires within `alerts.key_expiry_warning`, once per expiry |
 | `catalog.changed` | a catalog sync added, removed or repriced models, with `catalog.alert` |
 | `provider.quota_low` | a read found a credential's allowance window used to `alerts.quota_threshold` or more, once per window and renewal |
-| `provider.balance_low` | a read found a credential's balance under its quota's `low_balance`, at most once a day |
+| `provider.balance_low` | a read found a credential's balance under its quota's `low_balance`, or an admin's estimated balance under its `low`, at most once a day |
 | `credential.spend_capped` | a credential reached its `spend_cap`, once per renewal of its window |
 | `proxy.down` | a pool proxy failed two background tests in a row; names the proxy, the error and the providers that stop taking requests, once per outage |
 | `proxy.recovered` | a pool proxy that was down passed a test; its providers take requests again |
@@ -867,7 +897,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/routes/{id}/status` | GET: each target and credential of the route as this instance sees it: `available`, `cooling_until`, `rate_limited`, and the measured `ttft_ms`, `tokens_per_second`, `samples` and `measured_at` |
 | `/admin/quota`, `/admin/providers/{id}/quota` | GET: the quota of each credential of every provider with a quota source, or of one: `source`, `windows` (`name`, `used`, `limit`, `unit`, `resets_at`, `span`), `balance`, `currency`, `available`, `read_at`, `error`, `error_at`, `exhausted` and `rests_until` |
 | `/admin/providers/{id}/quota/refresh` | POST: reads the provider's quotas now and shows them |
-| `/admin/providers/{id}/credentials` | GET, POST `{"label", "secret", "weight", "disabled", "max_concurrency", "min_interval_ms", "search_min_interval_ms", "price_rate", "spend_cap"}`; `/{cred}` GET, PATCH, DELETE; `{cred}` is an ID or a label; not paged. Credentials with a spend cap show the read-only `spent` and, while capped, `capped_until` |
+| `/admin/providers/{id}/credentials` | GET, POST `{"label", "secret", "weight", "disabled", "max_concurrency", "min_interval_ms", "search_min_interval_ms", "price_rate", "spend_cap", "balance"}`; `/{cred}` GET, PATCH, DELETE; `{cred}` is an ID or a label; not paged. Credentials with a spend cap show the read-only `spent` and, while capped, `capped_until` |
 | `/admin/models`, `/admin/models/{name}` | GET; PUT replaces `{"price", "context_window", "max_output_tokens"}`, PATCH changes the members it names, DELETE |
 | `/admin/models/unpriced` | GET: route targets whose models have no price |
 | `/admin/alerts`, `/admin/alerts/{id}` | GET, POST; GET, PATCH, DELETE |
@@ -969,8 +999,15 @@ Logs are JSON or text on standard error (`log.level`, `log.format`), with creden
 | `weir_probes_total` | `provider`, `kind`, `result` | probes of providers, credentials and targets out of service; `kind` is `provider`, `credential` or `target` |
 | `weir_target_ttft_seconds` | `provider`, `model` | this instance's moving average of a target's time to first token, which `fastest` ranks by |
 | `weir_target_output_tokens_per_second` | `provider`, `model` | this instance's moving average of a target's output speed in streamed replies |
+| `weir_quota_window_used_ratio` | `provider`, `credential`, `window`, `plan` | the share of an allowance window used, 0 to 1 or more, such as a plan's `5h` and `week`, as the quota reader last read it |
+| `weir_quota_window_resets_in_seconds` | `provider`, `credential`, `window` | seconds until the window renews |
+| `weir_quota_balance` | `provider`, `credential`, `currency`, `estimated` | the balance a reader read, or with `estimated="true"` an [admin's balance](#balances-set-by-hand) less the spending since |
+| `weir_quota_balance_low` | `provider`, `credential` | 1 while the balance is under its low mark, else 0 |
+| `weir_quota_exhausted` | `provider`, `credential` | 1 while the credential rests on a spent quota, else 0 |
+| `weir_quota_read_failing` | `provider`, `credential`, `source` | 1 while the last quota read failed, else 0 |
+| `weir_quota_read_age_seconds` | `provider`, `credential`, `source` | seconds since the last successful read |
 
-[deploy/grafana/weir-dashboard.json](deploy/grafana/weir-dashboard.json) is a Grafana dashboard over them: traffic by route, provider, member and API, errors, latency and time to first byte percentiles, the speeds `fastest` measured, tokens, cost by provider, member, model and project, and provider health, with data source, provider, model and member variables. Import it in Grafana under Dashboards, New, Import. [deploy/prometheus/weir-alerts.yaml](deploy/prometheus/weir-alerts.yaml) holds alerting rules: an instance down, a high error ratio, a route with no provider, a provider or credential left off, a provider failing, long rate limits, a slow first byte, failing probes and an hourly spending threshold; add it to `rule_files` and tune the thresholds. `go test ./deploy` checks that both parse and query only metrics weir exports.
+[deploy/grafana/weir-dashboard.json](deploy/grafana/weir-dashboard.json) is a Grafana dashboard over them: traffic by route, provider, member and API, errors, latency and time to first byte percentiles, the speeds `fastest` measured, tokens, cost by provider, member, model and project, provider health, and quotas and balances: plan windows used and when they renew, balances and estimates, credentials resting on a spent quota and failing reads, with data source, provider, model and member variables. Import it in Grafana under Dashboards, New, Import. [deploy/prometheus/weir-alerts.yaml](deploy/prometheus/weir-alerts.yaml) holds alerting rules: an instance down, a high error ratio, a route with no provider, a provider or credential left off, a provider failing, long rate limits, a slow first byte, failing probes, an hourly spending threshold, a plan window at 90%, a spent quota, a balance under its low mark and a quota read failing for half an hour; add it to `rule_files` and tune the thresholds. `go test ./deploy` checks that both parse and query only metrics weir exports.
 
 The GenAI metrics of the OpenTelemetry conventions, such as `gen_ai.client.token.usage`, are not recorded: the token, cost and latency metrics above carry the same measurements with the route, member and credential labels the dashboard uses, and recording both would double the series.
 

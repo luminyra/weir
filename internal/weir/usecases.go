@@ -85,6 +85,7 @@ func registerUseCases(root *ioc.Container) {
 		return c.Need[*inference.Router]().NewQuotaPoller(inference.QuotaOptions{
 			Interval: cfg.Quota.Interval, Refresh: cfg.Quota.Refresh, Timeout: cfg.Quota.Timeout,
 			Save: st.SaveQuota, Read: c.Need[*compose.Services]().Watch.QuotaRead, Lease: lease.claim, Release: lease.release,
+			Spend: st, CNYPerUSD: c.Need[*pricing.Prices]().CNYPerUSD, Auth: quotaAuth(cfg, st),
 		}), nil
 	})
 	// Sums the spending of the credentials with a spend cap, in each

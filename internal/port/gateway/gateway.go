@@ -69,6 +69,13 @@ type Options struct {
 	Wire     inference.Wire
 	Recorder Recorder
 	Disabler Disabler
+	// SaveQuota records, for every instance, the plan quota a linked
+	// credential's answers carry in their headers; nil keeps it here.
+	SaveQuota func(ctx context.Context, q upstream.Quota) error
+	// QuotaRead is called, at most once a minute an account, with a plan
+	// quota answers carried, as the quota poller calls it after a read,
+	// such as to alert.
+	QuotaRead func(ctx context.Context, src upstream.QuotaSource, prev, cur upstream.Quota)
 	// Budget enforces spending limits; nil enforces none.
 	Budget Budget
 	// OnSpend, when set, is called in its own goroutine after a request's
@@ -151,6 +158,7 @@ type Gateway struct {
 	o        Options
 	router   *inference.Router
 	health   *inference.Health
+	observer planObserver
 	keys     *memo.Cache[string, *access.Key]
 	verifier *seal.APIKeyVerifier
 	retries  *resil.RetryBudget

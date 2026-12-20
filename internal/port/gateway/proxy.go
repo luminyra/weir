@@ -377,6 +377,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			if state := a.Response.Header.Get("X-Codex-Turn-State"); state != "" {
 				w.Header().Set("X-Codex-Turn-State", state)
 			}
+			copyCodexHeaders(w.Header(), a.Response.Header)
+		}
+		if codex || s.cand.Up.Preset == upstream.PresetChatGPT {
+			g.observePlan(s.ctx, s.cand, p, r.Header.Get("ChatGPT-Account-ID"), a.Response.Header)
 		}
 		from := s.errorDialect
 		if !stream {

@@ -58,7 +58,7 @@ type QuotaReader interface {
 	// from; ok is false for a provider without one.
 	Source(p *upstream.Provider, endpoints map[string]upstream.Endpoint) (src upstream.QuotaSource, url string, ok bool)
 	// Read reads one credential's quota with the provider's client.
-	Read(ctx context.Context, client *http.Client, src upstream.QuotaSource, url, secret string, now time.Time) (upstream.Quota, error)
+	Read(ctx context.Context, client *http.Client, src upstream.QuotaSource, url string, auth upstream.QuotaAuth, now time.Time) (upstream.Quota, error)
 }
 
 // AffinityStore shares which target last served each session of an

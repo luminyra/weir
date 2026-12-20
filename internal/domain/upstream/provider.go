@@ -255,6 +255,9 @@ type Credential struct {
 	// SpendCap rests the credential once what it spent in its window
 	// reaches an amount; nil has no cap.
 	SpendCap *SpendCap `json:"spend_cap,omitempty"`
+	// Balance is what an admin says the credential's account had left,
+	// for a vendor whose balance weir cannot read; nil has none.
+	Balance *Balance `json:"balance,omitempty"`
 	// Spent is what the credential spent in its cap's current window, as
 	// the gateway last summed it; read only, set when it has a cap.
 	Spent string `json:"spent,omitempty"`
@@ -300,6 +303,11 @@ func (c *Credential) Validate() error {
 	c.PriceRate = rate
 	if c.SpendCap != nil {
 		if err := c.SpendCap.Validate(); err != nil {
+			return err
+		}
+	}
+	if c.Balance != nil {
+		if err := c.Balance.Validate(); err != nil {
 			return err
 		}
 	}

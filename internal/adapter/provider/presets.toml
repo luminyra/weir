@@ -153,6 +153,8 @@ name = "Grok subscription (device authorization)"
 endpoints.openai = "https://cli-chat-proxy.grok.com/v1"
 endpoints.responses = "https://cli-chat-proxy.grok.com/v1"
 web_search.responses = "xai"
+# The subscription's credit use in its period, as the Grok CLI reads it.
+quota = "grok"
 
 [[presets]]
 id = "mistral"

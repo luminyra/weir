@@ -513,7 +513,21 @@
     "searchIntervalOf": "Search interval of {{label}}",
     "proxyDownTitle": "Proxy {{name}} is down",
     "proxyDownBody": "This provider takes no requests until the proxy is back; it resumes on its own.",
-    "proxyDownState": "Proxy down"
+    "proxyDownState": "Proxy down",
+    "editBalance": "Set balance…",
+    "balanceOf": "Balance of {{label}}",
+    "balanceNote": "For a vendor whose balance weir cannot read, such as an OpenAI or Anthropic API key: enter what the account has now. weir subtracts what this credential spends from then on, at its price rate, and shows the rest as an estimate. Set it again after a top-up.",
+    "balanceAmount": "Balance now",
+    "currency": "Currency",
+    "lowBalance": "Alert below",
+    "lowBalanceNote": "Sends provider.balance_low once a day while the estimate is under it.",
+    "balanceSince": "Counting spending since {{when}}.",
+    "removeBalance": "Remove balance",
+    "balanceRemoved": "Balance removed",
+    "estimated": "Estimated",
+    "plan": "Plan {{plan}}",
+    "lowMark": "under {{value}}",
+    "restsUntil": "Resting until {{when}}"
   },
   "proxies": {
     "description": "Upstream proxies that providers choose from. Change one here and every provider that uses it goes through the new address on the next reload. Passwords are sealed in the database and never shown again. Each proxy is checked in the background. Two failed checks in a row mark it down and its providers stop taking requests; one successful check brings them back.",
@@ -1100,7 +1114,11 @@
       "siliconflow": "SiliconFlow balance",
       "minimax": "MiniMax Token Plan",
       "sub2api": "sub2api relay",
-      "json": "Custom JSON endpoint"
+      "json": "Custom JSON endpoint",
+      "grok": "Grok subscription credits",
+      "zhipu": "GLM Coding Plan (Zhipu / Z.ai)",
+      "kimi": "Kimi Code plan",
+      "newapi": "new-api / one-api relay"
     },
     "url": "URL",
     "urlHint": "Usually empty: derived from the provider's address.",

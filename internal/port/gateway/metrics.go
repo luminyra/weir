@@ -3,8 +3,10 @@ package gateway
 import (
 	"cmp"
 	"context"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -34,6 +36,13 @@ type Metrics struct {
 	credsOff    metric.Int64ObservableGauge
 	speedTTFT   metric.Float64ObservableGauge
 	speedTPS    metric.Float64ObservableGauge
+	quotaUsed   metric.Float64ObservableGauge
+	quotaReset  metric.Float64ObservableGauge
+	balance     metric.Float64ObservableGauge
+	balanceLow  metric.Int64ObservableGauge
+	quotaSpent  metric.Int64ObservableGauge
+	quotaFailed metric.Int64ObservableGauge
+	quotaAge    metric.Float64ObservableGauge
 }
 
 var latencyBuckets = []float64{0.1, 0.25, 0.5, 1, 2, 4, 8, 15, 30, 60, 120, 300, 600}
@@ -91,6 +100,34 @@ func NewMetrics(mp metric.MeterProvider) (*Metrics, error) {
 	}
 	if out.speedTPS, err = m.Float64ObservableGauge("weir.target.output_tokens_per_second", metric.WithUnit("{token}/s"),
 		metric.WithDescription("This instance's moving average of a target's output speed in streamed replies.")); err != nil {
+		return nil, err
+	}
+	if out.quotaUsed, err = m.Float64ObservableGauge("weir.quota.window.used_ratio", metric.WithUnit("1"),
+		metric.WithDescription("Share of a credential's allowance window used, 0 to 1, as its quota reader last read it, by provider, credential, window and plan.")); err != nil {
+		return nil, err
+	}
+	if out.quotaReset, err = m.Float64ObservableGauge("weir.quota.window.resets_in", metric.WithUnit("s"),
+		metric.WithDescription("Seconds until a credential's allowance window renews, by provider, credential and window.")); err != nil {
+		return nil, err
+	}
+	if out.balance, err = m.Float64ObservableGauge("weir.quota.balance", metric.WithUnit("{currency}"),
+		metric.WithDescription("A credential's balance as its quota reader last read it, or as weir estimates it from an admin's balance, by provider, credential, currency and estimated.")); err != nil {
+		return nil, err
+	}
+	if out.balanceLow, err = m.Int64ObservableGauge("weir.quota.balance.low", metric.WithUnit("{credential}"),
+		metric.WithDescription("1 while a credential's balance is under its low mark, else 0, by provider and credential.")); err != nil {
+		return nil, err
+	}
+	if out.quotaSpent, err = m.Int64ObservableGauge("weir.quota.exhausted", metric.WithUnit("{credential}"),
+		metric.WithDescription("1 while a credential rests because its quota is spent, else 0, by provider and credential.")); err != nil {
+		return nil, err
+	}
+	if out.quotaFailed, err = m.Int64ObservableGauge("weir.quota.read.failing", metric.WithUnit("{credential}"),
+		metric.WithDescription("1 while a credential's last quota read failed, else 0, by provider, credential and source.")); err != nil {
+		return nil, err
+	}
+	if out.quotaAge, err = m.Float64ObservableGauge("weir.quota.read.age", metric.WithUnit("s"),
+		metric.WithDescription("Seconds since a credential's quota was last read successfully, by provider, credential and source.")); err != nil {
 		return nil, err
 	}
 	if out.probes, err = m.Int64Counter("weir.probes", metric.WithUnit("{probe}"), metric.WithDescription("Probes of providers and credentials turned off and targets cooling down, by provider, kind and result.")); err != nil {
@@ -250,7 +287,53 @@ func (m *Metrics) observe(g *Gateway) error {
 				o.ObserveFloat64(m.speedTPS, sp.TPS, attrs)
 			}
 		}
+		m.observeQuotas(o, g.router.Quotas(""), time.Now())
 		return nil
-	}, m.unavailable, m.disabled, m.credsOff, m.speedTTFT, m.speedTPS)
+	}, m.unavailable, m.disabled, m.credsOff, m.speedTTFT, m.speedTPS,
+		m.quotaUsed, m.quotaReset, m.balance, m.balanceLow, m.quotaSpent, m.quotaFailed, m.quotaAge)
 	return err
+}
+
+// observeQuotas reports the quota gauges of each credential with a quota
+// source or an admin's balance.
+func (m *Metrics) observeQuotas(o metric.Observer, qs []inference.QuotaStatus, now time.Time) {
+	for _, s := range qs {
+		who := []attribute.KeyValue{attribute.String("provider", s.Provider), attribute.String("credential", s.Credential)}
+		src := metric.WithAttributes(append(who, attribute.String("source", s.Source))...)
+		failing := int64(0)
+		if s.Error != "" {
+			failing = 1
+		}
+		o.ObserveInt64(m.quotaFailed, failing, src)
+		if s.ReadAt != nil {
+			o.ObserveFloat64(m.quotaAge, max(now.Sub(*s.ReadAt).Seconds(), 0), src)
+		}
+		if s.ReadAt == nil {
+			continue // never read: nothing to tell yet
+		}
+		spent := int64(0)
+		if s.Exhausted {
+			spent = 1
+		}
+		o.ObserveInt64(m.quotaSpent, spent, metric.WithAttributes(who...))
+		for _, w := range s.Windows {
+			if w.Limit <= 0 {
+				continue
+			}
+			attrs := append(slices.Clone(who), attribute.String("window", w.Name))
+			o.ObserveFloat64(m.quotaUsed, w.Share(), metric.WithAttributes(append(attrs, attribute.String("plan", s.Plan))...))
+			if w.ResetsAt != nil {
+				o.ObserveFloat64(m.quotaReset, max(w.ResetsAt.Sub(now).Seconds(), 0), metric.WithAttributes(attrs...))
+			}
+		}
+		if s.Balance != nil {
+			o.ObserveFloat64(m.balance, *s.Balance, metric.WithAttributes(append(slices.Clone(who),
+				attribute.String("currency", s.Currency), attribute.Bool("estimated", s.Estimated))...))
+			low := int64(0)
+			if s.LowBalance != nil && *s.Balance < *s.LowBalance {
+				low = 1
+			}
+			o.ObserveInt64(m.balanceLow, low, metric.WithAttributes(who...))
+		}
+	}
 }

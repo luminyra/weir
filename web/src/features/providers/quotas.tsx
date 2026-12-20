@@ -33,7 +33,10 @@ export function Quotas({ name, path, quotas }: { name: string; path: string; quo
           {quotas.map((q) => (
             <li key={q.credential_id ?? q.credential} className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate font-medium">{q.credential}</span>
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="truncate font-medium">{q.credential}</span>
+                  {q.plan && <Badge variant="outline">{t("providers.plan", { plan: q.plan })}</Badge>}
+                </span>
                 {q.error ? <Badge variant="destructive">{t("overview.readFailed")}</Badge> : q.exhausted ? <Badge variant="destructive">{t("common.spent")}</Badge> : <Badge variant="success">{t("providers.available")}</Badge>}
               </div>
               {q.error && <p className="line-clamp-3 text-xs break-words text-destructive">{q.error}</p>}
@@ -45,7 +48,16 @@ export function Quotas({ name, path, quotas }: { name: string; path: string; quo
                   </MeterLabel>
                 </Meter>
               ))}
-              {q.balance !== undefined && <span className="text-sm tabular-nums">{t("providers.balance", { value: `${q.balance.toLocaleString()} ${q.currency ?? ""}`.trim() })}</span>}
+              {q.balance !== undefined && (
+                <span className="flex flex-wrap items-center gap-2 text-sm tabular-nums">
+                  <span className={q.low_balance !== undefined && q.balance < q.low_balance ? "text-destructive" : undefined}>
+                    {t("providers.balance", { value: `${q.balance.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${q.currency ?? ""}`.trim() })}
+                  </span>
+                  {q.estimated && <Badge variant="outline">{t("providers.estimated")}</Badge>}
+                  {q.low_balance !== undefined && <span className="text-xs text-muted-foreground">{t("providers.lowMark", { value: q.low_balance.toLocaleString() })}</span>}
+                </span>
+              )}
+              {q.rests_until && <span className="text-xs text-destructive">{t("providers.restsUntil", { when: relative(q.rests_until) })}</span>}
               {q.read_at && (
                 <span className="text-xs text-muted-foreground">
                   {t("providers.readAgo")} <When value={q.read_at} ago />

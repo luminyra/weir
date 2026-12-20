@@ -92,12 +92,18 @@ func QuotaLowEvent(provider, credential, window string, percent int, used, limit
 }
 
 // BalanceLowEvent tells that a credential's balance fell below a
-// threshold, at most once a day.
-func BalanceLowEvent(provider, credential string, balance, threshold float64, currency string, day string) Event {
+// threshold, at most once a day. estimated says the balance is an
+// admin's less what weir counted spent since.
+func BalanceLowEvent(provider, credential string, balance, threshold float64, currency string, estimated bool, day string) Event {
+	text := fmt.Sprintf("provider %s credential %s has a balance of %.2f %s, below %g", provider, credential, balance, currency, threshold)
+	if estimated {
+		text = fmt.Sprintf("provider %s credential %s has an estimated balance of %.2f %s, below %g", provider, credential, balance, currency, threshold)
+	}
 	return Event{
 		Type: BalanceLow,
-		Text: fmt.Sprintf("provider %s credential %s has a balance of %g %s, below %g", provider, credential, balance, currency, threshold),
-		Data: map[string]any{"provider": provider, "credential": credential, "balance": balance, "threshold": threshold, "currency": currency},
+		Text: text,
+		Data: map[string]any{"provider": provider, "credential": credential, "balance": balance, "threshold": threshold, "currency": currency,
+			"estimated": estimated},
 		Once: fmt.Sprintf("balance|%s|%s|%s", provider, credential, day),
 	}
 }

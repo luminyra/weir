@@ -40,11 +40,14 @@ func (h createCredential) Handle(ctx context.Context, in CreateCredential) (upst
 		c.Label = fmt.Sprintf("key-%d", len(p.Credentials)+1)
 	}
 	in.Change.apply(&c, in.By)
+	if err := in.Change.stampBalance(&c, nil, h.s.now()); err != nil {
+		return upstream.Credential{}, err
+	}
 	if err := h.s.Repo.CreateCredential(ctx, &c); err != nil {
 		return upstream.Credential{}, err
 	}
 	changes.Raise(ctx, in.By, "create", "credential", c.ID.String(), map[string]any{"provider": p.Name, "label": c.Label, "max_concurrency": c.MaxConcurrency,
 		"min_interval_ms": c.MinIntervalMillis, "search_min_interval_ms": c.SearchMinIntervalMillis,
-		"price_rate": c.PriceRate, "spend_cap": c.SpendCap})
+		"price_rate": c.PriceRate, "spend_cap": c.SpendCap, "balance": c.Balance})
 	return c, nil
 }

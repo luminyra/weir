@@ -112,3 +112,31 @@ func TestProviderModelsAndSpendCaps(t *testing.T) {
 		t.Errorf("audit lacks the new fields")
 	}
 }
+
+func TestCredentialBalance(t *testing.T) {
+	h := newHarness(t)
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/providers",
+		`{"name":"oa","preset":"openai","credentials":[{"label":"team","secret":"sk-1","balance":{"amount":"120","currency":"usd","low":"20"}}]}`))
+	r := h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/providers/oa/credentials/team", ""))
+	since := str(r.v, "balance", "since")
+	if str(r.v, "balance", "amount") != "120.00" || str(r.v, "balance", "currency") != "USD" || str(r.v, "balance", "low") != "20.00" || since == "" {
+		t.Fatalf("balance %s", r.body)
+	}
+	// Changing only the low mark keeps counting from the same moment;
+	// a new amount starts again.
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/oa/credentials/team", `{"balance":{"amount":"120","currency":"USD","low":"5"}}`))
+	if str(r.v, "balance", "since") != since || str(r.v, "balance", "low") != "5.00" {
+		t.Errorf("low mark changed the start %s", r.body)
+	}
+	time.Sleep(10 * time.Millisecond)
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/oa/credentials/team", `{"balance":"80"}`))
+	if str(r.v, "balance", "since") == since || str(r.v, "balance", "amount") != "80.00" || str(r.v, "balance", "currency") != "USD" {
+		t.Errorf("new amount %s", r.body)
+	}
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/oa/credentials/team", `{"balance":{"amount":"-1"}}`))
+	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/oa/credentials/team", `{"balance":{"amount":"1","currency":"EUR"}}`))
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/providers/oa/credentials/team", `{"balance":null}`))
+	if _, ok := r.v["balance"]; ok {
+		t.Errorf("balance not removed %s", r.body)
+	}
+}

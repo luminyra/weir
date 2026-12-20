@@ -3,6 +3,7 @@ package inference
 import (
 	"cmp"
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/toll"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
@@ -143,13 +145,35 @@ func (r *Router) Quotas(name string) []QuotaStatus {
 			continue
 		}
 		src, _, ok := r.quotaSource(up)
-		if !ok {
-			continue
-		}
 		for _, c := range Credentials(up, routing.Target{}, upstream.Endpoint{}) {
-			q, _ := r.health.quotas.get(quotaKey(c))
+			manual := c.Cred != nil && c.Cred.Balance != nil
+			q, seen := r.health.quotas.get(quotaKey(c))
+			// Only a linked ChatGPT plan's answers carry its quota; any
+			// other credential's last read is a turned-off reader's.
+			seen = seen && up.Preset == upstream.PresetChatGPT
+			if !ok && !manual && !seen {
+				continue
+			}
 			q.ProviderID, q.CredentialID, q.Provider, q.Credential = up.ID, quotaKey(c), up.Name, c.Label()
-			s := QuotaStatus{Quota: q, Source: src.Kind}
+			kind := src.Kind
+			switch {
+			case ok:
+			case manual:
+				kind = QuotaManual
+			default:
+				kind = QuotaHeaders
+			}
+			s := QuotaStatus{Quota: q, Source: kind}
+			if spent, until := q.Exhausted(now); spent {
+				s.Exhausted = true
+				if !until.IsZero() {
+					s.RestsUntil = &until
+				}
+			}
+			out = append(out, s)
+		}
+		for _, q := range r.observed.of(up.ID) {
+			s := QuotaStatus{Quota: q, Source: QuotaHeaders}
 			if spent, until := q.Exhausted(now); spent {
 				s.Exhausted = true
 				if !until.IsZero() {
@@ -160,6 +184,79 @@ func (r *Router) Quotas(name string) []QuotaStatus {
 		}
 	}
 	return out
+}
+
+// QuotaManual is the source of a credential's quota that only an
+// admin's balance gives.
+const QuotaManual = "manual"
+
+// QuotaHeaders is the source of a quota that the upstream's answers
+// carry in their headers, such as a ChatGPT plan's windows on Codex
+// responses.
+const QuotaHeaders = "headers"
+
+// observedQuotas holds the plan windows this instance saw in the answers
+// to accounts weir keeps no credential of, such as a Codex client's own
+// ChatGPT sign-in, by a key of the provider and the account.
+type observedQuotas struct {
+	mu sync.Mutex
+	m  map[uuid.UUID]upstream.Quota
+}
+
+// of lists the quotas observed of a provider, by credential label.
+func (o *observedQuotas) of(provider uuid.UUID) []upstream.Quota {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var out []upstream.Quota
+	for _, q := range o.m {
+		if q.ProviderID == provider {
+			out = append(out, q)
+		}
+	}
+	slices.SortFunc(out, func(a, b upstream.Quota) int { return strings.Compare(a.Credential, b.Credential) })
+	return out
+}
+
+// maxObserved bounds the accounts observed, dropping the least recently
+// seen first.
+const maxObserved = 1000
+
+// Observe takes a quota an upstream answer told of: of a stored
+// credential, as a read would, or of an account weir keeps no credential
+// of, keyed by its CredentialID. It returns what was known before.
+func (r *Router) Observe(q upstream.Quota) upstream.Quota {
+	if prev, stored := r.health.quotas.get(q.CredentialID); stored || r.isCredential(q.CredentialID) {
+		r.health.quotas.set(q)
+		return prev
+	}
+	o := &r.observed
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.m == nil {
+		o.m = map[uuid.UUID]upstream.Quota{}
+	}
+	prev := o.m[q.CredentialID]
+	if _, ok := o.m[q.CredentialID]; !ok && len(o.m) >= maxObserved {
+		var oldest uuid.UUID
+		var at time.Time
+		for id, v := range o.m {
+			if v.ReadAt != nil && (at.IsZero() || v.ReadAt.Before(at)) {
+				oldest, at = id, *v.ReadAt
+			}
+		}
+		delete(o.m, oldest)
+	}
+	o.m[q.CredentialID] = q
+	return prev
+}
+
+// isCredential reports whether id is a credential of the current
+// snapshot, or a provider's that sends none.
+func (r *Router) isCredential(id uuid.UUID) bool {
+	q := r.health.quotas
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.active[id]
 }
 
 // quotaSource returns a provider's quota source; none without a reader.
@@ -185,6 +282,17 @@ type QuotaOptions struct {
 	// Read, when set, is called after each read with the source and the
 	// quota before and after it, such as to alert.
 	Read func(ctx context.Context, src upstream.QuotaSource, prev, cur upstream.Quota)
+	// Spend sums what a credential spent since an admin set its balance;
+	// nil leaves admins' balances out.
+	Spend SpendReader
+	// CNYPerUSD converts spending to a balance in yuan; nil or zero
+	// uses 6.68.
+	CNYPerUSD func() float64
+	// Auth returns how to read the quota of a credential whose secret is
+	// an OAuth grant: a current access token and the headers the vendor
+	// wants, refreshing the grant when it lapses. nil reads with the
+	// secret as it is.
+	Auth func(ctx context.Context, c Candidate) (upstream.QuotaAuth, error)
 	// Lease and Release hold the lease that lets one instance at a time
 	// poll; nil polls in every instance.
 	Lease   func(ctx context.Context, ttl time.Duration) (bool, error)
@@ -280,10 +388,10 @@ func (p *QuotaPoller) read(ctx context.Context, name string, all bool) []upstrea
 		if name != "" && !strings.EqualFold(up.Name, name) {
 			continue
 		}
-		src, u, ok := p.r.quotaSource(up)
-		if !ok || up.Disabled && name == "" {
+		if up.Disabled && name == "" {
 			continue
 		}
+		src, u, ok := p.r.quotaSource(up)
 		every := p.o.Refresh
 		if d, err := time.ParseDuration(src.Interval); err == nil && d > 0 {
 			every = d
@@ -292,11 +400,32 @@ func (p *QuotaPoller) read(ctx context.Context, name string, all bool) []upstrea
 			if c.Cred != nil && c.Cred.Disabled && name == "" {
 				continue
 			}
-			prev, _ := p.r.health.quotas.get(quotaKey(c))
-			if !all && !due(prev, every, now) {
+			manual := c.Cred != nil && c.Cred.Balance != nil && p.o.Spend != nil
+			if !ok && !manual {
 				continue
 			}
-			cur := p.readOne(ctx, src, u, c, prev, now)
+			prev, _ := p.r.health.quotas.get(quotaKey(c))
+			read := ok && (all || due(prev, every, now))
+			// An admin's balance is summed every round: it is one
+			// indexed query, and spending moves it all the time.
+			if !read && !manual {
+				continue
+			}
+			cur := prev
+			if read {
+				cur = p.readOne(ctx, src, u, c, prev, now)
+			} else {
+				cur.ProviderID, cur.CredentialID, cur.Provider, cur.Credential = c.Up.ID, quotaKey(c), c.Up.Name, c.Label()
+			}
+			if ok {
+				cur.LowBalance = nil
+				if src.LowBalance > 0 {
+					cur.LowBalance = new(src.LowBalance)
+				}
+			}
+			if manual {
+				p.estimate(ctx, c, &cur, ok, now)
+			}
 			p.r.ApplyQuotas(cur)
 			if p.o.Save != nil {
 				saveCtx, cancel := context.WithTimeout(ctx, saveTimeout)
@@ -313,6 +442,51 @@ func (p *QuotaPoller) read(ctx context.Context, name string, all bool) []upstrea
 		}
 	}
 	return out
+}
+
+// estimate sets an admin's balance, less what the credential spent
+// since, on q, unless the vendor's reader gave a balance of its own.
+// Without a reader it is the whole quota, read now.
+func (p *QuotaPoller) estimate(ctx context.Context, c Candidate, q *upstream.Quota, sourced bool, now time.Time) {
+	if sourced && q.Balance != nil && !q.Estimated {
+		return
+	}
+	b := c.Cred.Balance
+	from := b.Since
+	if from.IsZero() || from.After(now) {
+		from = now
+	}
+	sumCtx, cancel := context.WithTimeout(ctx, sumTimeout)
+	// One bucket from when it was set to a second from now, so that the
+	// request that just finished counts.
+	spent, err := p.o.Spend.CredentialSpend(sumCtx, c.Up.Name, c.Label(), from, now.Sub(from)+time.Second, 1)
+	cancel()
+	if err != nil {
+		p.r.o.Logger.WarnContext(ctx, "cannot sum a credential's spending", slog.String("provider", c.Up.Name),
+			slog.String("credential", c.Label()), slog.Any("error", err))
+		if !sourced {
+			q.Error, q.ErrorAt = truncate("summing the spending: "+err.Error(), 300), &now
+		}
+		return
+	}
+	rate := 6.68
+	if p.o.CNYPerUSD != nil {
+		if r := p.o.CNYPerUSD(); r > 0 {
+			rate = r
+		}
+	}
+	var total toll.Amount
+	for _, a := range spent {
+		total += a
+	}
+	q.Balance, q.Currency, q.Estimated = new(b.Left(total, rate)), b.Currency, true
+	if low, ok := b.LowMark(); ok {
+		q.LowBalance = &low
+	}
+	if !sourced {
+		at := now
+		q.ReadAt, q.Error, q.ErrorAt, q.Available = &at, "", nil, nil
+	}
 }
 
 // due reports whether a credential last read as prev should be read at
@@ -338,7 +512,19 @@ func due(prev upstream.Quota, every time.Duration, now time.Time) bool {
 func (p *QuotaPoller) readOne(ctx context.Context, src upstream.QuotaSource, u string, c Candidate, prev upstream.Quota, now time.Time) upstream.Quota {
 	ctx, cancel := context.WithTimeout(ctx, p.o.Timeout)
 	defer cancel()
-	q, err := p.r.o.Quota.Read(ctx, c.Up.Client, src, u, c.Secret(), now)
+	auth := upstream.QuotaAuth{Token: c.Secret()}
+	var err error
+	if _, grant := upstream.ParseOAuthGrant(c.Secret()); grant {
+		if p.o.Auth == nil {
+			err = errors.New("this instance cannot use the linked account to read its quota")
+		} else {
+			auth, err = p.o.Auth(ctx, c)
+		}
+	}
+	var q upstream.Quota
+	if err == nil {
+		q, err = p.r.o.Quota.Read(ctx, c.Up.Client, src, u, auth, now)
+	}
 	if err != nil {
 		q = prev
 		q.Error, q.ErrorAt = truncate(err.Error(), 300), &now

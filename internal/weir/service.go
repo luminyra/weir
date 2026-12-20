@@ -96,6 +96,7 @@ func registerService(c *ioc.Container) {
 			MaxCooldown: g.MaxCooldown, AllowDirect: g.AllowDirect, KeyCacheTTL: g.KeyCacheTTL,
 			Cooldowns: st, CredentialSlots: st, CredentialPacer: st, CallerSlots: st, CacheTTL: g.CacheTTL, Counters: a.counters,
 			Disabler: services.Providers, LimiterConfig: c.Need[*otelresil.Metrics]().SharedLimiterConfig,
+			SaveQuota: st.SaveQuota, QuotaRead: services.Watch.QuotaRead,
 		}
 		if t := c.Need[tracker](); t.Tracker != nil {
 			opts.Budget = t.Tracker

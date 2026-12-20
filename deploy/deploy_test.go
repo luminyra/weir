@@ -28,6 +28,13 @@ var metrics = []string{
 	"weir_probes_total",
 	"weir_target_ttft_seconds",
 	"weir_target_output_tokens_per_second",
+	"weir_quota_window_used_ratio",
+	"weir_quota_window_resets_in_seconds",
+	"weir_quota_balance",
+	"weir_quota_balance_low",
+	"weir_quota_exhausted",
+	"weir_quota_read_failing",
+	"weir_quota_read_age_seconds",
 }
 
 var metricName = regexp.MustCompile(`\bweir_[A-Za-z_]+`)

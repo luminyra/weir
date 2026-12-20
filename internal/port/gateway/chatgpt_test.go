@@ -43,7 +43,8 @@ func TestBrowserLinkedChatGPTRoute(t *testing.T) {
 		}
 		events := "event: response.completed\ndata: " +
 			`{"type":"response.completed","response":{"id":"resp_1","model":"gpt-6-sol","status":"completed","output":[],"usage":{"input_tokens":3,"output_tokens":1,"total_tokens":4}}}` + "\n\n"
-		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(events)), Request: req}, nil
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"},
+			"X-Codex-Primary-Used-Percent": {"30"}, "X-Codex-Primary-Window-Minutes": {"300"}}, Body: io.NopCloser(strings.NewReader(events)), Request: req}, nil
 	})}
 	apply := func() {
 		e.gw.Apply(inference.Build(e.data, testWire, func(string) (*http.Client, error) { return transport, nil }))
@@ -78,5 +79,11 @@ func TestBrowserLinkedChatGPTRoute(t *testing.T) {
 	headers := map[string]string{"Authorization": "Bearer " + e.key, "X-Weir-Account": "linked:account"}
 	if r := e.do(http.MethodPost, chatGPTResponsesPath, input, headers); r.status != 200 {
 		t.Fatalf("explicit linked account: %d %s", r.status, r.body)
+	}
+	// Limit headers on the answers, if OpenAI sends them, are the linked
+	// credential's quota.
+	qs := e.gw.Quotas("linked")
+	if len(qs) != 1 || qs[0].Credential != "account" || qs[0].Source != inference.QuotaHeaders || len(qs[0].Windows) != 1 || qs[0].Windows[0].Used != 30 {
+		t.Errorf("quotas %+v", qs)
 	}
 }

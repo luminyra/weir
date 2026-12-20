@@ -64,6 +64,7 @@ func loadPrices(prices *pricing.Prices, p config.Pricing, logger *slog.Logger) e
 		return fmt.Errorf("pricing.catalog_file: %w", err)
 	}
 	prices.SetFallback(p.Fallback.Price())
+	prices.SetCNYPerUSD(p.CNYPerUSD)
 	models, err := presets.Load(p.CNYPerUSD)
 	if err != nil {
 		return err

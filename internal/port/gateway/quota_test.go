@@ -8,6 +8,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"uuid"
+
+	"github.com/luminyra/toll"
 
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/routing"
@@ -134,5 +137,70 @@ func TestQuotaStrategyAndRest(t *testing.T) {
 	e.apply()
 	if c := cred(); c != "k3" {
 		t.Errorf("chose %s with k3 unknown", c)
+	}
+}
+
+// spendSums answers the poller's spending sums from a fixed total.
+type spendSums struct {
+	mu    sync.Mutex
+	total toll.Amount
+	from  time.Time
+}
+
+func (s *spendSums) CredentialSpend(_ context.Context, _, _ string, from time.Time, _ time.Duration, n int) ([]toll.Amount, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.from = from
+	out := make([]toll.Amount, n)
+	out[0] = s.total
+	return out, nil
+}
+
+func TestManualBalance(t *testing.T) {
+	up := newFake(t, openAIUpstream)
+	p := newProvider("oa", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})
+	p.Credential = ""
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	p.Credentials = []upstream.Credential{
+		{ID: uuid.NewV7(), ProviderID: p.ID, Label: "usd", Secret: "sk-1", Balance: &upstream.Balance{Amount: "20", Currency: "USD", Low: "15", Since: since}},
+		{ID: uuid.NewV7(), ProviderID: p.ID, Label: "cny", Secret: "sk-2", Balance: &upstream.Balance{Amount: "100", Currency: "CNY", Since: since}},
+		{ID: uuid.NewV7(), ProviderID: p.ID, Label: "none", Secret: "sk-3"},
+	}
+	e := newEnv(t, []upstream.Provider{p}, []routing.Route{newRoute("m", routing.StrategyPriority, target("oa", "up-model", 0, 0))})
+	sums := &spendSums{total: 10 * toll.Dollar}
+	var low []float64
+	poller := e.gw.Router().NewQuotaPoller(inference.QuotaOptions{
+		Spend: sums, CNYPerUSD: func() float64 { return 7 },
+		Read: func(_ context.Context, _ upstream.QuotaSource, _, cur upstream.Quota) {
+			if cur.LowBalance != nil && *cur.Balance < *cur.LowBalance {
+				low = append(low, *cur.Balance)
+			}
+		},
+	})
+	got := poller.Round(t.Context(), false)
+	if len(got) != 2 {
+		t.Fatalf("read %d quotas, want the two with a balance", len(got))
+	}
+	by := map[string]upstream.Quota{}
+	for _, q := range got {
+		by[q.Credential] = q
+	}
+	if q := by["usd"]; q.Balance == nil || *q.Balance != 10 || q.Currency != "USD" || !q.Estimated || !q.Known() || q.LowBalance == nil || *q.LowBalance != 15 {
+		t.Errorf("usd %+v", q)
+	}
+	if q := by["cny"]; q.Balance == nil || *q.Balance != 30 || q.Currency != "CNY" || q.LowBalance != nil {
+		t.Errorf("cny %+v", q)
+	}
+	if !sums.from.Equal(since) || len(low) != 1 || low[0] != 10 {
+		t.Errorf("summed from %v, low alerts %v", sums.from, low)
+	}
+	// An estimated balance spent does not rest the credential.
+	sums.total = 50 * toll.Dollar
+	poller.Round(t.Context(), false)
+	if q := e.gw.Quotas("oa"); len(q) != 2 || q[0].Source != inference.QuotaManual || q[0].Exhausted || *q[0].Balance != -30 {
+		t.Errorf("quotas %+v", q)
+	}
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); r.status != 200 {
+		t.Errorf("an estimate rested the credential: %d %s", r.status, r.body)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ func serve(t *testing.T, status int, body string) (*httptest.Server, *http.Reque
 func read(t *testing.T, src upstream.QuotaSource, body string) upstream.Quota {
 	t.Helper()
 	srv, req := serve(t, 200, body)
-	q, err := Read(t.Context(), srv.Client(), src, srv.URL+"/x", "sk-1", now)
+	q, err := Read(t.Context(), srv.Client(), src, srv.URL+"/x", auth("sk-1"), now)
 	if err != nil {
 		t.Fatalf("%s: %v", src.Kind, err)
 	}
@@ -65,7 +66,7 @@ func TestMoonshot(t *testing.T) {
 		t.Errorf("%+v", q)
 	}
 	srv, _ := serve(t, 200, `{"code":0,"data":{"available_balance":0}}`)
-	q, err := Read(t.Context(), srv.Client(), upstream.QuotaSource{Kind: upstream.QuotaMoonshot}, srv.URL+"/moonshot.ai/x", "k", now)
+	q, err := Read(t.Context(), srv.Client(), upstream.QuotaSource{Kind: upstream.QuotaMoonshot}, srv.URL+"/moonshot.ai/x", auth("k"), now)
 	if err != nil || q.Currency != "USD" {
 		t.Errorf("international: %+v %v", q, err)
 	}
@@ -144,7 +145,7 @@ func TestMiniMax(t *testing.T) {
 		t.Errorf("exhausted: %v %v", spent, until)
 	}
 	srv, _ := serve(t, 200, `{"model_remains":[],"base_resp":{"status_code":1016,"status_msg":"invalid api key"}}`)
-	if _, err := Read(t.Context(), srv.Client(), upstream.QuotaSource{Kind: upstream.QuotaMiniMax}, srv.URL, "k", now); err == nil || !strings.Contains(err.Error(), "1016") {
+	if _, err := Read(t.Context(), srv.Client(), upstream.QuotaSource{Kind: upstream.QuotaMiniMax}, srv.URL, auth("k"), now); err == nil || !strings.Contains(err.Error(), "1016") {
 		t.Errorf("refused: %v", err)
 	}
 }
@@ -175,7 +176,7 @@ func TestSub2API(t *testing.T) {
 		t.Error("exhausted key")
 	}
 	srv, _ := serve(t, 200, `{"hello":1}`)
-	if _, err := Read(t.Context(), srv.Client(), upstream.QuotaSource{Kind: upstream.QuotaSub2API}, srv.URL, "k", now); err == nil {
+	if _, err := Read(t.Context(), srv.Client(), upstream.QuotaSource{Kind: upstream.QuotaSub2API}, srv.URL, auth("k"), now); err == nil {
 		t.Error("not sub2api accepted")
 	}
 }
@@ -188,7 +189,7 @@ func TestGeneric(t *testing.T) {
 		}}
 	srv, req := serve(t, 200, `{"rate_limits":[{"window":"1d"},{"window":"5h","used":"3","limit":12,"reset_at":1797400000}],
 		"w":[100,40,1797400000000],"account":{"left":"7.5"}}`)
-	q, err := Read(t.Context(), srv.Client(), src, srv.URL, "sk-2", now)
+	q, err := Read(t.Context(), srv.Client(), src, srv.URL, auth("sk-2"), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +207,7 @@ func TestGeneric(t *testing.T) {
 		{Kind: upstream.QuotaJSON, Balance: "nope"},
 		{Kind: "magic"},
 	} {
-		if _, err := Read(t.Context(), srv.Client(), bad, srv.URL, "", now); err == nil {
+		if _, err := Read(t.Context(), srv.Client(), bad, srv.URL, auth(""), now); err == nil {
 			t.Errorf("%+v accepted", bad)
 		}
 	}
@@ -214,25 +215,25 @@ func TestGeneric(t *testing.T) {
 
 func TestReadFailures(t *testing.T) {
 	srv, _ := serve(t, 401, `{"error":"bad key"}`)
-	if _, err := Read(t.Context(), srv.Client(), upstream.QuotaSource{Kind: upstream.QuotaDeepSeek}, srv.URL, "k", now); err == nil || !strings.Contains(err.Error(), "401") {
+	if _, err := Read(t.Context(), srv.Client(), upstream.QuotaSource{Kind: upstream.QuotaDeepSeek}, srv.URL, auth("k"), now); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Errorf("401: %v", err)
 	}
 	bad, _ := serve(t, 200, `not json`)
 	for _, k := range []string{upstream.QuotaDeepSeek, upstream.QuotaMoonshot, upstream.QuotaOpenRouter, upstream.QuotaSiliconFlow, upstream.QuotaMiniMax, upstream.QuotaSub2API, upstream.QuotaJSON} {
-		if _, err := Read(t.Context(), bad.Client(), upstream.QuotaSource{Kind: k}, bad.URL, "k", now); err == nil {
+		if _, err := Read(t.Context(), bad.Client(), upstream.QuotaSource{Kind: k}, bad.URL, auth("k"), now); err == nil {
 			t.Errorf("%s: garbage accepted", k)
 		}
 	}
 	empty, _ := serve(t, 200, `{}`)
 	for _, k := range []string{upstream.QuotaDeepSeek, upstream.QuotaMoonshot, upstream.QuotaOpenRouter, upstream.QuotaSiliconFlow, upstream.QuotaMiniMax} {
-		if _, err := Read(t.Context(), empty.Client(), upstream.QuotaSource{Kind: k}, empty.URL, "k", now); err == nil {
+		if _, err := Read(t.Context(), empty.Client(), upstream.QuotaSource{Kind: k}, empty.URL, auth("k"), now); err == nil {
 			t.Errorf("%s: empty answer accepted", k)
 		}
 	}
-	if _, err := Read(t.Context(), http.DefaultClient, upstream.QuotaSource{Kind: upstream.QuotaDeepSeek}, "http://127.0.0.1:1", "k", now); err == nil {
+	if _, err := Read(t.Context(), http.DefaultClient, upstream.QuotaSource{Kind: upstream.QuotaDeepSeek}, "http://127.0.0.1:1", auth("k"), now); err == nil {
 		t.Error("unreachable")
 	}
-	if _, err := Read(t.Context(), http.DefaultClient, upstream.QuotaSource{Kind: upstream.QuotaDeepSeek}, "::", "k", now); err == nil {
+	if _, err := Read(t.Context(), http.DefaultClient, upstream.QuotaSource{Kind: upstream.QuotaDeepSeek}, "::", auth("k"), now); err == nil {
 		t.Error("bad URL")
 	}
 }
@@ -280,5 +281,133 @@ func TestSource(t *testing.T) {
 		if u != tc.want || ok != (tc.want != "") {
 			t.Errorf("%s %+v: %q %v", tc.p.Preset, tc.p.Quota, u, ok)
 		}
+	}
+}
+
+func auth(secret string) upstream.QuotaAuth { return upstream.QuotaAuth{Token: secret} }
+
+func TestNewAPI(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	var limit atomic.Value
+	limit.Store(`{"object":"billing_subscription","has_payment_method":true,"soft_limit_usd":25,"hard_limit_usd":25,"system_hard_limit_usd":25,"access_until":0}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sk-relay" {
+			w.WriteHeader(401)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/dashboard/billing/subscription":
+			_, _ = w.Write([]byte(limit.Load().(string)))
+		case "/v1/dashboard/billing/usage":
+			if r.URL.Query().Get("end_date") != "2026-12-21" {
+				w.WriteHeader(400)
+				return
+			}
+			_, _ = w.Write([]byte(`{"object":"list","total_usage":1050}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	src := upstream.QuotaSource{Kind: upstream.QuotaNewAPI}
+	u := defaultURL(upstream.QuotaNewAPI, map[string]provider.Endpoint{upstream.DialectOpenAI: {Base: srv.URL + "/v1"}})
+	if u != srv.URL+"/v1/dashboard/billing/subscription" {
+		t.Fatalf("url %s", u)
+	}
+	q, err := Read(t.Context(), srv.Client(), src, u, auth("sk-relay"), now)
+	if err != nil || q.Balance == nil || *q.Balance != 14.5 || q.Currency != "USD" || !q.Known() {
+		t.Fatalf("quota %+v, %v", q, err)
+	}
+	limit.Store(`{"object":"billing_subscription","hard_limit_usd":100000000}`)
+	if q, err := Read(t.Context(), srv.Client(), src, u, auth("sk-relay"), now); err != nil || q.Balance != nil {
+		t.Errorf("unlimited key %+v, %v", q, err)
+	}
+	limit.Store(`{"error":"no"}`)
+	if _, err := Read(t.Context(), srv.Client(), src, u, auth("sk-relay"), now); err == nil {
+		t.Error("not a billing answer")
+	}
+	if _, err := Read(t.Context(), srv.Client(), src, u, auth("sk-other"), now); err == nil {
+		t.Error("refused")
+	}
+}
+
+func TestSubscriptionReaders(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	read := func(kind, body string) (upstream.Quota, *http.Request, error) {
+		t.Helper()
+		srv, got := serve(t, 200, body)
+		q, err := Read(t.Context(), srv.Client(), upstream.QuotaSource{Kind: kind}, srv.URL, auth("tok"), now)
+		return q, got, err
+	}
+
+	q, req, err := read(upstream.QuotaGrok, `{"config":{"creditUsagePercent":90,"subscriptionTier":"SuperGrok","currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-12-17T12:00:00.123456+00:00","end":"2026-12-24T12:00:00.123456+00:00"},"prepaidBalance":{"val":"1250"}}}`)
+	if err != nil || len(q.Windows) != 1 || q.Plan != "SuperGrok" || q.Balance == nil || *q.Balance != 12.5 || req.Header.Get("Authorization") != "Bearer tok" {
+		t.Fatalf("grok %+v %v", q, err)
+	}
+	if w := q.Windows[0]; w.Name != "week" || w.Used != 90 || w.Limit != 100 || w.ResetsAt == nil || w.ResetsAt.Day() != 24 || w.Span != 7*86400 {
+		t.Errorf("grok window %+v", w)
+	}
+	if q, _, err := read(upstream.QuotaGrok, `{"config":{}}`); err != nil || q.Windows[0].Used != 0 || q.Windows[0].Name != "period" {
+		t.Errorf("grok with zero omitted %+v %v", q, err)
+	}
+	if _, _, err := read(upstream.QuotaGrok, `{}`); err == nil {
+		t.Error("grok without config")
+	}
+
+	q, req, err = read(upstream.QuotaZhipu, `{"code":200,"msg":"操作成功","success":true,"data":{"level":"lite","limits":[
+		{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":31,"nextResetTime":1798452000000},
+		{"type":"TOKENS_LIMIT","unit":6,"number":1,"percentage":"12"},
+		{"type":"TIME_LIMIT","unit":5,"number":1,"usage":100,"currentValue":7,"remaining":93,"percentage":7,"nextResetTime":1798452000000}]}}`)
+	if err != nil || q.Plan != "lite" || len(q.Windows) != 3 || req.Header.Get("Authorization") != "tok" {
+		t.Fatalf("zhipu %+v %v auth %q", q, err, req.Header.Get("Authorization"))
+	}
+	if w := q.Windows[0]; w.Name != "5h" || w.Used != 31 || w.Limit != 100 || w.Span != 5*3600 || w.ResetsAt == nil {
+		t.Errorf("zhipu 5h %+v", w)
+	}
+	if w := q.Windows[2]; w.Name != "tools month" || w.Used != 7 || w.Limit != 100 || w.Unit != "calls" {
+		t.Errorf("zhipu tools %+v", w)
+	}
+	if _, _, err := read(upstream.QuotaZhipu, `{"code":500,"msg":"当前用户不存在coding plan","success":false}`); err == nil || !strings.Contains(err.Error(), "coding plan") {
+		t.Errorf("zhipu without a plan: %v", err)
+	}
+	if _, _, err := read(upstream.QuotaZhipu, `{"code":401,"success":false}`); err == nil {
+		t.Error("zhipu refused with HTTP 200")
+	}
+
+	q, req, err = read(upstream.QuotaKimi, `{"usages":{"limit_5h":{"used_ratio":0.25,"reset_time":"2026-12-21T12:00:00Z"},"limit_month_total":{"used_ratio":"0.5","reset_time":"2027-01-17T00:00:00Z"}}}`)
+	if err != nil || len(q.Windows) != 2 || req.Header.Get("Authorization") != "Bearer tok" {
+		t.Fatalf("kimi %+v %v", q, err)
+	}
+	if w := q.Windows[0]; w.Name != "5h" || w.Used != 25 || w.Span != 5*3600 || w.ResetsAt == nil {
+		t.Errorf("kimi 5h %+v", w)
+	}
+	q, _, err = read(upstream.QuotaKimi, `{"usage":{"limit":"1000","remaining":"400","resetTime":"2026-12-28T00:00:00Z"},"limits":[{"window":{"duration":300,"timeUnit":"TIME_UNIT_MINUTE"},"detail":{"limit":"100","used":"25"}}]}`)
+	if err != nil || len(q.Windows) != 2 || q.Windows[0].Name != "5h" || q.Windows[0].Used != 25 || q.Windows[1].Name != "week" || q.Windows[1].Used != 600 {
+		t.Errorf("kimi counts %+v %v", q, err)
+	}
+	if _, _, err := read(upstream.QuotaKimi, `{}`); err == nil {
+		t.Error("kimi without usage")
+	}
+}
+
+func TestSubscriptionURLs(t *testing.T) {
+	eps := func(base string) map[string]provider.Endpoint {
+		return map[string]provider.Endpoint{upstream.DialectOpenAI: {Base: base}}
+	}
+	for kind, want := range map[string]string{
+		upstream.QuotaGrok:  "https://cli-chat-proxy.grok.com/v1/billing?format=credits",
+		upstream.QuotaZhipu: "https://api.z.ai/api/monitor/usage/quota/limit",
+		upstream.QuotaKimi:  "https://api.kimi.com/coding/v1/usages",
+	} {
+		base := "https://cli-chat-proxy.grok.com/v1"
+		if kind == upstream.QuotaZhipu {
+			base = "https://api.z.ai/api/paas/v4"
+		}
+		if got := defaultURL(kind, eps(base)); got != want {
+			t.Errorf("%s: %s", kind, got)
+		}
+	}
+	if got := defaultURL(upstream.QuotaZhipu, eps("https://example.com/v1")); got != "https://open.bigmodel.cn/api/monitor/usage/quota/limit" {
+		t.Errorf("zhipu default %s", got)
 	}
 }

@@ -7,6 +7,7 @@ package pricing
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -29,6 +30,7 @@ type Prices struct {
 	models    atomic.Pointer[[]routes.PresetModel]
 	litellm   atomic.Pointer[toll.Catalog]
 	fallback  atomic.Pointer[toll.Price]
+	cny       atomic.Uint64 // math.Float64bits of the yuan per dollar
 }
 
 // New returns prices with no source.
@@ -122,6 +124,24 @@ func (p *Prices) LoadLiteLLM(path string) (int, error) {
 // SetFallback sets the price of models no source prices; nil leaves them
 // unpriced.
 func (p *Prices) SetFallback(price *toll.Price) { p.fallback.Store(price) }
+
+// SetCNYPerUSD sets the yuan per dollar of pricing.cny_per_usd; zero
+// or less goes back to the built-in rate.
+func (p *Prices) SetCNYPerUSD(rate float64) {
+	if rate <= 0 {
+		rate = 0
+	}
+	p.cny.Store(math.Float64bits(rate))
+}
+
+// CNYPerUSD returns the yuan per dollar that converts prices and
+// balances, presets.DefaultCNYPerUSD unless one was set.
+func (p *Prices) CNYPerUSD() float64 {
+	if r := math.Float64frombits(p.cny.Load()); r > 0 {
+		return r
+	}
+	return presets.DefaultCNYPerUSD
+}
 
 // Fallback returns the fallback price, or nil.
 func (p *Prices) Fallback() *toll.Price { return p.fallback.Load() }

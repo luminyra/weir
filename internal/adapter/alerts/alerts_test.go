@@ -81,7 +81,7 @@ func TestEvents(t *testing.T) {
 	if q := alert.QuotaLowEvent("mm", "k1", "total", 95, 95, 100, "USD", nil); q.Once != "quota|mm|k1|total|none" {
 		t.Errorf("%+v", q)
 	}
-	if b := alert.BalanceLowEvent("ds", "default", 1.5, 10, "CNY", "2026-12-16"); b.Type != alert.BalanceLow || b.Once != "balance|ds|default|2026-12-16" {
+	if b := alert.BalanceLowEvent("ds", "default", 1.5, 10, "CNY", true, "2026-12-16"); b.Type != alert.BalanceLow || b.Once != "balance|ds|default|2026-12-16" || !strings.Contains(b.Text, "estimated") {
 		t.Errorf("%+v", b)
 	}
 }

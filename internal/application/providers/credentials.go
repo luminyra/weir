@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"strings"
 	"time"
 
@@ -28,6 +29,57 @@ type CredentialChange struct {
 	PriceRate *string `json:"price_rate"`
 	// SpendCap sets the spend cap when present; null removes it.
 	SpendCap SpendCapChange `json:"spend_cap"`
+	// Balance sets the admin's balance when present; null removes it.
+	Balance BalanceChange `json:"balance"`
+}
+
+// BalanceChange is a credential's balance in a change: Set when the
+// change names it, Balance nil when it removes it.
+type BalanceChange struct {
+	Set     bool
+	Balance *upstream.Balance
+}
+
+// UnmarshalJSON reads a balance, or null. A bare number or string is
+// the amount in dollars.
+func (c *BalanceChange) UnmarshalJSON(data []byte) error {
+	c.Set, c.Balance = true, nil
+	if string(data) == "null" {
+		return nil
+	}
+	var v upstream.Balance
+	if len(data) > 0 && data[0] != '{' {
+		var amount any
+		if err := json.Unmarshal(data, &amount); err != nil {
+			return err
+		}
+		v.Amount = fmt.Sprint(amount)
+		c.Balance = &v
+		return nil
+	}
+	if err := json.Unmarshal(data, &v, json.RejectUnknownMembers(true)); err != nil {
+		return err
+	}
+	c.Balance = &v
+	return nil
+}
+
+// MarshalJSON writes the balance, or null.
+func (c BalanceChange) MarshalJSON() ([]byte, error) { return json.Marshal(c.Balance) }
+
+// stampBalance validates the balance a change sets on c and stamps when
+// it was set: now, unless only its low mark changed from prev.
+func (ch *CredentialChange) stampBalance(c *upstream.Credential, prev *upstream.Balance, now time.Time) error {
+	if !ch.Balance.Set || c.Balance == nil {
+		return nil
+	}
+	b := *c.Balance
+	if err := b.Validate(); err != nil {
+		return err
+	}
+	b.Stamp(prev, now)
+	c.Balance = &b
+	return nil
 }
 
 // SpendCapChange is a credential's spend cap in a change: Set when the
@@ -83,6 +135,9 @@ func (ch *CredentialChange) apply(c *upstream.Credential, actor access.Actor) {
 	}
 	if ch.SpendCap.Set {
 		c.SpendCap = ch.SpendCap.Cap
+	}
+	if ch.Balance.Set {
+		c.Balance = ch.Balance.Balance
 	}
 	if ch.Disabled != nil {
 		switch {
