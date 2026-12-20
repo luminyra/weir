@@ -61,6 +61,10 @@ type Options struct {
 	// ChatGPTToken reads an account's current access token, refreshing it when needed.
 	ClaudeToken  func(context.Context, uuid.UUID, uuid.UUID) (string, error)
 	ChatGPTToken func(context.Context, uuid.UUID, uuid.UUID) (string, error)
+	// SharedToken reads the current grant of a shared OAuth credential,
+	// such as a Grok subscription's, refreshing it through the provider's
+	// client when needed. Without it such credentials cannot be used.
+	SharedToken func(ctx context.Context, credential uuid.UUID, client *http.Client) (upstream.OAuthGrant, error)
 	// Wire reaches the providers; it is required.
 	Wire     inference.Wire
 	Recorder Recorder
@@ -156,6 +160,7 @@ type Gateway struct {
 	tokens   *tokenLimits
 	queues   routeQueues
 	pacer    CredentialPacer
+	shared   sharedTokens
 
 	limitMu    sync.Mutex
 	limiters   map[string]*list.Element

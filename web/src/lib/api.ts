@@ -222,6 +222,12 @@ export interface Proxy {
   has_password: boolean;
   description?: string;
   check?: ProxyCheck;
+  // state is what the background checks found: down after two failed
+  // tests in a row, which takes its providers out, up again after one
+  // success, unknown before the first test.
+  state: "up" | "down" | "unknown";
+  down_since?: string;
+  failures?: number;
   // providers are the names of the providers that use it.
   providers: string[];
   created_at: string;
@@ -249,6 +255,9 @@ export interface Provider {
   options?: Record<string, string>;
   proxy?: string;
   proxy_id?: string;
+  // proxy_down is set while the pool proxy is down: the provider takes
+  // no requests until it is back.
+  proxy_down?: boolean;
   disabled?: boolean;
   disabled_reason?: string;
   disabled_by?: string;

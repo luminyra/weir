@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The **Grok subscription (device authorization)** preset, `grok-oauth`: a SuperGrok or X Premium+ subscription called through the Grok CLI's chat proxy, linked by xAI's OAuth device sign-in from the provider's detail page or `weir admin providers link <provider>`, through the provider's proxy. Its credentials are shared like keys, keep their pacing, and refresh ahead of expiry under a row lock; a refused refresh turns the credential off. `POST /weir/v1/admin/providers/{id}/oauth/start` returns the device link and code for such a provider, and `…/oauth/complete` answers 202 `{"status":"pending"}` until xAI confirms, then creates the credential.
+- Pool proxies are checked in the background: one instance, holding a lease, tests every proxy of the pool each `proxy.check_interval` (default 30s, at least 5s; `WEIR_PROXY_CHECK_INTERVAL`) like the console's test button, with a 5 s timeout, four at a time. Two failures in a row mark a proxy down, and every provider that uses it is skipped as `proxy_down` in every instance, without a direct-connection fallback, until one test succeeds. Each change sends `proxy.down` or `proxy.recovered` once, naming the proxy, the error and the affected providers. Proxy JSON shows `state` (`up`, `down`, `unknown`), `down_since` and `failures`; provider JSON shows `proxy_down: true` while its proxy is down. The console's proxies page shows each proxy's state with its last check, a provider's page warns while its proxy is down, the providers and accounts lists show it, and alert endpoints can choose the new events, now listed with names. A provider's own `proxy` URL is not checked. Schema: `proxies` gains `failures` and `down_since`.
+- `weir_web_search.require_evidence`: a forced, non-streaming search request fails with 502 `web_search_missing`, in the client API's error shape and with the report, when the answer has no search result with a URL, instead of returning an answer the model may have written from memory. The report then carries `sent_model`, the target model weir sent. Requests without it are unchanged.
+
+### Changed
+
+- **Breaking:** `0001_init` changes in place: `proxies` gains `failures` and `down_since`. A database made by v0.19 fails cask's checksum check: dump its data, create a fresh database with `weir migrate`, and restore the data into it.
+- Linked OAuth credentials (`chatgpt-plan`, `claude-oauth`) refresh with up to 30 s instead of 20 s, and when a refresh ahead of expiry fails for a passing reason, such as a timeout, the current access token is used while it has more than 30 s left; a refused refresh still fails.
+
+### Fixed
+
+- Web search citations: a source ID that two results share with different URLs no longer binds a `[N]` marker to either page.
+
 ## [0.19.1] - 2026-12-19
 
 Released as `v0.19.1`.

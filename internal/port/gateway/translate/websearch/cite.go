@@ -32,7 +32,10 @@ func bind(text string, sources []source) []loom.Citation {
 	byID := map[string]loom.Source{}
 	for _, s := range sources {
 		if s.id != "" {
-			if _, dup := byID[s.id]; !dup {
+			if old, dup := byID[s.id]; dup && old.URL != s.URL {
+				// A conflicting ID cannot establish which page the text cites.
+				byID[s.id] = loom.Source{}
+			} else {
 				byID[s.id] = s.Source
 			}
 		}
@@ -48,7 +51,7 @@ func bind(text string, sources []source) []loom.Citation {
 		for _, id := range number.FindAllString(text[m[0]:m[1]], -1) {
 			id = canonical(id)
 			s, ok := byID[id]
-			if !ok || seen[id] {
+			if !ok || s.URL == "" || seen[id] {
 				continue
 			}
 			seen[id] = true

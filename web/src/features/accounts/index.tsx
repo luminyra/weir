@@ -41,7 +41,7 @@ interface Account {
   // left is the share of the tightest limit left, of the allowance or the
   // spend cap, 0..1; undefined when the account has neither.
   left?: number;
-  state: "ok" | "low" | "out" | "capped" | "off" | "error";
+  state: "ok" | "low" | "out" | "capped" | "off" | "proxy" | "error";
 }
 
 const fill = (w: QuotaWindow) => (w.limit > 0 ? w.used / w.limit : 0);
@@ -75,7 +75,7 @@ export function Accounts() {
         const capLeft = c.spend_cap ? 1 - Math.min(1, Number(c.spent ?? 0) / Number(c.spend_cap.amount)) : undefined;
         const quotaLeft = tightest ? 1 - Math.min(1, fill(tightest)) : undefined;
         const left = [capLeft, quotaLeft].filter((x): x is number => x !== undefined).reduce<number | undefined>((a, b) => (a === undefined ? b : Math.min(a, b)), undefined);
-        const state: Account["state"] = c.disabled || p.disabled ? "off" : c.capped_until ? "capped" : quota?.exhausted ? "out" : quota?.error ? "error" : left !== undefined && left < 0.2 ? "low" : "ok";
+        const state: Account["state"] = c.disabled || p.disabled ? "off" : p.proxy_down ? "proxy" : c.capped_until ? "capped" : quota?.exhausted ? "out" : quota?.error ? "error" : left !== undefined && left < 0.2 ? "low" : "ok";
         return {
           id: c.id, provider: p, cred: c, subscription: signsIn(p.preset) || windows.length > 0,
           requests: mine.reduce((n, r) => n + r.requests, 0), errors: mine.reduce((n, r) => n + r.errors, 0), cost: mine.reduce((n, r) => n + Number(r.cost), 0),
@@ -86,11 +86,11 @@ export function Accounts() {
   }, [providers.data, quotas.data, usage.data, xs]);
 
   const shown = accounts.filter((a) => kind === "all" || (kind === "subscription") === a.subscription);
-  const order = { out: 0, capped: 1, low: 2, error: 3, ok: 4, off: 5 };
+  const order = { proxy: 0, out: 1, capped: 2, low: 3, error: 4, ok: 5, off: 6 };
   shown.sort((a, b) => order[a.state] - order[b.state] || (a.left ?? 2) - (b.left ?? 2) || b.cost - a.cost);
   const windowLabel = (n: string) => (n === "5h" ? t("accounts.fiveHours") : windowName(n));
   const stateText = (s: Account["state"]) => t(`accounts.states.${s}`);
-  const toneOf = (s: Account["state"]) => ({ ok: "ok", low: "warn", out: "bad", capped: "bad", error: "warn", off: "off" } as const)[s];
+  const toneOf = (s: Account["state"]) => ({ ok: "ok", low: "warn", out: "bad", capped: "bad", proxy: "bad", error: "warn", off: "off" } as const)[s];
 
   const col = columns<Account>();
   const cols = col.columns([
@@ -103,7 +103,7 @@ export function Accounts() {
         </Link>
       ),
     }),
-    col.accessor("state", { header: t("common.state"), cell: ({ row: { original: a } }) => <StatusPill tone={toneOf(a.state)} pulse={a.state === "out" || a.state === "capped"}>{stateText(a.state)}</StatusPill> }),
+    col.accessor("state", { header: t("common.state"), cell: ({ row: { original: a } }) => <StatusPill tone={toneOf(a.state)} pulse={a.state === "out" || a.state === "capped" || a.state === "proxy"}>{stateText(a.state)}</StatusPill> }),
     col.accessor("requests", {
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.requests")} />,
       meta: { align: "right" },

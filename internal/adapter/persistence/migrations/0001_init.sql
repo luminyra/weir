@@ -88,7 +88,9 @@ CREATE INDEX keys_member ON keys (member_id);
 CREATE INDEX keys_application ON keys (application_id);
 
 -- Named upstream proxies that providers use by ID. The password is
--- sealed like a credential's secret; check_result holds the last test.
+-- sealed like a credential's secret; check_result holds the last test,
+-- failures the tests failed in a row, and down_since when the background
+-- check found the proxy down (NULL while up or untested).
 CREATE TABLE proxies (
 	id UUID PRIMARY KEY,
 	name TEXT NOT NULL,
@@ -97,6 +99,8 @@ CREATE TABLE proxies (
 	password TEXT NOT NULL DEFAULT '',
 	description TEXT NOT NULL DEFAULT '',
 	check_result JSONB,
+	failures INTEGER NOT NULL DEFAULT 0,
+	down_since TIMESTAMPTZ,
 	created_at TIMESTAMPTZ NOT NULL,
 	updated_at TIMESTAMPTZ NOT NULL
 );

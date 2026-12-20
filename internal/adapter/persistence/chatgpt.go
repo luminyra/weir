@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"errors"
 	"time"
 	"uuid"
 
@@ -21,6 +22,19 @@ func (s *Store) ChatGPTToken(ctx context.Context, id, owner uuid.UUID) (string, 
 }
 
 func (s *Store) LinkedToken(ctx context.Context, id, owner uuid.UUID, preset string, refresh func(context.Context, upstream.OAuthGrant) (upstream.OAuthGrant, error)) (string, error) {
+	g, err := s.oauthToken(ctx, id, preset, func(g upstream.OAuthGrant) bool { return g.Owner == owner }, time.Minute, refresh)
+	return g.Access, err
+}
+
+// SharedToken returns the current grant of a shared OAuth credential of a
+// preset, such as a Grok subscription's, whichever member linked it,
+// refreshing it when it lapses within ahead. xAI rotates refresh tokens,
+// so the refresh holds the row lock.
+func (s *Store) SharedToken(ctx context.Context, id uuid.UUID, preset string, ahead time.Duration, refresh func(context.Context, upstream.OAuthGrant) (upstream.OAuthGrant, error)) (upstream.OAuthGrant, error) {
+	return s.oauthToken(ctx, id, preset, func(upstream.OAuthGrant) bool { return true }, ahead, refresh)
+}
+
+func (s *Store) oauthToken(ctx context.Context, id uuid.UUID, preset string, match func(upstream.OAuthGrant) bool, ahead time.Duration, refresh func(context.Context, upstream.OAuthGrant) (upstream.OAuthGrant, error)) (upstream.OAuthGrant, error) {
 	read := func(po credentialPO) (upstream.OAuthGrant, error) {
 		if po.Disabled {
 			return upstream.OAuthGrant{}, domain.ErrNotFound
@@ -30,26 +44,27 @@ func (s *Store) LinkedToken(ctx context.Context, id, owner uuid.UUID, preset str
 			return upstream.OAuthGrant{}, err
 		}
 		grant, ok := upstream.ParseOAuthGrant(c.Secret)
-		if !ok || grant.Owner != owner || grant.ProviderPreset() != preset {
+		if !ok || !match(grant) || grant.ProviderPreset() != preset {
 			return upstream.OAuthGrant{}, domain.ErrNotFound
 		}
 		return grant, nil
 	}
 	po, err := s.credentials.Get(ctx, id)
 	if err != nil {
-		return "", mapErr(err)
+		return upstream.OAuthGrant{}, mapErr(err)
 	}
 	grant, err := read(po)
 	if err != nil {
-		return "", err
+		return upstream.OAuthGrant{}, err
 	}
-	if time.Until(grant.Expires) > time.Minute {
-		return grant.Access, nil
+	if time.Until(grant.Expires) > ahead {
+		return grant, nil
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return upstream.OAuthGrant{}, err
 	}
-	renew, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	prev := grant
+	renew, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	err = s.db.TxWith(renew, sql.TxOptions{Isolation: sql.LevelReadCommitted}, func(ctx context.Context) error {
 		current, err := s.db.Get[credentialPO](ctx, "SELECT * FROM provider_credentials WHERE id=@id FOR UPDATE", cask.Args{"id": id})
@@ -57,7 +72,7 @@ func (s *Store) LinkedToken(ctx context.Context, id, owner uuid.UUID, preset str
 			return mapErr(err)
 		}
 		grant, err = read(current)
-		if err != nil || time.Until(grant.Expires) > time.Minute {
+		if err != nil || time.Until(grant.Expires) > ahead {
 			return err
 		}
 		grant, err = refresh(ctx, grant)
@@ -72,7 +87,11 @@ func (s *Store) LinkedToken(ctx context.Context, id, owner uuid.UUID, preset str
 		return mapErr(s.credentials.Update(ctx, &current, &current.Secret))
 	})
 	if err != nil {
-		return "", err
+		// Refreshing early failed for a passing reason: the token still works.
+		if _, refused := errors.AsType[*upstream.CredentialError](err); !refused && time.Until(prev.Expires) > 30*time.Second {
+			return prev, nil
+		}
+		return upstream.OAuthGrant{}, err
 	}
-	return grant.Access, nil
+	return grant, nil
 }

@@ -47,6 +47,8 @@ type Ask struct {
 	Freshness string
 	// Raw asks for the vendor's own search payloads in the response.
 	Raw bool
+	// RequireEvidence rejects buffered answers without search results.
+	RequireEvidence bool
 	// Extension reports that the request carried weir_web_search.
 	Extension bool
 	// Stateful reports a Responses request that continues a stored
@@ -56,19 +58,20 @@ type Ask struct {
 
 // extension is the weir_web_search member of a request.
 type extension struct {
-	Force          *bool    `json:"force"`
-	MaxResults     int      `json:"max_results"`
-	MaxSearches    int      `json:"max_searches"`
-	Strategy       string   `json:"strategy"`
-	Freshness      string   `json:"freshness"`
-	Country        string   `json:"country"`
-	Region         string   `json:"region"`
-	City           string   `json:"city"`
-	Timezone       string   `json:"timezone"`
-	AllowedDomains []string `json:"allowed_domains"`
-	BlockedDomains []string `json:"blocked_domains"`
-	ContextSize    string   `json:"context_size"`
-	Raw            bool     `json:"raw"`
+	RequireEvidence bool     `json:"require_evidence"`
+	Force           *bool    `json:"force"`
+	MaxResults      int      `json:"max_results"`
+	MaxSearches     int      `json:"max_searches"`
+	Strategy        string   `json:"strategy"`
+	Freshness       string   `json:"freshness"`
+	Country         string   `json:"country"`
+	Region          string   `json:"region"`
+	City            string   `json:"city"`
+	Timezone        string   `json:"timezone"`
+	AllowedDomains  []string `json:"allowed_domains"`
+	BlockedDomains  []string `json:"blocked_domains"`
+	ContextSize     string   `json:"context_size"`
+	Raw             bool     `json:"raw"`
 }
 
 // ErrExtension reports a weir_web_search member weir cannot read.
@@ -110,6 +113,15 @@ func Detect(body []byte, client loom.Dialect) (*Ask, []byte, error) {
 				if err := json.Unmarshal(v, ext); err != nil {
 					return nil, body, fmt.Errorf("%w: %v", ErrExtension, err)
 				}
+				if ext.RequireEvidence {
+					var stream bool
+					if b, ok := obj.Get("stream"); ok {
+						_ = json.Unmarshal(b, &stream)
+					}
+					if stream || ext.Force == nil || !*ext.Force {
+						return nil, body, fmt.Errorf("%w.require_evidence requires force and a non-streaming response", ErrExtension)
+					}
+				}
 				if err := ext.validate(); err != nil {
 					return nil, body, err
 				}
@@ -142,6 +154,7 @@ func Detect(body []byte, client loom.Dialect) (*Ask, []byte, error) {
 }
 
 func (e *extension) apply(a *Ask) {
+	a.RequireEvidence = e.RequireEvidence
 	s := &a.Search
 	if e.Force != nil {
 		s.Required = *e.Force

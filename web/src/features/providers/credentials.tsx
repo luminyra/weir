@@ -26,6 +26,7 @@ import { isRate, rate } from "@/lib/credential";
 import { required, whole } from "@/lib/schemas";
 
 import { BrowserLink } from "./browser-link";
+import { GrokLink } from "./grok-link";
 import { CapCell, CapDialog, CapFields, capOf, capShape, capValues, checkCap } from "./spend-cap";
 
 const credentialSchema = z.object({ label: required, secret: z.string(), weight: whole(), max_concurrency: whole(), min_interval_ms: whole(), search_min_interval_ms: whole(), price_rate: rate, ...capShape }).superRefine(checkCap);
@@ -36,6 +37,7 @@ const secretSchema = z.object({ secret: required });
 export function Credentials({ provider, path, platform }: { provider: Provider; path: string; platform?: string }) {
   const { t } = useTranslation();
   const claude = provider.preset === "claude-oauth";
+  const grok = provider.preset === "grok-oauth";
   const linked = claude || provider.preset === "chatgpt-plan";
   const base = `${path}/credentials`;
   const [adding, setAdding] = useState(false);
@@ -116,7 +118,7 @@ export function Credentials({ provider, path, platform }: { provider: Provider; 
                 <Pencil />
                 {t("common.rename")}
               </DropdownMenuItem>
-              {!linked && (
+              {!linked && !grok && (
                 <DropdownMenuItem
                   onClick={() => {
                     secretForm.reset({ secret: "" });
@@ -143,11 +145,13 @@ export function Credentials({ provider, path, platform }: { provider: Provider; 
   return (
     <Section
       flush
-      title={claude ? t("providers.claudeAccount") : linked ? t("providers.chatGPTAccount") : t("providers.pool")}
-      description={claude ? t("providers.claudeNote") : linked ? t("providers.poolChatGPT") : t("providers.poolNote")}
+      title={claude ? t("providers.claudeAccount") : linked ? t("providers.chatGPTAccount") : grok ? t("providers.grokAccount") : t("providers.pool")}
+      description={claude ? t("providers.claudeNote") : linked ? t("providers.poolChatGPT") : grok ? t("providers.grokNote") : t("providers.poolNote")}
       action={
         linked ? (
           <BrowserLink path={path} claude={claude} />
+        ) : grok ? (
+          <GrokLink path={path} />
         ) : (
           <FormDialog
             form={addForm}
@@ -198,7 +202,7 @@ export function Credentials({ provider, path, platform }: { provider: Provider; 
         )
       }
     >
-      <DataTable columns={cols} rowId={(c) => c.id} data={provider.credentials ?? []} empty={linked ? t("providers.noAccounts") : t("providers.noCredentials")} />
+      <DataTable columns={cols} rowId={(c) => c.id} data={provider.credentials ?? []} empty={linked || grok ? t("providers.noAccounts") : t("providers.noCredentials")} />
       <FormDialog
         form={secretForm}
         open={rotating !== null}

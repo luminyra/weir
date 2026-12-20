@@ -550,7 +550,7 @@ func (g *Gateway) requestAt(ctx context.Context, client *http.Request, c inferen
 		req.Header.Set("Accept", "*/*") // audio, text or JSON
 	}
 	setHeaders(req.Header, extra)
-	if err := g.o.Wire.Authorize(ctx, req, c.Up.Client, c.Endpoint, c.Secret(), body, g.o.now()); err != nil {
+	if err := g.authorize(ctx, req, c, body); err != nil {
 		return nil, err
 	}
 	return req, nil

@@ -180,6 +180,9 @@ func (s *Service) CreateCredential(ctx context.Context, actor access.Actor, ref 
 	if upstream.BrowserLinked(p.Preset) {
 		return upstream.Credential{}, domain.Invalid("credential", "use browser authorization to link this account")
 	}
+	if p.Preset == upstream.PresetGrok {
+		return upstream.Credential{}, domain.Invalid("credential", "link a Grok account by device authorization")
+	}
 	c := upstream.Credential{ProviderID: p.ID}
 	if ch.Label == nil {
 		c.Label = fmt.Sprintf("key-%d", len(p.Credentials)+1)
@@ -202,7 +205,7 @@ func (s *Service) UpdateCredential(ctx context.Context, actor access.Actor, ref,
 		return upstream.Credential{}, err
 	}
 	wasDisabled := c.Disabled
-	if upstream.BrowserLinked(p.Preset) && ch.Secret != nil {
+	if (upstream.BrowserLinked(p.Preset) || p.Preset == upstream.PresetGrok) && ch.Secret != nil {
 		return upstream.Credential{}, domain.Invalid("credential", "use browser authorization to link this account")
 	}
 	ch.apply(&c, actor)

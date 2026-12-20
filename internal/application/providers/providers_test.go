@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"uuid"
@@ -31,6 +32,7 @@ type world struct {
 	renamed   []string
 	fail      error
 	proxies   map[uuid.UUID]upstream.Proxy
+	proxyMu   sync.Mutex // CheckProxies records its tests at once
 	listed    []string
 	listErr   error
 	listedFor string

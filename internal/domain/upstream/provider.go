@@ -83,7 +83,10 @@ type Provider struct {
 	ProxyID *uuid.UUID `json:"proxy_id,omitempty"`
 	// ProxyAddress is the address of the pool proxy ProxyID names, with
 	// its credentials, filled in when the provider is read for serving.
-	ProxyAddress   string `json:"-"`
+	ProxyAddress string `json:"-"`
+	// ProxyDown is set, when the provider is read, while its pool proxy
+	// is down; the provider takes no requests until it comes back.
+	ProxyDown      bool   `json:"proxy_down,omitempty"`
 	Disabled       bool   `json:"disabled,omitempty"`
 	DisabledReason string `json:"disabled_reason,omitempty"`
 	// DisabledBy says who turned the provider off: DisabledAuto when it

@@ -23,6 +23,9 @@ const maxRaw = 8 << 20
 // Report is the weir_web_search member of an answer: what was searched
 // and cited, in one shape for every API and vendor.
 type Report struct {
+	// SentModel records the resolved target separately from vendor version labels.
+	SentModel string `json:"sent_model,omitempty"`
+
 	// Adapter is the vendor mechanism that searched, empty for a request
 	// weir translated without an adapter.
 	Adapter string `json:"adapter,omitempty"`

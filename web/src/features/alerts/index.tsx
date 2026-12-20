@@ -28,7 +28,7 @@ import { type Alert, api, enc } from "@/lib/api";
 import { alertsQuery } from "@/lib/queries";
 import { required } from "@/lib/schemas";
 
-const events = ["budget.threshold", "credential.disabled", "credential.recovered", "provider.disabled", "provider.recovered", "provider.quota_low", "provider.balance_low", "key.expiring", "catalog.changed"];
+const events = ["budget.threshold", "credential.disabled", "credential.recovered", "credential.spend_capped", "provider.disabled", "provider.recovered", "provider.quota_low", "provider.balance_low", "proxy.down", "proxy.recovered", "key.expiring", "catalog.changed"] as const;
 
 const formats = ["standard", "feishu", "wecom", "dingtalk", "slack"];
 
@@ -159,8 +159,9 @@ function AlertEditor({ form, alert, onClose }: { form: ReturnType<typeof useForm
               {events.map((ev) => (
                 <Field key={ev} orientation="horizontal">
                   <Checkbox id={`event-${ev}`} checked={field.value.includes(ev)} onCheckedChange={(on) => field.onChange(on ? [...field.value, ev] : field.value.filter((x) => x !== ev))} />
-                  <FieldLabel htmlFor={`event-${ev}`} className="font-mono text-[13px] font-normal">
-                    {ev}
+                  <FieldLabel htmlFor={`event-${ev}`} className="flex-wrap gap-x-2 gap-y-0 font-normal">
+                    {t(`alerts.eventNames.${ev}`)}
+                    <span className="font-mono text-xs text-muted-foreground">{ev}</span>
                   </FieldLabel>
                 </Field>
               ))}

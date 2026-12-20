@@ -146,6 +146,15 @@ endpoints.responses = "https://api.x.ai/v1"
 web_search.responses = "xai"
 
 [[presets]]
+id = "grok-oauth"
+name = "Grok subscription (device authorization)"
+# The Grok CLI's chat proxy: a SuperGrok or X Premium+ subscription's
+# models, called with an OAuth grant linked by device authorization.
+endpoints.openai = "https://cli-chat-proxy.grok.com/v1"
+endpoints.responses = "https://cli-chat-proxy.grok.com/v1"
+web_search.responses = "xai"
+
+[[presets]]
 id = "mistral"
 name = "Mistral AI"
 endpoints.openai = "https://api.mistral.ai/v1"

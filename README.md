@@ -163,6 +163,7 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `quota.refresh` | `10m` | how often a credential is read when its quota sets no `interval` |
 | `quota.timeout` | `30s` | time one read may take |
 | `quota.disabled` | `false` | read quotas only with `weir admin providers quota NAME refresh` |
+| `proxy.check_interval` | `30s` | how often the instance holding the proxy check lease tests each pool proxy; at least `5s` (see [Proxies](#proxies)) |
 | `ward.issuer` | | ward's issuer URL; set, ward signs weir's members in (see [Members and ward](#members-and-ward)); empty runs weir standalone |
 | `ward.apps` | | the ward apps whose access tokens weir takes, the `aud` of the tokens |
 | `ward.admin_roles` | `[weir.admin]` | ward app roles that make a user a weir admin |
@@ -258,6 +259,14 @@ The **Claude OAuth (linked billing)** preset uses [Claude Platform OAuth](https:
 2. Configure `WEIR_GATEWAY_CLAUDE_CLIENT_ID` and `WEIR_GATEWAY_CLAUDE_CLIENT_SECRET` on the server and restart it. Keep the secret out of the web configuration.
 3. Create the provider, select **Link Claude organization**, enter the Claude user profile ID (`uprof_…`) and generate the link. Approve as a Claude organization admin or billing user. Paste the full loopback URL from the address bar even if the browser cannot load it. Complete on the same Weir instance within ten minutes.
 4. Create a chat route to the provider. Use a key of the authorizing Weir member with `GET /v1/claude/models` and `POST /v1/claude/messages`. Select `X-Weir-Account: provider:label` if multiple accounts qualify. These endpoints only use linked Claude credentials. Weir seals and rotates the tokens. Removing the local credential stops its use in Weir. Revoke the connection in Claude to end the grant.
+
+### Linking a Grok subscription by device sign-in
+
+The **Grok subscription (device authorization)** preset (`grok-oauth`) calls a SuperGrok or X Premium+ subscription through the Grok CLI's chat proxy (`cli-chat-proxy.grok.com`) instead of a pay-as-you-go `api.x.ai` key. It signs in with xAI's OAuth device authorization as the Grok CLI does; xAI does not document this for other clients, may change it, and may refuse an account its tier does not allow (403). For API keys use the `xai` preset.
+
+1. Create the provider with the preset, and a proxy if the server cannot reach xAI directly: the sign-in, the token refreshes and the requests all leave through the provider's egress.
+2. Choose **Link Grok account** in its detail page (or run `weir admin providers link <provider> label=… max_concurrency=… min_interval_ms=…`), open the link, sign in to xAI and approve. weir asks xAI until the approval lands and adds the credential; finish on the same instance within the code's lifetime.
+3. Route to the provider like any other: the credential is shared, so every key the route admits uses it, with the credential's pacing, and the provider tests and serves Chat, Responses and Responses web search (`xai`). weir seals the grant, refreshes its access token ahead of expiry under a row lock (xAI rotates the refresh token), and turns the credential off when xAI refuses the refresh; link the account again then. A provider's own `headers` override the Grok CLI headers weir sends, such as a newer `x-grok-client-version`.
 
 ### Model endpoints
 
@@ -371,6 +380,7 @@ or with weir's extension member `weir_web_search`, which every API takes and whi
 | `allowed_domains`, `blocked_domains` | sites to search or skip | OpenAI `filters`, xAI `filters` (`excluded_domains`), Anthropic, Zhipu and Qianfan domain filters |
 | `context_size` | `low`, `medium` or `high` | OpenAI `search_context_size` |
 | `raw` | return the vendor's own payloads (also `X-Weir-Web-Search-Raw: 1`) | — |
+| `require_evidence` | fail with 502 `web_search_missing` instead of answering when the answer has no search result with a URL; needs `force` and a non-streaming request. The report then names the target model weir sent as `sent_model` | — |
 
 An option a vendor has no place for is not sent. Because measurement depends on it, a request with `weir_web_search` goes only to providers that search natively: a target that cannot is left out, and when none is left the client gets 400 naming why for each, which the usage log records as the error kind. weir never runs a search of its own for a vendor that has none, and never silently answers without searching: a loop whose model answered without the search that `force` required fails with 502.
 
@@ -383,7 +393,7 @@ An option a vendor has no place for is not sent. Because measurement depends on 
 | `web_search_off` | 400 | the mode is `off` and `weir_web_search.force` is true |
 | `web_search_stateful` | 400 | a stored Responses conversation, and the adapter speaks another API |
 | `web_search_no_endpoint` | 400 | the provider lacks the endpoint its adapter needs, or it cannot serve the model |
-| `web_search_missing` | 502 | a loop vendor (`kimi`, `kimi-search`, `deepseek`) answered without the search `force` required |
+| `web_search_missing` | 502 | a loop vendor (`kimi`, `kimi-search`, `deepseek`) answered without the search `force` required, or `require_evidence` found no search result with a URL |
 
 ```json
 {"error": {"message": "no provider of model \"web\" can search the web natively for this request (relay/m: web_search_rejected)",
@@ -409,7 +419,7 @@ weir admin routes update cheap web_search=off
 | `openai`, `azure-openai` | `responses` | `/responses` with the `web_search` tool and `include: ["web_search_call.action.sources"]` | `web_search_call` items, `url_citation` annotations |
 | `openai` (search models; set `adapter`) | `openai` | Chat `web_search_options` | `url_citation` annotations |
 | `volcengine` (Doubao) | `ark` | Ark's `/responses` with the `web_search` tool (needs the 联网内容插件) | `url_citation` annotations |
-| `xai` (Grok) | `xai` | `/responses` with the `web_search` tool | `url_citation` annotations |
+| `xai`, `grok-oauth` (Grok) | `xai` | `/responses` with the `web_search` tool | `url_citation` annotations |
 | `anthropic`, `claude-oauth`, `vertex` (Claude) | `anthropic` | the `web_search_20250305` server tool | `web_search_tool_result` blocks, `web_search_result_location` citations |
 | `bailian` (Qwen) | `dashscope` | the native `multimodal-generation` API with `X-DashScope-SSE`, `enable_search` and `search_options` `{enable_source, enable_citation}` | `search_info.search_results`, cited as `[N]` |
 | `tokenhub` (Hunyuan) | `tokenhub` | Chat with `web_search_options` `{enable, search_source}` (needs 联网搜索 on the account) | the message's or the deltas' `search_results`, cited as `[N]` |
@@ -661,6 +671,14 @@ One instance at a time tests what is out of service and brings it back:
 
 The first test comes `probe.min_backoff` after the provider or target went out, and the wait doubles after each failure up to `probe.max_backoff`. A provider or credential an admin turned off (`disabled_by: admin`) stays off, and `no_probe: true` keeps the prober away from a provider and its credentials altogether. The instance that probes holds a lease in PostgreSQL, renewed every `probe.interval` for three intervals; when it stops it lets the lease go, and when it dies another instance takes over once the lease expires, starting its backoffs afresh. Turning a provider on and ending a cooldown are idempotent, so a success alerts once even across a change of holder.
 
+### Proxies
+
+Upstream requests use the environment's proxy settings, a provider's own `proxy` URL, or a proxy of the pool by `proxy_id`: a named proxy (`/weir/v1/admin/proxies`, the console's proxies page) that many providers share, so that changing its address changes them all.
+
+One instance at a time, holding a lease in PostgreSQL like the prober, tests every pool proxy each `proxy.check_interval` with the same request as the console's test button: a fetch of Cloudflare's trace page through the proxy, at most 5 seconds, four proxies at once. Two failed tests in a row mark the proxy **down**: every provider that uses it is skipped as `proxy_down` in every instance, so requests go straight to the route's other targets instead of first waiting on the dead proxy; weir does not fall back to a direct connection. One successful test marks it **up** again and its providers take requests at once. Each change is written to the `proxies` row, under a row lock, spread by `NOTIFY` like a disabled provider, and sends `proxy.down` or `proxy.recovered` once. A test from the console counts like a background one. Changing a proxy's address or credentials forgets its tests, which brings its providers back until the next test. The prober leaves alone the providers whose proxy is down.
+
+Proxy JSON shows the last test as `check` (`at`, `ok`, `latency_ms`, `ip`, `country`, `error`), `state` (`up`, `down`, or `unknown` before the first test), `down_since` and `failures`, the tests failed in a row; a provider whose pool proxy is down shows `proxy_down: true`. Only pool proxies are tested: a provider's own `proxy` URL is not, and a dead one is still noticed only when its requests fail.
+
 ## Quotas
 
 Many upstreams sold as plans or prepaid accounts say what a key has left: a balance, or allowance windows that renew, such as a coding plan's five hours and week. A provider's `quota` says how weir reads them; weir reads each credential with its own secret, so an allowance per key is per credential and an account's balance shows on each of its keys.
@@ -822,6 +840,8 @@ weir posts alerts to webhooks through a hail queue in PostgreSQL, retried with b
 | `provider.quota_low` | a read found a credential's allowance window used to `alerts.quota_threshold` or more, once per window and renewal |
 | `provider.balance_low` | a read found a credential's balance under its quota's `low_balance`, at most once a day |
 | `credential.spend_capped` | a credential reached its `spend_cap`, once per renewal of its window |
+| `proxy.down` | a pool proxy failed two background tests in a row; names the proxy, the error and the providers that stop taking requests, once per outage |
+| `proxy.recovered` | a pool proxy that was down passed a test; its providers take requests again |
 | `alert.test` | `weir admin alerts test NAME` |
 
 An endpoint's `format` is `standard` (Standard Webhooks JSON, `{"type", "timestamp", "data"}`, signed with a `whsec_` secret that weir generates and shows once when none is given), `feishu` (also for Lark, Feishu's international edition), `wecom`, `dingtalk` or `slack`: a chat message that [hail/bot](https://github.com/luminyra/hail#alert-chat-bots) renders, titled `[weir]` and the alert's kind, with its severity as the color or label: a Feishu card with a red (critical), orange (warning), blue (info) or green (enabled again) header, WeCom or DingTalk markdown, or Slack blocks with a plain text fallback. Feishu and DingTalk bots with a signing secret take it as `secret`; weir signs each attempt when it is sent. Feishu, WeCom and DingTalk bots answer HTTP 200 even when they refuse a message, so weir reads their error code and retries a refused alert like a failed one. `events` filters by type, such as `["budget.*"]`. Manage endpoints with `weir admin alerts create name=ops url=https://... format=slack`; the API shows only the URL's host, since bot URLs carry credentials, and never the secret. Endpoints may not resolve to private addresses unless `alerts.allow_private_networks` is set.
@@ -840,6 +860,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/keys/{id}` PATCH | `{"revoked": true}` revokes; `{"disabled": true \| false}` turns the key off and on again, refused like a revoked key while off but keeping its settings; `{"member": ..., "application": ...}` moves the key to another member or application (ID or name; `""` is the default application), its secret unchanged, and the audit entry keeps where it was; an unknown application is 400. A caller cannot revoke, disable, demote or move their own key |
 | `/admin/providers/{id}/test` POST | `{"model": "...", "dialect": "", "credential": ""}` sends a small request to each endpoint, with the named or the first enabled credential, and reports status, latency and the reply; a model of an `embedding` or `rerank` route is tested with an embedding or a rerank |
 | `/admin/providers/{id}/models/upstream` | GET `?credential=`: the models the provider's upstream lists, `{"models": [{"id"}]}`, sorted, read with the named or the first enabled credential through the provider's proxy; nothing is saved. 400 for an endpoint without a list (Vertex AI, Bedrock), 502 with the upstream's status when it fails |
+| `/admin/proxies` | GET, POST `{"name", "url", "username", "password", "description"}`; `/{id}` GET, PATCH, DELETE (refused while a provider uses it); `/{id}/test` POST tests it now and records the result; `/test` POST tests one not saved. A proxy shows `check`, `state`, `down_since`, `failures`, `has_password` and its `providers`, never the password |
 | `/admin/routes/{id}/status` | GET: each target and credential of the route as this instance sees it: `available`, `cooling_until`, `rate_limited`, and the measured `ttft_ms`, `tokens_per_second`, `samples` and `measured_at` |
 | `/admin/quota`, `/admin/providers/{id}/quota` | GET: the quota of each credential of every provider with a quota source, or of one: `source`, `windows` (`name`, `used`, `limit`, `unit`, `resets_at`, `span`), `balance`, `currency`, `available`, `read_at`, `error`, `error_at`, `exhausted` and `rests_until` |
 | `/admin/providers/{id}/quota/refresh` | POST: reads the provider's quotas now and shows them |
@@ -874,7 +895,7 @@ Provider credentials are write-only: the API shows `has_credential` and each cre
 - An hourly task creates the coming usage partitions, drops those past `usage.retention`, and sweeps expired cooldowns, rate counters and alert claims.
 - Keep `internal.address` private; it serves `/metrics` (see [Observability](#observability)).
 - Rotate the sealing key by moving it to `secrets.previous` under its ID and setting a new `secrets.key` and `secrets.key_id`; weir seals every credential again at startup.
-- Upstream requests use the environment's proxy settings, or a provider's own `proxy`.
+- Upstream requests use the environment's proxy settings, a provider's own `proxy`, or a proxy of the pool, which one instance tests every `proxy.check_interval` (see [Proxies](#proxies)).
 
 ## Observability
 

@@ -334,6 +334,9 @@ func Endpoints(p *upstream.Provider) (map[string]Endpoint, error) {
 		}
 		return map[string]Endpoint{upstream.DialectResponses: {Dialect: upstream.DialectResponses, Base: preset.Endpoints[upstream.DialectResponses]}}, nil
 	}
+	if p.Preset == upstream.PresetGrok && p.Credential != "" {
+		return nil, domain.Invalid("credential", "link a Grok account by device authorization")
+	}
 	var preset Preset
 	if p.Preset != "" {
 		var ok bool

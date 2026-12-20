@@ -41,6 +41,7 @@ type API struct {
 	console console
 	claude  ClaudeFlow
 	chatGPT ChatGPTFlow
+	grok    GrokFlow
 	svc     Services
 	auth    Authenticator
 	tokens  Tokens
@@ -86,11 +87,19 @@ type Options struct {
 	Tokens  Tokens
 	Claude  ClaudeFlow
 	ChatGPT ChatGPTFlow
+	Grok    GrokFlow
 }
 
 type ClaudeFlow interface {
 	Begin(context.Context, uuid.UUID, uuid.UUID, string) (string, error)
 	Complete(context.Context, uuid.UUID, uuid.UUID, string) (upstream.OAuthGrant, error)
+}
+
+// GrokFlow links Grok subscriptions by device authorization, through the
+// named provider's egress.
+type GrokFlow interface {
+	Begin(ctx context.Context, owner, provider uuid.UUID, name string) (upstream.DeviceAuthorization, error)
+	Complete(ctx context.Context, owner, provider uuid.UUID, name string) (upstream.OAuthGrant, error)
 }
 
 type ChatGPTFlow interface {
@@ -100,7 +109,7 @@ type ChatGPTFlow interface {
 
 // New returns the API.
 func New(o Options) *API {
-	a := &API{svc: o.Services, auth: o.Auth, tokens: o.Tokens, now: time.Now, claude: o.Claude, chatGPT: o.ChatGPT}
+	a := &API{svc: o.Services, auth: o.Auth, tokens: o.Tokens, now: time.Now, claude: o.Claude, chatGPT: o.ChatGPT, grok: o.Grok}
 	m := http.NewServeMux()
 	a.mux = m
 	admin := func(pattern string, h handler) { m.Handle(pattern, a.wrap(h, true)) }

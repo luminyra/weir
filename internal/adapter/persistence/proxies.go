@@ -21,6 +21,8 @@ type proxyPO struct {
 	Password    string                          `db:"password"`
 	Description string                          `db:"description"`
 	Check       *cask.JSON[upstream.ProxyCheck] `db:"check_result"`
+	Failures    int                             `db:"failures"`
+	DownSince   *time.Time                      `db:"down_since"`
 	CreatedAt   time.Time                       `db:"created_at"`
 	UpdatedAt   time.Time                       `db:"updated_at"`
 }
@@ -34,7 +36,7 @@ func (s *Store) proxyDomain(po proxyPO) (upstream.Proxy, error) {
 		}
 	}
 	return upstream.Proxy{ID: po.ID, Name: po.Name, URL: po.URL, Username: po.Username, Password: password, Description: po.Description,
-		Check: jsonPtr(po.Check), CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}, nil
+		Check: jsonPtr(po.Check), Failures: po.Failures, DownSince: po.DownSince, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}, nil
 }
 
 func (s *Store) proxyRow(p *upstream.Proxy) proxyPO {
@@ -43,7 +45,7 @@ func (s *Store) proxyRow(p *upstream.Proxy) proxyPO {
 		sealed = s.keys.SealString(p.Password, p.ID.String())
 	}
 	return proxyPO{ID: p.ID, Name: p.Name, URL: p.URL, Username: p.Username, Password: sealed, Description: p.Description,
-		Check: toJSONPtr(p.Check), CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+		Check: toJSONPtr(p.Check), Failures: p.Failures, DownSince: p.DownSince, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
 }
 
 // Proxies lists the proxies by name, with their passwords.
@@ -84,20 +86,66 @@ func (s *Store) CreateProxy(ctx context.Context, p *upstream.Proxy) error {
 	return mapErr(s.proxies.Insert(ctx, &po))
 }
 
-// UpdateProxy writes p.
+// UpdateProxy writes p. The proxy keeps the tests recorded meanwhile,
+// unless its address or credentials changed, which forgets them: a test
+// of what it was says nothing of what it is.
 func (s *Store) UpdateProxy(ctx context.Context, p *upstream.Proxy) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
-	p.UpdatedAt = s.stamp()
-	po := s.proxyRow(p)
-	return mapErr(s.proxies.Update(ctx, &po, &po.Name, &po.URL, &po.Username, &po.Password, &po.Description, &po.Check, &po.UpdatedAt))
+	return s.Tx(ctx, func(ctx context.Context) error {
+		cur, err := s.lockProxy(ctx, p.ID)
+		if err != nil {
+			return err
+		}
+		if cur.Address() != p.Address() {
+			p.ResetHealth()
+		} else {
+			p.Check, p.Failures, p.DownSince = cur.Check, cur.Failures, cur.DownSince
+		}
+		p.UpdatedAt = s.stamp()
+		po := s.proxyRow(p)
+		return mapErr(s.proxies.Update(ctx, &po, &po.Name, &po.URL, &po.Username, &po.Password, &po.Description, &po.Check,
+			&po.Failures, &po.DownSince, &po.UpdatedAt))
+	})
+}
+
+// lockProxy reads a proxy and locks its row until the transaction ends.
+func (s *Store) lockProxy(ctx context.Context, id uuid.UUID) (upstream.Proxy, error) {
+	rows, err := s.db.List[proxyPO](ctx, "SELECT * FROM proxies WHERE id=@id FOR UPDATE", cask.Args{"id": id})
+	if err != nil {
+		return upstream.Proxy{}, mapErr(err)
+	}
+	if len(rows) == 0 {
+		return upstream.Proxy{}, domain.ErrNotFound
+	}
+	return s.proxyDomain(rows[0])
 }
 
 // SetProxyCheck records the result of a test, leaving updated_at alone.
 func (s *Store) SetProxyCheck(ctx context.Context, id uuid.UUID, c upstream.ProxyCheck) error {
 	_, err := s.proxies.UpdateWhere(ctx, cask.Args{"id": id}, cask.Args{"check_result": cask.JSON[upstream.ProxyCheck]{V: c}})
 	return mapErr(err)
+}
+
+// RecordProxyCheck records the result of a test, leaving updated_at
+// alone, and moves the proxy up or down by [upstream.Proxy.Observe] under
+// a row lock, so that of two instances testing at once only one sees the
+// move. It returns the proxy after the test and how it moved.
+func (s *Store) RecordProxyCheck(ctx context.Context, id uuid.UUID, c upstream.ProxyCheck) (upstream.Proxy, upstream.ProxyMove, error) {
+	var p upstream.Proxy
+	var moved upstream.ProxyMove
+	err := s.Tx(ctx, func(ctx context.Context) error {
+		var err error
+		if p, err = s.lockProxy(ctx, id); err != nil {
+			return err
+		}
+		moved = p.Observe(c)
+		_, err = s.proxies.UpdateWhere(ctx, cask.Args{"id": id}, cask.Args{"check_result": cask.JSON[upstream.ProxyCheck]{V: c},
+			"failures": p.Failures, "down_since": p.DownSince})
+		return err
+	})
+	return p, moved, mapErr(err)
 }
 
 // ProxyUsers lists the names of the providers that use a proxy.

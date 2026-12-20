@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const adminUsage = `usage: weir admin <resource> <command> [flags]
@@ -19,6 +21,9 @@ const adminUsage = `usage: weir admin <resource> <command> [flags]
   apps|members|projects|keys|providers|routes  list | get <id> | create [data] | update <id> [data] | delete <id>
   keys revoke <id>                        revoke a key
   providers test <id> -model <model>      send a test request; -credential picks the key
+  providers link <id> [data]              link a Grok subscription (grok-oauth) by device sign-in:
+                                          prints the link to approve, waits for it and adds the
+                                          credential; data: label, max_concurrency, min_interval_ms
   providers quota [<id>] [refresh]        balances and allowance windows, of all or one provider;
                                           refresh reads them now
   routes status <id>                      each target and credential: available, cooling, speed
@@ -150,6 +155,14 @@ func Admin(ctx context.Context, args []string, env Env) error {
 			default:
 				return usageErr("weir admin providers quota [<id>] [refresh]")
 			}
+		case resource == "providers" && verb == "link":
+			if len(pos) < 1 {
+				return usageErr("weir admin providers link <id> [data]")
+			}
+			if payload, err = body(pos[1:]); err != nil {
+				return err
+			}
+			return link(ctx, c, env, *format, base+"/"+url.PathEscape(pos[0])+"/oauth", payload)
 		case resource == "providers" && verb == "test":
 			if len(pos) != 1 || *model == "" {
 				return usageErr("weir admin providers test <id> -model <model>")
@@ -449,4 +462,48 @@ func checkJSON(b []byte) ([]byte, error) {
 		return nil, usageErr("the request body is not valid JSON")
 	}
 	return b, nil
+}
+
+// link runs a device sign-in for a provider: it starts it, prints the
+// page to approve on, and completes it as soon as the approval lands.
+func link(ctx context.Context, c *client, env Env, format, path string, payload []byte) error {
+	out, err := c.do(ctx, http.MethodPost, path+"/start", []byte(`{}`))
+	if err != nil {
+		return err
+	}
+	var d struct {
+		URL       string `json:"authorization_url"`
+		Code      string `json:"user_code"`
+		ExpiresIn int    `json:"expires_in"`
+		Interval  int    `json:"interval"`
+	}
+	if err := json.Unmarshal(out, &d); err != nil || d.URL == "" {
+		return fmt.Errorf("unexpected response: %s", out)
+	}
+	_, _ = fmt.Fprintf(env.Stderr, "Open %s and approve (code %s); waiting up to %ds.\n", d.URL, d.Code, d.ExpiresIn)
+	deadline := time.Now().Add(time.Duration(d.ExpiresIn) * time.Second)
+	wait := time.Duration(max(d.Interval, 2)) * time.Second
+	if payload == nil {
+		payload = []byte(`{}`)
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		out, err = c.do(ctx, http.MethodPost, path+"/complete", payload)
+		if err != nil {
+			return err
+		}
+		var r struct {
+			Status string `json:"status"`
+		}
+		if json.Unmarshal(out, &r) != nil || r.Status != "pending" {
+			return printOutput(env, format, out)
+		}
+		if time.Now().After(deadline) {
+			return errors.New("the sign-in was not approved in time; run link again")
+		}
+	}
 }

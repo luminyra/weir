@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"uuid"
 
@@ -58,11 +59,16 @@ func (w *world) DeleteProxy(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (w *world) SetProxyCheck(_ context.Context, id uuid.UUID, c upstream.ProxyCheck) error {
-	p := w.proxies[id]
-	p.Check = &c
+func (w *world) RecordProxyCheck(_ context.Context, id uuid.UUID, c upstream.ProxyCheck) (upstream.Proxy, upstream.ProxyMove, error) {
+	w.proxyMu.Lock()
+	defer w.proxyMu.Unlock()
+	p, ok := w.proxies[id]
+	if !ok {
+		return p, upstream.ProxyMove{}, domain.ErrNotFound
+	}
+	m := p.Observe(c)
 	w.proxies[id] = p
-	return nil
+	return p, m, nil
 }
 
 func (w *world) ProxyUsers(_ context.Context, id uuid.UUID) ([]string, error) {
@@ -175,5 +181,121 @@ func TestProxies(t *testing.T) {
 	}
 	if err := s.DeleteProxy(ctx, root, "tokyo"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCheckProxies(t *testing.T) {
+	trace := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "ip=203.0.113.7\nloc=JP\n")
+	}))
+	defer trace.Close()
+	var dead atomic.Bool
+	forward := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if dead.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		res, err := http.Get(r.URL.String())
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer res.Body.Close()
+		io.Copy(w, res.Body)
+	}))
+	defer forward.Close()
+
+	s, w := newService()
+	s.ProxyTrace = trace.URL
+	s.Clients = func(proxy string) (*http.Client, error) {
+		u, err := url.Parse(proxy)
+		if err != nil {
+			return nil, err
+		}
+		return &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u)}}, nil
+	}
+	ctx, root := t.Context(), access.Actor{Admin: true}
+	px, err := s.CreateProxy(ctx, root, upstream.Proxy{Name: "tokyo", URL: forward.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if px.State != upstream.ProxyUnknown {
+		t.Fatalf("new proxy is %q", px.State)
+	}
+	if _, err := s.Create(ctx, root, upstream.Provider{Name: "oai", Preset: "openai", ProxyID: &px.ID}); err != nil {
+		t.Fatal(err)
+	}
+	// Another proxy, which nobody uses and never answers.
+	if _, err := s.CreateProxy(ctx, root, upstream.Proxy{Name: "nowhere", URL: "http://127.0.0.1:1"}); err != nil {
+		t.Fatal(err)
+	}
+	round := func(wantMoved int) {
+		t.Helper()
+		if n, err := s.CheckProxies(ctx); err != nil || n != wantMoved {
+			t.Fatalf("moved %d (%v), want %d", n, err, wantMoved)
+		}
+	}
+	state := func(name string) string {
+		t.Helper()
+		v, err := s.GetProxy(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.State
+	}
+	w.events, w.spread = nil, 0
+	round(0)
+	// One failure is not enough: nowhere stays up until the next.
+	if state("tokyo") != upstream.ProxyUp || state("nowhere") != upstream.ProxyUp {
+		t.Fatalf("after one round: %s, %s", state("tokyo"), state("nowhere"))
+	}
+	round(1) // the second failure takes nowhere down
+	if state("nowhere") != upstream.ProxyDown || !slices.Equal(w.events, []string{"proxy.down"}) || w.spread != 1 {
+		t.Fatalf("nowhere %s, events %v, spread %d", state("nowhere"), w.events, w.spread)
+	}
+
+	dead.Store(true)
+	round(0)
+	if state("tokyo") != upstream.ProxyUp {
+		t.Fatal("one failure took tokyo down")
+	}
+	round(1)
+	v, _ := s.GetProxy(ctx, "tokyo")
+	if v.State != upstream.ProxyDown || v.DownSince == nil || v.Check == nil || !strings.Contains(v.Check.Error, "502") {
+		t.Fatalf("tokyo after two failures: %+v", v)
+	}
+	if !slices.Equal(w.events, []string{"proxy.down", "proxy.down"}) || w.spread != 2 {
+		t.Fatalf("events %v, spread %d", w.events, w.spread)
+	}
+	round(0) // still down: no second alert
+	if len(w.events) != 2 {
+		t.Fatalf("events %v", w.events)
+	}
+
+	// A test an admin asks for counts: one success brings it back.
+	dead.Store(false)
+	if c, err := s.TestProxy(ctx, "tokyo"); err != nil || !c.OK {
+		t.Fatalf("test: %+v %v", c, err)
+	}
+	if state("tokyo") != upstream.ProxyUp || w.events[2] != "proxy.recovered" || w.spread != 3 {
+		t.Fatalf("tokyo %s, events %v, spread %d", state("tokyo"), w.events, w.spread)
+	}
+
+	// Changing its address forgets its state.
+	dead.Store(true)
+	round(0)
+	round(1)
+	if _, err := s.UpdateProxy(ctx, root, "tokyo", patch(`{"url":"http://127.0.0.1:2","down_since":null,"failures":0}`)); err != nil {
+		t.Fatal(err)
+	}
+	if state("tokyo") != upstream.ProxyUnknown {
+		t.Fatalf("after a new address: %s", state("tokyo"))
+	}
+	// A patch cannot set the state.
+	if _, err := s.UpdateProxy(ctx, root, "nowhere", patch(`{"down_since":null,"failures":0}`)); err != nil {
+		t.Fatal(err)
+	}
+	if state("nowhere") != upstream.ProxyDown {
+		t.Fatal("a patch brought nowhere up")
 	}
 }

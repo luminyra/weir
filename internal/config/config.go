@@ -52,6 +52,7 @@ type Config struct {
 	Probe     Probe            `toml:"probe" env:"PROBE" reload:"restart"`
 	Catalog   Catalog          `toml:"catalog" env:"CATALOG" reload:"restart"`
 	Quota     Quota            `toml:"quota" env:"QUOTA" reload:"restart"`
+	Proxy     Proxy            `toml:"proxy" env:"PROXY" reload:"restart"`
 	Admin     Admin            `toml:"admin" env:"ADMIN" reload:"restart"`
 	Log       sl.Config        `toml:"log" env:"LOG" reload:"restart"`
 	AccessLog bool             `toml:"access_log" env:"ACCESS_LOG" default:"true" reload:"restart" usage:"log every request"`
@@ -115,6 +116,23 @@ func (p Probe) Validate() error {
 	}
 	if p.MinBackoff > p.MaxBackoff {
 		return errors.New("probe: min_backoff must not exceed max_backoff")
+	}
+	return nil
+}
+
+// Proxy configures the background checks of the pool proxies, which one
+// instance at a time runs.
+type Proxy struct {
+	CheckInterval time.Duration `toml:"check_interval" env:"CHECK_INTERVAL" default:"30s" usage:"how often each pool proxy is tested; two failures in a row take its providers out"`
+}
+
+// MinProxyCheckInterval is the shortest proxy.check_interval.
+const MinProxyCheckInterval = 5 * time.Second
+
+// Validate checks the settings.
+func (p Proxy) Validate() error {
+	if p.CheckInterval < MinProxyCheckInterval {
+		return fmt.Errorf("proxy: check_interval must be at least %s", MinProxyCheckInterval)
 	}
 	return nil
 }

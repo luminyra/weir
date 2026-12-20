@@ -21,15 +21,16 @@ import (
 // cooling down after a rate limit or an overload, credentials and
 // providers turned off, and providers ejected for failing.
 type Health struct {
-	mu       sync.Mutex
-	cools    map[string]Cooling // by target or candidate id
-	off      map[string]bool    // providers disabled since the last snapshot, by lower-case name
-	offCreds map[uuid.UUID]bool // credentials disabled since the last snapshot
-	outlier  *resil.OutlierDetector[string]
-	speeds   *speeds
-	quotas   *quotas
-	spends   *spends
-	now      func() time.Time
+	mu        sync.Mutex
+	cools     map[string]Cooling // by target or candidate id
+	off       map[string]bool    // providers disabled since the last snapshot, by lower-case name
+	offCreds  map[uuid.UUID]bool // credentials disabled since the last snapshot
+	outlier   *resil.OutlierDetector[string]
+	ejections *sync.Map
+	speeds    *speeds
+	quotas    *quotas
+	spends    *spends
+	now       func() time.Time
 }
 
 // Cooling is a cooldown: until when, and whether for a rate limit.
@@ -39,11 +40,20 @@ type Cooling struct {
 }
 
 func newHealth(cfg resil.OutlierConfig[string], now func() time.Time) (*Health, error) {
+	// Keep the deadline for Retry-After. The detector still owns eligibility.
+	deadlines := new(sync.Map)
+	onEject := cfg.OnEject
+	cfg.OnEject = func(key string, d time.Duration) {
+		deadlines.Store(key, now().Add(d))
+		if onEject != nil {
+			onEject(key, d)
+		}
+	}
 	d, err := resil.NewOutlierDetector(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &Health{cools: map[string]Cooling{}, off: map[string]bool{}, offCreds: map[uuid.UUID]bool{}, outlier: d, speeds: newSpeeds(), quotas: &quotas{m: map[uuid.UUID]upstream.Quota{}},
+	return &Health{cools: map[string]Cooling{}, off: map[string]bool{}, offCreds: map[uuid.UUID]bool{}, outlier: d, ejections: deadlines, speeds: newSpeeds(), quotas: &quotas{m: map[uuid.UUID]upstream.Quota{}},
 		spends: &spends{m: map[uuid.UUID]capSpend{}}, now: now}, nil
 }
 
@@ -57,6 +67,11 @@ func (h *Health) Available(c Candidate) (ok bool, until time.Time, rateLimit boo
 func (h *Health) availability(c Candidate) (ok bool, until time.Time, rateLimit bool, reason string) {
 	if c.Up.Disabled || c.Cred != nil && c.Cred.Disabled {
 		return false, time.Time{}, false, "disabled"
+	}
+	if c.Up.ProxyDown {
+		// Its pool proxy is down: waiting on it would only time out,
+		// and going around it would leave from the wrong address.
+		return false, time.Time{}, false, "proxy_down"
 	}
 	h.mu.Lock()
 	if h.off[strings.ToLower(c.Up.Name)] || c.Cred != nil && h.offCreds[c.Cred.ID] {
@@ -109,7 +124,9 @@ func (h *Health) availability(c Candidate) (ok bool, until time.Time, rateLimit 
 		return false, until, rateLimit, reason
 	}
 	if h.outlier.Ejected(strings.ToLower(c.Up.Name)) {
-		return false, time.Time{}, false, "outlier_ejected"
+		v, _ := h.ejections.Load(strings.ToLower(c.Up.Name))
+		end, _ := v.(time.Time)
+		return false, end, false, "outlier_ejected"
 	}
 	return true, time.Time{}, false, ""
 }
@@ -238,8 +255,8 @@ func (h *Health) Reset() {
 func (h *Health) Success(c Candidate) { h.outlier.Success(strings.ToLower(c.Up.Name)) }
 func (h *Health) Failure(c Candidate) { h.outlier.Failure(strings.ToLower(c.Up.Name)) }
 
-// Unavailable says why no candidate was left: the earliest end of a rate
-// limit cooldown, if every remaining candidate cools down for one.
+// Unavailable says why no candidate was left: the earliest known retry time.
+// RateLimit is set only when all remaining candidates are rate limited.
 type Unavailable struct {
 	RetryAt   time.Time
 	RateLimit bool
@@ -274,7 +291,8 @@ func (h *Health) PickObserved(cands []Candidate, strategy routing.Strategy, trie
 			}
 			if !rl {
 				why.RateLimit = false
-			} else if why.RetryAt.IsZero() || until.Before(why.RetryAt) {
+			}
+			if !until.IsZero() && (why.RetryAt.IsZero() || until.Before(why.RetryAt)) {
 				why.RetryAt = until
 			}
 			continue

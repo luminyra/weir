@@ -93,6 +93,12 @@ func TestValidate(t *testing.T) {
 			t.Errorf("cors_origins %q accepted", bad)
 		}
 	}
+	if err := (Proxy{CheckInterval: 30 * time.Second}).Validate(); err != nil {
+		t.Error(err)
+	}
+	if err := (Proxy{CheckInterval: time.Second}).Validate(); err == nil {
+		t.Error("a 1s proxy check interval accepted")
+	}
 	if err := (Quota{}).Validate(); err == nil {
 		t.Error("empty quota settings accepted")
 	}

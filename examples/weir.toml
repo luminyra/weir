@@ -42,6 +42,11 @@ max_backoff = "30m"
 interval = "1m"
 refresh = "10m"
 
+[proxy]
+# Tests each pool proxy, one instance at a time; two failures in a row
+# take the providers that use it out until a test succeeds.
+check_interval = "30s"
+
 [pricing]
 # Prices of models the database sets none for. A JSON array of toll
 # catalog entries, and a copy of LiteLLM's price list as a fallback.

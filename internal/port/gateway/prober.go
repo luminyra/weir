@@ -55,8 +55,8 @@ type ProberOptions struct {
 // upstream refused them, and the targets and credentials cooling down for
 // a reason the upstream did not time, and brings back those that work
 // again. Rate limit cooldowns end when the upstream said they would and
-// are not probed. What an admin turned off and providers marked no_probe
-// are left alone.
+// are not probed. What an admin turned off, providers marked no_probe and
+// providers whose pool proxy is down are left alone.
 type Prober struct {
 	g  *Gateway
 	o  ProberOptions
@@ -148,7 +148,7 @@ func (p *Prober) Round(ctx context.Context) {
 	ups := st.SortedUpstreams()
 	for _, up := range ups {
 		auto := up.Disabled && up.DisabledBy == upstream.DisabledAuto
-		if up.NoProbe || !auto && (up.Disabled || !p.g.health.IsOff(up.Name)) {
+		if up.NoProbe || up.ProxyDown || !auto && (up.Disabled || !p.g.health.IsOff(up.Name)) {
 			continue
 		}
 		key := "provider|" + strings.ToLower(up.Name)
@@ -174,7 +174,7 @@ func (p *Prober) Round(ctx context.Context) {
 		}
 	}
 	for _, up := range ups {
-		if up.NoProbe || up.Disabled {
+		if up.NoProbe || up.Disabled || up.ProxyDown {
 			continue
 		}
 		for i := range up.Pool {
@@ -217,7 +217,7 @@ func (p *Prober) Round(ctx context.Context) {
 	for _, id := range ids {
 		name, model, credID, one := inference.SplitID(id)
 		up, ok := st.Upstream(name)
-		if !ok || up.NoProbe || up.Disabled {
+		if !ok || up.NoProbe || up.Disabled || up.ProxyDown {
 			continue
 		}
 		ref := ""
@@ -385,7 +385,7 @@ func (g *Gateway) getModels(ctx context.Context, up *inference.Upstream, ep upst
 	c := inference.Candidate{Up: up, Endpoint: ep, Cred: cred}
 	g.headers(req, &http.Request{Header: http.Header{}}, c, false)
 	req.Header.Del("Content-Type")
-	if err := g.o.Wire.Authorize(ctx, req, up.Client, ep, c.Secret(), nil, g.o.now()); err != nil {
+	if err := g.authorize(ctx, req, c, nil); err != nil {
 		return 0, nil, err
 	}
 	resp, err := up.Client.Do(req)

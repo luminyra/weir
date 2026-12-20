@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"uuid"
 
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/alert"
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
@@ -24,8 +26,10 @@ const ProxyTrace = "https://www.cloudflare.com/cdn-cgi/trace"
 // the providers that use it.
 type ProxyView struct {
 	upstream.Proxy
-	HasPassword bool     `json:"has_password"`
-	Providers   []string `json:"providers"`
+	HasPassword bool `json:"has_password"`
+	// State is up, down or unknown, before the first test.
+	State     string   `json:"state"`
+	Providers []string `json:"providers"`
 }
 
 func (s *Service) proxyView(ctx context.Context, p upstream.Proxy) (ProxyView, error) {
@@ -33,7 +37,7 @@ func (s *Service) proxyView(ctx context.Context, p upstream.Proxy) (ProxyView, e
 	if users == nil {
 		users = []string{}
 	}
-	v := ProxyView{Proxy: p, HasPassword: p.Password != "", Providers: users}
+	v := ProxyView{Proxy: p, HasPassword: p.Password != "", State: p.State(), Providers: users}
 	v.Password = ""
 	return v, err
 }
@@ -96,7 +100,7 @@ func (s *Service) GetProxy(ctx context.Context, ref string) (ProxyView, error) {
 
 // CreateProxy adds a proxy.
 func (s *Service) CreateProxy(ctx context.Context, actor access.Actor, p upstream.Proxy) (ProxyView, error) {
-	p.Check = nil
+	p.ResetHealth()
 	if err := s.Repo.CreateProxy(ctx, &p); err != nil {
 		return ProxyView{}, err
 	}
@@ -116,13 +120,15 @@ func (s *Service) UpdateProxy(ctx context.Context, actor access.Actor, ref strin
 	if err != nil {
 		return ProxyView{}, err
 	}
-	id, created, check, oldURL, oldUser := p.ID, p.CreatedAt, p.Check, p.URL, p.Username
+	id, created, check, failures, down, oldURL, oldUser := p.ID, p.CreatedAt, p.Check, p.Failures, p.DownSince, p.URL, p.Username
 	if err := patch.Apply(&p); err != nil {
 		return ProxyView{}, err
 	}
-	p.ID, p.CreatedAt, p.Check = id, created, check
+	p.ID, p.CreatedAt, p.Check, p.Failures, p.DownSince = id, created, check, failures, down
 	if p.URL != oldURL || p.Username != oldUser || present["password"] {
-		p.Check = nil // a test of what it was says nothing of what it is
+		// A test of what it was says nothing of what it is: its
+		// providers take requests again until a test finds it down.
+		p.ResetHealth()
 	}
 	if err := s.Repo.UpdateProxy(ctx, &p); err != nil {
 		return ProxyView{}, err
@@ -150,17 +156,108 @@ func (s *Service) DeleteProxy(ctx context.Context, actor access.Actor, ref strin
 
 // TestProxy sends a request through the proxy ref names, records what it
 // found and returns it: whether it got through, how long it took, and
-// the exit address and country the far side saw.
+// the exit address and country the far side saw. It counts like a
+// background check: a success brings a down proxy back.
 func (s *Service) TestProxy(ctx context.Context, ref string) (upstream.ProxyCheck, error) {
 	p, err := s.proxy(ctx, ref)
 	if err != nil {
 		return upstream.ProxyCheck{}, err
 	}
-	c := s.probeProxy(ctx, p.Address())
-	if err := s.Repo.SetProxyCheck(ctx, p.ID, c); err != nil {
+	c := s.probeProxy(ctx, p.Address(), manualProxyTimeout)
+	if err := s.recordProxyCheck(ctx, p.ID, c); err != nil {
 		return c, err
 	}
 	return c, nil
+}
+
+// The time a test of a proxy may take: one an admin asked for, and a
+// background check, which runs often and should notice a dead proxy
+// quickly.
+const (
+	manualProxyTimeout = 10 * time.Second
+	ProxyCheckTimeout  = 5 * time.Second
+)
+
+// proxyCheckers is how many proxies a round tests at once.
+const proxyCheckers = 4
+
+// CheckProxies tests every pool proxy, a few at a time, records what each
+// test found, and moves a proxy down after [upstream.ProxyDownAfter]
+// failures in a row or up after a success: while a proxy is down its
+// providers take no requests. Each move alerts once and makes every
+// instance reload. It returns how many proxies moved.
+func (s *Service) CheckProxies(ctx context.Context) (int, error) {
+	list, err := s.Repo.Proxies(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var (
+		mu    sync.Mutex
+		moved int
+		errs  []error
+		wg    sync.WaitGroup
+		slots = make(chan struct{}, proxyCheckers)
+	)
+	for _, p := range list {
+		wg.Go(func() {
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-slots }()
+			c := s.probeProxy(ctx, p.Address(), ProxyCheckTimeout)
+			if ctx.Err() != nil {
+				return // a test cut short by shutdown says nothing of the proxy
+			}
+			_, m, err := s.Repo.RecordProxyCheck(ctx, p.ID, c)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				if !errors.Is(err, domain.ErrNotFound) { // deleted meanwhile
+					errs = append(errs, fmt.Errorf("proxy %s: %w", p.Name, err))
+				}
+				return
+			}
+			if m.To != "" {
+				moved++
+				s.proxyMoved(ctx, p, c, m)
+			}
+		})
+	}
+	wg.Wait()
+	if moved > 0 {
+		errs = append(errs, s.Changes.Spread(ctx))
+	}
+	return moved, errors.Join(errs...)
+}
+
+// recordProxyCheck records a test of a proxy, and when it moved the
+// proxy, alerts and makes every instance reload.
+func (s *Service) recordProxyCheck(ctx context.Context, id uuid.UUID, c upstream.ProxyCheck) error {
+	p, m, err := s.Repo.RecordProxyCheck(ctx, id, c)
+	if err != nil || m.To == "" {
+		return err
+	}
+	s.proxyMoved(ctx, p, c, m)
+	return s.Changes.Spread(ctx)
+}
+
+// proxyMoved alerts that a proxy went down or came back, naming the
+// providers it takes out or brings back.
+func (s *Service) proxyMoved(ctx context.Context, p upstream.Proxy, c upstream.ProxyCheck, m upstream.ProxyMove) {
+	users, err := s.Repo.ProxyUsers(ctx, p.ID)
+	if err != nil {
+		users = nil
+	}
+	if users == nil {
+		users = []string{}
+	}
+	if m.To == upstream.ProxyDown {
+		s.emit(ctx, alert.ProxyDownEvent(p.ID.String(), p.Name, c.Error, users, m.Since))
+	} else {
+		s.emit(ctx, alert.ProxyRecoveredEvent(p.ID.String(), p.Name, users, m.Since))
+	}
 }
 
 // TestProxyURL tests a proxy that is not saved yet, such as one being
@@ -169,10 +266,10 @@ func (s *Service) TestProxyURL(ctx context.Context, p upstream.Proxy) (upstream.
 	if err := p.Validate(); err != nil {
 		return upstream.ProxyCheck{}, err
 	}
-	return s.probeProxy(ctx, p.Address()), nil
+	return s.probeProxy(ctx, p.Address(), manualProxyTimeout), nil
 }
 
-func (s *Service) probeProxy(ctx context.Context, address string) upstream.ProxyCheck {
+func (s *Service) probeProxy(ctx context.Context, address string, timeout time.Duration) upstream.ProxyCheck {
 	c := upstream.ProxyCheck{At: time.Now().UTC()}
 	if s.Clients == nil {
 		c.Error = "this weir cannot test proxies"
@@ -183,7 +280,7 @@ func (s *Service) probeProxy(ctx context.Context, address string) upstream.Proxy
 		c.Error = err.Error()
 		return c
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	trace := s.ProxyTrace
 	if trace == "" {
@@ -193,7 +290,7 @@ func (s *Service) probeProxy(ctx context.Context, address string) upstream.Proxy
 	start := time.Now()
 	res, err := client.Do(req)
 	if err != nil {
-		c.Error = proxyError(err)
+		c.Error = proxyError(err, timeout)
 		return c
 	}
 	defer res.Body.Close()
@@ -221,10 +318,10 @@ var userinfo = regexp.MustCompile(`//[^/@\s]+@`)
 
 // proxyError says briefly why a request through a proxy failed, without
 // the proxy's credentials, which an error may quote.
-func proxyError(err error) string {
+func proxyError(err error, timeout time.Duration) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return "timed out after 10 s"
+		return fmt.Sprintf("timed out after %s", timeout)
 	case strings.Contains(err.Error(), "407"), strings.Contains(err.Error(), "Proxy Authentication Required"):
 		return "the proxy refused the username or password (407)"
 	}

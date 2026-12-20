@@ -144,9 +144,10 @@ func (s *Store) Providers(ctx context.Context) ([]upstream.Provider, error) {
 	return list, s.withProxies(ctx, list)
 }
 
-// withProxies fills in the address of each provider's pool proxy.
+// withProxies fills in the address of each provider's pool proxy, and
+// whether it is down.
 func (s *Store) withProxies(ctx context.Context, list []upstream.Provider) error {
-	var proxies map[uuid.UUID]string
+	var proxies map[uuid.UUID]upstream.Proxy
 	for i := range list {
 		if list[i].ProxyID == nil {
 			continue
@@ -156,12 +157,15 @@ func (s *Store) withProxies(ctx context.Context, list []upstream.Provider) error
 			if err != nil {
 				return err
 			}
-			proxies = make(map[uuid.UUID]string, len(all))
+			proxies = make(map[uuid.UUID]upstream.Proxy, len(all))
 			for _, p := range all {
-				proxies[p.ID] = p.Address()
+				proxies[p.ID] = p
 			}
 		}
-		list[i].ProxyAddress = proxies[*list[i].ProxyID]
+		if p, ok := proxies[*list[i].ProxyID]; ok {
+			list[i].ProxyAddress = p.Address()
+			list[i].ProxyDown = p.DownSince != nil
+		}
 	}
 	return nil
 }

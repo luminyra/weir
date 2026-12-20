@@ -83,7 +83,11 @@ const (
 	// CredentialSpendCapped tells that a credential reached its spend
 	// cap and rests until its window renews.
 	CredentialSpendCapped = "credential.spend_capped"
-	Test                  = "alert.test"
+	// ProxyDown and ProxyRecovered tell that a pool proxy failed its
+	// background tests, which takes its providers out, and came back.
+	ProxyDown      = "proxy.down"
+	ProxyRecovered = "proxy.recovered"
+	Test           = "alert.test"
 )
 
 // Severity is how urgent an alert is, from least to most.

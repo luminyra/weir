@@ -425,3 +425,23 @@ func TestWebSearchArkKeepsThinking(t *testing.T) {
 		t.Errorf("report model %s", jsonText(r.json[websearch.Member]))
 	}
 }
+
+func TestRequireEvidence(t *testing.T) {
+	up := newFake(t, zhipuUpstream)
+	e := searchEnv(t, newProvider("glm", "zhipu", map[string]string{"openai": up.srv.URL + "/v1"}), "")
+	body := strings.Replace(searchChat, `"force":true`, `"force":true,"raw":true,"require_evidence":true`, 1)
+	r := e.post("/v1/chat/completions", body)
+	if r.status != 200 || dig(r.json, websearch.Member, "sent_model") != "up-model" {
+		t.Fatal(r.body)
+	}
+	up.setHandler(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		writeBody(w, 200, `{"model":"glm","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"memory"}}]}`)
+	})
+	r = e.post("/v1/chat/completions", body)
+	if r.status != 502 || dig(r.json, "error", "code") != upstream.SearchMissing || dig(r.json, websearch.Member, "raw", "responses", 0, "model") != "glm" {
+		t.Fatal(r.body)
+	}
+	if r = e.post("/v1/chat/completions", searchChat); r.status != 200 {
+		t.Fatal("changed legacy request", r.body)
+	}
+}

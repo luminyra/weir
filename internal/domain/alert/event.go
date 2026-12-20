@@ -3,6 +3,7 @@ package alert
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/luminyra/toll"
@@ -112,5 +113,35 @@ func CredentialSpendCappedEvent(provider, credential, window string, spent, limi
 		Data: map[string]any{"provider": provider, "credential": credential, "window": window, "spent": spent, "limit": limit,
 			"capped_until": until.UTC()},
 		Once: fmt.Sprintf("spendcap|%s|%s|%s|%d", provider, credential, window, until.Unix()),
+	}
+}
+
+// ProxyDownEvent tells that a pool proxy is down and the providers that
+// use it take no requests, once per outage.
+func ProxyDownEvent(id, proxy, reason string, providers []string, since time.Time) Event {
+	severity, text := Critical, fmt.Sprintf("proxy %s is down: %s", proxy, reason)
+	if len(providers) == 0 {
+		severity = Warning
+	} else {
+		text += fmt.Sprintf("; providers %s take no requests until it is back", strings.Join(providers, ", "))
+	}
+	return Event{
+		Type: ProxyDown, Text: text, Severity: severity,
+		Data: map[string]any{"proxy": proxy, "error": reason, "providers": providers, "down_since": since.UTC()},
+		Once: fmt.Sprintf("proxy|%s|down|%d", id, since.UnixNano()),
+	}
+}
+
+// ProxyRecoveredEvent tells that a pool proxy is up again, once per
+// outage.
+func ProxyRecoveredEvent(id, proxy string, providers []string, since time.Time) Event {
+	text := fmt.Sprintf("proxy %s is up again", proxy)
+	if len(providers) > 0 {
+		text += fmt.Sprintf("; providers %s take requests again", strings.Join(providers, ", "))
+	}
+	return Event{
+		Type: ProxyRecovered, Text: text, Resolved: true,
+		Data: map[string]any{"proxy": proxy, "providers": providers, "down_since": since.UTC()},
+		Once: fmt.Sprintf("proxy|%s|up|%d", id, since.UnixNano()),
 	}
 }

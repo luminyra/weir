@@ -457,7 +457,7 @@ func (g *Gateway) giveUp(w http.ResponseWriter, d translate.Dialect, rec *usage.
 		rec.ErrorKind = "rate_limit"
 	default:
 		rec.Status = g.fail(w, d, translate.KindOverloaded, http.StatusServiceUnavailable,
-			"no provider of model "+strconvQuote(model)+" is available", time.Second)
+			"no provider of model "+strconvQuote(model)+" is available", max(time.Second, why.RetryAt.Sub(g.o.now())))
 		rec.ErrorKind = "unavailable"
 	}
 }

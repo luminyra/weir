@@ -467,6 +467,61 @@ func TestProxiesSealed(t *testing.T) {
 	if back, _ := st.Proxy(ctx, px.ID); back.Check == nil || back.Check.IP != "203.0.113.7" || back.Password != "pw secret" {
 		t.Errorf("proxy %+v", back)
 	}
+
+	// Two failures in a row take it down, which its providers show; a
+	// success brings it back.
+	t0 := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	if back, m, err := st.RecordProxyCheck(ctx, px.ID, upstream.ProxyCheck{At: t0, Error: "refused"}); err != nil || m.To != "" || back.State() != upstream.ProxyUp || back.Failures != 1 {
+		t.Fatalf("first failure %+v %+v %v", back, m, err)
+	}
+	back, m, err := st.RecordProxyCheck(ctx, px.ID, upstream.ProxyCheck{At: t0.Add(time.Minute), Error: "refused"})
+	if err != nil || m.To != upstream.ProxyDown || !m.Since.Equal(t0.Add(time.Minute)) {
+		t.Fatalf("second failure %+v %v", m, err)
+	}
+	if back, _ := st.Proxy(ctx, px.ID); back.State() != upstream.ProxyDown || back.Failures != 2 || back.DownSince == nil ||
+		!back.DownSince.Equal(t0.Add(time.Minute)) || back.Check.Error != "refused" {
+		t.Errorf("down proxy %+v", back)
+	}
+	if got, _ := st.Provider(ctx, p.ID); !got.ProxyDown {
+		t.Error("provider does not show its proxy down")
+	}
+	if list, _ := st.Providers(ctx); len(list) != 1 || !list[0].ProxyDown {
+		t.Errorf("providers %+v", list)
+	}
+	if pg, _ := st.ProvidersPage(ctx, page.Query{}); len(pg.Items) != 1 || !pg.Items[0].ProxyDown {
+		t.Errorf("providers page %+v", pg.Items)
+	}
+	if _, m, _ := st.RecordProxyCheck(ctx, px.ID, upstream.ProxyCheck{At: t0.Add(2 * time.Minute), Error: "refused"}); m.To != "" {
+		t.Errorf("moved again while down: %+v", m)
+	}
+	// An admin's update keeps the state.
+	back.Description = "edited"
+	if err := st.UpdateProxy(ctx, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back, _ := st.Proxy(ctx, px.ID); back.DownSince == nil || back.Failures != 3 || back.Description != "edited" {
+		t.Errorf("update lost the state %+v", back)
+	}
+	back, m, err = st.RecordProxyCheck(ctx, px.ID, upstream.ProxyCheck{At: t0.Add(3 * time.Minute), OK: true})
+	if err != nil || m.To != upstream.ProxyUp || !m.Since.Equal(t0.Add(time.Minute)) || back.State() != upstream.ProxyUp {
+		t.Fatalf("recovery %+v %+v %v", back, m, err)
+	}
+	if got, _ := st.Provider(ctx, p.ID); got.ProxyDown {
+		t.Error("provider still shows its proxy down")
+	}
+	// A new address forgets the tests of the old one.
+	st.RecordProxyCheck(ctx, px.ID, upstream.ProxyCheck{At: t0.Add(4 * time.Minute), Error: "refused"})
+	back.URL = "socks5h://10.0.0.2:1080"
+	if err := st.UpdateProxy(ctx, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back, _ := st.Proxy(ctx, px.ID); back.State() != upstream.ProxyUnknown || back.Failures != 0 || back.Check != nil {
+		t.Errorf("new address kept the old state %+v", back)
+	}
+	if _, _, err := st.RecordProxyCheck(ctx, uuid.NewV7(), upstream.ProxyCheck{}); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("unknown proxy: %v", err)
+	}
+
 	got.ProxyID = nil
 	if err := st.UpdateProvider(ctx, &got); err != nil {
 		t.Fatal(err)

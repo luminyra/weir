@@ -112,6 +112,11 @@ func registerService(c *ioc.Container) {
 		if g.ChatGPTPlan {
 			opts.ChatGPTToken = st.ChatGPTToken
 		}
+		opts.SharedToken = func(ctx context.Context, id uuid.UUID, client *http.Client) (upstream.OAuthGrant, error) {
+			return st.SharedToken(ctx, id, upstream.PresetGrok, gateway.SharedAhead, func(ctx context.Context, grant upstream.OAuthGrant) (upstream.OAuthGrant, error) {
+				return a.grok.Refresh(ctx, client, grant)
+			})
+		}
 		if a.gw, err = gateway.New(a.router, opts); err != nil {
 			return nil, err
 		}
@@ -240,6 +245,7 @@ func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 	if cfg.Gateway.ChatGPTPlan {
 		opts.ChatGPT = &chatgpt.Flow{}
 	}
+	opts.Grok = grokFlow{a}
 	mux := http.NewServeMux()
 	if id := c.Need[*identity.Service](); id != nil {
 		opts.Tokens = id
@@ -268,7 +274,7 @@ func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 
 // addWorkers adds the background work: the configuration's notifications
 // and refresh, maintenance, alerts on keys about to expire, the catalog
-// sync, the quota reads, the prober and ward's events.
+// sync, the quota reads, the prober, the proxy checks and ward's events.
 func addWorkers(c *ioc.Container, lifecycle *srv.App, a *runtime) {
 	cfg, st := c.Need[*config.Config](), c.Need[*persistence.Store]()
 	lifecycle.Add(
@@ -303,10 +309,33 @@ func addWorkers(c *ioc.Container, lifecycle *srv.App, a *runtime) {
 		})
 		lifecycle.Add(srv.Worker("probe", prober.Run))
 	}
+	proxies := leases{st: st, name: proxyLease, instance: c.Need[instance]()}
+	lifecycle.Add(srv.Worker("proxy-check", func(ctx context.Context) error {
+		return a.checkProxies(ctx, cfg.Proxy.CheckInterval, proxies)
+	}))
 	if id := c.Need[*identity.Service](); id != nil && cfg.Ward.Events.URL != "" {
 		e := cfg.Ward.Events
 		consumer := ward.NewConsumer(ward.EventsConfig{URL: e.URL, CredsFile: e.CredsFile, Stream: e.Stream, SubjectPrefix: e.SubjectPrefix, Group: e.Group},
 			id, c.Need[*slog.Logger](), oteldove.Middleware(c.Need[*telemetry.Instruments]()))
 		lifecycle.Add(srv.Worker("ward-events", consumer.Run))
 	}
+}
+
+// grokFlow links Grok subscriptions through the egress of the provider
+// they are for, so that a proxied provider signs in from where it calls.
+type grokFlow struct{ a *runtime }
+
+func (f grokFlow) client(name string) *http.Client {
+	if up, ok := f.a.gw.State().Upstream(name); ok && up.Client != nil {
+		return up.Client
+	}
+	return http.DefaultClient
+}
+
+func (f grokFlow) Begin(ctx context.Context, owner, provider uuid.UUID, name string) (upstream.DeviceAuthorization, error) {
+	return f.a.grok.Begin(ctx, f.client(name), owner, provider)
+}
+
+func (f grokFlow) Complete(ctx context.Context, owner, provider uuid.UUID, name string) (upstream.OAuthGrant, error) {
+	return f.a.grok.Complete(ctx, f.client(name), owner, provider)
 }

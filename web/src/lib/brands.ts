@@ -7,6 +7,7 @@ const presets: Record<string, string> = {
   openai: "openai",
   codex: "codex",
   "chatgpt-plan": "openai",
+  "grok-oauth": "xai",
   gemini: "gemini",
   deepseek: "deepseek",
   moonshot: "moonshot",

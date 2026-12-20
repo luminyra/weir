@@ -27,9 +27,15 @@ type Proxy struct {
 	Password    string `json:"password,omitempty"`
 	Description string `json:"description,omitempty"`
 	// Check is the result of the last test.
-	Check     *ProxyCheck `json:"check,omitempty"`
-	CreatedAt time.Time   `json:"created_at"`
-	UpdatedAt time.Time   `json:"updated_at"`
+	Check *ProxyCheck `json:"check,omitempty"`
+	// Failures counts the tests that failed in a row.
+	Failures int `json:"failures,omitzero"`
+	// DownSince is when the proxy was found down, [ProxyDownAfter]
+	// tests failing in a row; nil while it is up or untested. The
+	// providers that use a down proxy take no requests.
+	DownSince *time.Time `json:"down_since,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
 }
 
 // ProxyCheck is what a test of a proxy found.
@@ -41,6 +47,68 @@ type ProxyCheck struct {
 	IP      string `json:"ip,omitempty"`
 	Country string `json:"country,omitempty"`
 	Error   string `json:"error,omitempty"`
+}
+
+// ProxyDownAfter is how many tests of a proxy must fail in a row before
+// it is down; one success brings it back.
+const ProxyDownAfter = 2
+
+// The states of a proxy.
+const (
+	ProxyUp      = "up"
+	ProxyDown    = "down"
+	ProxyUnknown = "unknown"
+)
+
+// State says whether the proxy is up, down or not tested yet.
+func (p *Proxy) State() string {
+	switch {
+	case p.DownSince != nil:
+		return ProxyDown
+	case p.Check == nil:
+		return ProxyUnknown
+	}
+	return ProxyUp
+}
+
+// ProxyMove is a proxy going down or coming back up after a test.
+type ProxyMove struct {
+	// To is [ProxyDown] or [ProxyUp]; empty when the proxy stayed where
+	// it was.
+	To string
+	// Since is when the proxy went down: at this test, or, coming back
+	// up, at the test that took it down.
+	Since time.Time
+}
+
+// Observe records a test of the proxy and says whether it moved: a proxy
+// goes down after [ProxyDownAfter] failures in a row and comes back up
+// after one success, so a single lost test does not take its providers
+// out.
+func (p *Proxy) Observe(c ProxyCheck) ProxyMove {
+	p.Check = &c
+	if c.OK {
+		p.Failures = 0
+		if p.DownSince != nil {
+			since := *p.DownSince
+			p.DownSince = nil
+			return ProxyMove{To: ProxyUp, Since: since}
+		}
+		return ProxyMove{}
+	}
+	p.Failures++
+	if p.DownSince == nil && p.Failures >= ProxyDownAfter {
+		at := c.At
+		p.DownSince = &at
+		return ProxyMove{To: ProxyDown, Since: at}
+	}
+	return ProxyMove{}
+}
+
+// ResetHealth forgets the tests of what the proxy was, when its address
+// or credentials change.
+func (p *Proxy) ResetHealth() {
+	p.Check, p.Failures, p.DownSince = nil, 0, nil
 }
 
 // Validate checks the proxy's fields.

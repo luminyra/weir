@@ -79,8 +79,10 @@ func (s *Store) ProvidersPage(ctx context.Context, q page.Query) (page.Page[upst
 	if err != nil {
 		return p, err
 	}
-	p.Items, err = s.withCredentials(ctx, p.Items)
-	return p, err
+	if p.Items, err = s.withCredentials(ctx, p.Items); err != nil {
+		return p, err
+	}
+	return p, s.withProxies(ctx, p.Items)
 }
 
 // RoutesPage lists routes by name.

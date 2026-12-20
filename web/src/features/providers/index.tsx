@@ -104,11 +104,13 @@ export function Providers() {
 }
 
 // ProviderState says whether a provider takes requests: on, off (by an
-// admin or by weir), with no credential on, or with some credentials off.
+// admin or by weir), out while its pool proxy is down, with no credential
+// on, or with some credentials off.
 export function ProviderState({ p }: { p: Provider }) {
   const { t } = useTranslation();
   const creds = p.credentials ?? [];
   if (p.disabled) return <Badge variant="destructive">{p.disabled_by === "auto" ? t("providers.offByWeir") : t("common.off")}</Badge>;
+  if (p.proxy_down) return <Badge variant="destructive">{t("providers.proxyDownState")}</Badge>;
   if (creds.length > 0 && creds.every((c) => c.disabled)) return <Badge variant="destructive">{t("providers.allOff")}</Badge>;
   if (creds.some((c) => c.disabled)) return <Badge variant="warning">{t("providers.someOff")}</Badge>;
   return <Badge variant="success">{t("common.on")}</Badge>;
@@ -228,7 +230,7 @@ function CreateProvider({ autoOpen, onOpened }: { autoOpen?: boolean; onOpened?:
         </FormField>
       ))}
       {signIn ? (
-        <p className="text-sm text-muted-foreground">{preset === "codex" ? t("providers.codexNote") : preset === "claude-oauth" ? t("providers.claudeNote") : t("providers.chatGPTNote")}</p>
+        <p className="text-sm text-muted-foreground">{preset === "codex" ? t("providers.codexNote") : preset === "claude-oauth" ? t("providers.claudeNote") : preset === "grok-oauth" ? t("providers.grokNote") : t("providers.chatGPTNote")}</p>
       ) : (
         <FormField control={form.control} name="secret" label={t("providers.credential")} description={chosen?.platform ? t("providers.platformHint") : t("providers.secretHint")}>
           {(field) => <CredentialInput platform={chosen?.platform} id={field.id} value={field.value} onChange={field.onChange} invalid={field["aria-invalid"]} />}

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/luminyra/lane"
+	"github.com/luminyra/loom"
 
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/rewrite"
@@ -275,11 +276,17 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 			return err
 		}
 		if sr.wantReport() {
+			var rep *websearch.Report
 			if r, err := translate.Decode(data, from); err == nil {
-				rep := websearch.NewReport(sr.pl.ad.Name, s.cand.Target.Model, r)
+				rep = websearch.NewReport(sr.pl.ad.Name, s.cand.Target.Model, r)
 				if sr.pl.ask.Raw {
 					rep.AddRaw(data)
 				}
+			}
+			if sr.missingEvidence(w, s, rep) {
+				return nil
+			}
+			if rep != nil {
 				out = websearch.Inject(out, rep)
 			}
 		}
@@ -425,12 +432,41 @@ func (sr *searchRelay) upstreamError(w http.ResponseWriter, s *attemptState, sta
 	return nil
 }
 
+// missingEvidence enforces opt-in validation before writing a buffered answer.
+// A search result need not have been cited. The caller scores citations separately.
+func (sr *searchRelay) missingEvidence(w http.ResponseWriter, s *attemptState, rep *websearch.Report) bool {
+	if !sr.pl.ask.RequireEvidence {
+		return false
+	}
+	if rep != nil {
+		rep.SentModel = s.cand.Target.Model
+		if rep.Searches > 0 {
+			for _, source := range rep.Sources {
+				if source.URL != "" {
+					return false
+				}
+			}
+		}
+	}
+	_, body := translate.RenderError(sr.client, &loom.Error{Kind: loom.ErrorServer, Status: 502, Code: upstream.SearchMissing, Message: "no verifiable web search results"})
+	body = withSearchError(body, searchError{Code: upstream.SearchMissing, Adapter: sr.pl.ad.Name})
+	if rep != nil {
+		body = websearch.Inject(body, rep)
+	}
+	s.status, s.errorKind = http.StatusBadGateway, upstream.SearchMissing
+	writeJSON(w, s.status, body)
+	return true
+}
+
 // deliver answers the client with a whole answer: as a body or replayed
 // as a stream, with the report when the client asked for it, or with the
 // error the vendor reported.
 func (sr *searchRelay) deliver(w http.ResponseWriter, s *attemptState, ans *websearch.Answer, rep *websearch.Report) error {
 	if ans.Response != nil {
 		s.usage = ans.Response.Usage
+	}
+	if (ans.Err == nil || ans.Err.Code == upstream.SearchMissing) && sr.missingEvidence(w, s, rep) {
+		return nil
 	}
 	if ans.Err != nil {
 		status, body := translate.RenderError(sr.client, ans.Err)

@@ -19,6 +19,7 @@ import (
 
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	"github.com/luminyra/weir/internal/adapter/catalog/presets"
+	"github.com/luminyra/weir/internal/adapter/grok"
 	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/application/inference"
@@ -45,6 +46,7 @@ type runtime struct {
 	counters *resil.SQLCounterStore
 	services *compose.Services
 	catalog  *catalog.Catalog
+	grok     grok.Flow // links and refreshes Grok subscriptions
 
 	catalogAt time.Time // when the loaded catalog was synced
 

@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
-import { Ban, Link2, Power, Trash2 } from "lucide-react";
+import { Ban, Link2, Power, Trash2, Unplug } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -94,6 +94,16 @@ export function ProviderDetail() {
                 )}
               </Alert>
             )}
+            {p.proxy_down && (
+              <Alert variant="destructive">
+                <Unplug />
+                <AlertTitle>{t("providers.proxyDownTitle", { name: pool?.name ?? "…" })}</AlertTitle>
+                <AlertDescription>
+                  {t("providers.proxyDownBody")}
+                  {pool?.check?.error && <p className="font-mono text-xs break-all">{pool.check.error}</p>}
+                </AlertDescription>
+              </Alert>
+            )}
             <Section title={t("providers.endpoints")}>
               <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-[minmax(0,7rem)_1fr] sm:gap-y-2 [&>div>dd]:max-sm:mb-2">
                 {endpoints.map(([k, u]) => (
@@ -107,7 +117,7 @@ export function ProviderDetail() {
                   <dd className="flex min-w-0 items-center gap-2 text-xs leading-5">
                     {pool ? (
                       <Link to="/proxies" className="inline-flex items-center gap-1.5 text-link hover:underline">
-                        <span className={pool.check ? (pool.check.ok ? "size-2 rounded-full bg-success" : "size-2 rounded-full bg-destructive") : "size-2 rounded-full bg-muted-foreground/40"} aria-hidden="true" />
+                        <span className={pool.state === "up" ? "size-2 rounded-full bg-success" : pool.state === "down" ? "size-2 rounded-full bg-destructive" : "size-2 rounded-full bg-muted-foreground/40"} aria-hidden="true" />
                         {pool.name}
                         <span className="font-mono text-muted-foreground">{new URL(pool.url).host}</span>
                       </Link>

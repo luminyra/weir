@@ -45,7 +45,10 @@ type Repository interface {
 	UpdateProxy(ctx context.Context, p *upstream.Proxy) error
 	// DeleteProxy refuses a proxy a provider uses.
 	DeleteProxy(ctx context.Context, id uuid.UUID) error
-	SetProxyCheck(ctx context.Context, id uuid.UUID, c upstream.ProxyCheck) error
+	// RecordProxyCheck records a test of a proxy and moves it up or down
+	// by [upstream.Proxy.Observe], atomically, returning the proxy after
+	// the test and how it moved.
+	RecordProxyCheck(ctx context.Context, id uuid.UUID, c upstream.ProxyCheck) (upstream.Proxy, upstream.ProxyMove, error)
 	// ProxyUsers names the providers that use a proxy.
 	ProxyUsers(ctx context.Context, id uuid.UUID) ([]string, error)
 

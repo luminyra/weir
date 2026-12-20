@@ -321,7 +321,8 @@
     "budget": "预算已满",
     "credential_lease_lost": "凭据租约丢失，流被中断",
     "credential_spend_cap": "凭据达到花费上限",
-    "upstream": "上游出错"
+    "upstream": "上游出错",
+    "proxy_down": "代理断开"
   },
   "providers": {
     "description": "上游 API 及其凭据池。密钥只写不读：weir 加密保存，之后不再显示。",
@@ -353,6 +354,11 @@
     "chatGPTSignIn": "ChatGPT 登录",
     "codexTest": "请在已登录的 Codex 客户端中测试，网关路径设为 /v1/codex。",
     "chatGPTAccount": "ChatGPT 账号",
+    "linkGrok": "绑定 Grok 账号",
+    "grokAccount": "Grok 账号",
+    "grokNote": "SuperGrok 或 X Premium+ 订阅，在 xAI 页面登录授权后绑定。能访问该供应商路由的所有 Key 都可使用。",
+    "grokWaiting": "请在 xAI 页面确认授权（验证码 {{code}}），确认后这里会自动完成。",
+    "grokLinked": "Grok 账号已绑定。",
     "linkChatGPT": "绑定 ChatGPT 账号",
     "completeAuthorization": "完成授权",
     "newLink": "重新生成链接",
@@ -499,10 +505,13 @@
     "capRemoved": "已取消上限",
     "editCap": "设置花费上限…",
     "editSearchInterval": "搜索间隔…",
-    "searchIntervalOf": "{{label}} 的搜索间隔"
+    "searchIntervalOf": "{{label}} 的搜索间隔",
+    "proxyDownTitle": "代理 {{name}} 已断开",
+    "proxyDownBody": "此供应商暂停使用，恢复后自动启用。",
+    "proxyDownState": "代理断开"
   },
   "proxies": {
-    "description": "服务商可选用的上游代理。在这里修改一个代理，所有使用它的服务商会在下次重载时改走新地址。密码加密存储在数据库中，保存后不再显示。",
+    "description": "服务商可选用的上游代理。在这里修改一个代理，所有使用它的服务商会在下次重载时改走新地址。密码加密存储在数据库中，保存后不再显示。每个代理会在后台定时检测，连续两次失败即判定断开，使用它的供应商暂停接收请求；检测成功一次即自动恢复。",
     "add": "添加代理",
     "edit": "编辑代理",
     "editShared_one": "有 {{count}} 个服务商在用这个代理，修改会立即对它生效。",
@@ -536,7 +545,16 @@
     "environment": "服务器环境（不指定）",
     "custom": "自定义地址…",
     "noneYet": "代理池里还没有代理。",
-    "manage": "管理代理"
+    "manage": "管理代理",
+    "states": {
+      "up": "正常",
+      "down": "已断开",
+      "unknown": "未检测"
+    },
+    "state": "状态",
+    "downSince": "{{since}}断开",
+    "checkedAt": "{{when}}检测",
+    "downCount": "{{count}} 个已断开"
   },
   "routes": {
     "description": "路由就是客户端请求的模型名，由一个或多个供应商模型或其他路由来提供服务。",
@@ -905,7 +923,21 @@
     "secret": "签名密钥",
     "keepSecret": "留空则保持不变。",
     "eventsLegend": "事件（都不勾选表示全部）",
-    "turnedOff": "停用"
+    "turnedOff": "停用",
+    "eventNames": {
+      "budget.threshold": "预算达到阈值",
+      "credential.disabled": "凭据被停用",
+      "credential.recovered": "凭据已恢复",
+      "credential.spend_capped": "凭据达到消费上限",
+      "provider.disabled": "供应商被停用",
+      "provider.recovered": "供应商已恢复",
+      "provider.quota_low": "额度快用完",
+      "provider.balance_low": "余额不足",
+      "proxy.down": "代理断开",
+      "proxy.recovered": "代理恢复",
+      "key.expiring": "Key 即将过期",
+      "catalog.changed": "模型目录变更"
+    }
   },
   "audit": {
     "description": "通过管理 API 做的每一次变更，按时间倒序。密钥不会出现在这里。",
@@ -1170,7 +1202,8 @@
       "out": "已用完",
       "capped": "达到上限",
       "off": "已停用",
-      "error": "读取失败"
+      "error": "读取失败",
+      "proxy": "代理断开"
     },
     "usedPercent": "{{window}} 已用 {{used}}%",
     "usedOf": "{{window}} 已用 {{used}} / {{limit}}",

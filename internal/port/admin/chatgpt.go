@@ -12,6 +12,9 @@ func (a *API) startOAuth(w http.ResponseWriter, r *http.Request, p *inference.Pr
 	if err != nil {
 		return fail(err)
 	}
+	if v.Preset == upstream.PresetGrok {
+		return a.startGrok(w, r, p, v)
+	}
 	if !(v.Preset == upstream.PresetClaude && a.claude != nil || v.Preset == upstream.PresetChatGPT && a.chatGPT != nil) {
 		return badRequest("browser authorization is unavailable for this provider")
 	}
@@ -38,6 +41,9 @@ func (a *API) completeOAuth(w http.ResponseWriter, r *http.Request, p *inference
 	v, err := a.svc.Providers.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return fail(err)
+	}
+	if v.Preset == upstream.PresetGrok {
+		return a.completeGrok(w, r, p, v)
 	}
 	if !(v.Preset == upstream.PresetClaude && a.claude != nil || v.Preset == upstream.PresetChatGPT && a.chatGPT != nil) {
 		return badRequest("browser authorization is unavailable for this provider")

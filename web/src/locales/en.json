@@ -325,7 +325,8 @@
     "budget": "Budget exhausted",
     "credential_lease_lost": "credential lease lost mid-stream",
     "credential_spend_cap": "Credential reached its spend cap",
-    "upstream": "upstream error"
+    "upstream": "upstream error",
+    "proxy_down": "Proxy down"
   },
   "providers": {
     "description": "Upstream APIs and their credential pools. Secrets are write-only: weir seals them and never shows them again.",
@@ -357,6 +358,11 @@
     "chatGPTSignIn": "ChatGPT sign-in",
     "codexTest": "Test from a signed-in Codex client using /v1/codex as its gateway path.",
     "chatGPTAccount": "ChatGPT account",
+    "linkGrok": "Link Grok account",
+    "grokAccount": "Grok accounts",
+    "grokNote": "A SuperGrok or X Premium+ subscription, linked by signing in on xAI's page. Every key the provider's routes admit uses it.",
+    "grokWaiting": "Approve the sign-in on xAI's page (code {{code}}); this closes on its own once xAI confirms.",
+    "grokLinked": "The Grok account is linked.",
     "linkChatGPT": "Link ChatGPT account",
     "completeAuthorization": "Complete authorization",
     "newLink": "Generate a new link",
@@ -504,10 +510,13 @@
     "capRemoved": "Cap removed",
     "editCap": "Set spend cap…",
     "editSearchInterval": "Search interval…",
-    "searchIntervalOf": "Search interval of {{label}}"
+    "searchIntervalOf": "Search interval of {{label}}",
+    "proxyDownTitle": "Proxy {{name}} is down",
+    "proxyDownBody": "This provider takes no requests until the proxy is back; it resumes on its own.",
+    "proxyDownState": "Proxy down"
   },
   "proxies": {
-    "description": "Upstream proxies that providers choose from. Change one here and every provider that uses it goes through the new address on the next reload. Passwords are sealed in the database and never shown again.",
+    "description": "Upstream proxies that providers choose from. Change one here and every provider that uses it goes through the new address on the next reload. Passwords are sealed in the database and never shown again. Each proxy is checked in the background. Two failed checks in a row mark it down and its providers stop taking requests; one successful check brings them back.",
     "add": "Add proxy",
     "edit": "Edit proxy",
     "editShared_one": "{{count}} provider uses this proxy; a change applies to it at once.",
@@ -541,7 +550,17 @@
     "environment": "Server environment (none)",
     "custom": "Custom URL…",
     "noneYet": "No proxies in the pool yet.",
-    "manage": "Manage proxies"
+    "manage": "Manage proxies",
+    "states": {
+      "up": "Up",
+      "down": "Down",
+      "unknown": "Not checked"
+    },
+    "state": "State",
+    "downSince": "down since {{since}}",
+    "checkedAt": "checked {{when}}",
+    "downCount_one": "{{count}} down",
+    "downCount_other": "{{count}} down"
   },
   "routes": {
     "description": "A route is a model name that clients ask for, served by provider models or other routes.",
@@ -916,7 +935,21 @@
     "secret": "Signing secret",
     "keepSecret": "Leave empty to keep the current one.",
     "eventsLegend": "Events (none checked means all)",
-    "turnedOff": "Turned off"
+    "turnedOff": "Turned off",
+    "eventNames": {
+      "budget.threshold": "Budget threshold reached",
+      "credential.disabled": "Credential disabled",
+      "credential.recovered": "Credential enabled again",
+      "credential.spend_capped": "Credential spend cap reached",
+      "provider.disabled": "Provider disabled",
+      "provider.recovered": "Provider enabled again",
+      "provider.quota_low": "Allowance running low",
+      "provider.balance_low": "Balance low",
+      "proxy.down": "Proxy down",
+      "proxy.recovered": "Proxy up again",
+      "key.expiring": "Key expiring",
+      "catalog.changed": "Model catalog changed"
+    }
   },
   "audit": {
     "description": "Every change made through the admin API, newest first. Secrets never appear here.",
@@ -1190,7 +1223,8 @@
       "out": "Spent",
       "capped": "Capped",
       "off": "Off",
-      "error": "Unreadable"
+      "error": "Unreadable",
+      "proxy": "Proxy down"
     },
     "usedPercent": "{{window}}: {{used}}% used",
     "usedOf": "{{window}}: {{used}} of {{limit}}",

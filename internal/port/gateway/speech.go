@@ -577,7 +577,7 @@ func (g *Gateway) formRequest(ctx context.Context, client *http.Request, c infer
 		req.Header.Set("Accept", "*/*")
 	}
 	setHeaders(req.Header, extra)
-	if err := g.o.Wire.Authorize(ctx, req, c.Up.Client, c.Endpoint, c.Secret(), nil, g.o.now()); err != nil {
+	if err := g.authorize(ctx, req, c, nil); err != nil {
 		return nil, err
 	}
 	return req, nil

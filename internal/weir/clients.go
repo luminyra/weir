@@ -52,6 +52,9 @@ func (c *clients) get(proxy string) (*http.Client, error) {
 			return nil, fmt.Errorf("proxy %q is not a URL", proxy)
 		}
 		t.Proxy = http.ProxyURL(u)
+		// A local proxy can keep TCP open after its upstream tunnel stalls.
+		// Check the HTTP/2 peer so later requests don't reuse a dead tunnel.
+		t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 10 * time.Second}
 	}
 	var rt http.RoundTripper = t
 	if c.ins != nil {

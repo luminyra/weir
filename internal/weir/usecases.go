@@ -3,6 +3,7 @@ package weir
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/luminyra/ioc"
 	"github.com/luminyra/obs/otelresil"
@@ -67,6 +68,9 @@ func registerUseCases(root *ioc.Container) {
 			MaxSessions: cfg.Gateway.MaxSessions, Logger: c.Need[*slog.Logger](),
 			Tracer: c.Need[*telemetry.Instruments]().TracerProvider().Tracer(gateway.Instrumentation),
 		}
+		// Fail briefly on isolated tunnel outages, keeping exponential recovery for sustained failures.
+		o.Outlier.BaseEjection = 10 * time.Second
+		o.Outlier.MaxEjection = time.Minute
 		o.Outlier = c.Need[*otelresil.Metrics]().OutlierConfig("upstream", o.Outlier)
 		if cfg.Gateway.ShareSessions {
 			o.Sessions = st
