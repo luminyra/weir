@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-20
+
+Released as `v0.21.2`. The schema is unchanged.
+
+### Changed
+
+- Requires `github.com/luminyra/writ` v0.3.0. The audit commit layer stays weir's own rather than `writsql.CommitTo` over the store: it spreads a change only when a command raised one, a flag made per call outside the transaction that `writ.After` cannot carry. The admin API and the console are unchanged.
+
 ## [0.21.1] - 2026-12-20
 
 Released as `v0.21.1`. The schema is unchanged.
