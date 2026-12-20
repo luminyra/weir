@@ -3,6 +3,7 @@ package changes
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 	"uuid"
 
@@ -84,7 +85,7 @@ func TestCommit(t *testing.T) {
 		Raise(ctx, in.By, "update", "project", "p1", map[string]any{"name": in.Name})
 		return in.Name, nil
 	})
-	cmd := writ.NewCommand("test.Rename", h, Refusals(), AdminOnly(), writ.Validate(), s.Commit())
+	cmd := writ.NewCommand("test.Rename", h, AdminOnly(), writ.Validate(), s.Commit())
 	ctx := t.Context()
 	admin := access.Actor{Member: uuid.NewV7(), Key: "k1", Admin: true}
 
@@ -96,8 +97,8 @@ func TestCommit(t *testing.T) {
 	if !errors.As(err, &fe) || err.Error() != "name: must not be empty" || m.txs != 0 {
 		t.Errorf("invalid %v, txs %d", err, m.txs)
 	}
-	if st, ok := err.(interface{ HTTPStatus() int }); !ok || st.HTTPStatus() != 400 {
-		t.Errorf("refusal status %v", err)
+	if !Refused(err) {
+		t.Errorf("not refused %v", err)
 	}
 
 	if got, err := cmd.Handle(ctx, rename{By: admin, Name: "web"}); err != nil || got != "web" {
@@ -137,7 +138,7 @@ func TestLayers(t *testing.T) {
 		order = append(order, "outer")
 		return next(ctx)
 	})
-	after := After(func(context.Context) { order = append(order, "after") })
+	after := writ.After(func(context.Context, writ.Call) { order = append(order, "after") })
 	h := writ.Func[rename, string](func(ctx context.Context, in rename) (string, error) {
 		order = append(order, "handler")
 		Raise(ctx, in.By, "update", "project", "p1", nil)
@@ -171,3 +172,40 @@ func TestLayers(t *testing.T) {
 		t.Errorf("failed %v, order %v", err, order)
 	}
 }
+
+func TestRefused(t *testing.T) {
+	for _, err := range []error{domain.ErrNotFound, domain.ErrConflict, domain.Invalid("name", "bad"), domain.Violation("no")} {
+		if !Refused(err) {
+			t.Errorf("%v is not refused", err)
+		}
+	}
+	if Refused(errors.New("down")) || Refused(nil) {
+		t.Error("a failure is refused")
+	}
+	// writ.Log logs refusals at info level and failures at error level.
+	var levels []slog.Level
+	logger := slog.New(levelRecorder{&levels})
+	h := writ.Func[rename, string](func(_ context.Context, in rename) (string, error) {
+		if in.Name == "gone" {
+			return "", domain.ErrNotFound
+		}
+		return "", errors.New("down")
+	})
+	cmd := writ.NewCommand("test.Log", h, writ.Log(logger, writ.RefusedWhen(Refused)))
+	_, _ = cmd.Handle(t.Context(), rename{Name: "gone"})
+	_, _ = cmd.Handle(t.Context(), rename{Name: "x"})
+	if len(levels) != 2 || levels[0] != slog.LevelInfo || levels[1] != slog.LevelError {
+		t.Errorf("levels %v", levels)
+	}
+}
+
+// levelRecorder is a slog handler that keeps the level of each record.
+type levelRecorder struct{ levels *[]slog.Level }
+
+func (r levelRecorder) Enabled(context.Context, slog.Level) bool { return true }
+func (r levelRecorder) Handle(_ context.Context, rec slog.Record) error {
+	*r.levels = append(*r.levels, rec.Level)
+	return nil
+}
+func (r levelRecorder) WithAttrs([]slog.Attr) slog.Handler { return r }
+func (r levelRecorder) WithGroup(string) slog.Handler      { return r }

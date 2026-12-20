@@ -63,7 +63,7 @@ func (s *Service) commands() *commands {
 			return changes.Layers(s.Layers, s.Changes.Commit(), admin, extra...)
 		}
 		layers := func(extra ...writ.Layer) []writ.Layer { return chain(true, extra...) }
-		forget := changes.After(func(context.Context) { s.forgetKeys() })
+		forget := writ.After(func(context.Context, writ.Call) { s.forgetKeys() })
 		ward := writ.Middleware(func(ctx context.Context, _ writ.Call, next func(context.Context) error) error {
 			if s.Ward {
 				return ErrWardMembers

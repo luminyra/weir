@@ -124,13 +124,14 @@ func NewServices(d Deps) *Services {
 }
 
 // commandLayers are the outermost layers of the writ commands: a trace
-// and metrics when there are instruments, then a log line.
+// and metrics when there are instruments, then a log line, at info level
+// for the domain's refusals.
 func commandLayers(d Deps) []writ.Layer {
 	var layers []writ.Layer
 	if d.Instruments != nil {
 		layers = append(layers, otelwrit.Middleware(d.Instruments))
 	}
-	return append(layers, writ.Log(d.Logger))
+	return append(layers, writ.Log(d.Logger, writ.RefusedWhen(changes.Refused)))
 }
 
 // Bind connects the services to the serving gateway, to the router it

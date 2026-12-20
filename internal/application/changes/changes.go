@@ -12,12 +12,12 @@
 //
 //	writ.NewCommand("members.UpdateMember", handler, changes.Layers(outer, s.Commit(), true, forget)...)
 //
-//	otelwrit.Middleware(ins), writ.Log(logger) // outer: trace, measure, log
-//	changes.Refusals()                         // domain refusals log as refusals
-//	changes.AdminOnly()                        // the input's actor must be an admin
-//	forget                                     // per use case, after the commit
-//	writ.Validate()                            // the input's Validate, before any I/O
-//	s.Commit()                                 // transaction, audit, notify, reload
+//	otelwrit.Middleware(ins)                         // outer: trace and measure,
+//	writ.Log(logger, writ.RefusedWhen(changes.Refused)) // and log refusals at info
+//	changes.AdminOnly()                              // the input's actor must be an admin
+//	forget                                           // per use case: writ.After, after the commit
+//	writ.Validate()                                  // the input's Validate, before any I/O
+//	s.Commit()                                       // transaction, audit, notify, reload
 //
 // [Service.Commit] runs the rest of the chain in one transaction of the
 // store and writes an audit entry for each [Change] the handler raised in
@@ -26,7 +26,7 @@
 // this one. A transaction that fails to serialize runs the handler again,
 // so a handler loads what it changes inside the call, and an input that
 // carries a function, such as an edit, must allow it to run twice.
-// [After] runs code once a command has committed; work whose result the
+// writ.After runs code once a command has committed; work whose result the
 // caller needs, such as an alert about what changed, runs after the
 // command returns.
 //
@@ -133,6 +133,11 @@ func Raise(ctx context.Context, actor access.Actor, action, resource, id string,
 // transaction: an audit entry that cannot be written rolls the change
 // back. After the commit it spreads the change, logging a failure, since
 // the change is done.
+//
+// It is not writsql.CommitTo with an audit sink: it runs over [Store],
+// which the use cases' tests fake without a database, and spreads only
+// when the command raised a change, which a sink cannot tell a layer
+// outside the transaction.
 func (s *Service) Commit() writ.Middleware {
 	return func(ctx context.Context, _ writ.Call, next func(context.Context) error) error {
 		changed := false
@@ -178,61 +183,25 @@ func AdminOnly() writ.Middleware {
 	}
 }
 
-// Refusals gives the domain's refusals (not found, conflict, invalid) the
-// HTTP status that writ.Log and otelwrit read, so that they are logged as
-// the caller's doing rather than as failures. The errors still match what
-// they matched, and read the same.
-func Refusals() writ.Middleware {
-	return func(ctx context.Context, _ writ.Call, next func(context.Context) error) error {
-		err := next(ctx)
-		switch {
-		case err == nil:
-			return nil
-		case errors.Is(err, domain.ErrNotFound):
-			return refusal{err, 404}
-		case errors.Is(err, domain.ErrConflict):
-			return refusal{err, 409}
-		case errors.Is(err, domain.ErrInvalid):
-			return refusal{err, 400}
-		}
-		return err
-	}
+// Refused reports whether err is one of the domain's refusals (not
+// found, conflict, invalid): the caller's doing rather than a failure.
+// Pass it to writ.Log with writ.RefusedWhen, so that refused commands are
+// logged at info level.
+func Refused(err error) bool {
+	return errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrInvalid)
 }
-
-// refusal is a domain error with an HTTP status.
-type refusal struct {
-	err    error
-	status int
-}
-
-func (r refusal) Error() string   { return r.err.Error() }
-func (r refusal) Unwrap() error   { return r.err }
-func (r refusal) HTTPStatus() int { return r.status }
 
 // Layers returns the layers of a command, outermost first: outer (such as
-// otelwrit's middleware and writ.Log), [Refusals], [AdminOnly] when admin
-// is set, extra, writ.Validate and commit, the transaction layer that
-// [Service.Commit] returns. Layers in extra run around the committed
-// transaction, so [After] there sees the change committed.
+// otelwrit's middleware and writ.Log with [Refused]), [AdminOnly] when
+// admin is set, extra, writ.Validate and commit, the transaction layer
+// that [Service.Commit] returns. Layers in extra run around the committed
+// transaction, so writ.After there sees the change committed.
 func Layers(outer []writ.Layer, commit writ.Middleware, admin bool, extra ...writ.Layer) []writ.Layer {
-	l := make([]writ.Layer, 0, len(outer)+len(extra)+4)
+	l := make([]writ.Layer, 0, len(outer)+len(extra)+3)
 	l = append(l, outer...)
-	l = append(l, Refusals())
 	if admin {
 		l = append(l, AdminOnly())
 	}
 	l = append(l, extra...)
 	return append(l, writ.Validate(), commit)
-}
-
-// After returns a layer that calls fn once the rest of the chain has
-// succeeded, such as to clear a cache after a change committed.
-func After(fn func(ctx context.Context)) writ.Middleware {
-	return func(ctx context.Context, _ writ.Call, next func(context.Context) error) error {
-		if err := next(ctx); err != nil {
-			return err
-		}
-		fn(ctx)
-		return nil
-	}
 }
