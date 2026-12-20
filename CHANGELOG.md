@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-20
+
+Released as `v0.20.0`. `0001_init` changed in place: a database made by v0.19 is recreated, not upgraded (see Changed).
+
 ### Added
 
 - The **Grok subscription (device authorization)** preset, `grok-oauth`: a SuperGrok or X Premium+ subscription called through the Grok CLI's chat proxy, linked by xAI's OAuth device sign-in from the provider's detail page or `weir admin providers link <provider>`, through the provider's proxy. Its credentials are shared like keys, keep their pacing, and refresh ahead of expiry under a row lock; a refused refresh turns the credential off. `POST /weir/v1/admin/providers/{id}/oauth/start` returns the device link and code for such a provider, and `…/oauth/complete` answers 202 `{"status":"pending"}` until xAI confirms, then creates the credential.
