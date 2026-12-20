@@ -4,21 +4,20 @@
 //
 // # Commands on writ
 //
-// The admin use cases are moving to github.com/luminyra/writ, members and
-// projects first. Each use case is a typed command in a file of its own:
-// an input with a Validate method and a handler that loads, changes and
-// saves through the repository, then calls [Raise] with the change it
-// made. The command is built once, with its layers outermost first:
+// Every admin change is a command of github.com/luminyra/writ, in a file
+// of its own: an input with a Validate method and a handler that loads,
+// changes and saves through the repository, then calls [Raise] with the
+// change it made. The command is built once, with its layers outermost
+// first, as [Layers] returns them:
 //
-//	writ.NewCommand("members.UpdateMember", handler,
-//		otelwrit.Middleware(ins), // trace and measure (optional)
-//		writ.Log(logger),         // one log line per call
-//		changes.Refusals(),       // domain refusals log as refusals
-//		changes.AdminOnly(),      // the input's actor must be an admin
-//		writ.Validate(),          // the input's Validate, before any I/O
-//		forget,                   // per use case, after the commit
-//		s.Commit(),               // transaction, audit, notify, reload
-//	)
+//	writ.NewCommand("members.UpdateMember", handler, changes.Layers(outer, s.Commit(), true, forget)...)
+//
+//	otelwrit.Middleware(ins), writ.Log(logger) // outer: trace, measure, log
+//	changes.Refusals()                         // domain refusals log as refusals
+//	changes.AdminOnly()                        // the input's actor must be an admin
+//	forget                                     // per use case, after the commit
+//	writ.Validate()                            // the input's Validate, before any I/O
+//	s.Commit()                                 // transaction, audit, notify, reload
 //
 // [Service.Commit] runs the rest of the chain in one transaction of the
 // store and writes an audit entry for each [Change] the handler raised in
@@ -27,9 +26,14 @@
 // this one. A transaction that fails to serialize runs the handler again,
 // so a handler loads what it changes inside the call, and an input that
 // carries a function, such as an edit, must allow it to run twice.
+// [After] runs code once a command has committed; work whose result the
+// caller needs, such as an alert about what changed, runs after the
+// command returns.
 //
-// Use cases not yet moved call [Service.Record] after their change, which
-// audits outside the change's transaction and only logs a failure.
+// What is not a command calls [Service.Record] after its change, which
+// audits outside the change's transaction and only logs a failure: an
+// admin's catalog sync, which fetches the public catalogs over the network
+// and stores them as it goes.
 package changes
 
 import (
@@ -204,3 +208,31 @@ type refusal struct {
 func (r refusal) Error() string   { return r.err.Error() }
 func (r refusal) Unwrap() error   { return r.err }
 func (r refusal) HTTPStatus() int { return r.status }
+
+// Layers returns the layers of a command, outermost first: outer (such as
+// otelwrit's middleware and writ.Log), [Refusals], [AdminOnly] when admin
+// is set, extra, writ.Validate and commit, the transaction layer that
+// [Service.Commit] returns. Layers in extra run around the committed
+// transaction, so [After] there sees the change committed.
+func Layers(outer []writ.Layer, commit writ.Middleware, admin bool, extra ...writ.Layer) []writ.Layer {
+	l := make([]writ.Layer, 0, len(outer)+len(extra)+4)
+	l = append(l, outer...)
+	l = append(l, Refusals())
+	if admin {
+		l = append(l, AdminOnly())
+	}
+	l = append(l, extra...)
+	return append(l, writ.Validate(), commit)
+}
+
+// After returns a layer that calls fn once the rest of the chain has
+// succeeded, such as to clear a cache after a change committed.
+func After(fn func(ctx context.Context)) writ.Middleware {
+	return func(ctx context.Context, _ writ.Call, next func(context.Context) error) error {
+		if err := next(ctx); err != nil {
+			return err
+		}
+		fn(ctx)
+		return nil
+	}
+}

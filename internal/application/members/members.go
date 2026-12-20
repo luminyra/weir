@@ -60,22 +60,10 @@ type commands struct {
 func (s *Service) commands() *commands {
 	s.once.Do(func() {
 		chain := func(admin bool, extra ...writ.Layer) []writ.Layer {
-			l := append([]writ.Layer{}, s.Layers...)
-			l = append(l, changes.Refusals())
-			if admin {
-				l = append(l, changes.AdminOnly())
-			}
-			l = append(l, extra...)
-			return append(l, writ.Validate(), s.Changes.Commit())
+			return changes.Layers(s.Layers, s.Changes.Commit(), admin, extra...)
 		}
 		layers := func(extra ...writ.Layer) []writ.Layer { return chain(true, extra...) }
-		forget := writ.Middleware(func(ctx context.Context, _ writ.Call, next func(context.Context) error) error {
-			err := next(ctx)
-			if err == nil {
-				s.forgetKeys()
-			}
-			return err
-		})
+		forget := changes.After(func(context.Context) { s.forgetKeys() })
 		ward := writ.Middleware(func(ctx context.Context, _ writ.Call, next func(context.Context) error) error {
 			if s.Ward {
 				return ErrWardMembers

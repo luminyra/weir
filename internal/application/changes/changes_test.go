@@ -128,3 +128,46 @@ func TestCommit(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestLayers(t *testing.T) {
+	m := &memory{}
+	s := &Service{Store: m}
+	var order []string
+	outer := writ.Middleware(func(ctx context.Context, _ writ.Call, next func(context.Context) error) error {
+		order = append(order, "outer")
+		return next(ctx)
+	})
+	after := After(func(context.Context) { order = append(order, "after") })
+	h := writ.Func[rename, string](func(ctx context.Context, in rename) (string, error) {
+		order = append(order, "handler")
+		Raise(ctx, in.By, "update", "project", "p1", nil)
+		return in.Name, nil
+	})
+	admin := writ.NewCommand("test.Admin", h, Layers([]writ.Layer{outer}, s.Commit(), true, after)...)
+	open := writ.NewCommand("test.Open", h, Layers(nil, s.Commit(), false)...)
+	ctx := t.Context()
+
+	if _, err := admin.Handle(ctx, rename{Name: "x"}); !errors.Is(err, writ.ErrForbidden) || len(order) != 1 {
+		t.Errorf("not an admin %v, order %v", err, order)
+	}
+	if _, err := open.Handle(ctx, rename{}); !errors.Is(err, domain.ErrInvalid) || m.txs != 0 {
+		t.Errorf("invalid %v, txs %d", err, m.txs)
+	}
+	order = nil
+	if _, err := admin.Handle(ctx, rename{By: access.Actor{Admin: true}, Name: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	// After runs once the change committed and spread.
+	if len(order) != 3 || order[0] != "outer" || order[1] != "handler" || order[2] != "after" || m.notified != 1 {
+		t.Errorf("order %v, notified %d", order, m.notified)
+	}
+	if _, err := open.Handle(ctx, rename{Name: "y"}); err != nil || len(m.entries) != 2 {
+		t.Errorf("open %v, entries %d", err, len(m.entries))
+	}
+	// A failed change skips After.
+	m.fail = errors.New("down")
+	order = nil
+	if _, err := admin.Handle(ctx, rename{By: access.Actor{Admin: true}, Name: "x"}); err != m.fail || len(order) != 2 {
+		t.Errorf("failed %v, order %v", err, order)
+	}
+}
