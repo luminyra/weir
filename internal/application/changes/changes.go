@@ -134,10 +134,10 @@ func Raise(ctx context.Context, actor access.Actor, action, resource, id string,
 // back. After the commit it spreads the change, logging a failure, since
 // the change is done.
 //
-// It is not writsql.CommitTo with an audit sink: it runs over [Store],
-// which the use cases' tests fake without a database, and spreads only
-// when the command raised a change, which a sink cannot tell a layer
-// outside the transaction.
+// It is not writsql.CommitTo with an audit sink: whether to spread needs
+// a flag made per call outside the transaction and read after it, which
+// writ.After cannot carry, so a wrapper like this one would remain and
+// CommitTo would replace only its transaction and collector.
 func (s *Service) Commit() writ.Middleware {
 	return func(ctx context.Context, _ writ.Call, next func(context.Context) error) error {
 		changed := false
