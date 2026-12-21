@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-21
+
+Released as `v0.24.1`. The schema is unchanged.
+
+### Changed
+
+- A disabled alert endpoint can be sent a test again (`weir admin alerts test`, `POST /admin/alerts/{id}/test` and the console's Send test), so that an endpoint is configured, tested and then enabled. A test is not an alert; disabled endpoints still get no alerts.
+
 ## [0.24.0] - 2026-12-21
 
 Released as `v0.24.0`. The schema changes in place (pre-1.0, one `0001_init.sql`): `alert_endpoints.disabled` becomes `enabled`, default false. Recreate the database of an instance that ran an earlier version.

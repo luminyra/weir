@@ -144,7 +144,8 @@ func (s *Endpoints) Delete(ctx context.Context, actor access.Actor, ref string) 
 }
 
 // Test sends a test alert to the endpoint ref names at once and says what
-// came of it.
+// came of it. A disabled endpoint is tested too: a manual test is not an
+// alert, and it checks an endpoint before it is enabled.
 func (s *Endpoints) Test(ctx context.Context, ref string) (TestResult, error) {
 	e, err := s.endpoint(ctx, ref)
 	if err != nil {
@@ -152,9 +153,6 @@ func (s *Endpoints) Test(ctx context.Context, ref string) (TestResult, error) {
 	}
 	if !s.Sender.On() {
 		return TestResult{}, domain.Violation("alerts are off (alerts.enabled is false)")
-	}
-	if !e.Enabled {
-		return TestResult{}, domain.Violation("alert endpoint " + e.Name + " is not enabled")
 	}
 	if err := s.Sender.Notifier.SendTest(ctx, e); err != nil {
 		return TestResult{Error: err.Error()}, nil

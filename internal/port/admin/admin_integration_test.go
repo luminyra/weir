@@ -783,14 +783,17 @@ func TestAlertEndpoints(t *testing.T) {
 	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/alerts/ops", `{"bogus":1}`))
 	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/alerts/ops", `{"url":"nope"}`))
 
-	// A disabled endpoint is sent nothing until it is enabled.
-	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/alerts/ops/test", ""))
+	// A disabled endpoint is tested, then enabled.
+	r = h.must(200, h.call(h.admin, "POST", "/weir/v1/admin/alerts/ops/test", ""))
+	if r.v["ok"] != true || len(h.alerts.tested) != 1 {
+		t.Errorf("test of a disabled endpoint: %s", r.body)
+	}
 	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/alerts/ops", `{"enabled":true}`))
 	if r.v["endpoint"].(map[string]any)["enabled"] != true {
 		t.Errorf("enable: %s", r.body)
 	}
 	r = h.must(200, h.call(h.admin, "POST", "/weir/v1/admin/alerts/ops/test", ""))
-	if r.v["ok"] != true || len(h.alerts.tested) != 1 || h.alerts.tested[0].URL != "https://hooks.example.com/secret/path?token=t" {
+	if r.v["ok"] != true || len(h.alerts.tested) != 2 || h.alerts.tested[1].URL != "https://hooks.example.com/secret/path?token=t" {
 		t.Errorf("test: %s", r.body)
 	}
 	h.alerts.fail = errors.New("endpoint answered 500")

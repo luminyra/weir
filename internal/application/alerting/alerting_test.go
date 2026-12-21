@@ -190,9 +190,9 @@ func TestEndpoints(t *testing.T) {
 		t.Errorf("unknown %v", err)
 	}
 
-	// A disabled endpoint is sent nothing, not even a test.
-	if _, err := s.Test(ctx, "ops"); !errors.Is(err, domain.ErrInvalid) || len(w.tested) != 0 {
-		t.Errorf("test of a disabled endpoint %v", err)
+	// A disabled endpoint can be tested before it is enabled.
+	if res, err := s.Test(ctx, "ops"); err != nil || !res.OK || len(w.tested) != 1 {
+		t.Errorf("test of a disabled endpoint %+v %v", res, err)
 	}
 	if v, _, err := s.Update(ctx, actor, "ops", patch(`{"enabled":true}`)); err != nil || !v.Enabled {
 		t.Fatalf("enable %+v %v", v, err)

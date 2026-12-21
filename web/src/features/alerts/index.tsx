@@ -118,7 +118,7 @@ function SendTest({ alert }: { alert: Alert }) {
   return (
     <>
       {outcome && <span className={test.data?.ok ? "text-xs text-success" : "text-xs text-destructive"}>{outcome}</span>}
-      <Button size="sm" variant="outline" disabled={test.isPending || !alert.enabled} title={alert.enabled ? undefined : t("alerts.enableToTest")} onClick={() => test.mutate()}>
+      <Button size="sm" variant="outline" disabled={test.isPending} onClick={() => test.mutate()}>
         {test.isPending ? <Spinner /> : <Send />}
         {t("alerts.sendTest")}
       </Button>

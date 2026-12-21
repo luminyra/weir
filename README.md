@@ -859,7 +859,7 @@ Each sync logs the models that came, went and changed price, and with `catalog.a
 
 ## Alerts
 
-weir posts alerts to webhooks through a hail queue in PostgreSQL, retried with backoff for up to 72 hours. Alerts are off until `alerts.enabled = true`, and each endpoint, from the configuration or the admin API, is sent nothing until it is enabled too. A disabled endpoint in the configuration is not checked, so a half-filled one never blocks startup; one in the database is checked when saved but sent nothing, not even a test:
+weir posts alerts to webhooks through a hail queue in PostgreSQL, retried with backoff for up to 72 hours. Alerts are off until `alerts.enabled = true`, and each endpoint, from the configuration or the admin API, is sent nothing until it is enabled too. A disabled endpoint in the configuration is not checked, so a half-filled one never blocks startup; one in the database is checked when saved but sent no alerts. A test is not an alert: `weir admin alerts test` and the console's Send test reach a disabled endpoint too, so an endpoint can be configured, tested and then enabled:
 
 ```toml
 [alerts]
@@ -911,8 +911,8 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/providers/{id}/credentials` | GET, POST `{"label", "secret", "weight", "disabled", "max_concurrency", "min_interval_ms", "search_min_interval_ms", "price_rate", "spend_cap", "balance"}`; `/{cred}` GET, PATCH, DELETE; `{cred}` is an ID or a label; not paged. Credentials with a spend cap show the read-only `spent` and, while capped, `capped_until` |
 | `/admin/models`, `/admin/models/{name}` | GET; PUT replaces `{"price", "context_window", "max_output_tokens"}`, PATCH changes the members it names, DELETE |
 | `/admin/models/unpriced` | GET: route targets whose models have no price |
-| `/admin/alerts`, `/admin/alerts/{id}` | GET, POST `{"name", "url", "format", "secret", "events", "enabled"}`; GET, PATCH, DELETE; `enabled` is false unless set, and a disabled endpoint is sent nothing |
-| `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error`; 400 for a disabled endpoint |
+| `/admin/alerts`, `/admin/alerts/{id}` | GET, POST `{"name", "url", "format", "secret", "events", "enabled"}`; GET, PATCH, DELETE; `enabled` is false unless set, and a disabled endpoint is sent no alerts |
+| `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error`, whether the endpoint is enabled or not |
 | `/admin/budgets`, `/admin/budgets/{subject}` | GET with spending; PUT `{"limits": [...]}`, DELETE |
 | `/admin/usage` | GET `?by=application\|member\|project\|key\|route\|provider\|credential\|model\|day\|session&split=&from=&to=&application=&member=&project=&session=`; each row totals requests, errors, input, cache and output tokens, `audio_tokens`, `audio_seconds`, `characters`, `web_search_calls` and cost, with the median time to first token (`ttft_p50_ms`) and the median and 95th percentile duration of successful requests (`duration_p50_ms`, `duration_p95_ms`); `split` takes a second dimension and divides each row by it, as `by=day&split=model` for a chart |
 | `/admin/usage/recent`, `/admin/audit` | GET `?application=&member=&session=&trace_id=` on recent usage |
