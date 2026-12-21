@@ -415,7 +415,7 @@ func (s *Session) final(r *loom.Response) *Answer {
 	searches := s.usage.WebSearches
 	r.Usage = s.usage
 	attach(r, s.parts, s.sources)
-	if s.ask.Search.Required && searches == 0 {
+	if s.ask.Search.Required && !s.ask.AcceptDirect && searches == 0 {
 		return &Answer{Response: r, Err: &loom.Error{Kind: loom.ErrorServer, Status: 502, Code: upstream.SearchMissing, Message: s.ad.Name + ": the model answered without searching"}}
 	}
 	return &Answer{Response: r}

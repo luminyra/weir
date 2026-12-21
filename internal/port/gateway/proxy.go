@@ -112,13 +112,16 @@ func (g *Gateway) readBody(w http.ResponseWriter, r *http.Request, d translate.D
 	return body, true
 }
 
+const contentRestricted = "content_restricted"
+
 // failure is the last upstream error of a request, to send the client
 // when no target answers.
 type failure struct {
-	status  int
-	body    []byte
-	dialect translate.Dialect
-	kind    translate.Kind
+	restricted bool
+	status     int
+	body       []byte
+	dialect    translate.Dialect
+	kind       translate.Kind
 	// retryAfter is the upstream's Retry-After header.
 	retryAfter string
 }
@@ -443,7 +446,9 @@ func (g *Gateway) giveUp(w http.ResponseWriter, d translate.Dialect, rec *usage.
 	switch {
 	case last != nil && last.status > 0 && last.dialect != nil:
 		status, data := last.status, last.body
-		if data == nil {
+		if last.restricted {
+			_, data = translate.CodedError(d, translate.KindInvalidRequest, status, "the provider restricted this request", contentRestricted)
+		} else if data == nil {
 			_, data = translate.Error(d, last.kind, status, "the provider rejected the request")
 		} else if !raw {
 			status, data = translate.UpstreamError(last.status, last.body, last.dialect, d)

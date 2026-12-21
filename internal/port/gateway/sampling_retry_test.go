@@ -156,3 +156,41 @@ func TestZhipuErrorCode(t *testing.T) {
 		}
 	}
 }
+
+func TestSamplingAcceptDirect(t *testing.T) {
+	up := newFake(t, func(w http.ResponseWriter, _ *http.Request, body []byte) {
+		if strings.Contains(string(body), "accept_direct") || !strings.Contains(string(body), "web_search") {
+			t.Error("unexpected upstream request")
+		}
+		writeBody(w, 200, `{"id":"direct","model":"up-model","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"direct response"}}]}`)
+	})
+	p := newProvider("kimi", "moonshot", map[string]string{"openai": up.srv.URL + "/v1"})
+	p.WebSearch = &upstream.WebSearch{Mode: upstream.WebSearchNative, Adapter: upstream.SearchKimiTools}
+	e := searchEnv(t, p, "native")
+	body := strings.Replace(searchChat, `"force":true`, `"force":true,"accept_direct":true`, 1)
+	r := e.post("/v1/chat/completions", body)
+	if r.status != 200 || dig(r.json, "choices", 0, "message", "content") != "direct response" || dig(r.json, "weir_web_search", "sent_model") != "up-model" || !strings.Contains(string(r.body), `"searches":0`) || up.calls.Load() != 1 {
+		t.Fatalf("status=%d %s", r.status, r.body)
+	}
+	r = e.post("/v1/chat/completions", strings.Replace(body, `"force":true`, `"force":true,"require_evidence":true`, 1))
+	if r.status != 400 || up.calls.Load() != 1 {
+		t.Fatalf("conflicting requirements: status=%d", r.status)
+	}
+}
+
+func TestSamplingPlatformRestriction(t *testing.T) {
+	for _, tc := range []struct {
+		status     int
+		code       string
+		restricted bool
+	}{{400, "1301", true}, {200, "1301", true}, {400, "1210", false}, {429, "1113", false}} {
+		up := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+			writeBody(w, tc.status, `{"error":{"code":"`+tc.code+`","message":"private detail"}}`)
+		})
+		e := searchEnv(t, newProvider("glm", "zhipu", map[string]string{"openai": up.srv.URL + "/v1"}), "")
+		r := e.post("/v1/chat/completions", searchChat)
+		if (dig(r.json, "error", "code") == contentRestricted) != tc.restricted || tc.restricted && (r.status != 400 || strings.Contains(string(r.body), "private detail")) || up.calls.Load() != 1 {
+			t.Errorf("%+v: %d %s", tc, r.status, r.body)
+		}
+	}
+}

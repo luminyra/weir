@@ -440,6 +440,9 @@ func (sr *searchRelay) upstreamError(w http.ResponseWriter, s *attemptState, res
 // missingEvidence enforces opt-in validation before writing a buffered answer.
 // A search result need not have been cited. The caller scores citations separately.
 func (sr *searchRelay) missingEvidence(w http.ResponseWriter, s *attemptState, rep *websearch.Report) bool {
+	if sr.pl.ask.AcceptDirect && rep != nil {
+		rep.SentModel = s.cand.Target.Model
+	}
 	if !sr.pl.ask.RequireEvidence {
 		return false
 	}
@@ -474,6 +477,9 @@ func (sr *searchRelay) deliver(w http.ResponseWriter, s *attemptState, ans *webs
 		return nil
 	}
 	if ans.Err != nil {
+		if s.cand.Up.Preset == "zhipu" && ans.Err.Type == "1301" && ans.Err.Kind == loom.ErrorInvalidRequest {
+			ans.Err = &loom.Error{Kind: loom.ErrorInvalidRequest, Status: http.StatusBadRequest, Code: contentRestricted, Message: "the provider restricted this request"}
+		}
 		status, body := translate.RenderError(sr.client, ans.Err)
 		if status == http.StatusTooManyRequests {
 			// Some search adapters report a rate limit in a successful HTTP envelope.

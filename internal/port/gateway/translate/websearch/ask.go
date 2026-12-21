@@ -49,6 +49,8 @@ type Ask struct {
 	Raw bool
 	// RequireEvidence rejects buffered answers without search results.
 	RequireEvidence bool
+	// AcceptDirect keeps an answer even when the requested tool did not run.
+	AcceptDirect bool
 	// Extension reports that the request carried weir_web_search.
 	Extension bool
 	// Stateful reports a Responses request that continues a stored
@@ -59,6 +61,7 @@ type Ask struct {
 // extension is the weir_web_search member of a request.
 type extension struct {
 	RequireEvidence bool     `json:"require_evidence"`
+	AcceptDirect    bool     `json:"accept_direct"`
 	Force           *bool    `json:"force"`
 	MaxResults      int      `json:"max_results"`
 	MaxSearches     int      `json:"max_searches"`
@@ -113,12 +116,18 @@ func Detect(body []byte, client loom.Dialect) (*Ask, []byte, error) {
 				if err := json.Unmarshal(v, ext); err != nil {
 					return nil, body, fmt.Errorf("%w: %v", ErrExtension, err)
 				}
-				if ext.RequireEvidence {
+				if ext.RequireEvidence && ext.AcceptDirect {
+					return nil, body, fmt.Errorf("%w.accept_direct conflicts with require_evidence", ErrExtension)
+				}
+				if ext.RequireEvidence || ext.AcceptDirect {
 					var stream bool
 					if b, ok := obj.Get("stream"); ok {
 						_ = json.Unmarshal(b, &stream)
 					}
 					if stream || ext.Force == nil || !*ext.Force {
+						if ext.AcceptDirect {
+							return nil, body, fmt.Errorf("%w.accept_direct requires force and a non-streaming response", ErrExtension)
+						}
 						return nil, body, fmt.Errorf("%w.require_evidence requires force and a non-streaming response", ErrExtension)
 					}
 				}
@@ -155,6 +164,7 @@ func Detect(body []byte, client loom.Dialect) (*Ask, []byte, error) {
 
 func (e *extension) apply(a *Ask) {
 	a.RequireEvidence = e.RequireEvidence
+	a.AcceptDirect = e.AcceptDirect
 	s := &a.Search
 	if e.Force != nil {
 		s.Required = *e.Force

@@ -425,6 +425,10 @@ func (x *exchange) judge(a *lane.Attempt) lane.Verdict {
 		detail = a.ErrorBody
 	}
 	x.last = &failure{status: res.StatusCode, body: detail, dialect: s.errorDialect, kind: kind, retryAfter: res.Header.Get("Retry-After")}
+	if res.StatusCode == http.StatusBadRequest && c.Up.Preset == "zhipu" && zhipuErrorCode(a.ErrorBody) == "1301" {
+		x.last.restricted = true
+		return lane.Reject
+	}
 	if retry {
 		return lane.Retry
 	}
