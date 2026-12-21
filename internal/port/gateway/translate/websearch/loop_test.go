@@ -220,3 +220,46 @@ func TestToolSearchLoopEdges(t *testing.T) {
 	}
 	_ = jsontext.Value(nil)
 }
+
+func TestKimiEvidenceRetryBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		body               []byte
+		evidence, disabled bool
+	}{
+		{"legacy", []byte(finalTurn), false, true},
+		{"thinking", []byte(finalTurn), true, false},
+		{"length", []byte(strings.Replace(finalTurn, `"stop"`, `"length"`, 1)), true, true},
+		{"refusal", []byte(strings.Replace(finalTurn, `"content":`, `"refusal":"declined","content":`, 1)), true, true},
+		{"empty", []byte(strings.Replace(finalTurn, `Evidence [ref_1] [ref_2].`, ` `, 1)), true, true},
+		{"client tool", toolTurn("other", `{}`), true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := start(t, upstream.SearchKimiTools, `"force":true`)
+			s.ask.RequireEvidence = tc.evidence
+			if tc.disabled {
+				s.req.set("thinking", map[string]string{"type": "disabled"})
+			}
+			queries, answer, err := s.Turn(tc.body)
+			if err != nil || len(queries) != 0 || answer == nil || answer.Err == nil || s.retryTool {
+				t.Fatalf("unexpected retry: %v %+v %v", queries, answer, err)
+			}
+		})
+	}
+}
+
+func TestKimiEvidenceRetryUsage(t *testing.T) {
+	s := start(t, upstream.SearchKimiTools, `"force":true,"require_evidence":true`)
+	s.req.set("thinking", map[string]string{"type": "disabled"})
+	if _, answer, err := s.Turn([]byte(finalTurn)); err != nil || answer != nil {
+		t.Fatalf("first answer: %+v %v", answer, err)
+	}
+	next, err := s.Next()
+	if err != nil || !strings.Contains(string(next), "Return a tool call only") || strings.Contains(string(next), "Evidence [ref_1]") {
+		t.Fatalf("retry: %s %v", next, err)
+	}
+	_, answer, err := s.Turn([]byte(finalTurn))
+	if err != nil || answer == nil || answer.Err == nil || answer.Response == nil || answer.Response.Usage.Input != 60 || answer.Response.Usage.Output != 10 || answer.Response.Usage.WebSearches != 0 || len(s.Record.ModelResponses) != 2 {
+		t.Fatalf("second answer: %+v %v", answer, err)
+	}
+}

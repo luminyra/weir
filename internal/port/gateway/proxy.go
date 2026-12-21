@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -546,6 +547,40 @@ func (g *Gateway) headers(req, client *http.Request, c inference.Candidate, stre
 	}
 }
 
+// rateLimit cools the credential and returns a Retry-After value covering
+// that wait, even on the first 429 or a later turn of a search loop.
+func (g *Gateway) rateLimit(ctx context.Context, c inference.Candidate, headers http.Header) string {
+	now := g.o.now()
+	wait, ok := resetAfter(headers, now)
+	if !ok {
+		wait = g.o.RateLimitCooldown
+	}
+	wait = min(max(wait, time.Second), g.o.MaxCooldown)
+	g.cooldown(ctx, c, wait, true, false)
+	g.o.Metrics.cooldown(ctx, c, "rate_limit")
+	note(ctx, cooldownAttrs("rate_limit", wait)...)
+	g.o.Logger.InfoContext(ctx, "upstream rate limit", slog.String("target", c.TargetID()),
+		slog.String("credential", c.Label()), slog.Duration("cooldown", wait))
+	if hint, valid := lane.RetryAfter(headers, now); valid && hint >= wait {
+		return headers.Get("Retry-After")
+	}
+	return strconv.Itoa(int((wait + time.Second - 1) / time.Second))
+}
+
+// zhipuErrorCode keeps only the four-digit vendor code. Error messages can
+// contain parts of the original request and must stay out of the log.
+func zhipuErrorCode(body []byte) string {
+	var v struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &v) != nil || len(v.Error.Code) != 4 || strings.Trim(v.Error.Code, "0123456789") != "" {
+		return ""
+	}
+	return v.Error.Code
+}
+
 // judge decides what an upstream error means for the target and its
 // credential, and whether another target or credential may take the
 // request, with the upstream's message. Rate limits, refusals and 403s
@@ -554,18 +589,17 @@ func (g *Gateway) headers(req, client *http.Request, c inference.Candidate, stre
 func (g *Gateway) judge(ctx context.Context, c inference.Candidate, d translate.Dialect, resp *http.Response, body []byte) (translate.Kind, string, bool) {
 	kind, msg := translate.Classify(resp.StatusCode, body, d)
 	status := resp.StatusCode
+	if status == http.StatusBadRequest && c.Up.Preset == "zhipu" {
+		if code := zhipuErrorCode(body); code != "" {
+			g.o.Logger.InfoContext(ctx, "upstream request rejected", slog.String("target", c.TargetID()), slog.String("provider_code", code))
+		}
+	}
 	switch {
 	case status == http.StatusTooManyRequests || kind == translate.KindRateLimit:
-		wait, ok := resetAfter(resp.Header, g.o.now())
-		if !ok {
-			wait = g.o.RateLimitCooldown
+		if resp.Header == nil {
+			resp.Header = make(http.Header)
 		}
-		wait = min(max(wait, time.Second), g.o.MaxCooldown)
-		g.cooldown(ctx, c, wait, true, false)
-		g.o.Metrics.cooldown(ctx, c, "rate_limit")
-		note(ctx, cooldownAttrs("rate_limit", wait)...)
-		g.o.Logger.InfoContext(ctx, "upstream rate limit", slog.String("target", c.TargetID()),
-			slog.String("credential", c.Label()), slog.Duration("cooldown", wait))
+		resp.Header.Set("Retry-After", g.rateLimit(ctx, c, resp.Header))
 		return translate.KindRateLimit, msg, true
 	case status == 529 || status == http.StatusServiceUnavailable || kind == translate.KindOverloaded:
 		g.cooldown(ctx, c, g.o.OverloadCooldown, false, true)

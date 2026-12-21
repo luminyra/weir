@@ -257,7 +257,7 @@ func (sr *searchRelay) relay(w http.ResponseWriter, a *lane.Attempt, s *attemptS
 			rep.AddRaw(data)
 		}
 	}
-	return sr.deliver(w, s, ans, rep)
+	return sr.deliver(w, s, ans, rep, a.Response.Header)
 }
 
 // native relays the answer of a vendor that takes the standard tool, as
@@ -340,6 +340,7 @@ func (sr *searchRelay) loop(w http.ResponseWriter, a *lane.Attempt, s *attemptSt
 		return err
 	}
 	var ans *websearch.Answer
+	headers := a.Response.Header
 	for {
 		queries, final, err := sess.Turn(data)
 		if err != nil {
@@ -352,12 +353,12 @@ func (sr *searchRelay) loop(w http.ResponseWriter, a *lane.Attempt, s *attemptSt
 		}
 		for _, q := range queries {
 			u, body := sess.SearchRequest(s.cand.Endpoint.Base, q)
-			status, res, err := sr.call(s, a.Request, u, body, upstream.PaceSearch)
+			resp, res, err := sr.call(s, a.Request, u, body, upstream.PaceSearch)
 			if err != nil {
 				return err
 			}
-			if status/100 != 2 {
-				return sr.upstreamError(w, s, status, res)
+			if resp.StatusCode/100 != 2 {
+				return sr.upstreamError(w, s, resp, res)
 			}
 			if err := sess.SearchResult(q, res); err != nil {
 				s.broke = "upstream_response"
@@ -368,14 +369,14 @@ func (sr *searchRelay) loop(w http.ResponseWriter, a *lane.Attempt, s *attemptSt
 		if err != nil {
 			return err
 		}
-		status, res, err := sr.call(s, a.Request, a.Request.URL.String(), next, upstream.PaceModel)
+		resp, res, err := sr.call(s, a.Request, a.Request.URL.String(), next, upstream.PaceModel)
 		if err != nil {
 			return err
 		}
-		if status/100 != 2 {
-			return sr.upstreamError(w, s, status, res)
+		if resp.StatusCode/100 != 2 {
+			return sr.upstreamError(w, s, resp, res)
 		}
-		data = res
+		data, headers = res, resp.Header
 	}
 	var rep *websearch.Report
 	if ans.Response != nil && sr.wantReport() {
@@ -384,19 +385,19 @@ func (sr *searchRelay) loop(w http.ResponseWriter, a *lane.Attempt, s *attemptSt
 			rep.AddRecord(sess.Record)
 		}
 	}
-	return sr.deliver(w, s, ans, rep)
+	return sr.deliver(w, s, ans, rep, headers)
 }
 
 // call sends one more request of a loop, as the first was sent: to the
 // same credential, with its headers, and returns the answer. It starts
 // when the credential's pacing of the kind of call allows, however long
 // that takes while the client waits.
-func (sr *searchRelay) call(s *attemptState, first *http.Request, url string, body []byte, kind string) (int, []byte, error) {
+func (sr *searchRelay) call(s *attemptState, first *http.Request, url string, body []byte, kind string) (*http.Response, []byte, error) {
 	if _, _, err := sr.g.pace(s.ctx, s.cand, kind, math.MaxInt64); err != nil {
 		if s.ctx.Err() == nil {
 			s.broke = "credential_pace_unavailable"
 		}
-		return 0, nil, err
+		return nil, nil, err
 	}
 	ctx := s.ctx
 	if d := sr.g.o.StreamIdleTimeout; d > 0 {
@@ -406,26 +407,30 @@ func (sr *searchRelay) call(s *attemptState, first *http.Request, url string, bo
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return 0, nil, err
+		return nil, nil, err
 	}
 	req.Header = first.Header.Clone()
 	req.Header.Set("Accept", "application/json")
 	res, err := s.cand.Up.Client.Do(req)
 	if err != nil {
 		s.broke = "upstream_read"
-		return 0, nil, err
+		return nil, nil, err
 	}
 	defer res.Body.Close()
 	data, err := s.readResponse(res.Body)
 	if err != nil {
-		return 0, nil, err
+		return nil, nil, err
 	}
-	return res.StatusCode, data, nil
+	return res, data, nil
 }
 
 // upstreamError answers the client with an upstream error of a loop.
-func (sr *searchRelay) upstreamError(w http.ResponseWriter, s *attemptState, status int, body []byte) error {
+func (sr *searchRelay) upstreamError(w http.ResponseWriter, s *attemptState, resp *http.Response, body []byte) error {
+	status := resp.StatusCode
 	kind, _ := translate.Classify(status, body, s.errorDialect)
+	if status == http.StatusTooManyRequests || kind == translate.KindRateLimit {
+		w.Header().Set("Retry-After", sr.g.rateLimit(s.ctx, s.cand, resp.Header))
+	}
 	st, out := translate.UpstreamError(status, body, s.errorDialect, sr.client)
 	writeJSON(w, st, out)
 	s.status, s.errorKind = st, kindName(kind)
@@ -461,7 +466,7 @@ func (sr *searchRelay) missingEvidence(w http.ResponseWriter, s *attemptState, r
 // deliver answers the client with a whole answer: as a body or replayed
 // as a stream, with the report when the client asked for it, or with the
 // error the vendor reported.
-func (sr *searchRelay) deliver(w http.ResponseWriter, s *attemptState, ans *websearch.Answer, rep *websearch.Report) error {
+func (sr *searchRelay) deliver(w http.ResponseWriter, s *attemptState, ans *websearch.Answer, rep *websearch.Report, headers http.Header) error {
 	if ans.Response != nil {
 		s.usage = ans.Response.Usage
 	}
@@ -470,6 +475,10 @@ func (sr *searchRelay) deliver(w http.ResponseWriter, s *attemptState, ans *webs
 	}
 	if ans.Err != nil {
 		status, body := translate.RenderError(sr.client, ans.Err)
+		if status == http.StatusTooManyRequests {
+			// Some search adapters report a rate limit in a successful HTTP envelope.
+			w.Header().Set("Retry-After", sr.g.rateLimit(s.ctx, s.cand, headers))
+		}
 		if ans.Err.Status == http.StatusBadGateway {
 			status = http.StatusBadGateway
 		}

@@ -216,7 +216,7 @@ func TestWebSearchBufferedVendor(t *testing.T) {
 		writeBody(w, 200, `{"error":{"code":"1302","message":"limit"}}`)
 	})
 	r = e.post("/v1/chat/completions", searchChat)
-	if r.status != 429 || e.rec.last(t).ErrorKind != "rate_limit" {
+	if r.status != 429 || r.header.Get("Retry-After") != "30" || e.rec.last(t).ErrorKind != "rate_limit" {
 		t.Errorf("vendor error %d %s %s", r.status, r.body, e.rec.last(t).ErrorKind)
 	}
 }
