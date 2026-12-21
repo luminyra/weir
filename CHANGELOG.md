@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-21
+
+Released as `v0.24.0`. The schema changes in place (pre-1.0, one `0001_init.sql`): `alert_endpoints.disabled` becomes `enabled`, default false. Recreate the database of an instance that ran an earlier version.
+
+### Changed
+
+- Breaking: every alert endpoint has an explicit `enabled` switch, off by default. `[alerts] disabled` is replaced by `[alerts] enabled` (env `WEIR_ALERTS_ENABLED`), and each `[[alerts.endpoints]]` takes `enabled`; configurations that send alerts must add `enabled = true` to both. While alerts are off, or an endpoint is disabled, nothing is sent to it and its URL and secret are not checked, so a stale or half-filled endpoint no longer stops weir at startup. An enabled endpoint is checked as before.
+- Breaking: alert endpoints in the database and the admin API carry `enabled` instead of `disabled`, false unless set; a disabled endpoint is sent no alert and no test (`/test` answers 400). `weir admin alerts enable <id>` and `disable <id>` turn one on and off, and the console's alert list has a switch for each endpoint.
+
 ## [0.23.0] - 2026-12-21
 
 Released as `v0.23.0`. The schema changes in place (pre-1.0, one `0001_init.sql`): `provider_credentials.balance`, and `provider_quotas.estimated`, `low_balance` and `plan`. Recreate the database of an instance that ran an earlier version.

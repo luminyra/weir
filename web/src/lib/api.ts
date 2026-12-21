@@ -471,7 +471,8 @@ export interface Alert {
   url: string;
   format: string;
   events?: string[];
-  disabled?: boolean;
+  // enabled turns the endpoint on; a disabled one is sent nothing.
+  enabled: boolean;
   has_secret?: boolean;
 }
 

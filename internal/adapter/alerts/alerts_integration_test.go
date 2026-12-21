@@ -33,9 +33,9 @@ func TestEmitAndDeliver(t *testing.T) {
 
 	secret := hail.NewSecret().Encode()
 	endpoints := []alert.Endpoint{
-		{Name: "all", URL: srv.URL + "/all", Format: alert.FormatStandard, Secret: secret},
-		{Name: "providers", URL: srv.URL + "/providers", Format: alert.FormatSlack, Events: []string{"provider.*"}},
-		{Name: "off", URL: srv.URL + "/off", Format: alert.FormatWeCom, Disabled: true},
+		{Name: "all", URL: srv.URL + "/all", Format: alert.FormatStandard, Secret: secret, Enabled: true},
+		{Name: "providers", URL: srv.URL + "/providers", Format: alert.FormatSlack, Events: []string{"provider.*"}, Enabled: true},
+		{Name: "off", URL: srv.URL + "/off", Format: alert.FormatWeCom},
 	}
 	for i := range endpoints {
 		if err := st.CreateAlertEndpoint(ctx, &endpoints[i]); err != nil {
@@ -44,7 +44,10 @@ func TestEmitAndDeliver(t *testing.T) {
 	}
 	n, err := alerts.New(db.Pool(), st, alerts.Config{
 		Client: srv.Client(), TxOf: db.TxOf,
-		Static: []alert.Endpoint{{Name: "Static", URL: srv.URL + "/static", Format: alert.FormatDingTalk}},
+		Static: []alert.Endpoint{
+			{Name: "Static", URL: srv.URL + "/static", Format: alert.FormatDingTalk, Enabled: true},
+			{Name: "stale", URL: srv.URL + "/stale", Format: alert.FormatStandard, Secret: "nope"},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +84,7 @@ func TestEmitAndDeliver(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(got["/off"]) != 0 || !strings.Contains(got["/providers"][0], "provider a disabled") {
+	if len(got["/off"]) != 0 || len(got["/stale"]) != 0 || !strings.Contains(got["/providers"][0], "provider a disabled") {
 		t.Errorf("delivered %v", got)
 	}
 	// The claim keeps a repeated threshold from going out again.

@@ -160,7 +160,7 @@ func (n *Notifier) Emit(ctx context.Context, e alert.Event) error {
 	at := n.cfg.now().UTC()
 	var events []hail.Event
 	for _, ep := range slices.Concat(n.cfg.Static, stored) {
-		if ep.Disabled || !accepts(ep.Events, e.Type) {
+		if !ep.Enabled || !accepts(ep.Events, e.Type) {
 			continue
 		}
 		ev, err := bot.Event(tenant(ep), bot.Format(ep.Format), toBot(e, at))
@@ -229,7 +229,7 @@ func (n *Notifier) resolve(ctx context.Context, t string) (hail.Endpoint, error)
 			return hail.Endpoint{}, err
 		}
 	}
-	if ep.Disabled {
+	if !ep.Enabled {
 		return hail.Endpoint{}, hail.ErrNoEndpoint
 	}
 	return n.endpoint(ep)

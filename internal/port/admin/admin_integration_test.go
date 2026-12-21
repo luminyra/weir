@@ -748,7 +748,7 @@ func TestAlertEndpoints(t *testing.T) {
 	r := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/alerts", `{"name":"ops","url":"https://hooks.example.com/secret/path?token=t"}`))
 	ep := r.v["endpoint"].(map[string]any)
 	if !strings.HasPrefix(str(r.v, "secret"), "whsec_") || str(ep, "format") != "standard" || ep["has_secret"] != true ||
-		str(ep, "url") != "https://hooks.example.com/…" || strings.Contains(r.body, "token=t") {
+		str(ep, "url") != "https://hooks.example.com/…" || strings.Contains(r.body, "token=t") || ep["enabled"] != false {
 		t.Errorf("created: %s", r.body)
 	}
 	id := str(ep, "id")
@@ -783,6 +783,12 @@ func TestAlertEndpoints(t *testing.T) {
 	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/alerts/ops", `{"bogus":1}`))
 	h.must(400, h.call(h.admin, "PATCH", "/weir/v1/admin/alerts/ops", `{"url":"nope"}`))
 
+	// A disabled endpoint is sent nothing until it is enabled.
+	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/alerts/ops/test", ""))
+	r = h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/alerts/ops", `{"enabled":true}`))
+	if r.v["endpoint"].(map[string]any)["enabled"] != true {
+		t.Errorf("enable: %s", r.body)
+	}
 	r = h.must(200, h.call(h.admin, "POST", "/weir/v1/admin/alerts/ops/test", ""))
 	if r.v["ok"] != true || len(h.alerts.tested) != 1 || h.alerts.tested[0].URL != "https://hooks.example.com/secret/path?token=t" {
 		t.Errorf("test: %s", r.body)

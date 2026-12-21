@@ -151,7 +151,10 @@ func (s *Endpoints) Test(ctx context.Context, ref string) (TestResult, error) {
 		return TestResult{}, err
 	}
 	if !s.Sender.On() {
-		return TestResult{}, domain.Violation("alerts are off (alerts.disabled)")
+		return TestResult{}, domain.Violation("alerts are off (alerts.enabled is false)")
+	}
+	if !e.Enabled {
+		return TestResult{}, domain.Violation("alert endpoint " + e.Name + " is not enabled")
 	}
 	if err := s.Sender.Notifier.SendTest(ctx, e); err != nil {
 		return TestResult{Error: err.Error()}, nil

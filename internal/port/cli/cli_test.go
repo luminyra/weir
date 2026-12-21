@@ -92,6 +92,9 @@ func TestAdminCommands(t *testing.T) {
 		{[]string{"providers", "quota", "a", "refresh"}, "POST", "/weir/v1/admin/providers/a/quota/refresh", ""},
 		{[]string{"alerts", "create", "name=ops", "url=https://hooks.example.com/x", "format=slack"}, "POST", "/weir/v1/admin/alerts", `{"name":"ops","url":"https://hooks.example.com/x","format":"slack"}`},
 		{[]string{"alerts", "test", "ops"}, "POST", "/weir/v1/admin/alerts/ops/test", ""},
+		{[]string{"alerts", "enable", "ops"}, "PATCH", "/weir/v1/admin/alerts/ops", `{"enabled":true}`},
+		{[]string{"alerts", "disable", "ops"}, "PATCH", "/weir/v1/admin/alerts/ops", `{"enabled":false}`},
+		{[]string{"alerts", "update", "ops", "enabled=true"}, "PATCH", "/weir/v1/admin/alerts/ops", `{"enabled":true}`},
 		{[]string{"alerts"}, "GET", "/weir/v1/admin/alerts", ""},
 		{[]string{"models", "unpriced"}, "GET", "/weir/v1/admin/models/unpriced", ""},
 		{[]string{"models", "set", "gpt-x", `price={"rates":{"input_tokens":"1"}}`}, "PUT", "/weir/v1/admin/models/gpt-x", `{"price":{"rates":{"input_tokens":"1"}}}`},
@@ -171,7 +174,7 @@ func TestAdminUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
 		nil, {"help"}, {"planets"}, {"status", "now"}, {"members", "get"}, {"members", "update"}, {"members", "fly"},
 		{"keys", "revoke"}, {"providers", "test", "a"}, {"providers", "credentials"}, {"providers", "credentials", "a", "fly"},
-		{"providers", "credentials", "a", "update"}, {"models", "set"}, {"models", "delete"}, {"alerts", "test"}, {"models", "fly"},
+		{"providers", "credentials", "a", "update"}, {"models", "set"}, {"models", "delete"}, {"alerts", "test"}, {"alerts", "enable"}, {"models", "fly"},
 		{"budgets", "get"}, {"budgets", "set"}, {"budgets", "set", "member:a", "month"}, {"budgets", "fly"},
 		{"members", "create", "-data", "{"}, {"members", "create", "-data", "{}", "a=b"}, {"members", "create", "novalue"},
 		{"members", "create", "-f", "/no/such/file"},

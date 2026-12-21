@@ -149,8 +149,8 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `alerts.key_expiry_warning` | `168h` | how long before a key expires it alerts; `0` never |
 | `alerts.quota_threshold` | `90` | percentage of a provider's allowance window whose use alerts, once per window and renewal; `0` never |
 | `alerts.allow_private_networks` | `false` | let alert webhooks reach private, loopback and link-local addresses |
-| `alerts.endpoints` | | webhooks besides those the admin API manages: `name`, `url`, `format`, `secret`, `events` |
-| `alerts.disabled` | `false` | send no alerts |
+| `alerts.enabled` | `false` | send alerts; when off nothing is sent and the endpoints are not checked |
+| `alerts.endpoints` | | webhooks besides those the admin API manages: `enabled`, `name`, `url`, `format`, `secret`, `events`; an endpoint is sent nothing, and its fields are not checked, until `enabled = true` |
 | `probe.interval` | `30s` | how often the prober looks for providers and targets to test |
 | `probe.min_backoff`, `probe.max_backoff` | `1m`, `30m` | the wait before the first probe, doubling after each failure up to the maximum |
 | `probe.timeout` | `30s` | time one probe may take |
@@ -859,7 +859,18 @@ Each sync logs the models that came, went and changed price, and with `catalog.a
 
 ## Alerts
 
-weir posts alerts to webhooks through a hail queue in PostgreSQL, retried with backoff for up to 72 hours:
+weir posts alerts to webhooks through a hail queue in PostgreSQL, retried with backoff for up to 72 hours. Alerts are off until `alerts.enabled = true`, and each endpoint, from the configuration or the admin API, is sent nothing until it is enabled too. A disabled endpoint in the configuration is not checked, so a half-filled one never blocks startup; one in the database is checked when saved but sent nothing, not even a test:
+
+```toml
+[alerts]
+enabled = true
+
+[[alerts.endpoints]]
+enabled = true
+name = "ops"
+url = "https://hooks.slack.com/services/..."
+format = "slack"
+```
 
 | Type | When |
 | --- | --- |
@@ -877,7 +888,7 @@ weir posts alerts to webhooks through a hail queue in PostgreSQL, retried with b
 | `proxy.recovered` | a pool proxy that was down passed a test; its providers take requests again |
 | `alert.test` | `weir admin alerts test NAME` |
 
-An endpoint's `format` is `standard` (Standard Webhooks JSON, `{"type", "timestamp", "data"}`, signed with a `whsec_` secret that weir generates and shows once when none is given), `feishu` (also for Lark, Feishu's international edition), `wecom`, `dingtalk` or `slack`: a chat message that [hail/bot](https://github.com/luminyra/hail#alert-chat-bots) renders, titled `[weir]` and the alert's kind, with its severity as the color or label: a Feishu card with a red (critical), orange (warning), blue (info) or green (enabled again) header, WeCom or DingTalk markdown, or Slack blocks with a plain text fallback. Feishu and DingTalk bots with a signing secret take it as `secret`; weir signs each attempt when it is sent. Feishu, WeCom and DingTalk bots answer HTTP 200 even when they refuse a message, so weir reads their error code and retries a refused alert like a failed one. `events` filters by type, such as `["budget.*"]`. Manage endpoints with `weir admin alerts create name=ops url=https://... format=slack`; the API shows only the URL's host, since bot URLs carry credentials, and never the secret. Endpoints may not resolve to private addresses unless `alerts.allow_private_networks` is set.
+An endpoint's `format` is `standard` (Standard Webhooks JSON, `{"type", "timestamp", "data"}`, signed with a `whsec_` secret that weir generates and shows once when none is given), `feishu` (also for Lark, Feishu's international edition), `wecom`, `dingtalk` or `slack`: a chat message that [hail/bot](https://github.com/luminyra/hail#alert-chat-bots) renders, titled `[weir]` and the alert's kind, with its severity as the color or label: a Feishu card with a red (critical), orange (warning), blue (info) or green (enabled again) header, WeCom or DingTalk markdown, or Slack blocks with a plain text fallback. Feishu and DingTalk bots with a signing secret take it as `secret`; weir signs each attempt when it is sent. Feishu, WeCom and DingTalk bots answer HTTP 200 even when they refuse a message, so weir reads their error code and retries a refused alert like a failed one. `events` filters by type, such as `["budget.*"]`. Manage endpoints with `weir admin alerts create name=ops url=https://... format=slack enabled=true`, and turn one on or off with `weir admin alerts enable ops` and `disable ops`, or the switch in the console; the API shows only the URL's host, since bot URLs carry credentials, and never the secret. Endpoints may not resolve to private addresses unless `alerts.allow_private_networks` is set.
 
 ## Admin API
 
@@ -900,8 +911,8 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/providers/{id}/credentials` | GET, POST `{"label", "secret", "weight", "disabled", "max_concurrency", "min_interval_ms", "search_min_interval_ms", "price_rate", "spend_cap", "balance"}`; `/{cred}` GET, PATCH, DELETE; `{cred}` is an ID or a label; not paged. Credentials with a spend cap show the read-only `spent` and, while capped, `capped_until` |
 | `/admin/models`, `/admin/models/{name}` | GET; PUT replaces `{"price", "context_window", "max_output_tokens"}`, PATCH changes the members it names, DELETE |
 | `/admin/models/unpriced` | GET: route targets whose models have no price |
-| `/admin/alerts`, `/admin/alerts/{id}` | GET, POST; GET, PATCH, DELETE |
-| `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error` |
+| `/admin/alerts`, `/admin/alerts/{id}` | GET, POST `{"name", "url", "format", "secret", "events", "enabled"}`; GET, PATCH, DELETE; `enabled` is false unless set, and a disabled endpoint is sent nothing |
+| `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error`; 400 for a disabled endpoint |
 | `/admin/budgets`, `/admin/budgets/{subject}` | GET with spending; PUT `{"limits": [...]}`, DELETE |
 | `/admin/usage` | GET `?by=application\|member\|project\|key\|route\|provider\|credential\|model\|day\|session&split=&from=&to=&application=&member=&project=&session=`; each row totals requests, errors, input, cache and output tokens, `audio_tokens`, `audio_seconds`, `characters`, `web_search_calls` and cost, with the median time to first token (`ttft_p50_ms`) and the median and 95th percentile duration of successful requests (`duration_p50_ms`, `duration_p95_ms`); `split` takes a second dimension and divides each row by it, as `by=day&split=model` for a chart |
 | `/admin/usage/recent`, `/admin/audit` | GET `?application=&member=&session=&trace_id=` on recent usage |

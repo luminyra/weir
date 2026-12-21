@@ -147,7 +147,7 @@ func TestEndpoints(t *testing.T) {
 	}
 	actor := access.Actor{Member: uuid.NewV7(), Admin: true}
 	v, secret, err := s.Create(ctx, actor, alert.Endpoint{Name: "ops", URL: "https://hooks.example.com/x?token=t", Format: alert.FormatStandard})
-	if err != nil || !strings.HasPrefix(secret, "whsec_") || !v.HasSecret || v.Secret != "" || strings.Contains(v.URL, "token") {
+	if err != nil || !strings.HasPrefix(secret, "whsec_") || !v.HasSecret || v.Secret != "" || strings.Contains(v.URL, "token") || v.Enabled {
 		t.Fatalf("create %+v %q %v", v, secret, err)
 	}
 	if _, _, err := s.Create(ctx, actor, alert.Endpoint{Name: "bad", URL: "x", Format: alert.FormatStandard}); !errors.Is(err, domain.ErrInvalid) {
@@ -190,6 +190,13 @@ func TestEndpoints(t *testing.T) {
 		t.Errorf("unknown %v", err)
 	}
 
+	// A disabled endpoint is sent nothing, not even a test.
+	if _, err := s.Test(ctx, "ops"); !errors.Is(err, domain.ErrInvalid) || len(w.tested) != 0 {
+		t.Errorf("test of a disabled endpoint %v", err)
+	}
+	if v, _, err := s.Update(ctx, actor, "ops", patch(`{"enabled":true}`)); err != nil || !v.Enabled {
+		t.Fatalf("enable %+v %v", v, err)
+	}
 	if res, err := s.Test(ctx, "ops"); err != nil || !res.OK {
 		t.Errorf("test %+v %v", res, err)
 	}
@@ -201,7 +208,7 @@ func TestEndpoints(t *testing.T) {
 		t.Errorf("unknown %v", err)
 	}
 	s.Sender = nil
-	if _, err := s.Test(ctx, "ops"); err == nil || err.Error() != "alerts are off (alerts.disabled)" {
+	if _, err := s.Test(ctx, "ops"); err == nil || err.Error() != "alerts are off (alerts.enabled is false)" {
 		t.Errorf("off %v", err)
 	}
 	if err := s.Delete(ctx, actor, "ops"); err != nil {
@@ -210,7 +217,7 @@ func TestEndpoints(t *testing.T) {
 	if err := s.Delete(ctx, actor, "ops"); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("delete again %v", err)
 	}
-	if got := strings.Join(w.changes, ","); got != "create alert,update alert,update alert,delete alert" {
+	if got := strings.Join(w.changes, ","); got != "create alert,update alert,update alert,update alert,delete alert" {
 		t.Errorf("changes %s", got)
 	}
 	w.fail = errors.New("down")

@@ -36,8 +36,9 @@ type Endpoint struct {
 	Secret string `json:"secret,omitempty"`
 	// Events lists the alert types the endpoint takes, exactly or as a
 	// prefix ending in "*", such as "provider.*"; empty takes all.
-	Events    []string  `json:"events,omitempty"`
-	Disabled  bool      `json:"disabled,omitempty"`
+	Events []string `json:"events,omitempty"`
+	// Enabled turns the endpoint on; a disabled one is sent nothing.
+	Enabled   bool      `json:"enabled"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }

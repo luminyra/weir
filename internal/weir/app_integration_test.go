@@ -100,6 +100,7 @@ func TestServe(t *testing.T) {
 		"WEIR_PRICING_CATALOG_FILE":          catalog,
 		"WEIR_RELOAD_INTERVAL":               "1h",
 		"WEIR_USAGE_RETENTION":               "8760h",
+		"WEIR_ALERTS_ENABLED":                "true",
 		"WEIR_ALERTS_ALLOW_PRIVATE_NETWORKS": "true",
 		"WEIR_LIFECYCLE_SHUTDOWN_TIMEOUT":    "10s",
 		"WEIR_PROBE_INTERVAL":                "50ms",
@@ -242,7 +243,7 @@ func TestServe(t *testing.T) {
 
 	// The endpoint comes first: the quota poller alerts once per window.
 	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/alerts",
-		fmt.Sprintf(`{"name":"ops","url":%q,"format":"slack"}`, hook.URL+"/hook")); status != 201 {
+		fmt.Sprintf(`{"name":"ops","url":%q,"format":"slack","enabled":true}`, hook.URL+"/hook")); status != 201 {
 		t.Fatalf("create alert endpoint: %d %s", status, body)
 	}
 	for _, p := range []string{

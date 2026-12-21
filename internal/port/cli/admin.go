@@ -33,7 +33,9 @@ const adminUsage = `usage: weir admin <resource> <command> [flags]
                                           price_rate, spend_cap
   models                                  list | unpriced | set <name> [data] | update <name> [data] | delete <name>:
                                           price, context_window, max_output_tokens; set replaces, update merges
-  alerts                                  list | get | create | update | delete, as above; test <id>
+  alerts                                  list | get | create | update | delete, as above; test <id>;
+                                          enable <id> | disable <id>: an endpoint is sent nothing
+                                          until enabled (enabled=true)
   budgets                                 list | get <subject> | set <subject> <window>=<usd>... | delete <subject>
   catalog                                 status | sync | get <model>: the synced models.dev and LiteLLM catalogs
   presets                                 the provider presets; models [<preset>] lists the built-in models
@@ -122,11 +124,18 @@ func Admin(ctx context.Context, args []string, env Env) error {
 		if err != nil {
 			return err
 		}
-		if verb == "test" {
+		switch verb {
+		case "test":
 			if len(pos) != 1 {
 				return usageErr("weir admin alerts test <id>")
 			}
 			method, path = http.MethodPost, base+"/"+url.PathEscape(pos[0])+"/test"
+		case "enable", "disable":
+			if len(pos) != 1 {
+				return usageErr("weir admin alerts %s <id>", verb)
+			}
+			payload, _ = json.Marshal(map[string]bool{"enabled": verb == "enable"})
+			method, path = http.MethodPatch, base+"/"+url.PathEscape(pos[0])
 		}
 	case "apps", "members", "projects", "keys", "providers", "routes":
 		method, path, payload, err = crud(verb, base, pos, body)

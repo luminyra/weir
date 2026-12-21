@@ -195,16 +195,26 @@ func TestAlerts(t *testing.T) {
 	var c Config
 	err := Decode([]byte(`
 [alerts]
+enabled = true
 thresholds = [50, 90]
 
 [[alerts.endpoints]]
+enabled = true
 name = "ops"
 url = "https://hooks.slack.com/services/x"
 format = "slack"
 events = ["provider.*"]
+
+[[alerts.endpoints]]
+name = "stale"
+url = "nope"
+secret = "short"
 `), &c)
 	if err != nil || c.Alerts.Validate() != nil {
 		t.Fatalf("%+v %v", c.Alerts, err)
+	}
+	if !c.Alerts.Enabled || !c.Alerts.Endpoints[0].Enabled || c.Alerts.Endpoints[1].Enabled || c.Alerts.Endpoints[1].Endpoint().Enabled {
+		t.Errorf("enabled switches %+v", c.Alerts)
 	}
 	if got := c.Alerts.Levels(); len(got) != 2 || got[0] != 90 {
 		t.Errorf("levels %v", got)
@@ -218,11 +228,22 @@ events = ["provider.*"]
 	for _, bad := range []Alerts{
 		{Thresholds: []int{0}},
 		{KeyExpiryWarning: -1},
-		{Endpoints: []AlertEndpoint{{Name: "a", URL: "nope", Format: "slack"}}},
-		{Endpoints: []AlertEndpoint{{Name: "a", URL: "https://x.example.com"}}},
+		{Enabled: true, Endpoints: []AlertEndpoint{{Enabled: true, Name: "a", URL: "nope", Format: "slack"}}},
+		{Enabled: true, Endpoints: []AlertEndpoint{{Enabled: true, Name: "a", URL: "https://x.example.com"}}},
+		{Enabled: true, Endpoints: []AlertEndpoint{{Enabled: true, Name: "a", URL: "https://x.example.com", Secret: "whsec_c2hvcnQ="}}},
 	} {
 		if bad.Validate() == nil {
 			t.Errorf("%+v accepted", bad)
+		}
+	}
+	// A disabled endpoint, or any endpoint while alerts are off, is not
+	// checked: a half-filled one never blocks startup.
+	for _, ok := range []Alerts{
+		{Enabled: true, Endpoints: []AlertEndpoint{{Name: "a", URL: "nope", Secret: "nope"}}},
+		{Endpoints: []AlertEndpoint{{Enabled: true, Name: "a", URL: "https://x.example.com", Secret: "nope"}}},
+	} {
+		if err := ok.Validate(); err != nil {
+			t.Errorf("%+v refused: %v", ok, err)
 		}
 	}
 	if err := (Usage{Retention: -1}).Validate(); err == nil {

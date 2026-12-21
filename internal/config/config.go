@@ -187,7 +187,9 @@ func (c Catalog) Validate() error {
 
 // Alerts configures the alert webhooks.
 type Alerts struct {
-	Disabled bool `toml:"disabled" env:"DISABLED" usage:"send no alerts"`
+	// Enabled turns alerts on; when off, nothing is sent and the endpoints
+	// are not checked.
+	Enabled bool `toml:"enabled" env:"ENABLED" usage:"send alerts"`
 	// Thresholds are the percentages of a budget limit that alert, each
 	// once per window. Empty means 80 and 100.
 	Thresholds []int `toml:"thresholds"`
@@ -205,11 +207,14 @@ type Alerts struct {
 
 // AlertEndpoint is a webhook in the configuration file.
 type AlertEndpoint struct {
-	Name   string   `toml:"name"`
-	URL    string   `toml:"url" secret:"true"`
-	Format string   `toml:"format"`
-	Secret string   `toml:"secret" secret:"true"`
-	Events []string `toml:"events"`
+	// Enabled turns the endpoint on. A disabled endpoint is sent nothing
+	// and its fields are not checked.
+	Enabled bool     `toml:"enabled"`
+	Name    string   `toml:"name"`
+	URL     string   `toml:"url" secret:"true"`
+	Format  string   `toml:"format"`
+	Secret  string   `toml:"secret" secret:"true"`
+	Events  []string `toml:"events"`
 }
 
 // Endpoint returns e as the core type.
@@ -218,7 +223,7 @@ func (e AlertEndpoint) Endpoint() alert.Endpoint {
 	if f == "" {
 		f = alert.FormatStandard
 	}
-	return alert.Endpoint{Name: e.Name, URL: e.URL, Format: f, Secret: e.Secret, Events: e.Events}
+	return alert.Endpoint{Name: e.Name, URL: e.URL, Format: f, Secret: e.Secret, Events: e.Events, Enabled: e.Enabled}
 }
 
 // Levels returns the thresholds, 80 and 100 when none are set, highest
@@ -232,7 +237,8 @@ func (a Alerts) Levels() []int {
 	return out
 }
 
-// Validate checks the thresholds and endpoints.
+// Validate checks the thresholds and, when alerts are on, the enabled
+// endpoints.
 func (a Alerts) Validate() error {
 	for _, t := range a.Thresholds {
 		if t <= 0 || t > 1000 {
@@ -246,6 +252,9 @@ func (a Alerts) Validate() error {
 		return errors.New("alerts.key_expiry_warning: must not be negative")
 	}
 	for i, e := range a.Endpoints {
+		if !a.Enabled || !e.Enabled {
+			continue
+		}
 		ep := e.Endpoint()
 		if err := ep.Validate(); err != nil {
 			return fmt.Errorf("alerts.endpoints[%d]: %w", i, err)

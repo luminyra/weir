@@ -937,7 +937,11 @@
     "secret": "签名密钥",
     "keepSecret": "留空则保持不变。",
     "eventsLegend": "事件（都不勾选表示全部）",
-    "turnedOff": "停用",
+    "enabled": "启用",
+    "enabledHint": "未启用的端点不会收到任何告警，测试也不发送。",
+    "enable": "启用 {{name}}",
+    "disable": "停用 {{name}}",
+    "enableToTest": "启用端点后才能发送测试。",
     "eventNames": {
       "budget.threshold": "预算达到阈值",
       "credential.disabled": "凭据被停用",

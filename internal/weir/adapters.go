@@ -104,12 +104,14 @@ func registerAdapters(c *ioc.Container) {
 	})
 	c.Provide(func(c *ioc.Container) (notifier, error) {
 		cfg := c.Need[*config.Config]()
-		if cfg.Alerts.Disabled {
+		if !cfg.Alerts.Enabled {
 			return notifier{}, nil
 		}
-		static := make([]alert.Endpoint, len(cfg.Alerts.Endpoints))
-		for i, e := range cfg.Alerts.Endpoints {
-			static[i] = e.Endpoint()
+		var static []alert.Endpoint
+		for _, e := range cfg.Alerts.Endpoints {
+			if e.Enabled {
+				static = append(static, e.Endpoint())
+			}
 		}
 		db := c.Need[*cask.DB]()
 		n, err := alerts.New(db.Pool(), c.Need[*persistence.Store](), alerts.Config{

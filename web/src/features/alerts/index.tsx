@@ -48,7 +48,7 @@ export function Alerts() {
     col.accessor("format", { header: t("alerts.format"), cell: ({ getValue }) => <span>{getValue()}</span> }),
     col.accessor((a) => a.url.replace(/(\?|#).*/, "…"), { id: "url", header: "URL", cell: ({ getValue }) => <code className="block max-w-80 truncate font-mono text-[13px]" title={getValue()}>{getValue()}</code> }),
     col.accessor((a) => (a.events?.length ? a.events.join(", ") : t("alerts.all")), { id: "events", header: t("alerts.events"), cell: ({ getValue }) => <span className="text-muted-foreground">{getValue()}</span> }),
-    col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: a } }) => (a.disabled ? <Badge variant="destructive">{t("common.off")}</Badge> : <Badge variant="success">{t("common.on")}</Badge>) }),
+    col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: a } }) => <EnabledToggle alert={a} /> }),
     col.display({
       id: "actions",
       meta: { align: "right" },
@@ -94,6 +94,19 @@ export function Alerts() {
   );
 }
 
+// EnabledToggle turns an endpoint on or off in place.
+function EnabledToggle({ alert }: { alert: Alert }) {
+  const { t } = useTranslation();
+  const toggle = useMutation({ mutationFn: (enabled: boolean) => api.patch(`/weir/v1/admin/alerts/${enc(alert.id)}`, { enabled }) });
+  const on = toggle.isPending ? !!toggle.variables : alert.enabled;
+  return (
+    <div className="flex items-center gap-2">
+      <Switch checked={on} disabled={toggle.isPending} onCheckedChange={(next) => toggle.mutate(next)} aria-label={t(on ? "alerts.disable" : "alerts.enable", { name: alert.name })} />
+      {on ? <Badge variant="success">{t("common.on")}</Badge> : <Badge variant="secondary">{t("common.off")}</Badge>}
+    </div>
+  );
+}
+
 // SendTest sends an endpoint a test event and says how it went.
 function SendTest({ alert }: { alert: Alert }) {
   const { t } = useTranslation();
@@ -105,7 +118,7 @@ function SendTest({ alert }: { alert: Alert }) {
   return (
     <>
       {outcome && <span className={test.data?.ok ? "text-xs text-success" : "text-xs text-destructive"}>{outcome}</span>}
-      <Button size="sm" variant="outline" disabled={test.isPending} onClick={() => test.mutate()}>
+      <Button size="sm" variant="outline" disabled={test.isPending || !alert.enabled} title={alert.enabled ? undefined : t("alerts.enableToTest")} onClick={() => test.mutate()}>
         {test.isPending ? <Spinner /> : <Send />}
         {t("alerts.sendTest")}
       </Button>
@@ -113,11 +126,11 @@ function SendTest({ alert }: { alert: Alert }) {
   );
 }
 
-const schema = z.object({ name: required, url: z.url({ protocol: /^https?$/ }), format: z.string(), secret: z.string(), events: z.array(z.string()), disabled: z.boolean() });
+const schema = z.object({ name: required, url: z.url({ protocol: /^https?$/ }), format: z.string(), secret: z.string(), events: z.array(z.string()), enabled: z.boolean() });
 
 type Values = z.input<typeof schema>;
 
-const alertValues = (a?: Alert): Values => ({ name: a?.name ?? "", url: a?.url ?? "", format: a?.format ?? "standard", secret: "", events: a?.events ?? [], disabled: !!a?.disabled });
+const alertValues = (a?: Alert): Values => ({ name: a?.name ?? "", url: a?.url ?? "", format: a?.format ?? "standard", secret: "", events: a?.events ?? [], enabled: !!a?.enabled });
 
 // AlertEditor adds an alert endpoint or edits one.
 function AlertEditor({ form, alert, onClose }: { form: ReturnType<typeof useForm<Values, unknown, z.output<typeof schema>>>; alert: Alert | "new" | null; onClose: () => void }) {
@@ -130,7 +143,7 @@ function AlertEditor({ form, alert, onClose }: { form: ReturnType<typeof useForm
       onOpenChange={(next) => !next && onClose()}
       title={isNew ? t("alerts.addTitle") : t("alerts.editTitle")}
       onSubmit={(v) => {
-        const body: Record<string, unknown> = { name: v.name, url: v.url, format: v.format, events: v.events, disabled: v.disabled };
+        const body: Record<string, unknown> = { name: v.name, url: v.url, format: v.format, events: v.events, enabled: v.enabled };
         if (v.secret) body.secret = v.secret;
         return alert && alert !== "new" ? api.patch(`/weir/v1/admin/alerts/${enc(alert.id)}`, body) : api.post("/weir/v1/admin/alerts", body);
       }}
@@ -169,11 +182,11 @@ function AlertEditor({ form, alert, onClose }: { form: ReturnType<typeof useForm
           </FieldSet>
         )}
       </FormField>
-      <FormField control={form.control} name="disabled">
+      <FormField control={form.control} name="enabled" description={t("alerts.enabledHint")}>
         {(field) => (
           <div className="flex items-center gap-2">
             <Switch id={field.id} checked={field.value} onCheckedChange={field.onChange} />
-            <Label htmlFor={field.id}>{t("alerts.turnedOff")}</Label>
+            <Label htmlFor={field.id}>{t("alerts.enabled")}</Label>
           </div>
         )}
       </FormField>

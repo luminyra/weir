@@ -19,7 +19,7 @@ type alertEndpointPO struct {
 	Format    string              `db:"format"`
 	Secret    string              `db:"secret"`
 	Events    cask.JSON[[]string] `db:"events"`
-	Disabled  bool                `db:"disabled"`
+	Enabled   bool                `db:"enabled"`
 	CreatedAt time.Time           `db:"created_at"`
 	UpdatedAt time.Time           `db:"updated_at"`
 }
@@ -36,7 +36,7 @@ func (s *Store) alertDomain(po alertEndpointPO) (alert.Endpoint, error) {
 	}
 	return alert.Endpoint{
 		ID: po.ID, Name: po.Name, URL: u, Format: alert.Format(po.Format), Secret: secret, Events: po.Events.V,
-		Disabled: po.Disabled, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
+		Enabled: po.Enabled, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
 	}, nil
 }
 
@@ -48,7 +48,7 @@ func (s *Store) alertRow(e *alert.Endpoint) alertEndpointPO {
 	}
 	return alertEndpointPO{
 		ID: e.ID, Name: e.Name, URL: s.keys.SealString(e.URL, owner), Format: string(e.Format), Secret: s.keys.SealString(e.Secret, owner),
-		Events: cask.JSON[[]string]{V: events}, Disabled: e.Disabled, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
+		Events: cask.JSON[[]string]{V: events}, Enabled: e.Enabled, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
 	}
 }
 
@@ -112,7 +112,7 @@ func (s *Store) UpdateAlertEndpoint(ctx context.Context, e *alert.Endpoint) erro
 	}
 	e.UpdatedAt = s.stamp()
 	po := s.alertRow(e)
-	return mapErr(s.alerts.Update(ctx, &po, &po.Name, &po.URL, &po.Format, &po.Secret, &po.Events, &po.Disabled, &po.UpdatedAt))
+	return mapErr(s.alerts.Update(ctx, &po, &po.Name, &po.URL, &po.Format, &po.Secret, &po.Events, &po.Enabled, &po.UpdatedAt))
 }
 
 // DeleteAlertEndpoint deletes an alert endpoint.

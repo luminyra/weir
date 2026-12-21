@@ -949,7 +949,11 @@
     "secret": "Signing secret",
     "keepSecret": "Leave empty to keep the current one.",
     "eventsLegend": "Events (none checked means all)",
-    "turnedOff": "Turned off",
+    "enabled": "Enabled",
+    "enabledHint": "A disabled endpoint is sent nothing, not even a test.",
+    "enable": "Enable {{name}}",
+    "disable": "Disable {{name}}",
+    "enableToTest": "Enable the endpoint to send a test.",
     "eventNames": {
       "budget.threshold": "Budget threshold reached",
       "credential.disabled": "Credential disabled",
