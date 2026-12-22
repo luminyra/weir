@@ -338,7 +338,7 @@ type keyForm struct {
 	extra string
 }
 
-var keyForms = []keyForm{
+var keyForms = [...]keyForm{
 	{"sk-", 20, "-_"},     // OpenAI, Anthropic, DeepSeek, Moonshot, DashScope
 	{"sk_live_", 16, ""},  // Stripe
 	{"sk_test_", 16, ""},  // Stripe
@@ -378,12 +378,13 @@ const (
 // private keys. A private key without its end reaches to the end of the
 // text.
 func apiKeys(dst []Span, text string) []Span {
+	var none failedRuns
 	for i := 0; i < len(text); {
 		if i > 0 && (isAlnum(text[i-1]) || text[i-1] == '_') {
 			i++
 			continue
 		}
-		if end := keyAt(text, i); end > 0 {
+		if end := keyAt(text, i, &none); end > 0 {
 			dst = append(dst, Span{i, end})
 			i = end
 			continue
@@ -393,7 +394,13 @@ func apiKeys(dst []Span, text string) []Span {
 	return dst
 }
 
-func keyAt(text string, i int) int {
+// failedRuns holds, for each form, where the last run of characters ends
+// that was too little for a key. What begins later in the same run is
+// less still, so it is not read again: a text of many beginnings would
+// take quadratic time otherwise.
+type failedRuns [len(keyForms)]int
+
+func keyAt(text string, i int, none *failedRuns) int {
 	rest := text[i:]
 	switch rest[0] {
 	case '-':
@@ -414,9 +421,9 @@ func keyAt(text string, i int) int {
 	default:
 		return 0
 	}
-	for _, f := range keyForms {
+	for form, f := range keyForms {
 		after, ok := strings.CutPrefix(rest, f.prefix)
-		if !ok {
+		if !ok || i+len(f.prefix) < none[form] {
 			continue
 		}
 		n, digits := 0, 0
@@ -426,11 +433,10 @@ func keyAt(text string, i int) int {
 			}
 			n++
 		}
-		if f.prefix == "eyJ" && strings.Count(after[:n], ".") != 2 {
-			continue
-		}
-		// Without a digit it is a word, such as "sk-learn-compatible-estimators".
-		if n < f.min || digits == 0 {
+		// Without a digit it is a word, such as "sk-learn-compatible-estimators",
+		// and a token has three parts or more, and perhaps a full stop after it.
+		if n < f.min || digits == 0 || (f.prefix == "eyJ" && strings.Count(after[:n], ".") < 2) {
+			none[form] = i + len(f.prefix) + n
 			continue
 		}
 		return i + len(f.prefix) + len(strings.TrimRight(after[:n], ".-"))

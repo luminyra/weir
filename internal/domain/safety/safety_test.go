@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/luminyra/weir/internal/domain"
 )
@@ -32,6 +33,8 @@ func TestDetect(t *testing.T) {
 		{DetectAPIKey, "key sk-proj-abcDEF0123456789abcdef0123.", []string{"sk-proj-abcDEF0123456789abcdef0123"}},
 		{DetectAPIKey, "AKIAIOSFODNN7EXAMPLE ghp_0123456789abcdefghijABCDEFGHIJ012345", []string{"AKIAIOSFODNN7EXAMPLE", "ghp_0123456789abcdefghijABCDEFGHIJ012345"}},
 		{DetectAPIKey, "a eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcDEF123 b", []string{"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcDEF123"}},
+		{DetectAPIKey, "It is eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcDEF123.", []string{"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcDEF123"}},
+		{DetectAPIKey, "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0", nil},
 		{DetectAPIKey, "x\n" + pem + "\ny", []string{pem}},
 		{DetectAPIKey, "sk-learn-compatible-estimators-are-good task-0123456789abcdef0123456789 -----BEGIN CERTIFICATE-----", nil},
 		{"unknown", "a@b.com", nil},
@@ -42,6 +45,20 @@ func TestDetect(t *testing.T) {
 		}
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s in %q: %q, want %q", c.detector, c.text, got, c.want)
+		}
+	}
+}
+
+// A text made of beginnings of matches takes no more than linear time:
+// anyone with a key can send one.
+func TestDetectIsLinear(t *testing.T) {
+	for _, piece := range []string{"sk-", "eyJ-", "eyJ.", "xoxb-", "whsec_/", "-----BEGIN ", "a@", "+1-", "1 ", "(", "4111 "} {
+		for _, d := range Detectors {
+			start := time.Now()
+			Detect(nil, d, strings.Repeat(piece, 1<<20/len(piece)))
+			if took := time.Since(start); took > 5*time.Second {
+				t.Errorf("%s in 1 MiB of %q took %v", d, piece, took)
+			}
 		}
 	}
 }
