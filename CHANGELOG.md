@@ -82,7 +82,10 @@ CREATE TABLE mcp_calls (
 );
 CREATE INDEX mcp_calls_created ON mcp_calls (created_at);
 
-UPDATE cask_migrations SET checksum = '5c6154da212e29c89e3ea9e75fb31fdacb2b71d8d87ae58f461b511669f63183' WHERE version = 1;
+DROP INDEX usage_logs_credential;
+CREATE INDEX usage_logs_credential ON usage_logs (provider, credential, created_at) INCLUDE (cost) WHERE cost > 0;
+
+UPDATE cask_migrations SET checksum = '02ec2e6e9b3954a29ce4932068271097d7770800988448e1f1b285a58c7cc91c' WHERE version = 1;
 ```
 
 ### Added
@@ -98,6 +101,7 @@ UPDATE cask_migrations SET checksum = '5c6154da212e29c89e3ea9e75fb31fdacb2b71d8d
 - `ward.issuer` and `ward.jwks_url` refuse URLs with user information or over 2048 bytes.
 - The background jobs run on tick's scheduler and are counted by `tick.runs`, `tick.run.duration` and `tick.run.delay` with the job's name as `tick.job`. Their times are aligned to the clock, so instances refresh at the same moments instead of an interval after their own start, and a panic fails one run instead of the process. Runs of `maintenance`, `keys.expiry`, `catalog.sync` and `proxy.check` are traced by oteltick, and a failed `catalog.sync` or `proxy.check` is logged by tick.
 - `weir admin` refuses arguments and flags that its command does not use, such as `members get alice bob`, `members get alice -limit 5` or `usage fly`, instead of ignoring them.
+- The index that sums a credential's spend holds the cost, so spend caps and balances are read from the index alone.
 
 ### Fixed
 

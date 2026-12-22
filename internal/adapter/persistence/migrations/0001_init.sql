@@ -324,8 +324,9 @@ CREATE INDEX usage_logs_project ON usage_logs (project_id, created_at);
 CREATE INDEX usage_logs_application ON usage_logs (application_id, created_at);
 CREATE INDEX usage_logs_session ON usage_logs (session, created_at) WHERE session <> '';
 CREATE INDEX usage_logs_trace ON usage_logs (trace_id) WHERE trace_id <> '';
--- The spend of a credential is summed by provider and credential label.
-CREATE INDEX usage_logs_credential ON usage_logs (provider, credential, created_at) WHERE cost > 0;
+-- The spend of a credential is summed by provider and credential label, from
+-- the index alone.
+CREATE INDEX usage_logs_credential ON usage_logs (provider, credential, created_at) INCLUDE (cost) WHERE cost > 0;
 
 -- Creates the monthly partitions of usage_logs from this month to ahead
 -- months later, in UTC, and returns how many it created.
