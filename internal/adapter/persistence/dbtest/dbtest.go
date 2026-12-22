@@ -3,16 +3,11 @@
 package dbtest
 
 import (
-	"context"
-	"database/sql"
-	"net/url"
 	"os"
-	"strings"
 	"testing"
-	"uuid"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // registers pgx
 	"github.com/luminyra/cask"
+	"github.com/luminyra/cask/casktest"
 	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/toll/budget"
 
@@ -20,33 +15,16 @@ import (
 	"github.com/luminyra/weir/internal/adapter/persistence"
 )
 
-// URL creates an empty schema and returns a connection URL whose
-// search_path selects it. The schema is dropped when the test ends.
+const env = "WEIR_TEST_DATABASE_URL"
+
+// URL returns the URL of an empty schema that is dropped when the test ends.
+// It skips the test when the environment names no database.
 func URL(t testing.TB) string {
 	t.Helper()
-	dsn := os.Getenv("WEIR_TEST_DATABASE_URL")
-	base, err := url.Parse(dsn)
-	if err != nil || dsn == "" {
-		t.Skip("set WEIR_TEST_DATABASE_URL or run make integration")
+	if os.Getenv(env) == "" {
+		t.Skip("set " + env + " or run make integration")
 	}
-	root, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal("cannot open the integration database")
-	}
-	t.Cleanup(func() { _ = root.Close() })
-	schema := "test_" + strings.ReplaceAll(uuid.NewV7().String(), "-", "")
-	if _, err := root.ExecContext(t.Context(), "CREATE SCHEMA "+schema); err != nil {
-		t.Fatalf("cannot create the integration schema: %v", err)
-	}
-	t.Cleanup(func() {
-		if _, err := root.ExecContext(context.Background(), "DROP SCHEMA "+schema+" CASCADE"); err != nil {
-			t.Error("cannot drop the integration schema")
-		}
-	})
-	params := base.Query()
-	params.Set("search_path", schema)
-	base.RawQuery = params.Encode()
-	return base.String()
+	return casktest.URL(t, env)
 }
 
 // Keyring returns a keyring with one fixed test key.
