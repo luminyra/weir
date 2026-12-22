@@ -14,12 +14,12 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"uuid"
 
 	"github.com/luminyra/seal"
 
+	"github.com/luminyra/weir/internal/adapter/signin"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
@@ -40,17 +40,10 @@ var client = &http.Client{
 
 var keys = seal.JWKS(issuer+"/.well-known/jwks.json", seal.JWKSConfig{Client: client})
 
-type attempt struct {
-	owner, provider uuid.UUID
-	nonce, verifier string
-	expires         time.Time
-}
-
 // Flow holds short-lived OAuth attempts. Login must complete on the same
 // Weir replica that started the attempt.
 type Flow struct {
-	mu      sync.Mutex
-	pending map[string]attempt
+	pending signin.Pending
 }
 
 func random() string {
@@ -61,22 +54,10 @@ func random() string {
 
 // Begin returns the URL to open in the system browser.
 func (f *Flow) Begin(owner, provider uuid.UUID) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	now := time.Now()
-	if f.pending == nil {
-		f.pending = make(map[string]attempt)
-	}
-	for state, a := range f.pending {
-		if !now.Before(a.expires) || (a.owner == owner && a.provider == provider) {
-			delete(f.pending, state)
-		}
-	}
-	if len(f.pending) >= 128 {
+	state, nonce, verifier := random(), random(), random()
+	if !f.pending.Add(state, signin.Attempt{Owner: owner, Provider: provider, Nonce: nonce, Verifier: verifier, Expires: time.Now().Add(10 * time.Minute)}) {
 		return "", domain.Invalid("oauth", "too many active sign-ins")
 	}
-	state, nonce, verifier := random(), random(), random()
-	f.pending[state] = attempt{owner, provider, nonce, verifier, now.Add(10 * time.Minute)}
 	challenge := sha256.Sum256([]byte(verifier))
 	// The provider row is stable across restarts of this self-hosted runtime.
 	sum := sha256.Sum256([]byte("weir chatgpt host:" + provider.String()))
@@ -104,14 +85,7 @@ func (f *Flow) Complete(ctx context.Context, owner, provider uuid.UUID, input st
 	if err != nil || len(q["state"]) != 1 {
 		return upstream.OAuthGrant{}, invalid
 	}
-	state := q.Get("state")
-	f.mu.Lock()
-	a, ok := f.pending[state]
-	ok = ok && a.owner == owner && a.provider == provider && time.Now().Before(a.expires)
-	if ok {
-		delete(f.pending, state)
-	}
-	f.mu.Unlock()
+	a, ok := f.pending.Take(q.Get("state"), owner, provider)
 	if !ok {
 		return upstream.OAuthGrant{}, domain.Invalid("callback", "this sign-in expired or does not match; start again")
 	}
@@ -124,7 +98,7 @@ func (f *Flow) Complete(ctx context.Context, owner, provider uuid.UUID, input st
 	}
 	t, err := exchange(ctx, url.Values{
 		"grant_type": {"authorization_code"}, "client_id": {id}, "code": {q.Get("code")},
-		"code_verifier": {a.verifier}, "redirect_uri": {callback}, "resource": {resource},
+		"code_verifier": {a.Verifier}, "redirect_uri": {callback}, "resource": {resource},
 	})
 	if err != nil {
 		return upstream.OAuthGrant{}, domain.Invalid("oauth", "OpenAI could not complete authorization; start a new sign-in")
@@ -135,7 +109,7 @@ func (f *Flow) Complete(ctx context.Context, owner, provider uuid.UUID, input st
 	}
 	claims, err := v.Verify(ctx, t.IDToken)
 	var nonce string
-	if err != nil || json.Unmarshal(claims.Raw["nonce"], &nonce) != nil || subtle.ConstantTimeCompare([]byte(nonce), []byte(a.nonce)) != 1 {
+	if err != nil || json.Unmarshal(claims.Raw["nonce"], &nonce) != nil || subtle.ConstantTimeCompare([]byte(nonce), []byte(a.Nonce)) != 1 {
 		return upstream.OAuthGrant{}, domain.Invalid("oauth", "OpenAI account identity could not be verified")
 	}
 	if t.Refresh == "" || !slices.Contains(strings.Fields(t.Scope), scope) {

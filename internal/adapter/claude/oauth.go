@@ -12,10 +12,10 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/adapter/signin"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
@@ -26,21 +26,14 @@ const (
 	callback = "http://127.0.0.1:1456/claude/callback"
 )
 
-type attempt struct {
-	owner, provider uuid.UUID
-	verifier        string
-	expires         time.Time
-}
-
 type Flow struct {
 	id, secret string
 	client     *http.Client
-	mu         sync.Mutex
-	pending    map[string]attempt
+	pending    signin.Pending
 }
 
 func New(id, secret string) *Flow {
-	return &Flow{id: id, secret: secret, pending: make(map[string]attempt), client: &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &Flow{id: id, secret: secret, client: &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 func (f *Flow) post(ctx context.Context, path string, form url.Values, out any) error {
@@ -100,18 +93,10 @@ func (f *Flow) Begin(ctx context.Context, owner, provider uuid.UUID, profile str
 	if par.URI == "" || par.Lifetime <= 0 {
 		return "", domain.Invalid("oauth", "invalid Claude authorization response")
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	now := time.Now()
-	for k, a := range f.pending {
-		if !now.Before(a.expires) || a.owner == owner && a.provider == provider {
-			delete(f.pending, k)
-		}
-	}
-	if len(f.pending) >= 128 {
+	expires := time.Now().Add(time.Duration(min(par.Lifetime, 600)) * time.Second)
+	if !f.pending.Add(state, signin.Attempt{Owner: owner, Provider: provider, Verifier: verifier, Expires: expires}) {
 		return "", domain.Invalid("oauth", "too many active authorizations")
 	}
-	f.pending[state] = attempt{owner, provider, verifier, now.Add(time.Duration(min(par.Lifetime, 600)) * time.Second)}
 	return host + "/oauth/authorize?" + url.Values{"client_id": {f.id}, "request_uri": {par.URI}}.Encode(), nil
 }
 
@@ -126,18 +111,11 @@ func (f *Flow) Complete(ctx context.Context, owner, provider uuid.UUID, input st
 	if !q.Has("error") && (len(q["code"]) != 1 || q.Get("code") == "") {
 		return empty, invalid
 	}
-	state := q.Get("state")
-	f.mu.Lock()
-	a, ok := f.pending[state]
-	ok = ok && a.owner == owner && a.provider == provider && time.Now().Before(a.expires)
-	if ok {
-		delete(f.pending, state)
-	}
-	f.mu.Unlock()
+	a, ok := f.pending.Take(q.Get("state"), owner, provider)
 	if !ok || q.Has("error") {
 		return empty, invalid
 	}
-	return f.exchange(ctx, upstream.OAuthGrant{Preset: upstream.PresetClaude, Owner: owner, ClientID: f.id}, url.Values{"grant_type": {"authorization_code"}, "redirect_uri": {callback}, "code": {q.Get("code")}, "code_verifier": {a.verifier}})
+	return f.exchange(ctx, upstream.OAuthGrant{Preset: upstream.PresetClaude, Owner: owner, ClientID: f.id}, url.Values{"grant_type": {"authorization_code"}, "redirect_uri": {callback}, "code": {q.Get("code")}, "code_verifier": {a.Verifier}})
 }
 
 // Refresh exchanges a grant's refresh token. A grant of another client, or
