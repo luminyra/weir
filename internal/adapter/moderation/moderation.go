@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -72,10 +74,12 @@ func (c *Client) Moderate(ctx context.Context, texts []string) ([]string, error)
 	return slices.Compact(categories), nil
 }
 
-// split cuts long texts at character boundaries.
+// split cuts long texts at character boundaries. Bytes that are no UTF-8,
+// which a form may hold and JSON may not, become replacement characters.
 func split(texts []string) []string {
 	var out []string
 	for _, t := range texts {
+		t = strings.ToValidUTF8(t, "\uFFFD")
 		for len(t) > maxInput {
 			cut := maxInput
 			for !utf8.RuneStart(t[cut]) {
@@ -109,6 +113,9 @@ func (c *Client) call(ctx context.Context, input []string) ([]string, error) {
 		req.Header.Set("Authorization", "Bearer "+c.cfg.Key)
 	}
 	res, err := c.hc.Do(req)
+	if e, ok := errors.AsType[*url.Error](err); ok {
+		err = e.Err // without the URL, whose query may hold a key
+	}
 	if err != nil {
 		return nil, err
 	}

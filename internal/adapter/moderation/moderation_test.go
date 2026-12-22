@@ -72,7 +72,12 @@ func TestModerate(t *testing.T) {
 	if err != nil || !slices.Equal(got, []string{"flagged", "hate", "violence"}) || calls != 3 {
 		t.Errorf("%v %v, %d calls", got, err, calls)
 	}
-	if got, err := c.Moderate(t.Context(), nil); err != nil || got != nil || calls != 3 {
+	// A form field may hold any bytes. They must not get a text past the
+	// endpoint, or weir into a panic.
+	if got, err = c.Moderate(t.Context(), []string{"bad \xff", strings.Repeat("\x80", 2*maxInput) + "odd"}); err != nil || !slices.Equal(got, []string{"hate", "violence"}) || calls != 4 {
+		t.Errorf("not UTF-8: %v %v, %d calls", got, err, calls)
+	}
+	if got, err := c.Moderate(t.Context(), nil); err != nil || got != nil || calls != 4 {
 		t.Errorf("nothing to moderate: %v %v", got, err)
 	}
 }
