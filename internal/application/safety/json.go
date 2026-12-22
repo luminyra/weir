@@ -35,8 +35,9 @@ type edit struct {
 }
 
 type walker struct {
-	g   *Guard
-	dec *jsontext.Decoder
+	g    *Guard
+	body []byte
+	dec  *jsontext.Decoder
 	// texts, when set, collects the texts instead of checking them.
 	texts *[]string
 	edits []edit
@@ -86,6 +87,7 @@ func splice(body []byte, edits []edit) []byte {
 }
 
 func (w *walker) walk(body []byte, data bool) error {
+	w.body = body
 	w.dec = jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 	if err := w.value("", data); err != nil {
 		return err
@@ -115,6 +117,10 @@ func (w *walker) value(key string, data bool) error {
 		if _, err := w.dec.ReadToken(); err != nil {
 			return err
 		}
+		// The data of a source of type text, a plain text document in
+		// Anthropic's API, is text. The type may come after it.
+		var documents []edit
+		plain := false
 		for w.dec.PeekKind() != kind+2 { // ']' and '}' follow their openers
 			member := ""
 			if kind == '{' {
@@ -123,6 +129,19 @@ func (w *walker) value(key string, data bool) error {
 					return err
 				}
 				member = name.String()
+				if !data && (member == "data" || member == "type") && w.dec.PeekKind() == '"' {
+					v, err := w.dec.ReadValue()
+					if err != nil {
+						return err
+					}
+					if end := int(w.dec.InputOffset()); member == "data" {
+						documents = append(documents, edit{start: end - len(v), end: end})
+					} else {
+						kind, _ := jsontext.AppendUnquote(nil, v)
+						plain = plain || string(kind) == "text"
+					}
+					continue
+				}
 				if !data && opaque[member] {
 					if err := w.dec.SkipValue(); err != nil {
 						return err
@@ -147,8 +166,15 @@ func (w *walker) value(key string, data bool) error {
 				return err
 			}
 		}
-		_, err := w.dec.ReadToken()
-		return err
+		if _, err := w.dec.ReadToken(); err != nil || !plain {
+			return err
+		}
+		for _, d := range documents {
+			if err := w.text("data", w.body[d.start:d.end], d.end, false); err != nil {
+				return err
+			}
+		}
+		return nil
 	case '"':
 		v, err := w.dec.ReadValue()
 		if err != nil {
