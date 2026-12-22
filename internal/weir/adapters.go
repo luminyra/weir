@@ -48,6 +48,20 @@ func (t tracker) Close() error {
 	return t.Tracker.Close()
 }
 
+// budgetStore returns toll's store on db, whose statements are traced and
+// measured as cask's are: under the span of their request or job, and so
+// sampled with it.
+func budgetStore(db *cask.DB, ins *telemetry.Instruments) (*budget.PostgresStore, error) {
+	s, err := budget.NewPostgresStore(db.Pool())
+	if err != nil {
+		return nil, err
+	}
+	hook := otelcask.Hook(ins)
+	return s.WithHook(func(ctx context.Context, st budget.SQLStatement) (context.Context, func(error)) {
+		return hook(ctx, cask.Statement{System: "postgresql", Op: st.Op, Table: st.Table, SQL: st.SQL})
+	}), nil
+}
+
 // notifier sends alerts; its Notifier is nil when alerts are off.
 type notifier struct{ *alerts.Notifier }
 
@@ -110,12 +124,13 @@ func registerAdapters(c *ioc.Container) {
 		if cfg.Budgets.Disabled {
 			return tracker{}, nil
 		}
-		bs, err := budget.NewPostgresStore(c.Need[*cask.DB]().Pool())
+		bs, err := budgetStore(c.Need[*cask.DB](), c.Need[*telemetry.Instruments]())
 		if err != nil {
 			return tracker{}, err
 		}
 		loc, _ := cfg.Budgets.Location() // validated
-		t, err := budget.New(bs, budget.Config{Location: loc, HoldTTL: cfg.Budgets.HoldTTL, Logger: c.Need[*slog.Logger]()})
+		// The budgets.sweep job sweeps, so that a sweep is one trace.
+		t, err := budget.New(bs, budget.Config{Location: loc, HoldTTL: cfg.Budgets.HoldTTL, SweepInterval: -1, Logger: c.Need[*slog.Logger]()})
 		return tracker{t}, err
 	})
 	c.Provide(func(c *ioc.Container) (notifier, error) {

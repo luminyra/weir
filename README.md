@@ -1133,6 +1133,7 @@ The public listener continues the trace a client sends in `traceparent`, or star
 POST /v1/messages                  server    http.route, http.response.status_code
 └─ gateway claude                  internal  the route: resolution, budget hold, failover
    ├─ SELECT keys                  client    a database statement, through cask
+   ├─ INSERT toll_budget_holds     client    a statement of the budgets, through toll
    ├─ chat claude-sonnet-4-5       client    attempt 1: weir.outcome=failover, error.type=overloaded
    │  └─ HTTP POST                 client    the request to the provider, which receives traceparent
    └─ chat claude-sonnet-4-5       client    attempt 2: weir.outcome=success, gen_ai.usage.*
@@ -1147,7 +1148,7 @@ POST /v1/messages                  server    http.route, http.response.status_co
 
 The GenAI attributes follow the [OpenTelemetry GenAI conventions](https://github.com/open-telemetry/semantic-conventions-genai), weir's own are under `weir.`. Spans never hold prompts, responses, keys or other secrets. A failed attempt is a span error; the gateway span is one only for a 5xx, since a 4xx is the client's.
 
-Background work runs in traces of its own, one per run: `probe`, `quota.refresh`, `catalog.sync`, `config.reload`, `maintenance`, `keys.expiry`, `proxy.check`, `usage.write` and `deliver <alert type>` (from otelhail, in the trace that raised the alert, with `hail.events`, `hail.attempt.duration` and `hail.event.age` metrics), with the provider, catalog and webhook requests they make as client spans. The internal listener (`/livez`, `/readyz`, `/metrics`) is not traced.
+Background work runs in traces of its own, one per run: `probe`, `quota.refresh`, `catalog.sync`, `config.reload`, `maintenance`, `keys.expiry`, `proxy.check`, `budgets.sweep`, `usage.write` and `deliver <alert type>` (from otelhail, in the trace that raised the alert, with `hail.events`, `hail.attempt.duration` and `hail.event.age` metrics), with the provider, catalog and webhook requests they make as client spans. The internal listener (`/livez`, `/readyz`, `/metrics`) is not traced.
 
 Spans are exported when `telemetry.otlp_endpoint` names an OTLP/gRPC collector, such as an OpenTelemetry Collector, Jaeger or Tempo; `telemetry.trace_sample_ratio` samples new traces, while a request that arrives with a trace follows its caller's decision. Without an endpoint, nothing is exported, but requests are still traced so that their logs and usage share a trace ID. `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` override the service name `weir` and add resource attributes:
 

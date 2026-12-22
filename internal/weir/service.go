@@ -338,7 +338,7 @@ func addWorkers(c *ioc.Container, lifecycle *srv.App, a *runtime) {
 }
 
 // newJobs schedules the refresh of the configuration, maintenance, alerts on
-// keys about to expire, the spend caps, the catalog sync, the quota reads,
+// keys about to expire, the spend caps, the sweep of budget holds, the catalog sync, the quota reads,
 // the prober and the proxy checks.
 func newJobs(c *ioc.Container, a *runtime) *tick.Scheduler {
 	cfg, st, ins := c.Need[*config.Config](), c.Need[*persistence.Store](), c.Need[*telemetry.Instruments]()
@@ -371,6 +371,10 @@ func newJobs(c *ioc.Container, a *runtime) *tick.Scheduler {
 		oteltick.Job(ins, tick.Job{Name: "proxy.check", Schedule: tick.Every(cfg.Proxy.CheckInterval),
 			Run: a.checkProxies(cfg.Proxy.CheckInterval, claim(proxyLease))}),
 	)
+	if t := c.Need[tracker](); t.Tracker != nil {
+		s.Add(oteltick.Job(ins, tick.Job{Name: "budgets.sweep", Schedule: tick.Every(time.Minute),
+			Run: func(ctx context.Context) error { _, err := t.Sweep(ctx); return err }}))
+	}
 	if !cfg.Catalog.Disabled {
 		// Several times an interval, so that another instance's claim does
 		// not delay a sync by a whole interval.
