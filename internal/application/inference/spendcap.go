@@ -1,7 +1,6 @@
 package inference
 
 import (
-	"cmp"
 	"context"
 	"log/slog"
 	"slices"
@@ -133,14 +132,15 @@ func (r *Router) AddSpend(provider, label string, at time.Time, cost toll.Amount
 	s.m[up.Pool[i].ID] = v
 }
 
+// SpendCapInterval is how often to call SpendCaps.Round.
+const SpendCapInterval = 30 * time.Second
+
 // SpendCapOptions configure the spend cap reader.
 type SpendCapOptions struct {
 	// Reader sums the usage log.
 	Reader SpendReader
 	// Location is the time zone of calendar windows; nil is UTC.
 	Location *time.Location
-	// Interval is how often the spending is summed. Zero means 30s.
-	Interval time.Duration
 	// Capped, when set, is called when a sum finds a credential at its
 	// cap that was not before, such as to alert.
 	Capped func(ctx context.Context, provider, credential string, spent, max toll.Amount, window string, until time.Time)
@@ -155,25 +155,10 @@ type SpendCaps struct {
 
 // NewSpendCaps returns a reader of the router's capped credentials.
 func (r *Router) NewSpendCaps(o SpendCapOptions) *SpendCaps {
-	o.Interval = cmp.Or(o.Interval, 30*time.Second)
 	if o.Location == nil {
 		o.Location = time.UTC
 	}
 	return &SpendCaps{r: r, o: o}
-}
-
-// Run sums each interval until ctx ends.
-func (p *SpendCaps) Run(ctx context.Context) error {
-	t := time.NewTicker(p.o.Interval)
-	defer t.Stop()
-	for {
-		p.Round(ctx)
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-t.C:
-		}
-	}
 }
 
 // sumTimeout bounds one credential's sum, so that a database that hangs

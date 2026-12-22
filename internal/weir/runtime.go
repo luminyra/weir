@@ -201,15 +201,6 @@ func (a *runtime) refresh(ctx context.Context) {
 	}
 }
 
-// job runs fn in a trace of its own, as each run of a background job is.
-func (a *runtime) job(name string, fn func(context.Context)) func(context.Context) {
-	return func(ctx context.Context) {
-		ctx, span := a.tracer.Start(ctx, name, trace.WithNewRoot())
-		defer span.End()
-		fn(ctx)
-	}
-}
-
 // loadCatalog reads the synced catalogs when they changed since the last
 // load. A copy that cannot be read leaves the one in memory.
 func (a *runtime) loadCatalog(ctx context.Context) {
@@ -246,26 +237,15 @@ func (a *runtime) loadCatalog(ctx context.Context) {
 	}
 }
 
-// syncLoop syncs the catalogs that are due, several times an interval so
-// that another instance's claim does not delay a sync by a whole interval.
-func (a *runtime) syncLoop(ctx context.Context) error {
-	tick := min(max(a.cfg.Catalog.Interval/4, time.Minute), time.Hour)
-	run := func(ctx context.Context) {
-		ctx, span := a.tracer.Start(ctx, "catalog.sync", trace.WithNewRoot())
-		defer span.End()
-		reports, err := a.services.Routes.Sync(ctx, false)
-		for _, r := range reports {
-			if r.Error != "" && err == nil {
-				err = errors.New(r.Source + ": " + r.Error)
-			}
-		}
-		if err != nil {
-			span.SetStatus(codes.Error, err.Error())
+// syncCatalogs syncs the catalogs that are due.
+func (a *runtime) syncCatalogs(ctx context.Context) error {
+	reports, err := a.services.Routes.Sync(ctx, false)
+	for _, r := range reports {
+		if r.Error != "" && err == nil {
+			err = errors.New(r.Source + ": " + r.Error)
 		}
 	}
-	run(ctx)
-	every(ctx, tick, run)
-	return nil
+	return err
 }
 
 // maintain creates the coming usage partitions, drops those past the
@@ -310,23 +290,6 @@ func (a *runtime) maintain(ctx context.Context) {
 	}
 	if _, err := a.counters.DeleteExpired(ctx); err != nil {
 		a.logger.WarnContext(ctx, "cannot sweep rate counters", slog.Any("error", err))
-	}
-}
-
-// every runs fn each interval until ctx ends.
-func every(ctx context.Context, interval time.Duration, fn func(context.Context)) {
-	if interval <= 0 {
-		return
-	}
-	t := time.NewTicker(interval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			fn(ctx)
-		}
 	}
 }
 

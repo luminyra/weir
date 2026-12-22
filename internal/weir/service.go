@@ -17,10 +17,12 @@ import (
 	"github.com/luminyra/obs/oteldove"
 	"github.com/luminyra/obs/otelmemo"
 	"github.com/luminyra/obs/otelresil"
+	"github.com/luminyra/obs/oteltick"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
+	"github.com/luminyra/tick"
 	"github.com/luminyra/trans"
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -43,10 +45,12 @@ import (
 
 const readHeaderTimeout, idleTimeout = 10 * time.Second, 2 * time.Minute
 
-// The leases of the instance that probes and the one that reads quotas.
+// The leases of the instance that probes, the one that reads quotas and the
+// one that checks the pool proxies.
 const (
 	probeLease = "probe"
 	quotaLease = "quota"
+	proxyLease = "proxy-check"
 )
 
 // Service is the assembled weir process, which srv runs: the internal
@@ -307,46 +311,91 @@ func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 }
 
 // addWorkers adds the background work: the configuration's notifications
-// and refresh, maintenance, alerts on keys about to expire, the catalog
-// sync, the quota reads, the prober and the proxy checks.
+// and the scheduled jobs. The leases that the jobs hold go once they stopped.
 func addWorkers(c *ioc.Container, lifecycle *srv.App, a *runtime) {
-	cfg, st := c.Need[*config.Config](), c.Need[*persistence.Store]()
+	st, holder := c.Need[*persistence.Store](), c.Need[instance]()
 	lifecycle.Add(
 		srv.Worker("listen", func(ctx context.Context) error { a.listen(ctx); return nil }),
-		srv.Worker("refresh", func(ctx context.Context) error { every(ctx, cfg.ReloadInterval, a.refresh); return nil }),
-		srv.Worker("maintenance", func(ctx context.Context) error {
-			maintain := a.job("maintenance", a.maintain)
-			maintain(ctx)
-			every(ctx, time.Hour, maintain)
+		srv.Hook("leases", nil, func(ctx context.Context) error {
+			for _, name := range []string{probeLease, quotaLease, proxyLease} {
+				if err := (leases{st: st, name: name, instance: holder}).release(ctx); err != nil {
+					a.logger.WarnContext(ctx, "cannot release a lease; it lapses by itself", slog.String("lease", name), slog.Any("error", err))
+				}
+			}
 			return nil
 		}),
-		srv.Worker("key-expiry", func(ctx context.Context) error {
-			check := a.job("keys.expiry", a.services.Watch.KeysExpiring)
-			check(ctx)
-			every(ctx, time.Hour, check)
-			return nil
+		srv.Worker("jobs", func(ctx context.Context) error {
+			s := newJobs(c, a)
+			if err := s.Start(ctx); err != nil {
+				return err
+			}
+			<-ctx.Done()
+			// Jobs under way are canceled, so that they take no time from
+			// the requests that finish.
+			return s.Close()
 		}),
 	)
-	if !cfg.Catalog.Disabled {
-		lifecycle.Add(srv.Worker("catalog", a.syncLoop))
+}
+
+// newJobs schedules the refresh of the configuration, maintenance, alerts on
+// keys about to expire, the spend caps, the catalog sync, the quota reads,
+// the prober and the proxy checks.
+func newJobs(c *ioc.Container, a *runtime) *tick.Scheduler {
+	cfg, st, ins := c.Need[*config.Config](), c.Need[*persistence.Store](), c.Need[*telemetry.Instruments]()
+	claim := func(name string) func(context.Context, time.Duration) (bool, error) {
+		return leases{st: st, name: name, instance: c.Need[instance]()}.claim
 	}
+	s := &tick.Scheduler{Logger: a.logger, Observe: oteltick.Observe(ins, nil)}
+	// add schedules a job that logs its failures and traces its runs itself.
+	add := func(name string, at tick.Schedule, run func(context.Context)) {
+		s.Add(tick.Job{Name: name, Schedule: at, Run: func(ctx context.Context) error { run(ctx); return nil }})
+	}
+	if cfg.ReloadInterval > 0 {
+		add("config.reload", tick.Every(cfg.ReloadInterval), a.refresh)
+	}
+	add("spend-caps", atStart(inference.SpendCapInterval), c.Need[*inference.SpendCaps]().Round)
 	if !cfg.Quota.Disabled {
-		lifecycle.Add(srv.Worker("quota", a.poller.Run))
+		add("quota.refresh", atStart(a.poller.Interval()), a.poller.Poll)
 	}
-	lifecycle.Add(srv.Worker("spend-caps", c.Need[*inference.SpendCaps]().Run))
 	if p := cfg.Probe; !p.Disabled {
-		probe := leases{st: st, name: probeLease, instance: c.Need[instance]()}
 		prober := a.gw.NewProber(gateway.ProberOptions{
 			Interval: p.Interval, MinBackoff: p.MinBackoff, MaxBackoff: p.MaxBackoff, Timeout: p.Timeout,
 			Recover: a.services.Providers.RecoverProvider, RecoverCredential: a.services.Providers.RecoverCredential, Clear: st.ClearCooldown,
-			Lease: probe.claim, Release: probe.release,
+			Lease: claim(probeLease),
 		})
-		lifecycle.Add(srv.Worker("probe", prober.Run))
+		add("probe", tick.Every(prober.Interval()), prober.Probe)
 	}
-	proxies := leases{st: st, name: proxyLease, instance: c.Need[instance]()}
-	lifecycle.Add(srv.Worker("proxy-check", func(ctx context.Context) error {
-		return a.checkProxies(ctx, cfg.Proxy.CheckInterval, proxies)
-	}))
+	s.Add(
+		oteltick.Job(ins, tick.Job{Name: "maintenance", Schedule: atStart(time.Hour), Run: func(ctx context.Context) error { a.maintain(ctx); return nil }}),
+		oteltick.Job(ins, tick.Job{Name: "keys.expiry", Schedule: atStart(time.Hour), Run: func(ctx context.Context) error { a.services.Watch.KeysExpiring(ctx); return nil }}),
+		oteltick.Job(ins, tick.Job{Name: "proxy.check", Schedule: tick.Every(cfg.Proxy.CheckInterval),
+			Run: a.checkProxies(cfg.Proxy.CheckInterval, claim(proxyLease))}),
+	)
+	if !cfg.Catalog.Disabled {
+		// Several times an interval, so that another instance's claim does
+		// not delay a sync by a whole interval.
+		each := min(max(cfg.Catalog.Interval/4, time.Minute), time.Hour)
+		s.Add(oteltick.Job(ins, tick.Job{Name: "catalog.sync", Schedule: atStart(each), Run: a.syncCatalogs}))
+	}
+	return s
+}
+
+// startSchedule runs a job when the scheduler starts, then as Schedule says.
+type startSchedule struct {
+	tick.Schedule
+	started bool
+}
+
+// atStart is tick.Every with a run at the start.
+func atStart(d time.Duration) tick.Schedule { return &startSchedule{Schedule: tick.Every(d)} }
+
+// Next returns the next run after after, at once when first asked.
+func (s *startSchedule) Next(after time.Time) time.Time {
+	if !s.started {
+		s.started = true
+		return after.Add(1)
+	}
+	return s.Schedule.Next(after)
 }
 
 // grokFlow links Grok subscriptions through the egress of the provider

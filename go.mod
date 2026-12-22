@@ -25,12 +25,14 @@ require (
 	github.com/luminyra/obs/otelhail v0.1.2
 	github.com/luminyra/obs/otelmemo v0.4.1
 	github.com/luminyra/obs/otelresil v0.3.1
+	github.com/luminyra/obs/oteltick v0.1.1
 	github.com/luminyra/obs/oteltrans v0.5.0
 	github.com/luminyra/obs/telemetry v0.9.0
 	github.com/luminyra/resil v0.7.2
 	github.com/luminyra/seal v0.9.2
 	github.com/luminyra/sl v0.7.1
 	github.com/luminyra/srv v0.8.2
+	github.com/luminyra/tick v0.3.1
 	github.com/luminyra/toll v0.4.6
 	github.com/luminyra/trans v0.7.1
 	github.com/luminyra/trans/rpc v0.7.1

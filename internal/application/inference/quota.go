@@ -293,10 +293,9 @@ type QuotaOptions struct {
 	// wants, refreshing the grant when it lapses. nil reads with the
 	// secret as it is.
 	Auth func(ctx context.Context, c Candidate) (upstream.QuotaAuth, error)
-	// Lease and Release hold the lease that lets one instance at a time
-	// poll; nil polls in every instance.
-	Lease   func(ctx context.Context, ttl time.Duration) (bool, error)
-	Release func(ctx context.Context) error
+	// Lease takes or renews, for ttl, the lease that lets one instance at
+	// a time poll; nil polls in every instance.
+	Lease func(ctx context.Context, ttl time.Duration) (bool, error)
 }
 
 // QuotaPoller reads the balances and allowance windows of the providers
@@ -314,34 +313,12 @@ func (r *Router) NewQuotaPoller(o QuotaOptions) *QuotaPoller {
 	return &QuotaPoller{r: r, o: o}
 }
 
-// Run polls each interval until ctx ends, while this instance holds the
-// lease.
-func (p *QuotaPoller) Run(ctx context.Context) error {
-	t := time.NewTicker(p.o.Interval)
-	defer t.Stop()
-	held := false
-	defer func() {
-		if held && p.o.Release != nil {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			if err := p.o.Release(ctx); err != nil {
-				p.r.o.Logger.WarnContext(ctx, "cannot release the quota lease", slog.Any("error", err))
-			}
-		}
-	}()
-	for {
-		held = p.tick(ctx)
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-t.C:
-		}
-	}
-}
+// Interval is how often to call Poll.
+func (p *QuotaPoller) Interval() time.Duration { return p.o.Interval }
 
-// tick claims the lease and, holding it, reads the credentials that are
+// Poll claims the lease and, holding it, reads the credentials that are
 // due, in a trace of its own.
-func (p *QuotaPoller) tick(ctx context.Context) bool {
+func (p *QuotaPoller) Poll(ctx context.Context) {
 	ctx, span := p.r.o.Tracer.Start(ctx, "quota.refresh", trace.WithNewRoot())
 	defer span.End()
 	held := p.lead(ctx)
@@ -350,7 +327,6 @@ func (p *QuotaPoller) tick(ctx context.Context) bool {
 		read := p.Round(ctx, false)
 		span.SetAttributes(attribute.Int("weir.quota.reads", len(read)))
 	}
-	return held
 }
 
 func (p *QuotaPoller) lead(ctx context.Context) bool {

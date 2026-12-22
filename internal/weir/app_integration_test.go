@@ -417,7 +417,8 @@ func TestServe(t *testing.T) {
 		"weir_request_duration_seconds_bucket{", "weir_time_to_first_byte_seconds_bucket{", "weir_probes_total{",
 		"weir_credential_disables_total{", "weir_providers_disabled{", "weir_credentials_disabled{", "weir_target_ttft_seconds{",
 		`http_server_request_duration_seconds_bucket{http_request_method="POST",http_response_status_code="200",http_route="/v1/chat/completions"`,
-		`http_route="/weir/v1/admin/providers"`, "http_client_request_duration_seconds_bucket{"} {
+		`http_route="/weir/v1/admin/providers"`, "http_client_request_duration_seconds_bucket{",
+		`tick_runs_total{`} {
 		if !strings.Contains(metrics, name) {
 			t.Errorf("metrics lack %s", name)
 		}
@@ -439,6 +440,10 @@ func TestServe(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "listening") {
 		t.Errorf("log:\n%s", log.String())
+	}
+	// Another instance may take the leases at once.
+	if n, err := db.Get[int](context.Background(), "SELECT count(*) FROM leases"); err != nil || n != 0 {
+		t.Errorf("%d leases left, %v", n, err)
 	}
 }
 

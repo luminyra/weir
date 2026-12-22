@@ -47,8 +47,6 @@ type ProberOptions struct {
 	// at a time probe, and reports whether this instance has it; nil
 	// probes in every instance.
 	Lease func(ctx context.Context, ttl time.Duration) (bool, error)
-	// Release lets the lease go when the prober stops.
-	Release func(ctx context.Context) error
 }
 
 // Prober tests the credentials and providers weir turned off when the
@@ -58,9 +56,10 @@ type ProberOptions struct {
 // are not probed. What an admin turned off, providers marked no_probe and
 // providers whose pool proxy is down are left alone.
 type Prober struct {
-	g  *Gateway
-	o  ProberOptions
-	mu sync.Mutex
+	g    *Gateway
+	o    ProberOptions
+	held bool // whether the last Probe had the lease
+	mu   sync.Mutex
 	// waits holds the backoff of each provider and target out of service.
 	waits map[string]*wait
 }
@@ -79,42 +78,19 @@ func (g *Gateway) NewProber(o ProberOptions) *Prober {
 	return &Prober{g: g, o: o, waits: map[string]*wait{}}
 }
 
-// Run probes each interval until ctx ends, while this instance holds
-// the lease.
-func (p *Prober) Run(ctx context.Context) error {
-	t := time.NewTicker(p.o.Interval)
-	defer t.Stop()
-	held := false
-	defer func() {
-		if held && p.o.Release != nil {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			if err := p.o.Release(ctx); err != nil {
-				p.g.o.Logger.WarnContext(ctx, "cannot release the probe lease", slog.Any("error", err))
-			}
-		}
-	}()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-t.C:
-			held = p.tick(ctx, held)
-		}
-	}
-}
+// Interval is how often to call Probe.
+func (p *Prober) Interval() time.Duration { return p.o.Interval }
 
-// tick claims the lease and, holding it, probes what is due, in a trace
-// of its own.
-func (p *Prober) tick(ctx context.Context, held bool) bool {
+// Probe claims the lease and, holding it, probes what is due, in a trace
+// of its own. Calls must not overlap.
+func (p *Prober) Probe(ctx context.Context) {
 	ctx, span := p.g.tracer.Start(ctx, "probe", trace.WithNewRoot())
 	defer span.End()
-	held = p.lead(ctx, held)
-	span.SetAttributes(attribute.Bool("weir.lease_held", held))
-	if held {
+	p.held = p.lead(ctx, p.held)
+	span.SetAttributes(attribute.Bool("weir.lease_held", p.held))
+	if p.held {
 		p.Round(ctx)
 	}
-	return held
 }
 
 // lead reports whether this instance holds the probe lease, taking or

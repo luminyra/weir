@@ -86,7 +86,7 @@ func registerUseCases(root *ioc.Container) {
 		lease := leases{st: st, name: quotaLease, instance: c.Need[instance]()}
 		return c.Need[*inference.Router]().NewQuotaPoller(inference.QuotaOptions{
 			Interval: cfg.Quota.Interval, Refresh: cfg.Quota.Refresh, Timeout: cfg.Quota.Timeout,
-			Save: st.SaveQuota, Read: c.Need[*compose.Services]().Watch.QuotaRead, Lease: lease.claim, Release: lease.release,
+			Save: st.SaveQuota, Read: c.Need[*compose.Services]().Watch.QuotaRead, Lease: lease.claim,
 			Spend: st, CNYPerUSD: c.Need[*pricing.Prices]().CNYPerUSD, Auth: quotaAuth(cfg, st),
 		}), nil
 	})

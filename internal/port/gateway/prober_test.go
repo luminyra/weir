@@ -195,34 +195,19 @@ func TestProberGeneratesWithoutModelsList(t *testing.T) {
 	}
 }
 
-func TestProberRun(t *testing.T) {
-	e := newEnv(t, nil, nil)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error)
-	go func() { done <- e.gw.NewProber(ProberOptions{Interval: time.Millisecond}).Run(ctx) }()
-	time.Sleep(5 * time.Millisecond)
-	cancel()
-	if err := <-done; err != nil {
-		t.Error(err)
-	}
-}
-
 func TestProberLease(t *testing.T) {
 	e := newEnv(t, nil, nil)
 	var held atomic.Bool
 	var fail atomic.Bool
-	var claims, releases atomic.Int32
 	var ttl atomic.Int64
 	p := e.gw.NewProber(ProberOptions{Interval: time.Millisecond,
 		Lease: func(_ context.Context, d time.Duration) (bool, error) {
-			claims.Add(1)
 			ttl.Store(int64(d))
 			if fail.Load() {
 				return false, fmt.Errorf("database down")
 			}
 			return held.Load(), nil
 		},
-		Release: func(context.Context) error { releases.Add(1); return fmt.Errorf("gone") },
 	})
 	p.waits["x"] = &wait{}
 	if p.lead(t.Context(), false) || len(p.waits) != 0 {
@@ -238,16 +223,9 @@ func TestProberLease(t *testing.T) {
 	}
 	fail.Store(false)
 
-	// Run releases the lease it holds when it stops.
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error)
-	go func() { done <- p.Run(ctx) }()
-	for claims.Load() < 6 {
-		time.Sleep(time.Millisecond)
-	}
-	cancel()
-	if err := <-done; err != nil || releases.Load() != 1 {
-		t.Errorf("run %v, releases %d", err, releases.Load())
+	p.Probe(t.Context())
+	if !p.held {
+		t.Error("Probe did not take the lease")
 	}
 	if !e.gw.NewProber(ProberOptions{}).lead(t.Context(), false) {
 		t.Error("a prober without a lease does not probe")

@@ -84,6 +84,8 @@ github.com/luminyra/obs/otelmemo v0.4.1 h1:AOu1EgAqtLjUUclMuSyD6M/Nh1H7k2h535uet
 github.com/luminyra/obs/otelmemo v0.4.1/go.mod h1:nfahYmoAvLC28Qi0bTwSlIk3eq/nLim8IvcmJI4Ob4U=
 github.com/luminyra/obs/otelresil v0.3.1 h1:J1ddVX+Ddbxz6pk91n4UbZERknDthDp+M5AHx0fV+Mw=
 github.com/luminyra/obs/otelresil v0.3.1/go.mod h1:utUH/4ExcMSV8DvSrozsG3kL+b20mWIhgvBaMCfIQV8=
+github.com/luminyra/obs/oteltick v0.1.1 h1:LOuHjyfjuwz4sqciKG9Lroxen/Pxs0OycbmfBjoP4Nk=
+github.com/luminyra/obs/oteltick v0.1.1/go.mod h1:uJ/A69v8NvTPCkwhFiKGzizPFASY9GYUXj+uKe+LVIk=
 github.com/luminyra/obs/oteltrans v0.5.0 h1:7atx8zBtmytpbsVh9IKLB6kLxDhMlyIVGedECaOmNws=
 github.com/luminyra/obs/oteltrans v0.5.0/go.mod h1:Wgcv7tM8YZyMC7NiMtod1MDUgBFk8HVEAiSGBs7zb00=
 github.com/luminyra/obs/telemetry v0.9.0 h1:wo4BpBQC9fAxnWaxeGmO33vFL3/Oj/997ndzvpIq2w0=
@@ -98,6 +100,8 @@ github.com/luminyra/sl v0.7.1 h1:cSmYbTnDIr8sT+sV+Dg+8uexDUXy9BdPOK28pQjQTdg=
 github.com/luminyra/sl v0.7.1/go.mod h1:8m0kDAbbkgsFQss4QutFciDKz1caZql0H48L/WWgHGk=
 github.com/luminyra/srv v0.8.2 h1:TaGGvqmPASWTlaML6v0Phsw11XN7JSVSapxBUIClId4=
 github.com/luminyra/srv v0.8.2/go.mod h1:HHrJnq5hcnj2AhuxACHZCiIYgpbhtfFy7aD4nWlsBcU=
+github.com/luminyra/tick v0.3.1 h1:MMPVdkKGyno8Xdum2dReQcwcDDhIflEmC8Rx4XrERbs=
+github.com/luminyra/tick v0.3.1/go.mod h1:REakd7MDYyjD06TN2h+egagAIjCsxaFTLxYxFp1AZLc=
 github.com/luminyra/toll v0.4.6 h1:DPUE8d3pdjH4Mw80y0YN7EUDuJFgYzZbI++Q2OkfraE=
 github.com/luminyra/toll v0.4.6/go.mod h1:qHbArmqq+vFMVAm2FCxqFVnewW2AzhEu8pmKmiwC+Eo=
 github.com/luminyra/trans v0.7.1 h1:FWztAqZQDAPqfXzOcXjsPmFx+nYZ4QmqNL04Mh4dECM=

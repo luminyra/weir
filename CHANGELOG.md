@@ -96,6 +96,7 @@ UPDATE cask_migrations SET checksum = '5c6154da212e29c89e3ea9e75fb31fdacb2b71d8d
 
 - ward's events are consumed over one NATS connection that weir opens at the start and keeps, with dove/nats's `Subscriber`, instead of a new connection each time the consumer stopped. A missing or deleted stream is logged as `fetch failed` and a new subscription as `subscribed`, in place of weir's own messages; change log alerts that match those. The durable and its subjects are the same.
 - `ward.issuer` and `ward.jwks_url` refuse URLs with user information or over 2048 bytes.
+- The background jobs run on tick's scheduler and are counted by `tick.runs`, `tick.run.duration` and `tick.run.delay` with the job's name as `tick.job`. Their times are aligned to the clock, so instances refresh at the same moments instead of an interval after their own start, and a panic fails one run instead of the process. Runs of `maintenance`, `keys.expiry`, `catalog.sync` and `proxy.check` are traced by oteltick, and a failed `catalog.sync` or `proxy.check` is logged by tick.
 
 ### Fixed
 
