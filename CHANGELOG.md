@@ -103,6 +103,7 @@ UPDATE cask_migrations SET checksum = '02ec2e6e9b3954a29ce4932068271097d77708009
 - The background jobs run on tick's scheduler and are counted by `tick.runs`, `tick.run.duration` and `tick.run.delay` with the job's name as `tick.job`. Their times are aligned to the clock, so instances refresh at the same moments instead of an interval after their own start, and a panic fails one run instead of the process. Runs of `maintenance`, `keys.expiry`, `catalog.sync` and `proxy.check` are traced by oteltick, and a failed `catalog.sync` or `proxy.check` is logged by tick.
 - `weir admin` refuses arguments and flags that its command does not use, such as `members get alice bob`, `members get alice -limit 5` or `usage fly`, instead of ignoring them.
 - The index that sums a credential's spend holds the cost, so spend caps and balances are read from the index alone.
+- Needs unreleased versions of cask/casktest, dove/nats, toll, veto and ward/sdk.
 
 ### Fixed
 
