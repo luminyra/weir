@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"uuid"
 
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/routing"
@@ -21,10 +20,8 @@ const (
 	chatGPTBase          = "https://api.openai.com/v1"
 )
 
-func chatGPTCandidates(st *inference.State, rt *routing.Route, p *Principal) []inference.Candidate {
-	return linkedCandidates(st, rt, p, upstream.PresetChatGPT, upstream.DialectResponses, chatGPTBase)
-}
-
+// linkedCandidates returns the accounts of a vendor that the caller linked:
+// never another member's, nor a shared key.
 func linkedCandidates(st *inference.State, rt *routing.Route, p *Principal, preset, dialect, base string) []inference.Candidate {
 	candidates := inference.Expand(st, rt, func(up *inference.Upstream, _ routing.Target) (upstream.Endpoint, bool) {
 		e, ok := up.Endpoints[dialect]
@@ -39,9 +36,9 @@ func linkedCandidates(st *inference.State, rt *routing.Route, p *Principal, pres
 	})
 }
 
-// selectChatGPTAccount requires an explicit choice when a member has linked
+// selectLinkedAccount requires an explicit choice when a member has linked
 // more than one eligible billing account.
-func selectChatGPTAccount(cands []inference.Candidate, choice string) ([]inference.Candidate, bool) {
+func selectLinkedAccount(cands []inference.Candidate, choice string) ([]inference.Candidate, bool) {
 	if choice != "" {
 		cands = slices.DeleteFunc(cands, func(c inference.Candidate) bool {
 			return !strings.EqualFold(c.Up.Name+":"+c.Label(), choice)
@@ -59,9 +56,9 @@ func selectChatGPTAccount(cands []inference.Candidate, choice string) ([]inferen
 	return cands, true
 }
 
-func (g *Gateway) chatGPTRequest(ctx context.Context, owner uuid.UUID, cand inference.Candidate, body []byte) (*http.Request, error) {
+func chatGPTRequest(ctx context.Context, g *Gateway, gen *generation, cand inference.Candidate, rw rewritten) (*http.Request, error) {
 	var payload map[string]jsontext.Value
-	if err := json.Unmarshal(body, &payload); err != nil {
+	if err := json.Unmarshal(rw.body, &payload); err != nil {
 		return nil, err
 	}
 	payload["store"] = jsontext.Value("false")
@@ -70,7 +67,7 @@ func (g *Gateway) chatGPTRequest(ctx context.Context, owner uuid.UUID, cand infe
 	if err != nil {
 		return nil, err
 	}
-	token, err := g.o.ChatGPTToken(ctx, cand.Cred.ID, owner)
+	token, err := g.o.ChatGPTToken(ctx, cand.Cred.ID, gen.caller.Member.ID)
 	if err != nil {
 		return nil, err
 	}

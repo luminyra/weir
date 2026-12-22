@@ -188,6 +188,10 @@ func TestEachModeUsesItsOwnCredential(t *testing.T) {
 					t.Errorf("%s with upstreams at %d: sent %s", c.path, status, s)
 				}
 			}
+			provider := map[string]string{sentCodex: "codex", sentChatGPT: "linked-chatgpt", sentClaude: "linked-claude"}[c.want]
+			if got := m.rec.last(t).Provider; status == 0 && got != provider && (provider != "" || !strings.HasPrefix(got, "shared")) {
+				t.Errorf("%s: recorded as provider %q", c.path, got)
+			}
 			if c.want != "" && strings.Contains(r.body, "account 42") && c.path == codexResponsesPath {
 				t.Errorf("%s: %s", c.path, r.body)
 			}
@@ -250,6 +254,19 @@ func TestLinkedModesOff(t *testing.T) {
 	}
 	if sent := append(off.take(t), failing.take(t)...); len(sent) != 0 {
 		t.Errorf("sent %q", sent)
+	}
+	// One is off without the other.
+	noChatGPT := newModesEnv(t, func(o *Options) { o.ChatGPTToken = nil })
+	noClaude := newModesEnv(t, func(o *Options) { o.ClaudeToken = nil })
+	for _, c := range modeCases() {
+		if c.want != sentChatGPT && c.want != sentClaude {
+			continue
+		}
+		for m, off := range map[*modesEnv]string{noChatGPT: sentChatGPT, noClaude: sentClaude} {
+			if r := m.send(c, ""); (r.status == 404) != (c.want == off) {
+				t.Errorf("%s without the tokens of %s: %d", c.path, off, r.status)
+			}
+		}
 	}
 	// ChatGPT's plan only streams.
 	m := newModesEnv(t)

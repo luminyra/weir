@@ -59,9 +59,11 @@ type Budget = inference.Budget
 // Options configure a [Gateway].
 type Options struct {
 	Keys KeyStore
-	// ChatGPTToken reads an account's current access token, refreshing it when needed.
-	ClaudeToken  func(context.Context, uuid.UUID, uuid.UUID) (string, error)
-	ChatGPTToken func(context.Context, uuid.UUID, uuid.UUID) (string, error)
+	// ClaudeToken and ChatGPTToken read the current access token of a
+	// member's linked account, refreshing it when needed. Without one, its
+	// paths are off.
+	ClaudeToken  func(ctx context.Context, credential, owner uuid.UUID) (string, error)
+	ChatGPTToken func(ctx context.Context, credential, owner uuid.UUID) (string, error)
 	// SharedToken reads the current grant of a shared OAuth credential,
 	// such as a Grok subscription's, refreshing it through the provider's
 	// client when needed. Without it such credentials cannot be used.
@@ -291,15 +293,15 @@ func New(r *inference.Router, o Options) (*Gateway, error) {
 	g.fwd = &lane.Forwarder{IdleTimeout: g.o.StreamIdleTimeout, Attempts: o.MaxAttempts, Budget: g.retries, ErrorBodyBytes: maxErrorBody}
 	g.mux = http.NewServeMux()
 	for pattern, h := range map[string]http.HandlerFunc{
-		"POST /v1/chat/completions":       g.generate(clientOpenAI),
-		"POST /v1/responses":              g.generate(clientResponses),
-		"POST " + codexResponsesPath:      g.generate(clientResponses),
-		"POST " + claudeMessagesPath:      g.generate(clientAnthropic),
-		"GET " + claudeModelsPath:         g.models,
-		"POST " + chatGPTResponsesPath:    g.generate(clientResponses),
-		"GET " + chatGPTModelsPath:        g.models,
+		"POST /v1/chat/completions":       g.generate(clientOpenAI, &poolMode),
+		"POST /v1/responses":              g.generate(clientResponses, &poolMode),
+		"POST " + codexResponsesPath:      g.generate(clientResponses, &codexMode),
+		"POST " + claudeMessagesPath:      g.generate(clientAnthropic, &claudeMode),
+		"GET " + claudeModelsPath:         g.models(clientAnthropic, &claudeMode),
+		"POST " + chatGPTResponsesPath:    g.generate(clientResponses, &chatGPTMode),
+		"GET " + chatGPTModelsPath:        g.models(clientOpenAI, &chatGPTMode),
 		"GET " + codexModelsPath:          g.codexModels,
-		"POST /v1/messages":               g.generate(clientAnthropic),
+		"POST /v1/messages":               g.generate(clientAnthropic, &poolMode),
 		"POST /v1/messages/count_tokens":  g.counter(clientAnthropic),
 		"POST /v1/responses/input_tokens": g.counter(clientResponses),
 		"POST /v1beta/models/{call}":      g.gemini,
@@ -311,8 +313,8 @@ func New(r *inference.Router, o Options) (*Gateway, error) {
 		"POST /v1/audio/speech":           g.speech,
 		"POST /v1/images/generations":     g.image(false),
 		"POST /v1/images/edits":           g.image(true),
-		"GET /v1/models":                  g.models,
-		"GET /v1beta/models":              g.models,
+		"GET /v1/models":                  g.models(clientOpenAI, &poolMode),
+		"GET /v1beta/models":              g.models(clientGemini, &poolMode),
 	} {
 		// The server span and its metrics take the pattern's route.
 		g.mux.HandleFunc(pattern, route(pattern, h))

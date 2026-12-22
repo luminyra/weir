@@ -49,8 +49,8 @@ var (
 	clientGemini    = clientAPI{upstream.DialectGemini, translate.For(upstream.DialectGemini, false)}
 )
 
-func (g *Gateway) generate(c clientAPI) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, c, "", false) }
+func (g *Gateway) generate(c clientAPI, m *mode) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, c, m, "", false) }
 }
 
 // gemini serves POST /v1beta/models/{model}:{method}.
@@ -58,9 +58,9 @@ func (g *Gateway) gemini(w http.ResponseWriter, r *http.Request) {
 	model, method, _ := strings.Cut(r.PathValue("call"), ":")
 	switch method {
 	case "generateContent":
-		g.serve(w, r, clientGemini, model, false)
+		g.serve(w, r, clientGemini, &poolMode, model, false)
 	case "streamGenerateContent":
-		g.serve(w, r, clientGemini, model, true)
+		g.serve(w, r, clientGemini, &poolMode, model, true)
 	case "countTokens":
 		g.count(w, r, clientGemini, model)
 	default:
@@ -125,8 +125,8 @@ type failure struct {
 	retryAfter string
 }
 
-// serve handles one generation request.
-func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pathModel string, pathStream bool) {
+// serve handles one generation request in a mode.
+func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *mode, pathModel string, pathStream bool) {
 	start, begin := g.o.now(), time.Now()
 	reqID := requestID(r)
 	w.Header().Set("X-Request-Id", reqID)
@@ -145,29 +145,12 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	call := inference.Begin(p, rec)
 	var metricRoute *routing.Route
 	defer func() { g.finish(ctx, call, metricRoute) }()
-	codex := isCodex(r)
-	claude := r.URL.Path == claudeMessagesPath
-	if claude {
-		w.Header().Set("Cache-Control", "no-store")
-		if g.o.ClaudeToken == nil {
-			rec.Status = g.fail(w, c.dialect, translate.KindNotFound, http.StatusNotFound, "Claude OAuth is not enabled", 0)
-			return
-		}
+	if rec.Status, ok = m.enabled(g, w, c.dialect); !ok {
+		return
 	}
-	chatGPT := r.URL.Path == chatGPTResponsesPath
-	if chatGPT {
-		w.Header().Set("Cache-Control", "no-store")
-		if g.o.ChatGPTToken == nil {
-			rec.Status = g.fail(w, c.dialect, translate.KindNotFound, http.StatusNotFound, "ChatGPT Plan is not enabled", 0)
-			return
-		}
-	}
-	if codex {
-		w.Header().Set("Cache-Control", "no-store")
-		if !g.requireCodexLogin(w, r) {
-			rec.Status, rec.ErrorKind = http.StatusUnauthorized, "codex_login"
-			return
-		}
+	if m.ownLogin && !g.requireCodexLogin(w, r) {
+		rec.Status, rec.ErrorKind = http.StatusUnauthorized, "codex_login"
+		return
 	}
 
 	body, status := g.readBody(w, r, c.dialect)
@@ -189,8 +172,8 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		ask.Raw = ask.Raw || rawRequested(r)
 	}
 	model, stream := info.Model, info.Stream
-	if chatGPT && !stream {
-		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, "ChatGPT Plan requires stream=true", 0)
+	if m.streamOnly && !stream {
+		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, m.name+" requires stream=true", 0)
 		return
 	}
 	if c.name == upstream.DialectGemini {
@@ -243,32 +226,19 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	if body, ok = policies.checkBody(ctx, w, c.dialect, body); !ok {
 		return
 	}
-	var cands []inference.Candidate
-	var plans searchPlans
-	var refused []searchRefused
-	if codex {
-		cands = codexCandidates(st, rt, p)
-	} else if chatGPT || claude {
-		if claude {
-			cands = claudeCandidates(st, rt, p)
-		} else {
-			cands = chatGPTCandidates(st, rt, p)
-		}
-		cands, ok = selectChatGPTAccount(cands, r.Header.Get("X-Weir-Account"))
-		if !ok {
+	gen := &generation{r: r, caller: p, client: c.name, stateful: info.Stateful, stream: stream, ask: ask}
+	cands := m.candidates(st, rt, gen)
+	if m.linked {
+		if cands, ok = selectLinkedAccount(cands, r.Header.Get("X-Weir-Account")); !ok {
 			rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest,
 				"select a linked provider:label with X-Weir-Account", 0)
 			return
 		}
-	} else if ask != nil {
-		cands, plans, refused = searchCandidates(st, rt, c.name, ask)
-		cands = p.FilterProviders(cands)
-	} else {
-		cands = p.FilterProviders(inference.Candidates(st, rt, c.name, info.Stateful))
 	}
+	plans := gen.plans
 	resolved(span, rt.Name, len(cands))
-	if len(cands) == 0 && len(refused) > 0 {
-		rec.Status, rec.ErrorKind = g.refuseSearch(w, c.dialect, model, refused)
+	if len(cands) == 0 && len(gen.refused) > 0 {
+		rec.Status, rec.ErrorKind = g.refuseSearch(w, c.dialect, model, gen.refused)
 		return
 	}
 	if len(cands) == 0 {
@@ -333,29 +303,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 				at.span.SetAttributes(attrMaxTokens.Int(info.MaxTokens))
 			}
 		},
-	}
-	if codex {
-		x.send = func(ctx context.Context, _ inference.Candidate, rw rewritten) (*http.Request, error) {
-			return codexRequest(ctx, r, http.MethodPost, "/responses", rw.body, stream)
-		}
-	}
-	if chatGPT {
-		x.send = func(ctx context.Context, cand inference.Candidate, rw rewritten) (*http.Request, error) {
-			return g.chatGPTRequest(ctx, p.Member.ID, cand, rw.body)
-		}
-	}
-	if claude {
-		x.send = func(ctx context.Context, cand inference.Candidate, rw rewritten) (*http.Request, error) {
-			return g.claudeRequest(ctx, p.Member.ID, cand, rw.body)
-		}
-	}
-	if plans != nil {
-		x.send = func(ctx context.Context, cand inference.Candidate, rw rewritten) (*http.Request, error) {
-			if pl := plans.of(cand); pl != nil && pl.ad != nil {
-				return g.searchRequest(ctx, r, cand, pl, rw.body, stream, rw.headers)
-			}
-			return g.request(ctx, r, cand, upstream.OpGenerate, rw.body, stream, rw.headers)
-		}
+		send: func(ctx context.Context, cand inference.Candidate, rw rewritten) (*http.Request, error) {
+			return m.request(ctx, g, gen, cand, rw)
+		},
 	}
 	x.body = func(cand inference.Candidate) ([]byte, error) {
 		upD := translate.For(cand.Endpoint.Dialect, cand.Endpoint.Compat)
@@ -388,13 +338,13 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 				guard: guard, input: input}
 			return sr.relay(w, a, s)
 		}
-		if codex {
+		if m.turnState {
 			if state := a.Response.Header.Get("X-Codex-Turn-State"); state != "" {
 				w.Header().Set("X-Codex-Turn-State", state)
 			}
 			copyCodexHeaders(w.Header(), a.Response.Header)
 		}
-		if codex || s.cand.Up.Preset == upstream.PresetChatGPT {
+		if m.planLimits {
 			g.observePlan(s.ctx, s.cand, p, r.Header.Get("ChatGPT-Account-ID"), a.Response.Header)
 		}
 		from := s.errorDialect

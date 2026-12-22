@@ -5,59 +5,40 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
-	"github.com/luminyra/weir/internal/port/gateway/translate"
 )
 
-// models serves GET /v1/models and GET /v1beta/models: the routes the
-// caller's key may use, in the format of the API the client speaks.
-func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
-	client := clientOpenAI
-	claude := r.URL.Path == claudeModelsPath
-	if claude {
-		client = clientAnthropic
-		w.Header().Set("Cache-Control", "no-store")
-		if g.o.ClaudeToken == nil {
-			g.fail(w, client.dialect, translate.KindNotFound, http.StatusNotFound, "Claude OAuth is not enabled", 0)
+// models serves GET /v1/models, GET /v1beta/models and the model lists of
+// the linked modes: the routes the caller's key may use, in the format of
+// the API the client speaks.
+func (g *Gateway) models(client clientAPI, m *mode) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		client := client
+		if _, ok := m.enabled(g, w, client.dialect); !ok {
 			return
 		}
-	}
-	chatGPT := r.URL.Path == chatGPTModelsPath
-	if chatGPT {
-		w.Header().Set("Cache-Control", "no-store")
-		if g.o.ChatGPTToken == nil {
-			g.fail(w, client.dialect, translate.KindNotFound, http.StatusNotFound, "ChatGPT Plan is not enabled", 0)
-			return
+		if client.name != upstream.DialectGemini && r.Header.Get("Anthropic-Version") != "" {
+			client = clientAnthropic
 		}
+		g.routeNames(w, r, client, m)
 	}
-	switch {
-	case r.URL.Path == "/v1beta/models":
-		client = clientGemini
-	case r.Header.Get("Anthropic-Version") != "":
-		client = clientAnthropic
-	}
+}
+
+// routeNames writes the routes that a mode has candidates for.
+func (g *Gateway) routeNames(w http.ResponseWriter, r *http.Request, client clientAPI, m *mode) {
 	p, ok := g.authenticate(w, r, client.dialect)
 	if !ok {
 		return
 	}
 	var names []string
 	var created []time.Time
-	st := g.State()
+	st, gen := g.State(), &generation{r: r, caller: p, client: client.name}
 	for _, rt := range st.Routes() {
 		if !rt.Is(routing.KindChat) || !p.Allows(rt.Name) {
 			continue
 		}
-		var cands []inference.Candidate
-		if chatGPT {
-			cands = chatGPTCandidates(st, rt, p)
-		} else if claude {
-			cands = claudeCandidates(st, rt, p)
-		} else {
-			cands = p.FilterProviders(inference.Candidates(st, rt, client.name, false))
-		}
-		if len(cands) > 0 {
+		if len(m.candidates(st, rt, gen)) > 0 {
 			names = append(names, rt.Name)
 			created = append(created, rt.CreatedAt)
 		}
