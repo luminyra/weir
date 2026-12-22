@@ -11,6 +11,7 @@ import (
 	"github.com/luminyra/cask"
 	"github.com/luminyra/disc"
 	"github.com/luminyra/disc/consul"
+	dovenats "github.com/luminyra/dove/nats"
 	"github.com/luminyra/ioc"
 	"github.com/luminyra/obs/otelcask"
 	"github.com/luminyra/obs/otelresil"
@@ -21,6 +22,8 @@ import (
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll/budget"
 	wardsdk "github.com/luminyra/ward/sdk"
+	natsgo "github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/luminyra/weir/internal/adapter/alerts"
 	"github.com/luminyra/weir/internal/adapter/catalog"
@@ -57,6 +60,12 @@ func (d directory) Close() error {
 	}
 	return d.Directory.Close()
 }
+
+// natsConn is the NATS connection, opened only when something uses NATS.
+// The container closes it after everything that uses it.
+type natsConn struct{ *natsgo.Conn }
+
+func (c natsConn) Close() error { c.Conn.Close(); return nil }
 
 // verifier checks ward access tokens; its Verifier is nil without ward.
 type verifier struct{ *ward.Verifier }
@@ -178,6 +187,18 @@ func registerAdapters(c *ioc.Container) {
 		return newClients(c.Need[*config.Config]().Gateway, c.Need[*telemetry.Instruments]()), nil
 	})
 	c.Provide(func(*ioc.Container) (instance, error) { return instance(uuid.NewV7().String()), nil })
+
+	c.Provide(func(c *ioc.Container) (natsConn, error) {
+		e := c.Need[*config.Config]().Ward.Events
+		// The gateway serves on without NATS, so it does not wait for it.
+		nc, err := dovenats.Connect(dovenats.Connection{URL: e.URL, CredsFile: e.CredsFile},
+			dovenats.ConnectOptions{Name: "weir", Logger: c.Need[*slog.Logger](), Retry: true})
+		if err != nil {
+			return natsConn{}, srv.UsageError(fmt.Errorf("ward.events: nats: %w", err))
+		}
+		return natsConn{nc}, nil
+	})
+	c.Provide(func(c *ioc.Container) (jetstream.JetStream, error) { return jetstream.New(c.Need[natsConn]().Conn) })
 
 	// ward, when it signs members in.
 	c.Provide(func(c *ioc.Container) (verifier, error) {

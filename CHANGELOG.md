@@ -92,6 +92,15 @@ UPDATE cask_migrations SET checksum = '5c6154da212e29c89e3ea9e75fb31fdacb2b71d8d
 - MCP gateway: `/mcp` offers the tools of registered Model Context Protocol servers, in revision 2026-07-28 and the three before it, to the applications they are granted to, named `<server>__<tool>`. Servers have sealed credentials, a timeout, a size limit and a rate limit, and must be public HTTPS endpoints unless `mcp.allow_private_networks` is set. Calls are logged without arguments by default. It is off until `mcp.enabled` is set, and so is each server until it is enabled. `/weir/v1/admin/mcp-servers`, `/weir/v1/admin/mcp-calls`, `weir admin mcp-servers`, `weir admin mcp-calls` and the console manage it.
 - `GET /weir/v1/admin/status` reports `mcp`, whether the MCP gateway is on.
 
+### Changed
+
+- ward's events are consumed over one NATS connection that weir opens at the start and keeps, with dove/nats's `Subscriber`, instead of a new connection each time the consumer stopped. A missing or deleted stream is logged as `fetch failed` and a new subscription as `subscribed`, in place of weir's own messages; change log alerts that match those. The durable and its subjects are the same.
+- `ward.issuer` and `ward.jwks_url` refuse URLs with user information or over 2048 bytes.
+
+### Fixed
+
+- An event of ward's whose data does not have the form of its type is dropped with a log entry instead of redelivered without end (ward/sdk).
+
 ## [0.28.0] - 2026-12-23
 
 Released as `v0.28.0`. The schema is unchanged.

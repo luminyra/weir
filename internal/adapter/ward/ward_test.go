@@ -12,11 +12,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luminyra/dove"
+	dovenats "github.com/luminyra/dove/nats"
 	"github.com/luminyra/hail"
 	"github.com/luminyra/seal"
 	userv1 "github.com/luminyra/ward/api/gen/go/ward/user/v1"
 	wardsdk "github.com/luminyra/ward/sdk"
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -36,17 +40,17 @@ func TestVerifier(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /.well-known/jwks.json", ring.Handler(time.Minute))
-	server := httptest.NewServer(mux)
-	t.Cleanup(server.Close)
-	signer, err := seal.NewSigner(seal.SignerConfig{Issuer: server.URL + "/", Keys: ring, Type: seal.AccessTokenType})
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	signer, err := seal.NewSigner(seal.SignerConfig{Issuer: ts.URL + "/", Keys: ring, Type: seal.AccessTokenType})
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := NewVerifier(wardsdk.VerifierConfig{Issuer: server.URL + "/", Apps: []string{"tools"}})
+	v, err := NewVerifier(wardsdk.VerifierConfig{Issuer: ts.URL + "/", Apps: []string{"tools"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Issuer() != server.URL {
+	if v.Issuer() != ts.URL {
 		t.Errorf("issuer %q", v.Issuer())
 	}
 	sign := func(sub, app string, extra map[string]any) string {
@@ -69,8 +73,8 @@ func TestVerifier(t *testing.T) {
 	if _, err := v.Verify(t.Context(), sign("u-1", "other", nil)); !errors.Is(err, ErrUnauthenticated) {
 		t.Errorf("another app's token: %v", err)
 	}
-	server.Close()
-	other, _ := NewVerifier(wardsdk.VerifierConfig{Issuer: server.URL, Apps: []string{"tools"}})
+	ts.Close()
+	other, _ := NewVerifier(wardsdk.VerifierConfig{Issuer: ts.URL, Apps: []string{"tools"}})
 	if _, err := other.Verify(t.Context(), sign("u-1", "tools", nil)); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("keys unavailable: %v", err)
 	}
@@ -89,8 +93,8 @@ func TestVerifierJWKSURL(t *testing.T) {
 	// while the tokens name its public URL, which does not answer.
 	mux := http.NewServeMux()
 	mux.Handle("GET /internal/keys", ring.Handler(time.Minute))
-	server := httptest.NewServer(mux)
-	t.Cleanup(server.Close)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
 	const issuer = "https://ward.invalid"
 	signer, err := seal.NewSigner(seal.SignerConfig{Issuer: issuer, Keys: ring, Type: seal.AccessTokenType})
 	if err != nil {
@@ -100,7 +104,7 @@ func TestVerifierJWKSURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := NewVerifier(wardsdk.VerifierConfig{Issuer: issuer, Apps: []string{"tools"}, JWKSURL: server.URL + "/internal/keys"})
+	v, err := NewVerifier(wardsdk.VerifierConfig{Issuer: issuer, Apps: []string{"tools"}, JWKSURL: ts.URL + "/internal/keys"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,10 +135,10 @@ func TestDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := grpc.NewServer()
-	userv1.RegisterUserServiceServer(server, users{})
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(server.Stop)
+	gs := grpc.NewServer()
+	userv1.RegisterUserServiceServer(gs, users{})
+	go func() { _ = gs.Serve(listener) }()
+	t.Cleanup(gs.Stop)
 	d, err := Dial("https://ward.test/", wardsdk.ClientConfig{Address: listener.Addr().String(), Insecure: true,
 		SecretKeys: map[string]string{"good": "sk_good", "bad": "sk_bad", "odd": "sk_odd", "down": "sk_down"}})
 	if err != nil {
@@ -194,49 +198,79 @@ func TestWebhook(t *testing.T) {
 	}
 }
 
-func TestConsumerStopsWithoutStream(t *testing.T) {
-	c := NewConsumer(EventsConfig{URL: "nats://127.0.0.1:1", Stream: "WARD_EVENTS", SubjectPrefix: "ward.events", Group: "weir"}, &sink{}, slog.New(slog.DiscardHandler))
-	c.retry = time.Millisecond
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	if err := c.Run(ctx); err != nil {
+// startNATS runs a NATS server with JetStream for the test.
+func startNATS(t *testing.T) jetstream.JetStream {
+	t.Helper()
+	s, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: server.RANDOM_PORT, JetStream: true, StoreDir: t.TempDir(), NoLog: true, NoSigs: true})
+	if err != nil {
 		t.Fatal(err)
 	}
-}
-
-// A consumer that stops, such as when NATS refuses the credentials, starts
-// over on a new connection; an error would end the gateway.
-func TestConsumerStartsOver(t *testing.T) {
-	c := NewConsumer(EventsConfig{URL: "nats://127.0.0.1:1"}, &sink{}, slog.New(slog.DiscardHandler))
-	c.retry = time.Millisecond
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	conns := map[*nats.Conn]bool{}
-	c.session = func(ctx context.Context, nc *nats.Conn) error {
-		conns[nc] = true
-		if len(conns) < 3 {
-			return errors.New("nats: connection closed")
-		}
-		cancel()
-		return nil
+	go s.Start()
+	t.Cleanup(func() { s.Shutdown(); s.WaitForShutdown() })
+	if !s.ReadyForConnections(10 * time.Second) {
+		t.Fatal("NATS did not start")
 	}
-	if err := c.Run(ctx); err != nil {
+	nc, err := nats.Connect(s.ClientURL())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(conns) != 3 {
-		t.Fatalf("%d sessions", len(conns))
+	t.Cleanup(nc.Close)
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for nc := range conns {
-		if !nc.IsClosed() {
-			t.Error("a connection was left open")
-		}
-	}
+	return js
 }
 
-func TestConsumerRefusesBadConfig(t *testing.T) {
-	c := NewConsumer(EventsConfig{URL: "nats://127.0.0.1:1", CredsFile: t.TempDir() + "/missing"}, &sink{}, slog.New(slog.DiscardHandler))
-	if err := c.Run(t.Context()); err == nil {
-		t.Fatal("missing credentials accepted")
+type channelSink chan access.ExternalUser
+
+func (s channelSink) UserChanged(_ context.Context, u access.ExternalUser) error { s <- u; return nil }
+
+// The consumer starts before ward has made its stream, hands over the user
+// events of the stream from its beginning, and drops one that does not
+// decode instead of holding on to it.
+func TestConsumer(t *testing.T) {
+	js := startNATS(t)
+	got := make(channelSink, 1)
+	c, err := NewConsumer(js, EventsConfig{Stream: "WARD_EVENTS", SubjectPrefix: "ward.events", Group: "weir"}, got, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond) // a first try without the stream
+
+	pub := dovenats.NewStreamPublisher(js, jetstream.StreamConfig{Name: "WARD_EVENTS", Subjects: []string{"ward.events.>"}})
+	for i, body := range []string{
+		`{"type":"user.updated","data":"not a user"}`,
+		`{"type":"user.updated","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools","user":{"userId":"u-1","email":"ann@example.com","disabled":true}}}`,
+	} {
+		if err := pub.Publish(t.Context(), dove.Message{ID: "evt_" + strconv.Itoa(i), Topic: "ward.events.user.updated", Payload: []byte(body)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case u := <-got:
+		if u.UserID != "u-1" || !u.Disabled {
+			t.Errorf("got %+v", u)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("no event")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := c.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stream, err := js.Stream(ctx, "WARD_EVENTS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for durable := range stream.ListConsumers(ctx).Info() {
+		if durable.NumPending != 0 || durable.NumAckPending != 0 {
+			t.Errorf("left over: %+v", durable)
+		}
 	}
 }
 

@@ -22,6 +22,7 @@ import (
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/trans"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	"github.com/luminyra/weir/internal/adapter/chatgpt"
@@ -206,7 +207,19 @@ func registerService(c *ioc.Container) {
 			ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelDebug),
 			// No ReadTimeout or WriteTimeout: they would cut streams short.
 		})
-		lifecycle.Add(srv.Serve("public", servers["public"]))
+		serve := srv.Serve("public", servers["public"])
+		if id := c.Need[*identity.Service](); id != nil && cfg.Ward.Events.URL != "" {
+			e := cfg.Ward.Events
+			consumer, err := ward.NewConsumer(c.Need[jetstream.JetStream](), ward.EventsConfig{Stream: e.Stream, SubjectPrefix: e.SubjectPrefix, Group: e.Group},
+				id, logger, oteldove.Middleware(c.Need[*telemetry.Instruments]()))
+			if err != nil {
+				return nil, srv.UsageError(fmt.Errorf("ward.events: %w", err))
+			}
+			// Stopped at once, so that an event under way takes no time from
+			// the requests that finish.
+			serve = srv.Together(serve, srv.Serve("ward-events", consumer))
+		}
+		lifecycle.Add(serve)
 		if announcer != nil {
 			lifecycle.Add(srv.Serve("announce", announcer))
 		}
@@ -295,7 +308,7 @@ func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 
 // addWorkers adds the background work: the configuration's notifications
 // and refresh, maintenance, alerts on keys about to expire, the catalog
-// sync, the quota reads, the prober, the proxy checks and ward's events.
+// sync, the quota reads, the prober and the proxy checks.
 func addWorkers(c *ioc.Container, lifecycle *srv.App, a *runtime) {
 	cfg, st := c.Need[*config.Config](), c.Need[*persistence.Store]()
 	lifecycle.Add(
@@ -334,12 +347,6 @@ func addWorkers(c *ioc.Container, lifecycle *srv.App, a *runtime) {
 	lifecycle.Add(srv.Worker("proxy-check", func(ctx context.Context) error {
 		return a.checkProxies(ctx, cfg.Proxy.CheckInterval, proxies)
 	}))
-	if id := c.Need[*identity.Service](); id != nil && cfg.Ward.Events.URL != "" {
-		e := cfg.Ward.Events
-		consumer := ward.NewConsumer(ward.EventsConfig{URL: e.URL, CredsFile: e.CredsFile, Stream: e.Stream, SubjectPrefix: e.SubjectPrefix, Group: e.Group},
-			id, c.Need[*slog.Logger](), oteldove.Middleware(c.Need[*telemetry.Instruments]()))
-		lifecycle.Add(srv.Worker("ward-events", consumer.Run))
-	}
 }
 
 // grokFlow links Grok subscriptions through the egress of the provider
