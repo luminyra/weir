@@ -4,6 +4,8 @@ import (
 	"encoding/json/jsontext"
 	"slices"
 
+	"github.com/luminyra/loom/anthropic"
+
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
@@ -111,7 +113,7 @@ func responsesTool(vendor string) func(o object, a *Ask, opts map[string]jsontex
 }
 
 // anthropicTool completes Anthropic's web_search server tool.
-func anthropicTool(o object, a *Ask, opts map[string]jsontext.Value, _ string) error {
+func anthropicTool(o object, a *Ask, opts map[string]jsontext.Value, model string) error {
 	tools, i, tool := searchTool(o, isAnthropicSearch, map[string]any{"type": "web_search_20250305", "name": "web_search"})
 	s := a.Search
 	if s.MaxUses > 0 {
@@ -128,8 +130,9 @@ func anthropicTool(o object, a *Ask, opts map[string]jsontext.Value, _ string) e
 	}
 	merge(tool, opts)
 	putTool(o, tools, i, tool)
-	// Anthropic refuses a forced tool while the model thinks.
-	if s.Required && !thinking(o) {
+	// Anthropic refuses a forced tool while the model thinks, and the newest
+	// models refuse it always.
+	if s.Required && !thinking(o) && anthropic.AcceptsForcedTool(model) {
 		name, _ := tool["name"].(string)
 		o.set("tool_choice", map[string]any{"type": "tool", "name": name})
 	}

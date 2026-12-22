@@ -11,7 +11,7 @@
 			]
 		}
 	],
-	"model": "claude-sonnet-5-5",
+	"model": "claude-sonnet-5",
 	"system": "Be brief.",
 	"tool_choice": {
 		"name": "web_search",

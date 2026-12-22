@@ -1,6 +1,7 @@
 package presets
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/luminyra/toll"
@@ -50,6 +51,36 @@ func TestBuiltIn(t *testing.T) {
 	}
 	if _, err := toll.NewCatalog(Entries(models)); err != nil {
 		t.Error(err)
+	}
+}
+
+// OpenAI charges cache writes kept for 12 hours twice what 30-minute ones cost.
+func TestLongCacheWrites(t *testing.T) {
+	models, err := Load(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, m := range models {
+		if !strings.Contains(m.Model, "gpt-6") {
+			continue
+		}
+		levels := []map[toll.Meter]toll.Rate{m.Price.Rates}
+		for _, tier := range m.Price.Tiers {
+			levels = append(levels, tier.Rates)
+		}
+		for _, st := range m.Price.ServiceTiers {
+			levels = append(levels, st.Rates)
+		}
+		for _, rates := range levels {
+			seen++
+			if short := rates[toll.CacheWrite5mTokens]; short == 0 || rates[toll.CacheWrite1hTokens] != 2*short {
+				t.Errorf("%s/%s: rates %v", m.Preset, m.Model, rates)
+			}
+		}
+	}
+	if seen == 0 {
+		t.Error("no model with cache writes")
 	}
 }
 

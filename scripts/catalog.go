@@ -354,8 +354,11 @@ func main() {
 			if pk.fix != "" {
 				m.Price = fix(m.Price, pk.fix)
 			}
-			if v.preset == "anthropic" || strings.Contains(pk.id, "anthropic.") {
-				oneHour(m.Price)
+			switch {
+			case v.preset == "anthropic" || strings.Contains(pk.id, "anthropic."):
+				longWrite(m.Price, 2)
+			case strings.Contains(pk.id, "gpt-"):
+				longWrite(m.Price, 2.5)
 			}
 			if !hasMD && !hasLL {
 				log.Printf("%s/%s: in neither catalog", v.preset, pk.id)
@@ -450,16 +453,30 @@ func read(src string) []byte {
 	return data
 }
 
-// oneHour adds Anthropic's one-hour cache write, twice the input rate,
-// where the price list leaves it out.
-func oneHour(p *toll.Price) {
+// longWrite adds the cache write with the vendor's long lifetime where the
+// price list leaves it out: Anthropic charges twice the input rate for an
+// hour, OpenAI 2.5 times for 12 hours. It does so at every level that has
+// rates of its own for input and short writes.
+func longWrite(p *toll.Price, factor float64) {
 	if p == nil {
 		return
 	}
-	if in, ok := p.Rates[toll.InputTokens]; ok {
-		if _, ok := p.Rates[toll.CacheWrite1hTokens]; !ok {
-			p.Rates[toll.CacheWrite1hTokens] = 2 * in
+	add := func(rates map[toll.Meter]toll.Rate) {
+		in, short := rates[toll.InputTokens], rates[toll.CacheWrite5mTokens]
+		if _, ok := rates[toll.CacheWrite1hTokens]; !ok && in > 0 && short > 0 {
+			rates[toll.CacheWrite1hTokens] = toll.Rate(math.Round(factor * float64(in)))
 		}
+	}
+	tiers := func(ts []toll.Tier) {
+		for _, t := range ts {
+			add(t.Rates)
+		}
+	}
+	add(p.Rates)
+	tiers(p.Tiers)
+	for _, st := range p.ServiceTiers {
+		add(st.Rates)
+		tiers(st.Tiers)
 	}
 }
 

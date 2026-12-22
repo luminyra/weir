@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.25.1] - 2026-12-22
+
+Released as `v0.25.1`. The schema is unchanged.
+
+### Fixed
+
+- OpenAI's 12-hour cache writes are charged their own rate, 2.5 times the input rate instead of 1.25 times (loom v0.7.1, toll v0.4.6). They count as `cache_write_1h_tokens`, the meter of a provider's long cache lifetime, for which the built-in GPT prices and prices synced from LiteLLM now have rates. A GPT price you entered yourself needs that rate too; without it these writes are logged as unpriced.
+- Requests translated to Claude no longer fail with status 400 for `temperature`, `top_p` or `top_k` on Claude 4.7 and later, or for a `tool_choice` that forces a call on Opus and Sonnet 5.5 and later and Fable and Mythos 5.1 and later. The sampling settings are left out, and the model chooses whether to call the tool. Requests that Claude clients send in Claude's own format are passed on unchanged.
+- A forced web search on those models no longer fails with status 400: the model decides whether to search, and `require_evidence` rejects an answer without one.
+
 ## [0.25.0] - 2026-12-22
 
 Released as `v0.25.0`. The schema is unchanged.

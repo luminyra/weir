@@ -374,7 +374,7 @@ or with weir's extension member `weir_web_search`, which every API takes and whi
 
 | Member | Means | Where the vendor takes it |
 | --- | --- | --- |
-| `force` | require a search before the answer | Responses `tool_choice`, Anthropic `tool_choice` (not while thinking), Zhipu `require_search`, DashScope `forced_search`, Qianfan `search_mode: required`, a forced first call to DeepSeek's or Kimi's search function when thinking is off |
+| `force` | require a search before the answer | Responses `tool_choice`, Anthropic `tool_choice` (not while thinking, and not on the Claude models that refuse a forced tool: Opus and Sonnet 5.5 and later, Fable and Mythos 5.1 and later; there the model decides, and `require_evidence` rejects an answer without a search), Zhipu `require_search`, DashScope `forced_search`, Qianfan `search_mode: required`, a forced first call to DeepSeek's or Kimi's search function when thinking is off |
 | `max_searches` | searches per request, 1–20 | Responses `max_tool_calls`, Anthropic `max_uses`, the loops weir runs (3 by default) |
 | `max_results` | results per search, 1–50 | Ark `limit`, Zhipu `count`, Qianfan `top_k`, DeepSeek `count`, Kimi `limit` |
 | `strategy` | a vendor's strategy or engine | DashScope `search_strategy`, Zhipu `search_engine`, Spark `search_mode`, TokenHub `search_source` |

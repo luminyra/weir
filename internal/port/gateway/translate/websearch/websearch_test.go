@@ -112,11 +112,11 @@ func TestPrepareMatchesPeakGEO(t *testing.T) {
 	t.Run("anthropic", func(t *testing.T) {
 		ad, _ := Lookup(upstream.SearchAnthropic)
 		a, body := detect(t, strings.Replace(chatAsk, `"force":true`, `"force":true,"max_searches":3`, 1), openai.Dialect)
-		up, err := loom.TranslateRequest(body, openai.Dialect, anthropic.Dialect, loom.Options{Model: "claude-sonnet-5-5"})
+		up, err := loom.TranslateRequest(body, openai.Dialect, anthropic.Dialect, loom.Options{Model: "claude-sonnet-5"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := ad.Prepare(up, a, nil, "claude-sonnet-5-5")
+		out, err := ad.Prepare(up, a, nil, "claude-sonnet-5")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -126,6 +126,15 @@ func TestPrepareMatchesPeakGEO(t *testing.T) {
 		if jsonOf(m["tools"]) != `[{"max_uses":3,"name":"web_search","type":"web_search_20250305"}]` ||
 			jsonOf(m["tool_choice"]) != `{"name":"web_search","type":"tool"}` {
 			t.Errorf("tools %v choice %v", m["tools"], m["tool_choice"])
+		}
+		// The newest models answer a forced tool with status 400.
+		if out, err = ad.Prepare(up, a, nil, "claude-sonnet-5-5"); err != nil {
+			t.Fatal(err)
+		}
+		m = nil
+		_ = json.Unmarshal(out, &m)
+		if m["tool_choice"] != nil {
+			t.Errorf("claude-sonnet-5-5: choice %v", m["tool_choice"])
 		}
 	})
 	t.Run("zhipu", func(t *testing.T) {
