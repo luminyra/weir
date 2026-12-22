@@ -398,7 +398,7 @@ Vendors bill images by the token or by the image. Price a model by one of these,
 | `image_input_tokens`, else `images` | the image tokens of the prompt, or the images sent, without the mask |
 | `input_tokens`, `output_tokens` | text tokens |
 
-A price with rates for both uses the tokens when the provider reports them. A price per image needs no token rates. Image tokens whose price has only text rates, as prices synced from LiteLLM do, are charged at the text rate and logged `unpriced`, since vendors charge more for them. OpenAI's current image models have built-in prices. Budgets reserve a generous estimate before the call: the images asked for (`n`, or Ark's `max_images`) at one token per 128 pixels of `size`, or 16,384 tokens each without one, and 6,500 tokens per image sent; the request settles at what it used.
+A price with rates for both uses the tokens when the provider reports them. A price per image needs no token rates. Image tokens whose price has only text rates, as prices synced from LiteLLM do, are charged at the text rate and logged `unpriced`, since vendors charge more for them. OpenAI's current image models have built-in prices. For SVG output OpenAI also bills the model that writes the SVG: weir adds its tokens to the text tokens and charges them at that model's own price, or logs the request `unpriced` without one; a budget does not reserve them. Budgets reserve a generous estimate before the call: the images asked for (`n`, SiliconFlow's `batch_size` or Ark's `max_images`) at one token per 128 pixels of `size`, or 16,384 tokens each without one, and 6,500 tokens per image sent; the request settles at what it used.
 
 The console's provider test and the prober test an image target with the vendor's models list, since a test image costs money; it shows that the endpoint takes the credential, not that the model works.
 
@@ -563,7 +563,7 @@ The texts are sent after the policies' masks were applied. An error, a timeout, 
 #### Limitations
 
 - Each text is checked alone. A match split between two messages or two parts of a message is not found.
-- Images, audio, files and other encoded media, token arrays, identifiers, tool names and schemas are not checked, nor is conversation state that a provider stores and the client refers to by ID. Transcripts and the results of embeddings and image APIs are not checked.
+- Images, audio, files and other encoded media, token arrays, identifiers, tool names and schemas and the member names of tool arguments are not checked, nor is conversation state that a provider stores and the client refers to by ID. Transcripts and the results of embeddings and image APIs are not checked.
 - Reasoning that a provider signed is checked in requests and can block them, but is not masked, because the provider would refuse it.
 - Detectors read ASCII digits only. Regular words, spelled-out numbers and paraphrases pass. Policies reduce accidental leaks; they do not stop someone who wants to get around them.
 - A stream whose answer is checked is rebuilt from loom's neutral form even when the client and the provider speak the same API, so members only that vendor sends, log probabilities, and choices beyond the first are lost. When a mask changed an answer that is not streamed, its log probabilities are dropped.
@@ -609,6 +609,8 @@ An MCP client is configured with the URL `https://weir.example.com/mcp` and the 
 
 ### Limitations of the MCP gateway
 
+- A server's address is no secret: the API, the console and the audit log show it whole. Put a credential in `token` or `headers`, not in the URL's query.
+- An answer whose stream the server closes to have it resumed later, as revision 2025-11-25 allows, is not resumed and counts as failed.
 - Tools only: no resources, prompts, completions, sampling, elicitation, tasks or change notifications. Clients learn of new tools when they list them again.
 - Embedded resources and resource links in a result are passed on as text that holds their JSON, and a structured result that is not an object as text.
 - A server is reached with one token or fixed headers for everybody; weir does not sign in with OAuth, and the server does not learn who called. The HTTP+SSE transport of revision 2024-11-05 and stdio servers are not supported.
