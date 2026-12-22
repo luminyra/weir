@@ -271,13 +271,9 @@ type Unavailable struct {
 // instead, so every instance sends a session to the same target and
 // credential, and only the sessions of one that leaves move. A usable
 // candidate whose id is prefer, the one whose prompt cache is warm for
-// the session, goes before any choice.
-func (h *Health) Pick(cands []Candidate, strategy routing.Strategy, tried map[string]bool, seed, prefer string, rnd func(int) int) (Candidate, bool, Unavailable) {
-	return h.PickObserved(cands, strategy, tried, seed, prefer, rnd, nil, nil)
-}
-
-// PickObserved also reports unavailable candidates it considered.
-func (h *Health) PickObserved(cands []Candidate, strategy routing.Strategy, tried map[string]bool, seed, prefer string, rnd func(int) int, loads map[uuid.UUID]CredentialLoad, unavailable func(Candidate, string)) (Candidate, bool, Unavailable) {
+// the session, goes before any choice. unavailable, when not nil, is told
+// each candidate that is not usable and why.
+func (h *Health) Pick(cands []Candidate, strategy routing.Strategy, tried map[string]bool, seed, prefer string, rnd func(int) int, loads map[uuid.UUID]CredentialLoad, unavailable func(Candidate, string)) (Candidate, bool, Unavailable) {
 	var why Unavailable
 	why.RateLimit = true
 	usable := make([]Candidate, 0, len(cands))

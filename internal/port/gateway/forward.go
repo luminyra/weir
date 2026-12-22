@@ -217,7 +217,7 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 			x.queueError = "route_queue_timeout"
 			return nil, nil
 		}
-		cand, ok, reason := g.health.PickObserved(x.cands, x.strategy, x.tried, x.seed, x.prefer, g.o.rnd, loads, func(c inference.Candidate, reason string) {
+		cand, ok, reason := g.health.Pick(x.cands, x.strategy, x.tried, x.seed, x.prefer, g.o.rnd, loads, func(c inference.Candidate, reason string) {
 			x.recordRouting(c, "skip", reason, 0)
 		})
 		if !ok {

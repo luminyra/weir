@@ -32,13 +32,13 @@ func TestProxyDownSkips(t *testing.T) {
 		t.Fatalf("behind a down proxy: %v %v %v %q", ok, until, rl, reason)
 	}
 	var skipped []string
-	got, ok, _ := r.Health().PickObserved(append(first, second...), routing.StrategyPriority, map[string]bool{}, "", "", func(int) int { return 0 }, nil,
+	got, ok, _ := r.Health().Pick(append(first, second...), routing.StrategyPriority, map[string]bool{}, "", "", func(int) int { return 0 }, nil,
 		func(c Candidate, why string) { skipped = append(skipped, c.Up.Name+":"+why) })
 	if !ok || got.Up.Name != "direct" || len(skipped) != 1 || skipped[0] != "behind:proxy_down" {
 		t.Fatalf("pick %v %v %v", got.Up.Name, ok, skipped)
 	}
 	// Only the other target left: none is usable, and not for a rate limit.
-	if _, ok, why := r.Health().Pick(first, routing.StrategyPriority, map[string]bool{}, "", "", func(int) int { return 0 }); ok || why.RateLimit {
+	if _, ok, why := r.Health().Pick(first, routing.StrategyPriority, map[string]bool{}, "", "", func(int) int { return 0 }, nil, nil); ok || why.RateLimit {
 		t.Fatalf("picked behind a down proxy, or waits as for a rate limit: %+v", why)
 	}
 	// Back up: the next snapshot takes it at once.

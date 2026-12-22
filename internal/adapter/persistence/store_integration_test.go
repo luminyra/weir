@@ -90,7 +90,7 @@ func TestMembersProjectsKeys(t *testing.T) {
 	if err := st.TouchKeys(ctx, []string{k.ID}, now); err != nil {
 		t.Fatal(err)
 	}
-	keys, err := st.KeysPage(ctx, &m.ID, page.Query{})
+	keys, err := st.ApplicationKeys(ctx, &m.ID, nil, page.Query{})
 	if err != nil || len(keys.Items) != 1 || keys.Items[0].RevokedAt == nil || keys.Items[0].LastUsedAt == nil {
 		t.Errorf("keys %+v %v", keys, err)
 	}
@@ -474,7 +474,7 @@ func TestProxiesSealed(t *testing.T) {
 	if err := st.DeleteProxy(ctx, px.ID); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("delete in use: %v", err)
 	}
-	if err := st.SetProxyCheck(ctx, px.ID, upstream.ProxyCheck{OK: true, IP: "203.0.113.7"}); err != nil {
+	if _, _, err := st.RecordProxyCheck(ctx, px.ID, upstream.ProxyCheck{OK: true, IP: "203.0.113.7"}); err != nil {
 		t.Fatal(err)
 	}
 	if back, _ := st.Proxy(ctx, px.ID); back.Check == nil || back.Check.IP != "203.0.113.7" || back.Password != "pw secret" {

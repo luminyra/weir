@@ -122,12 +122,6 @@ func (s *Store) lockProxy(ctx context.Context, id uuid.UUID) (upstream.Proxy, er
 	return s.proxyDomain(rows[0])
 }
 
-// SetProxyCheck records the result of a test, leaving updated_at alone.
-func (s *Store) SetProxyCheck(ctx context.Context, id uuid.UUID, c upstream.ProxyCheck) error {
-	_, err := s.proxies.UpdateWhere(ctx, cask.Args{"id": id}, cask.Args{"check_result": cask.JSON[upstream.ProxyCheck]{V: c}})
-	return mapErr(err)
-}
-
 // RecordProxyCheck records the result of a test, leaving updated_at
 // alone, and moves the proxy up or down by [upstream.Proxy.Observe] under
 // a row lock, so that of two instances testing at once only one sees the

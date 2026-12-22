@@ -60,11 +60,8 @@ func (s *Store) ProjectsPage(ctx context.Context, q page.Query) (page.Page[acces
 	return findPage(ctx, s.projects, nil, "name", q, plain(projectPO.domain))
 }
 
-// KeysPage lists keys, those of one member when member is not nil, newest
-// first.
-func (s *Store) KeysPage(ctx context.Context, member *uuid.UUID, q page.Query) (page.Page[access.Key], error) {
-	return s.ApplicationKeys(ctx, member, nil, q)
-}
+// ApplicationKeys lists keys, those of one member or application when member
+// or application is not nil, newest first.
 func (s *Store) ApplicationKeys(ctx context.Context, member, application *uuid.UUID, q page.Query) (page.Page[access.Key], error) {
 	filter := struct {
 		MemberID      *uuid.UUID `db:"member_id"`

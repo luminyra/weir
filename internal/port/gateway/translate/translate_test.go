@@ -85,13 +85,7 @@ func TestErrors(t *testing.T) {
 	if status != 401 || !strings.Contains(string(body), "authentication_error") {
 		t.Errorf("%d %s", status, body)
 	}
-	if StatusOf(KindNotFound) != 404 {
-		t.Error("StatusOf")
-	}
-	if IsStateful(nil) || IsLossy(nil) || IsMalformed(nil) {
-		t.Error("nil classified")
-	}
-	if out, err := RewriteModel([]byte(`{"model":"a"}`), "b"); err != nil || !strings.Contains(string(out), `"b"`) {
-		t.Errorf("%s %v", out, err)
+	if IsMalformed(nil) {
+		t.Error("nil is malformed")
 	}
 }

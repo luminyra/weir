@@ -469,9 +469,3 @@ func supported(platform string, eps map[string]Endpoint) error {
 	}
 	return nil
 }
-
-// Choose picks the endpoint to send a client dialect's request to; see
-// [upstream.Choose].
-func Choose(endpoints map[string]Endpoint, client, model string, stateful bool) (Endpoint, bool) {
-	return upstream.Choose(endpoints, client, model, stateful)
-}

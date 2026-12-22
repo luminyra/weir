@@ -16,7 +16,7 @@ func TestEjectedRouteAdvertisesRecoveryTime(t *testing.T) {
 	}
 	c := Candidate{Up: &Upstream{Name: "single"}, Target: routing.Target{Model: "strict", Weight: 1}}
 	h.Failure(c)
-	_, ok, why := h.Pick([]Candidate{c}, "", nil, "", "", nil)
+	_, ok, why := h.Pick([]Candidate{c}, "", nil, "", "", nil, nil, nil)
 	if ok || why.RateLimit || !called || why.RetryAt.Sub(now) != 10*time.Second {
 		t.Fatalf("retry hint %+v", why)
 	}

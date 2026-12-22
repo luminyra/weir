@@ -16,6 +16,7 @@ import (
 	dovenats "github.com/luminyra/dove/nats"
 	"github.com/luminyra/hail"
 	"github.com/luminyra/seal"
+	"github.com/luminyra/trans/rpc"
 	userv1 "github.com/luminyra/ward/api/gen/go/ward/user/v1"
 	wardsdk "github.com/luminyra/ward/sdk"
 	"github.com/nats-io/nats-server/v2/server"
@@ -139,8 +140,8 @@ func TestDirectory(t *testing.T) {
 	userv1.RegisterUserServiceServer(gs, users{})
 	go func() { _ = gs.Serve(listener) }()
 	t.Cleanup(gs.Stop)
-	d, err := Dial("https://ward.test/", wardsdk.ClientConfig{Address: listener.Addr().String(), Insecure: true,
-		SecretKeys: map[string]string{"good": "sk_good", "bad": "sk_bad", "odd": "sk_odd", "down": "sk_down"}})
+	d, err := Connect("https://ward.test/", wardsdk.ClientConfig{Address: listener.Addr().String(), Insecure: true,
+		SecretKeys: map[string]string{"good": "sk_good", "bad": "sk_bad", "odd": "sk_odd", "down": "sk_down"}}, rpc.ClientOptions{TrustStatus: true})
 	if err != nil {
 		t.Fatal(err)
 	}

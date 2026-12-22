@@ -79,9 +79,6 @@ func (w *UsageWriter) Record(u Usage) {
 	}
 }
 
-// Dropped returns how many records were dropped.
-func (w *UsageWriter) Dropped() int64 { return w.dropped.Load() }
-
 // Run writes records until ctx ends, then writes what is left, waiting up
 // to ten seconds.
 func (w *UsageWriter) Run(ctx context.Context) error {

@@ -40,7 +40,6 @@ const (
 	KindTooLarge       = loom.ErrorTooLarge
 	KindRateLimit      = loom.ErrorRateLimit
 	KindOverloaded     = loom.ErrorOverloaded
-	KindTimeout        = loom.ErrorTimeout
 )
 
 // For returns the dialect of a name. compat selects the conventions of
@@ -128,21 +127,8 @@ func CodedError(to Dialect, kind Kind, status int, message, code string) (int, [
 	return to.EncodeError(&loom.Error{Kind: kind, Status: status, Message: message, Code: code})
 }
 
-// StatusOf returns the usual HTTP status of an error kind.
-func StatusOf(kind Kind) int { return loom.StatusOf(kind) }
-
 // IsMalformed reports a body that is not valid JSON of the expected shape.
 func IsMalformed(err error) bool { return errors.Is(err, loom.ErrMalformed) }
-
-// IsStateful reports a request that depends on provider-side state.
-func IsStateful(err error) bool { return errors.Is(err, loom.ErrStateful) }
-
-// IsLossy reports a feature the target dialect cannot express.
-func IsLossy(err error) bool { return errors.Is(err, loom.ErrLossy) }
-
-// RewriteModel replaces the model member of a request body, for endpoints
-// that pass through without translation.
-func RewriteModel(body []byte, model string) ([]byte, error) { return loom.RewriteModel(body, model) }
 
 // Answer is a whole model response in loom's form.
 type Answer = loom.Response

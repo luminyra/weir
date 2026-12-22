@@ -77,7 +77,7 @@ func TestSpendCapRests(t *testing.T) {
 		t.Error("the other credential rests")
 	}
 	var skipped []string
-	got, ok, _ := r.Health().PickObserved(cands, routing.StrategyPriority, map[string]bool{}, "", "", func(int) int { return 0 }, nil,
+	got, ok, _ := r.Health().Pick(cands, routing.StrategyPriority, map[string]bool{}, "", "", func(int) int { return 0 }, nil,
 		func(c Candidate, why string) { skipped = append(skipped, c.Label()+":"+why) })
 	if !ok || got.Label() != "b" || len(skipped) != 1 || skipped[0] != "a:credential_spend_cap" {
 		t.Errorf("pick %v %v %v", got.Label(), ok, skipped)

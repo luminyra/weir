@@ -120,15 +120,15 @@ func TestDropWhenFull(t *testing.T) {
 	for range 5 {
 		w.Record(usageOf(""))
 	}
-	if w.Dropped() != 3 {
-		t.Errorf("dropped %d", w.Dropped())
+	if w.dropped.Load() != 3 {
+		t.Errorf("dropped %d", w.dropped.Load())
 	}
 	// A database that keeps refusing loses the oldest batch rather than
 	// growing without bound.
 	s.fail = 100
 	left := w.write(t.Context(), []Usage{usageOf(""), usageOf(""), usageOf("")})
-	if len(left) != 1 || w.Dropped() != 5 {
-		t.Errorf("left %d, dropped %d", len(left), w.Dropped())
+	if len(left) != 1 || w.dropped.Load() != 5 {
+		t.Errorf("left %d, dropped %d", len(left), w.dropped.Load())
 	}
 	left = w.write(t.Context(), left)
 	if len(left) != 1 {
@@ -201,8 +201,8 @@ func TestRefusedRecord(t *testing.T) {
 		if left := w.write(t.Context(), pending); len(left) != 0 {
 			t.Errorf("%v: %d left", at, len(left))
 		}
-		if s.count() != 100-len(at) || w.Dropped() != int64(len(at)) || len(s.touched) != 100-len(at) || slices.Contains(s.touched, "bad") {
-			t.Errorf("%v: wrote %d, dropped %d, touched %d", at, s.count(), w.Dropped(), len(s.touched))
+		if s.count() != 100-len(at) || w.dropped.Load() != int64(len(at)) || len(s.touched) != 100-len(at) || slices.Contains(s.touched, "bad") {
+			t.Errorf("%v: wrote %d, dropped %d, touched %d", at, s.count(), w.dropped.Load(), len(s.touched))
 		}
 	}
 }
@@ -223,8 +223,8 @@ func TestRefusedRecordStates(t *testing.T) {
 		bad := usageOf("b")
 		bad.RequestID = "bad"
 		left := w.write(t.Context(), []Usage{usageOf("a"), usageOf("a"), bad, usageOf("a")})
-		if len(left) != want.left || s.count() != want.wrote || w.Dropped() != int64(want.dropped) {
-			t.Errorf("%s: left %d, wrote %d, dropped %d", state, len(left), s.count(), w.Dropped())
+		if len(left) != want.left || s.count() != want.wrote || w.dropped.Load() != int64(want.dropped) {
+			t.Errorf("%s: left %d, wrote %d, dropped %d", state, len(left), s.count(), w.dropped.Load())
 		}
 	}
 	// The database goes away while a refused batch is split.
@@ -232,8 +232,8 @@ func TestRefusedRecordStates(t *testing.T) {
 	w := NewUsageWriter(s, UsageWriterConfig{Logger: quiet})
 	bad, down := usageOf("b"), usageOf("c")
 	bad.RequestID, down.RequestID = "bad", "down"
-	if left := w.write(t.Context(), []Usage{bad, usageOf("a"), down, usageOf("a")}); len(left) != 2 || left[0].ID != down.ID || s.count() != 1 || w.Dropped() != 1 {
-		t.Errorf("left %d, wrote %d, dropped %d", len(left), s.count(), w.Dropped())
+	if left := w.write(t.Context(), []Usage{bad, usageOf("a"), down, usageOf("a")}); len(left) != 2 || left[0].ID != down.ID || s.count() != 1 || w.dropped.Load() != 1 {
+		t.Errorf("left %d, wrote %d, dropped %d", len(left), s.count(), w.dropped.Load())
 	}
 }
 

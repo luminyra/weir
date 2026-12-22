@@ -3,6 +3,7 @@
 package persistence_test
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"math"
@@ -110,7 +111,8 @@ func TestUnstorableUsage(t *testing.T) {
 		t.Fatalf("dirty text: %v", err)
 	}
 
-	w := persistence.NewUsageWriter(st, persistence.UsageWriterConfig{Logger: slog.New(slog.NewTextHandler(t.Output(), nil))})
+	var log bytes.Buffer
+	w := persistence.NewUsageWriter(st, persistence.UsageWriterConfig{Logger: slog.New(slog.NewTextHandler(&log, nil))})
 	if _, err := db.Exec(ctx, "ALTER TABLE usage_logs ADD CHECK (route <> 'refused')"); err != nil {
 		t.Fatal(err)
 	}
@@ -135,8 +137,8 @@ func TestUnstorableUsage(t *testing.T) {
 			t.Errorf("%s: %d records, want %d (%v)", route, c.N, want, err)
 		}
 	}
-	if w.Dropped() != 1 {
-		t.Errorf("dropped %d", w.Dropped())
+	if n := strings.Count(log.String(), "usage record dropped"); n != 1 {
+		t.Errorf("%d records dropped:\n%s", n, log.String())
 	}
 }
 
