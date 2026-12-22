@@ -76,7 +76,7 @@ func Store(t testing.TB) (*cask.DB, *persistence.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := bs.Migrate(t.Context()); err != nil {
+	if err := bs.CreateTables(t.Context()); err != nil {
 		t.Fatalf("cannot migrate budgets: %v", err)
 	}
 	if err := alerts.Migrate(t.Context(), db.Pool()); err != nil {

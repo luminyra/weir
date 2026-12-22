@@ -34,7 +34,7 @@ func MigrateAll(ctx context.Context, db *cask.DB, st *Store) error {
 	if err != nil {
 		return err
 	}
-	if err := bs.Migrate(ctx); err != nil {
+	if err := bs.CreateTables(ctx); err != nil {
 		return fmt.Errorf("migrate budgets: %w", err)
 	}
 	if err := alerts.Migrate(ctx, db.Pool()); err != nil {
