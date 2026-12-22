@@ -30,7 +30,7 @@ func TestBudgetStatementsFollowTheRequestsSample(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer tr.Close()
+		t.Cleanup(func() { _ = tr.Close() })
 		ctx, root := tp.Tracer("test").Start(t.Context(), "request")
 		var budgets []budget.Budget
 		for _, s := range subjects {
