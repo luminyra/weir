@@ -6,6 +6,8 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/resil"
+
 	"github.com/luminyra/weir/internal/application/inference"
 )
 
@@ -75,12 +77,8 @@ func (g *Gateway) pace(ctx context.Context, c inference.Candidate, kind string, 
 	if err != nil || !ok || wait <= 0 {
 		return wait, ok, err
 	}
-	t := time.NewTimer(wait)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return wait, true, nil
-	case <-ctx.Done():
+	if !resil.Sleep(ctx, wait) {
 		return wait, false, context.Cause(ctx)
 	}
+	return wait, true, nil
 }

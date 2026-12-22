@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/luminyra/resil"
 )
 
 const adminUsage = `usage: weir admin <resource> <command> [flags]
@@ -564,10 +566,8 @@ func link(ctx context.Context, c *client, env Env, format, path string, payload 
 		payload = []byte(`{}`)
 	}
 	for {
-		select {
-		case <-ctx.Done():
+		if !resil.Sleep(ctx, wait) {
 			return ctx.Err()
-		case <-time.After(wait):
 		}
 		out, err = c.do(ctx, http.MethodPost, path+"/complete", payload)
 		if err != nil {

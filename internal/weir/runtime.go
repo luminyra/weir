@@ -338,19 +338,17 @@ func (a *runtime) listen(ctx context.Context) {
 		a.logger.Error("configuration notifications off", slog.Any("error", err))
 		return
 	}
-	backoff := time.Second
-	for ctx.Err() == nil {
-		err := a.listenOnce(ctx, dsn, func() { backoff = time.Second })
+	retry, failures := resil.Retry{Delay: time.Second, MaxDelay: time.Minute}, 0
+	for {
+		err := a.listenOnce(ctx, dsn, func() { failures = 0 })
 		if ctx.Err() != nil {
 			return
 		}
-		a.logger.Warn("configuration notifications interrupted", slog.Any("error", err), slog.Duration("retry", backoff))
-		select {
-		case <-ctx.Done():
+		failures++
+		a.logger.Warn("configuration notifications interrupted", slog.Any("error", err), slog.Duration("retry", retry.Backoff(failures)))
+		if !retry.Wait(ctx, failures) {
 			return
-		case <-time.After(backoff):
 		}
-		backoff = min(backoff*2, time.Minute)
 	}
 }
 
