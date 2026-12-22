@@ -53,6 +53,8 @@ type guardedPart struct {
 	kind   loom.EventKind
 	filter *safety.Filter
 	args   []byte
+	// signature comes after the text it signs, some of which may be held.
+	signature *loom.Event
 }
 
 type guardedEncoder struct {
@@ -118,6 +120,11 @@ func (e *guardedEncoder) encode(ev loom.Event) error {
 		}
 		p.args = append(p.args, ev.Text...)
 		return nil
+	case loom.EventSignature:
+		if p := e.part(ev.Index); p.filter != nil {
+			p.signature = &ev
+			return nil
+		}
 	case loom.EventCitation:
 		if ev.Citation != nil {
 			c := *ev.Citation
@@ -163,6 +170,11 @@ func (e *guardedEncoder) finish(index int) error {
 			if err := e.enc.Encode(loom.Event{Kind: p.kind, Index: index, Text: out}); err != nil {
 				return err
 			}
+		}
+	}
+	if p.signature != nil {
+		if err := e.enc.Encode(*p.signature); err != nil {
+			return err
 		}
 	}
 	if len(p.args) > 0 {

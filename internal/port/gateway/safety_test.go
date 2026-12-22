@@ -233,6 +233,32 @@ func TestSafetyStreamedArguments(t *testing.T) {
 	}
 }
 
+// A thinking block's signature comes after all of its text, held text
+// included, as Anthropic sends it.
+func TestSafetyStreamedSignature(t *testing.T) {
+	up := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		writeSSE(w, `data: {"type":"message_start","message":{"id":"m1","type":"message","role":"assistant","model":"up-model","content":[],"usage":{"input_tokens":10,"output_tokens":1}}}`,
+			`data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}`,
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Ask ja"}}`,
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"ne@example.com"}}`,
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"c2ln"}}`,
+			`data: {"type":"content_block_stop","index":0}`,
+			`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}`,
+			`data: {"type":"message_stop"}`)
+	})
+	mask := emailPolicy("masks", safety.ActionMask)
+	rt := newRoute("m", routing.StrategyPriority, target("a", "up-model", 0, 0))
+	rt.SafetyPolicy = &mask.ID
+	e := newEnv(t, []upstream.Provider{newProvider("a", "", map[string]string{"anthropic": up.srv.URL})}, []routing.Route{rt})
+	e.data.Safety = []safety.Policy{mask}
+	e.apply()
+	r := e.post("/v1/messages", fmt.Sprintf(messagesSSE, "m"))
+	text, sig, stop := strings.Index(r.body, "****************"), strings.Index(r.body, "signature_delta"), strings.Index(r.body, "content_block_stop")
+	if r.status != 200 || strings.Contains(r.body, "jane") || text < 0 || sig < text || stop < sig {
+		t.Errorf("text at %d, signature at %d, stop at %d: %d %s", text, sig, stop, r.status, r.body)
+	}
+}
+
 func TestSafetyWithoutAnswerCheckPassesThrough(t *testing.T) {
 	up := newFake(t, chatDeltas("jane@example.com"))
 	p := emailPolicy("requests", safety.ActionBlock)

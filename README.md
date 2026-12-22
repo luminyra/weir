@@ -564,7 +564,7 @@ The texts are sent after the policies' masks were applied. An error, a timeout, 
 
 - Each text is checked alone. A match split between two messages or two parts of a message is not found.
 - Images, audio, files and other encoded media, token arrays, identifiers, tool names and schemas and the member names of tool arguments are not checked, nor is conversation state that a provider stores and the client refers to by ID. Transcripts and the results of embeddings and image APIs are not checked.
-- Reasoning that a provider signed is checked in requests and can block them, but is not masked, because the provider would refuse it.
+- Reasoning that a provider signed is checked in requests and can block them, but is not masked, because the provider would refuse it. For the same reason a provider may refuse signed reasoning that a mask changed in an answer when the client sends it back.
 - Detectors read ASCII digits only. Regular words, spelled-out numbers and paraphrases pass. Policies reduce accidental leaks; they do not stop someone who wants to get around them.
 - A stream whose answer is checked is rebuilt from loom's neutral form even when the client and the provider speak the same API, so members only that vendor sends, log probabilities, and choices beyond the first are lost. When a mask changed an answer that is not streamed, its log probabilities are dropped.
 - Of the calls through the [MCP gateway](#mcp-gateway), the application's policy checks arguments and results; route policies and moderation do not apply.
