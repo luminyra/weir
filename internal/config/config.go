@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -27,6 +26,7 @@ import (
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll"
 	"github.com/luminyra/trans"
+	"github.com/luminyra/veto"
 
 	"github.com/luminyra/weir/internal/domain/alert"
 	"github.com/luminyra/weir/internal/domain/mcp"
@@ -303,7 +303,7 @@ func (m Moderation) Validate() error {
 		return nil
 	}
 	var errs []error
-	if u, err := url.Parse(m.URL); err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
+	if veto.URL(m.URL) != nil {
 		errs = append(errs, errors.New("safety.moderation.url: expected an HTTP or HTTPS URL"))
 	}
 	if m.Timeout <= 0 {
@@ -649,16 +649,16 @@ func (w Ward) Validate() error {
 		return nil
 	}
 	var errs []error
-	u, err := url.Parse(w.Issuer)
-	if err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Hostname()))) {
+	https := veto.HTTPS(veto.Loopback, veto.Localhost)
+	if https(w.Issuer) != nil {
 		errs = append(errs, errors.New("ward.issuer: expected an HTTPS URL, or HTTP on loopback"))
 	}
 	if w.JWKSURL != "" {
-		switch u, err := url.Parse(w.JWKSURL); {
-		case err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "":
-			errs = append(errs, errors.New("ward.jwks_url: expected an HTTP or HTTPS URL"))
-		case u.Scheme == "http" && !w.JWKS.AllowHTTP && !isLoopback(u.Hostname()):
-			errs = append(errs, errors.New("ward.jwks_url: must be HTTPS, HTTP on loopback, or set ward.jwks.allow_http"))
+		if w.JWKS.AllowHTTP {
+			https = veto.URL
+		}
+		if https(w.JWKSURL) != nil {
+			errs = append(errs, errors.New("ward.jwks_url: expected an HTTPS URL, HTTP on loopback, or any HTTP URL with ward.jwks.allow_http"))
 		}
 	}
 	if len(w.Apps) == 0 {
@@ -683,16 +683,6 @@ func (w Ward) Validate() error {
 		errs = append(errs, errors.New("ward.events: stream, group and a subject_prefix without wildcards are required"))
 	}
 	return errors.Join(errs...)
-}
-
-// isLoopback reports localhost, its subdomains, which RFC 6761 keeps on
-// loopback, and loopback addresses.
-func isLoopback(host string) bool {
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return true
-	}
-	ip, err := netip.ParseAddr(host)
-	return err == nil && ip.IsLoopback()
 }
 
 // Decode decodes a TOML configuration file strictly: unknown keys are errors.
