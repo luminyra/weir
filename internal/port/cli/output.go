@@ -56,6 +56,7 @@ var columns = map[string][]string{
 	"entries":   {"created_at", "action", "resource", "resource_id"},
 	"targets":   {"route", "provider", "model", "fallback"},
 	"endpoints": {"id", "name", "format", "url", "events", "enabled"},
+	"policies":  {"id", "name", "check_request", "check_response", "detectors", "moderation", "disabled"},
 	"presets":   {"name", "platform", "auth", "endpoints"},
 	"sources":   {"source", "models", "synced_at", "skipped", "added", "removed", "repriced", "error"},
 	"results":   {"dialect", "ok", "status", "latency_ms", "error"},

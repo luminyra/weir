@@ -36,6 +36,9 @@ const adminUsage = `usage: weir admin <resource> <command> [flags]
   alerts                                  list | get | create | update | delete, as above; test <id>;
                                           enable <id> | disable <id>: an endpoint is sent nothing
                                           until enabled (enabled=true)
+  safety-policies                         list | get | create | update | delete, as above; test <id> text=<text>
+                                          shows what a policy does with a text; assign one with
+                                          safety_policy=<id> on an app or a route, null for none
   budgets                                 list | get <subject> | set <subject> <window>=<usd>... | delete <subject>
   catalog                                 status | sync | get <model>: the synced models.dev and LiteLLM catalogs
   presets                                 the provider presets; models [<preset>] lists the built-in models
@@ -136,6 +139,20 @@ func Admin(ctx context.Context, args []string, env Env) error {
 			}
 			payload, _ = json.Marshal(map[string]bool{"enabled": verb == "enable"})
 			method, path = http.MethodPatch, base+"/"+url.PathEscape(pos[0])
+		}
+	case "safety-policies":
+		method, path, payload, err = crud(verb, base, pos, body)
+		if err != nil {
+			return err
+		}
+		if verb == "test" {
+			if len(pos) < 1 {
+				return usageErr("weir admin safety-policies test <id> text=<text>")
+			}
+			if payload, err = body(pos[1:]); err != nil {
+				return err
+			}
+			method, path = http.MethodPost, base+"/"+url.PathEscape(pos[0])+"/test"
 		}
 	case "apps", "members", "projects", "keys", "providers", "routes":
 		method, path, payload, err = crud(verb, base, pos, body)
@@ -415,7 +432,7 @@ func budgets(verb, base string, pos []string, body func([]string) ([]byte, error
 
 // stringFields are the fields whose values are strings even when they
 // look like numbers, such as price_rate=0.5.
-var stringFields = []string{"price_rate"}
+var stringFields = []string{"price_rate", "text"}
 
 // requestBody builds a JSON body from -data, -f or field=value pairs.
 func requestBody(data, file string, fields []string, stdin io.Reader) ([]byte, error) {

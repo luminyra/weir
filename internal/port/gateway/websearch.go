@@ -231,6 +231,9 @@ type searchRelay struct {
 	includeUsage bool
 	// admin says that the caller may read a provider's own error messages.
 	admin bool
+	// guard checks the answer; input is the request's estimated tokens.
+	guard *answerGuard
+	input int
 }
 
 // wantReport reports a request whose answer carries weir_web_search.
@@ -283,8 +286,8 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 			}
 			return err
 		}
+		var rep *websearch.Report
 		if sr.wantReport() {
-			var rep *websearch.Report
 			if r, err := translate.Decode(data, from); err == nil {
 				rep = websearch.NewReport(sr.pl.ad.Name, s.cand.Target.Model, r)
 				if sr.pl.ask.Raw {
@@ -294,9 +297,13 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 			if sr.missingEvidence(w, s, rep) {
 				return nil
 			}
-			if rep != nil {
-				out = websearch.Inject(out, rep)
-			}
+		}
+		out, ok, err := sr.guard.body(w, s, sr.client, out)
+		if !ok {
+			return err
+		}
+		if rep = sr.guard.report(s.ctx, rep); rep != nil {
+			out = websearch.Inject(out, rep)
 		}
 		s.status = http.StatusOK
 		writeJSON(w, http.StatusOK, out)
@@ -307,20 +314,23 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 	s.status = http.StatusOK
 	relay := &streamRelay{src: events, streamWriter: newStreamWriter(w, sr.g.o.StreamIdleTimeout), attempt: a}
 	if !sr.wantReport() {
-		u, err := translate.Stream(s.ctx, relay, from, sr.client, relay, sr.clientModel, sr.includeUsage)
+		u, err := translate.Stream(s.ctx, relay, from, sr.guard.dialect(sr.client), relay, sr.clientModel, sr.includeUsage)
 		s.usage = u
-		if err != nil {
+		if err = sr.guard.ended(s, sr.input, err); err != nil {
 			s.broke = "stream"
 		}
 		return err
 	}
 	tee := &websearch.Tee{R: relay}
 	out := &websearch.HoldDone{W: relay}
-	u, err := translate.Stream(s.ctx, tee, from, sr.client, out, sr.clientModel, sr.includeUsage)
+	u, err := translate.Stream(s.ctx, tee, from, sr.guard.dialect(sr.client), out, sr.clientModel, sr.includeUsage)
 	s.usage = u
-	if err != nil {
+	if err = sr.guard.ended(s, sr.input, err); err != nil {
 		s.broke = "stream"
 		return err
+	}
+	if s.errorKind == contentBlocked {
+		return out.Close(nil)
 	}
 	var rep *websearch.Report
 	if r, cerr := translate.Collect(bytes.NewReader(tee.Buf.Bytes()), from); cerr == nil {
@@ -329,7 +339,7 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 			rep.AddRaw(tee.Buf.Bytes())
 		}
 	}
-	return out.Close(rep)
+	return out.Close(sr.guard.report(s.ctx, rep))
 }
 
 // loop completes the tool calls of Kimi's builtin search, or runs the
@@ -471,7 +481,7 @@ func (sr *searchRelay) missingEvidence(w http.ResponseWriter, s *attemptState, r
 	}
 	_, body := translate.RenderError(sr.client, &loom.Error{Kind: loom.ErrorServer, Status: 502, Code: upstream.SearchMissing, Message: "no verifiable web search results"})
 	body = withSearchError(body, searchError{Code: upstream.SearchMissing, Adapter: sr.pl.ad.Name})
-	if rep != nil {
+	if rep = sr.guard.report(s.ctx, rep); rep != nil {
 		body = websearch.Inject(body, rep)
 	}
 	s.status, s.errorKind = http.StatusBadGateway, upstream.SearchMissing
@@ -517,7 +527,11 @@ func (sr *searchRelay) deliver(w http.ResponseWriter, s *attemptState, ans *webs
 			s.broke = "upstream_response"
 			return err
 		}
-		if rep != nil {
+		out, ok, err := sr.guard.body(w, s, sr.client, out)
+		if !ok {
+			return err
+		}
+		if rep = sr.guard.report(s.ctx, rep); rep != nil {
 			out = websearch.Inject(out, rep)
 		}
 		writeJSON(w, http.StatusOK, out)
@@ -526,13 +540,14 @@ func (sr *searchRelay) deliver(w http.ResponseWriter, s *attemptState, ans *webs
 	startStream(w)
 	sw := newStreamWriter(w, sr.g.o.StreamIdleTimeout)
 	out := &websearch.HoldDone{W: sw}
-	if err := translate.Replay(out, ans.Response, sr.client, sr.clientModel, sr.includeUsage); err != nil {
+	err := translate.Replay(out, ans.Response, sr.guard.dialect(sr.client), sr.clientModel, sr.includeUsage)
+	if err = sr.guard.ended(s, -1, err); err != nil {
 		return err
 	}
-	if rep == nil {
+	if s.errorKind == contentBlocked {
 		return out.Close(nil)
 	}
-	return out.Close(rep)
+	return out.Close(sr.guard.report(s.ctx, rep))
 }
 
 // startStream sends the headers of an event stream.

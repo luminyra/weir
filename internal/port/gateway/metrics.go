@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/domain/safety"
 	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/domain/usage"
 )
@@ -27,6 +28,7 @@ type Metrics struct {
 	probes   metric.Int64Counter
 	cools    metric.Int64Counter
 	upErrors metric.Int64Counter
+	findings metric.Int64Counter
 	disables metric.Int64Counter
 	credOffs metric.Int64Counter
 	meter    metric.Meter
@@ -74,6 +76,9 @@ func NewMetrics(mp metric.MeterProvider) (*Metrics, error) {
 		return nil, err
 	}
 	if out.upErrors, err = m.Int64Counter("weir.upstream.errors", metric.WithUnit("{error}"), metric.WithDescription("Failed upstream attempts, failed over or not, by provider, model, credential, status and kind.")); err != nil {
+		return nil, err
+	}
+	if out.findings, err = m.Int64Counter("weir.safety.findings", metric.WithUnit("{match}"), metric.WithDescription("Matches of content policies by policy, rule, stage and action.")); err != nil {
 		return nil, err
 	}
 	if out.cools, err = m.Int64Counter("weir.cooldowns", metric.WithUnit("{cooldown}"), metric.WithDescription("Targets or credentials sent to cool down, by provider, model, credential and reason.")); err != nil {
@@ -206,6 +211,14 @@ func (m *Metrics) cooldown(ctx context.Context, c inference.Candidate, reason st
 	}
 	m.cools.Add(ctx, 1, metric.WithAttributes(attribute.String("provider", c.Up.Name),
 		attribute.String("model", c.Target.Model), attribute.String("credential", credential), attribute.String("reason", reason)))
+}
+
+func (m *Metrics) safety(ctx context.Context, f safety.Finding) {
+	if m == nil {
+		return
+	}
+	m.findings.Add(ctx, int64(f.Count), metric.WithAttributes(attribute.String("policy", f.Policy), attribute.String("rule", f.Rule),
+		attribute.String("stage", f.Stage), attribute.String("action", string(f.Action))))
 }
 
 func (m *Metrics) upstreamError(ctx context.Context, c inference.Candidate, status int, kind string) {

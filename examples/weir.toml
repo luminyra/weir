@@ -69,6 +69,19 @@ interval = "24h"
 # console's when it is deployed on another origin.
 # cors_origins = ["https://console.example.com"]
 
+[safety.moderation]
+# An endpoint in the format of OpenAI's Moderations API for content
+# policies with moderation. It is off until enabled: no text is sent.
+enabled = false
+# url = "https://api.openai.com/v1/moderations"
+# Or WEIR_SAFETY_MODERATION_KEY.
+# key = "..."
+# model = "omni-moderation-latest"
+# timeout = "5s"
+# Required when enabled: "closed" refuses a request the endpoint gives no
+# verdict on, "open" lets it pass.
+# on_failure = "closed"
+
 [log]
 level = "info"
 # format = "text"

@@ -16,11 +16,30 @@ ALTER TABLE usage_logs
 	ADD COLUMN image_output_tokens BIGINT NOT NULL DEFAULT 0,
 	ADD COLUMN input_images BIGINT NOT NULL DEFAULT 0,
 	ADD COLUMN output_images BIGINT NOT NULL DEFAULT 0;
+
+CREATE TABLE safety_policies (
+	id UUID PRIMARY KEY,
+	name TEXT NOT NULL,
+	description TEXT NOT NULL DEFAULT '',
+	disabled BOOLEAN NOT NULL DEFAULT FALSE,
+	check_request BOOLEAN NOT NULL,
+	check_response BOOLEAN NOT NULL,
+	word_lists JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(word_lists) = 'array'),
+	detectors JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(detectors) = 'object'),
+	moderation TEXT NOT NULL DEFAULT '' CHECK (moderation IN ('', 'log', 'block')),
+	created_at TIMESTAMPTZ NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE UNIQUE INDEX safety_policies_name ON safety_policies (lower(name));
+ALTER TABLE applications ADD COLUMN safety_policy UUID REFERENCES safety_policies (id);
+ALTER TABLE routes ADD COLUMN safety_policy UUID REFERENCES safety_policies (id);
+ALTER TABLE usage_logs ADD COLUMN safety JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(safety) = 'array');
 ```
 
 ### Added
 
 - Image generation and edits: `POST /v1/images/generations` and `POST /v1/images/edits` (a multipart form or JSON), for routes of the new kind `image`, with failover, limits, budgets, the usage log and streamed partial images. weir asks each vendor only for the image APIs it documents. Images are priced by the new meters `image_input_tokens` and `image_output_tokens`, or per image by `images` and `output_images`; OpenAI's current image models have built-in prices. `weir usage` and the console show images.
+- Content safety: policies, assigned to applications and routes, that check the text of requests and answers against word lists and detectors of emails, phone numbers, Chinese ID numbers, bank cards and API keys, and log, mask or block a match, in streams too. The usage log records what was found, never the text. `[safety.moderation]` optionally sends requests to an endpoint in OpenAI's moderations format; it is off by default. `/weir/v1/admin/safety-policies`, `weir admin safety-policies` and the console manage them.
 
 ## [0.28.0] - 2026-12-23
 

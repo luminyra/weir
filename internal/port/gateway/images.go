@@ -74,6 +74,7 @@ func (g *Gateway) image(edit bool) http.HandlerFunc {
 
 		var up *upload
 		var req imageRequest
+		var body []byte
 		var fields map[string]jsontext.Value
 		media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if edit && media == "multipart/form-data" {
@@ -91,8 +92,8 @@ func (g *Gateway) image(edit bool) http.HandlerFunc {
 			defer up.Close()
 			req = formImageRequest(up)
 		} else {
-			body, status := g.readBody(w, r, d)
-			if status != 0 {
+			var status int
+			if body, status = g.readBody(w, r, d); status != 0 {
 				rec.Status = status
 				return
 			}
@@ -107,6 +108,23 @@ func (g *Gateway) image(edit bool) http.HandlerFunc {
 		adm, ok := g.admitRoute(ctx, w, r, d, call, span, req.model, api.kind, upstream.DialectOpenAI, api.op, &metricRoute)
 		if !ok {
 			return
+		}
+		policies, ok := g.contentPolicies(w, d, adm.st, call.Caller, adm.rt, rec)
+		if !ok {
+			return
+		}
+		switch {
+		case policies == nil:
+		case up != nil:
+			if !policies.checkFields(ctx, w, d, up.fields) {
+				return
+			}
+		default:
+			if body, ok = policies.checkBody(ctx, w, d, body); !ok {
+				return
+			}
+			fields = nil
+			_ = json.Unmarshal(body, &fields) // checked above
 		}
 		hold := req.hold()
 		x := &exchange{g: g, w: w, r: r, span: span, call: call, st: adm.st, route: adm.rt, start: rec.CreatedAt, begin: begin, model: req.model,

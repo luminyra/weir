@@ -26,6 +26,7 @@ import (
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	"github.com/luminyra/weir/internal/adapter/chatgpt"
 	"github.com/luminyra/weir/internal/adapter/claude"
+	"github.com/luminyra/weir/internal/adapter/moderation"
 	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/adapter/provider"
@@ -98,6 +99,11 @@ func registerService(c *ioc.Container) {
 			Cooldowns: st, CredentialSlots: st, CredentialPacer: st, CallerSlots: st, CacheTTL: g.CacheTTL, Counters: a.counters,
 			Disabler: services.Providers, LimiterConfig: c.Need[*otelresil.Metrics]().SharedLimiterConfig,
 			SaveQuota: st.SaveQuota, QuotaRead: services.Watch.QuotaRead,
+		}
+		if m := cfg.Safety.Moderation; m.Enabled {
+			opts.Moderator = moderation.New(moderation.Config{URL: m.URL, Key: m.Key, Model: m.Model, Timeout: m.Timeout,
+				Transport: ins.HTTPTransport(http.DefaultTransport.(*http.Transport).Clone())})
+			opts.ModerationFailOpen = m.OnFailure == config.FailOpen
 		}
 		if t := c.Need[tracker](); t.Tracker != nil {
 			opts.Budget = t.Tracker

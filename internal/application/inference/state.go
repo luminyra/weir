@@ -7,8 +7,10 @@ import (
 	"strings"
 	"uuid"
 
+	appsafety "github.com/luminyra/weir/internal/application/safety"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/routing"
+	"github.com/luminyra/weir/internal/domain/safety"
 	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
@@ -22,6 +24,8 @@ type Data struct {
 	Providers []upstream.Provider
 	Routes    []routing.Route
 	Models    []routing.Model
+	// Safety are the content policies that applications and routes name.
+	Safety []safety.Policy
 }
 
 // Upstream is a provider ready to send to.
@@ -42,6 +46,8 @@ type State struct {
 	routeList []*routing.Route
 	members   map[uuid.UUID]access.Member
 	projects  map[uuid.UUID]access.Project
+
+	safety map[uuid.UUID]*appsafety.Engine
 
 	models map[string]routing.Model // the admin's model settings, by lower-case name
 	// Problems lists configuration that the gateway ignores, such as a
@@ -64,7 +70,18 @@ func Build(d Data, r Resolver, clients Clients) *State {
 		members:   map[uuid.UUID]access.Member{},
 		projects:  map[uuid.UUID]access.Project{},
 
+		safety: map[uuid.UUID]*appsafety.Engine{},
+
 		models: map[string]routing.Model{},
+	}
+	for _, p := range d.Safety {
+		e, err := appsafety.Compile(p)
+		if err != nil {
+			// What uses it is refused, not served unchecked.
+			s.Problems = append(s.Problems, fmt.Sprintf("content policy %s: %v; requests under it are refused", p.Name, err))
+			continue
+		}
+		s.safety[p.ID] = e
 	}
 	for _, m := range d.Models {
 		s.models[strings.ToLower(m.Name)] = m
@@ -186,6 +203,44 @@ func (s *State) Leaves(rt *routing.Route) []routing.Target {
 
 // Routes returns the routes by name.
 func (s *State) Routes() []*routing.Route { return s.routeList }
+
+// Policies returns the content policies of an application's requests to a
+// route, which may be nil: the application's, the route's and those of the routes nested in
+// it, each once. It returns false when one of them cannot be applied.
+func (s *State) Policies(application *uuid.UUID, rt *routing.Route) ([]*appsafety.Engine, bool) {
+	var out []*appsafety.Engine
+	ok := true
+	seen := map[uuid.UUID]bool{}
+	add := func(id *uuid.UUID) {
+		if id == nil || seen[*id] {
+			return
+		}
+		seen[*id] = true
+		e := s.safety[*id]
+		if e == nil {
+			ok = false
+			return
+		}
+		out = append(out, e)
+	}
+	add(application)
+	var walk func(rt *routing.Route, depth int)
+	walk = func(rt *routing.Route, depth int) {
+		add(rt.SafetyPolicy)
+		for _, t := range rt.Targets {
+			if t.Route == "" || depth >= routing.MaxNesting {
+				continue
+			}
+			if inner := s.routes[strings.ToLower(t.Route)]; inner != nil {
+				walk(inner, depth+1)
+			}
+		}
+	}
+	if rt != nil {
+		walk(rt, 0)
+	}
+	return out, ok
+}
 
 // Member returns a member by ID.
 func (s *State) Member(id uuid.UUID) (access.Member, bool) {

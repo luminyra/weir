@@ -16,6 +16,7 @@ import (
 	"github.com/luminyra/toll"
 
 	"github.com/luminyra/weir/internal/application/reports"
+	"github.com/luminyra/weir/internal/domain/safety"
 	"github.com/luminyra/weir/internal/domain/usage"
 )
 
@@ -42,6 +43,7 @@ type usageColumns struct {
 	ErrorKind         string               `db:"error_kind"`
 	Attempts          int                  `db:"attempts"`
 	RoutingEvents     []usage.RoutingEvent `db:"-"`
+	Safety            []safety.Finding     `db:"-"`
 	InputTokens       int64                `db:"input_tokens"`
 	CacheReadTokens   int64                `db:"cache_read_tokens"`
 	CacheWrite5m      int64                `db:"cache_write_5m_tokens"`
@@ -67,12 +69,14 @@ type usageColumns struct {
 
 type usagePO struct {
 	usageColumns
-	Events cask.JSON[[]usage.RoutingEvent] `db:"routing_events"`
+	Events   cask.JSON[[]usage.RoutingEvent] `db:"routing_events"`
+	Findings cask.JSON[[]safety.Finding]     `db:"safety"`
 }
 
 func (po usagePO) domain() Usage {
 	r := Usage(po.usageColumns)
 	r.RoutingEvents = po.Events.V
+	r.Safety = po.Findings.V
 	return r
 }
 
@@ -84,7 +88,7 @@ func (s *Store) InsertUsage(ctx context.Context, records []Usage) error {
 	rows := make([]usagePO, len(records))
 	for i, u := range records {
 		u = cleanUsage(u)
-		rows[i] = usagePO{usageColumns: usageColumns(u), Events: cask.JSON[[]usage.RoutingEvent]{V: u.RoutingEvents}}
+		rows[i] = usagePO{usageColumns: usageColumns(u), Events: cask.JSON[[]usage.RoutingEvent]{V: u.RoutingEvents}, Findings: cask.JSON[[]safety.Finding]{V: u.Safety}}
 		rows[i].CreatedAt = u.CreatedAt.UTC()
 	}
 	return s.usage.InsertAll(ctx, rows)
@@ -111,6 +115,9 @@ func cleanUsage(u Usage) Usage {
 		for _, s := range []*string{&e.Action, &e.Reason, &e.Provider, &e.Credential, &e.Model} {
 			*s = cleanText(*s)
 		}
+	}
+	if u.Safety == nil {
+		u.Safety = []safety.Finding{}
 	}
 	return u
 }
@@ -231,8 +238,12 @@ func (s *Store) SummarizeUsage(ctx context.Context, q reports.UsageQuery) ([]rep
 	return s.db.List[reports.UsageRow](ctx, query, args)
 }
 
-// isForeignKey reports a PostgreSQL foreign key violation.
-func isForeignKey(err error) bool { return sqlState(err) == "23503" }
+// isForeignKey reports a PostgreSQL foreign key violation; from version 18
+// on, ON DELETE RESTRICT has a state of its own.
+func isForeignKey(err error) bool {
+	state := sqlState(err)
+	return state == "23503" || state == "23001"
+}
 
 // sqlState is the SQLSTATE of a PostgreSQL error, or empty.
 func sqlState(err error) string {

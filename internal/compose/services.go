@@ -26,6 +26,7 @@ import (
 	"github.com/luminyra/weir/internal/application/providers"
 	"github.com/luminyra/weir/internal/application/reports"
 	"github.com/luminyra/weir/internal/application/routes"
+	"github.com/luminyra/weir/internal/application/safety"
 	"github.com/luminyra/weir/internal/port/admin"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
@@ -60,6 +61,8 @@ type Deps struct {
 	// Clients returns the HTTP client for a proxy URL, for provider
 	// tests; nil uses each provider's running client.
 	Clients func(proxy string) (*http.Client, error)
+	// Moderation is set when the configuration has a moderation endpoint.
+	Moderation bool
 	// Alerts configures the alert jobs and the catalog alert.
 	Alerts AlertSettings
 }
@@ -87,6 +90,7 @@ type Services struct {
 	Routes      *routes.Service
 	Budgets     *budgets.Service
 	Alerts      *alerting.Endpoints
+	Safety      *safety.Policies
 	Watch       *alerting.Watch
 	Reports     *reports.Service
 }
@@ -114,6 +118,7 @@ func NewServices(d Deps) *Services {
 	}
 	s.Budgets = &budgets.Service{Repo: st, Directory: s.Members, Changes: s.Changes, Layers: layers}
 	s.Alerts = &alerting.Endpoints{Repo: st, Sender: sender, Changes: s.Changes, Layers: layers}
+	s.Safety = &safety.Policies{Repo: st, Moderation: d.Moderation, Changes: s.Changes, Layers: layers}
 	s.Watch = &alerting.Watch{Repo: st, Sender: sender, Levels: d.Alerts.Levels, Location: d.Alerts.Location,
 		KeyExpiryWarning: d.Alerts.KeyExpiryWarning, QuotaThreshold: d.Alerts.QuotaThreshold, Logger: d.Logger}
 	s.Reports = &reports.Service{Repo: st, Operations: st, Directory: s.Members, Budgets: d.Tracker != nil}
@@ -151,5 +156,5 @@ func (s *Services) Bind(gw *gateway.Gateway, quota providers.QuotaReader) *Servi
 // Admin returns the services the admin API calls.
 func (s *Services) Admin() admin.Services {
 	return admin.Services{AppCommands: s.AppCommands, AppQueries: s.AppQueries, Keys: s.Keys, Members: s.Members,
-		Providers: s.Providers, Routes: s.Routes, Budgets: s.Budgets, Alerts: s.Alerts, Reports: s.Reports}
+		Providers: s.Providers, Routes: s.Routes, Budgets: s.Budgets, Alerts: s.Alerts, Safety: s.Safety, Reports: s.Reports}
 }

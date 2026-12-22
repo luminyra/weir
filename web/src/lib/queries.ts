@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 
-import { type Alert, type Application, api, type Budget, enc, type Key, listAll, type Member, type Model, type Preset, type PresetModel, type Project, type Provider, type Proxy, type Route, type Summary, type TargetStatus, type UsageRecord } from "@/lib/api";
+import { type Alert, type Application, api, type Budget, enc, type Key, listAll, type Member, type Model, type Preset, type PresetModel, type Project, type Provider, type Proxy, type Route, type SafetyPolicy, type Summary, type TargetStatus, type UsageRecord } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
 // The lists several pages share, read whole and cached under one key each
@@ -51,6 +51,11 @@ export const proxiesQuery = queryOptions({
 export const alertsQuery = queryOptions({
   queryKey: qk.alerts(),
   queryFn: () => listAll<Alert>("/weir/v1/admin/alerts", "endpoints"),
+});
+
+export const policiesQuery = queryOptions({
+  queryKey: qk.policies(),
+  queryFn: () => listAll<SafetyPolicy>("/weir/v1/admin/safety-policies", "policies"),
 });
 
 export const modelsQuery = queryOptions({

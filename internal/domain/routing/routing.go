@@ -94,9 +94,12 @@ type Route struct {
 	Rewrite []rewrite.Rule `json:"rewrite,omitempty"`
 	// WebSearch, when set, overrides the web search mode of the route's
 	// providers for requests to the route: native, off or reject.
-	WebSearch string    `json:"web_search,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	WebSearch string `json:"web_search,omitempty"`
+	// SafetyPolicy is the content policy of the route's requests, by ID,
+	// which applies besides the application's; nil for none.
+	SafetyPolicy *uuid.UUID `json:"safety_policy,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 // Stickiness is how a route keeps a client session on one target.

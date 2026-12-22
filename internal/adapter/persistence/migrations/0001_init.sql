@@ -41,6 +41,24 @@ CREATE TABLE projects (
 CREATE UNIQUE INDEX projects_name ON projects (lower(name));
 CREATE UNIQUE INDEX projects_ward ON projects (ward_organization_id) WHERE ward_organization_id <> '';
 
+-- Content policies: what weir looks for in the text of requests and
+-- responses, by word lists, built-in detectors and the moderation
+-- endpoint, and whether it logs, masks or blocks it.
+CREATE TABLE safety_policies (
+	id UUID PRIMARY KEY,
+	name TEXT NOT NULL,
+	description TEXT NOT NULL DEFAULT '',
+	disabled BOOLEAN NOT NULL DEFAULT FALSE,
+	check_request BOOLEAN NOT NULL,
+	check_response BOOLEAN NOT NULL,
+	word_lists JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(word_lists) = 'array'),
+	detectors JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(detectors) = 'object'),
+	moderation TEXT NOT NULL DEFAULT '' CHECK (moderation IN ('', 'log', 'block')),
+	created_at TIMESTAMPTZ NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE UNIQUE INDEX safety_policies_name ON safety_policies (lower(name));
+
 -- Applications that keys belong to, some of them ward apps.
 CREATE TABLE applications (
 	id UUID PRIMARY KEY,
@@ -50,6 +68,8 @@ CREATE TABLE applications (
 	-- The providers the application's keys may reach, by ID; ["*"] for all.
 	allowed_providers JSONB NOT NULL DEFAULT '["*"]' CHECK (jsonb_typeof(allowed_providers) = 'array'),
 	max_concurrency INTEGER NOT NULL DEFAULT 0 CHECK (max_concurrency >= 0),
+	-- The content policy of the application's requests; NULL for none.
+	safety_policy UUID REFERENCES safety_policies (id),
 	ward_issuer TEXT NOT NULL DEFAULT '',
 	ward_app_id TEXT NOT NULL DEFAULT '',
 	revision BIGINT NOT NULL DEFAULT 0,
@@ -205,6 +225,8 @@ CREATE TABLE routes (
 	queue_wait_ms INTEGER NOT NULL DEFAULT 0 CHECK (queue_wait_ms BETWEEN 0 AND 600000),
 	-- A route's override of its providers' web search mode.
 	web_search TEXT NOT NULL DEFAULT '' CHECK (web_search IN ('', 'native', 'off', 'reject')),
+	-- The content policy of the route's requests, besides the application's.
+	safety_policy UUID REFERENCES safety_policies (id),
 	created_at TIMESTAMPTZ NOT NULL,
 	updated_at TIMESTAMPTZ NOT NULL,
 	CHECK ((queue_limit = 0) = (queue_wait_ms = 0))
@@ -291,6 +313,9 @@ CREATE TABLE usage_logs (
 	user_agent TEXT NOT NULL DEFAULT '',
 	-- The targets skipped or retried on the way to the one that served.
 	routing_events JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(routing_events) = 'array'),
+	-- What content policies found: policy, rule, stage, action and count,
+	-- never the text.
+	safety JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(safety) = 'array'),
 	PRIMARY KEY (created_at, id)
 ) PARTITION BY RANGE (created_at);
 CREATE TABLE usage_logs_default PARTITION OF usage_logs DEFAULT;

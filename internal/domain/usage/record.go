@@ -6,6 +6,8 @@ import (
 	"uuid"
 
 	"github.com/luminyra/toll"
+
+	"github.com/luminyra/weir/internal/domain/safety"
 )
 
 // Record is one request's record.
@@ -34,12 +36,14 @@ type Record struct {
 	ErrorKind       string         `json:"error_kind,omitempty"`
 	Attempts        int            `json:"attempts"`
 	RoutingEvents   []RoutingEvent `json:"routing_events,omitempty"`
-	InputTokens     int64          `json:"input_tokens"`
-	CacheReadTokens int64          `json:"cache_read_tokens"`
-	CacheWrite5m    int64          `json:"cache_write_5m_tokens"`
-	CacheWrite1h    int64          `json:"cache_write_1h_tokens"`
-	OutputTokens    int64          `json:"output_tokens"`
-	ReasoningTokens int64          `json:"reasoning_tokens"`
+	// Safety is what content policies found, without the text.
+	Safety          []safety.Finding `json:"safety,omitempty"`
+	InputTokens     int64            `json:"input_tokens"`
+	CacheReadTokens int64            `json:"cache_read_tokens"`
+	CacheWrite5m    int64            `json:"cache_write_5m_tokens"`
+	CacheWrite1h    int64            `json:"cache_write_1h_tokens"`
+	OutputTokens    int64            `json:"output_tokens"`
+	ReasoningTokens int64            `json:"reasoning_tokens"`
 	// AudioInputTokens and AudioOutputTokens are the audio tokens of a
 	// speech request whose provider counts them, apart from the text
 	// tokens in InputTokens and OutputTokens.

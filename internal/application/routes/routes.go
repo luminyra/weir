@@ -252,5 +252,5 @@ func (s *Service) Delete(ctx context.Context, actor access.Actor, ref string) er
 
 // routeDetail is the audit detail of a route written.
 func routeDetail(rt routing.Route) map[string]any {
-	return map[string]any{"name": rt.Name, "targets": len(rt.Targets), "strategy": rt.Strategy, "queue_limit": rt.QueueLimit, "queue_wait_ms": rt.QueueWaitMillis}
+	return map[string]any{"name": rt.Name, "targets": len(rt.Targets), "strategy": rt.Strategy, "queue_limit": rt.QueueLimit, "queue_wait_ms": rt.QueueWaitMillis, "safety_policy": rt.SafetyPolicy}
 }

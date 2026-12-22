@@ -39,6 +39,7 @@ type Store struct {
 	audit        *cask.Table[auditPO]
 	alerts       *cask.Table[alertEndpointPO]
 	proxies      *cask.Table[proxyPO]
+	safety       *cask.Table[safetyPolicyPO]
 
 	// refreshing holds a lock per OAuth credential being refreshed, so
 	// that the requests of one instance wait for one refresh instead of
@@ -63,6 +64,7 @@ func New(db *cask.DB, keys *safe.Keyring) *Store {
 		audit:        db.Table[auditPO]("audit_log"),
 		alerts:       db.Table[alertEndpointPO]("alert_endpoints"),
 		proxies:      db.Table[proxyPO]("proxies"),
+		safety:       db.Table[safetyPolicyPO]("safety_policies"),
 	}
 }
 

@@ -14,6 +14,7 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 - balances and plan allowance windows read from the vendors' usage endpoints, subscription windows (ChatGPT through Codex, Grok, GLM Coding Plan, Kimi Code, MiniMax), new-api and sub2api relays or any relay's through JSON paths, and balances an admin sets for vendors that tell none, so that a spent credential rests until its window renews, low balances alert, and Prometheus gauges and alert rules watch them;
 - spending limits per application, key, member and project, by day, week, month or a rolling window, reserved before a request and settled at its real cost ([toll](https://github.com/luminyra/toll)), and requests and tokens per minute per key;
 - shared concurrency limits per application, member and key, with the rejecting scope shown in recent requests;
+- opt-in [content safety](#content-safety) policies per application or route that log, mask or block listed words, personal data and secrets in requests and answers, streamed ones included;
 - a usage log of every request with tokens, cost and latency, and Prometheus metrics;
 - an admin HTTP/JSON API, a command line and a [web console](#web-console), with weir's own members and admin keys or with [ward](https://github.com/luminyra/ward) signing members in.
 
@@ -99,7 +100,7 @@ The web console is a single-page application in [web/](web), built and deployed 
 
 Password login requires a same-origin HTTPS console and API. Each client address may try 20 logins a minute, and 6 for one name; an IPv6 client counts by its /64. There is no limit across clients, so failed logins from elsewhere never lock an admin out; at most two password checks run at once. Behind a reverse proxy, list it in `trusted_proxies` so that the limits count the client rather than the proxy. Changing one's own password allows 6 tries of the current one a minute. A secure HttpOnly cookie holds a random session identifier. Sessions last up to 12 hours, or 30 days with Remember enabled. Signing out revokes the current session. Resetting the password or editing the member invalidates previous sessions. Keep using scoped keys for model API calls.
 
-An admin key manages the whole gateway: an overview of the last 7, 30 or 90 days that opens with what needs attention and a flow of requests from applications through routes to the providers that served them, then charts of requests and failures, cost, cost by model and latency, usage by any dimension charted by day with the recent requests, providers and their credential pools, quotas, traffic and test requests, routes with their live status and traffic, capacity and routing events, the built-in models and your prices, members, keys, applications, projects, budgets, alert endpoints and the audit log. Any other member sees their own keys, budgets and usage, and makes keys for themselves unless they signed in with a key. The token stays in the tab's session storage unless you ask the console to remember it on that device.
+An admin key manages the whole gateway: an overview of the last 7, 30 or 90 days that opens with what needs attention and a flow of requests from applications through routes to the providers that served them, then charts of requests and failures, cost, cost by model and latency, usage by any dimension charted by day with the recent requests, providers and their credential pools, quotas, traffic and test requests, routes with their live status and traffic, capacity and routing events, the built-in models and your prices, members, keys, applications, projects, budgets, content policies, alert endpoints and the audit log. Any other member sees their own keys, budgets and usage, and makes keys for themselves unless they signed in with a key. The token stays in the tab's session storage unless you ask the console to remember it on that device.
 
 For key and Ward login the console calls the [admin API](#admin-api) with the credential in the `Authorization` header. Settings without a form of their own are edited as JSON. `config.json` beside its `index.html` names the weir it calls, `{"server": "https://weir.example.com"}`; without it the console calls its own origin, as when one reverse proxy serves the console and weir's `/weir/v1/`. A console on another origin needs that origin in `admin.cors_origins`. [web/README.md](web/README.md) covers building, configuring and the headers to serve it with. It is in English and Chinese, follows the system's light or dark scheme unless you pick one from the user menu, has a search (Ctrl K or ⌘K) that jumps to any page, provider or route, and works with a keyboard and a screen reader. It is built from open-source parts: [shadcn/ui](https://ui.shadcn.com) components on [Base UI](https://base-ui.com) in a [shadcn-admin](https://github.com/satnaing/shadcn-admin) layout with its own palette from weir's cover and IBM Plex Sans, [TanStack](https://tanstack.com) Router, Query and Table, forms in react-hook-form and zod, text in i18next, and charts on [Recharts](https://recharts.org) with a color palette checked for color-vision deficiency in both schemes.
 
@@ -164,6 +165,9 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `quota.refresh` | `10m` | how often a credential is read when its quota sets no `interval` |
 | `quota.timeout` | `30s` | time one read may take |
 | `quota.disabled` | `false` | read quotas only with `weir admin providers quota NAME refresh` |
+| `safety.moderation.enabled` | `false` | let content policies ask a moderation endpoint about requests (see [Moderation endpoint](#moderation-endpoint)); when off nothing is sent and the other keys are not checked |
+| `safety.moderation.url`, `key`, `model`, `timeout` | OpenAI's, none, `omni-moderation-latest`, `5s` | the endpoint's whole URL, its bearer token, the model to name, and the time all calls about one request may take |
+| `safety.moderation.on_failure` | required when enabled | `closed` refuses a request the endpoint gives no verdict on, `open` lets it pass |
 | `proxy.check_interval` | `30s` | how often the instance holding the proxy check lease tests each pool proxy; at least `5s` (see [Proxies](#proxies)) |
 | `ward.issuer` | | ward's issuer URL; set, ward signs weir's members in (see [Members and ward](#members-and-ward)); empty runs weir standalone |
 | `ward.apps` | | the ward apps whose access tokens weir takes, the `aud` of the tokens |
@@ -500,6 +504,65 @@ A request with `weir_web_search` or a raw header also gets the report `weir_web_
 Vendors that take the standard tool (`responses`, `ark`, `xai`, `anthropic`, `openai`) stream as they answer, translated event by event. The others answer weir whole, in one or several calls, and weir replays the answer to a streaming client as its API's events, so their streams start when the answer is complete. A same-API request without `weir_web_search` to such a vendor's own endpoint passes through as it came, as every request does.
 
 **Usage and prices.** Each search is counted in the usage log's `web_search_calls` (also in `/admin/usage` rows) and priced at the model's `web_search_calls` rate, from Responses' `web_search_call` items, Anthropic's `usage.server_tool_use.web_search_requests`, DashScope's `usage.plugins.search.count`, the calls of a loop, or one per answer for vendors that report sources without a count. A model priced without that rate is recorded `unpriced` when it searched. A budget reserves `max_searches`, or three, searches.
+
+### Content safety
+
+A content policy says what weir looks for in the text of requests and answers and what it does with a match. No policy exists or applies until an admin makes one and assigns it:
+
+```sh
+weir admin safety-policies create -data '{
+  "name": "customer-data",
+  "check_request": true, "check_response": true,
+  "word_lists": [{"name": "projects", "action": "block", "words": ["Project Heron", "苍鹭计划"], "allow": ["heron island"]}],
+  "detectors": {"email": "mask", "china_id": "mask", "bank_card": "mask", "phone": "log", "api_key": "block"}
+}'
+weir admin safety-policies test customer-data text='write to jo@example.com'   # what it would do
+weir admin apps update editor safety_policy=<policy-id>                        # and null takes it off
+weir admin routes update sonnet safety_policy=<policy-id>
+```
+
+A request is checked by the policy of its application, the policy of the route it asks for, and those of the [nested routes](#nested-routes) that route can reach. All of them apply, and the strictest action wins. When a policy cannot be loaded or compiled, its requests get status 503 rather than pass unchecked. A policy in use cannot be deleted; `disabled` stops it for everyone it is assigned to.
+
+| Action | Does |
+| --- | --- |
+| `log` | records the match and changes nothing |
+| `mask` | replaces each character of the match with `*` |
+| `block` | refuses the request with status 400 and the code `content_blocked` before anything is sent upstream or charged, or withholds the answer |
+
+**Word lists** are matched by [comb](https://github.com/luminyra/comb), which ignores case, full-width forms and the characters people put between letters to dodge a filter. `whole_words` leaves out a match inside a longer word, and `allow` one inside an allowed word. A policy holds up to 16 lists and 10,000 words of up to 64 characters.
+
+**Detectors**: `email`; `phone` (Chinese mobile and landline numbers, North American numbers with separators, international numbers with a plus sign); `china_id` (18 characters with a valid region, birth date and check character); `bank_card` (14 to 19 digits with a valid Luhn digit); `api_key` (keys with a well-known prefix such as `sk-`, `AKIA` or `ghp_`, JSON Web Tokens and PEM private keys). They look at the form only and do not know whether a number is in use.
+
+**What is checked.** In requests: messages, instructions, prompts, tool call arguments and tool results of the text generation APIs, embedding and rerank texts, speech input, and image and transcription prompts. In answers: text, reasoning, refusals and tool call arguments of the text generation APIs. A log-only policy leaves bodies as they came.
+
+**Streams.** weir releases text as soon as no match can still begin in it, so a match split across any number of chunks is found. It holds back the end of the text: a run of characters that may become an address, number or key, an unfinished PEM private key, and as many characters as twice the longest listed word. It never holds more than 16 KiB of one text; a longer candidate is released as it is. Tool call arguments are held until the call is complete and then checked as JSON. Whatever is held is released when its part of the answer ends. When a policy blocks a stream, the text before the match may have been sent already. Nothing held is sent, weir stops reading from the provider, and the stream ends with the client API's error event (`content_blocked`, or `invalid_prompt` in the Responses API, whose event has a fixed set of codes). The HTTP status was already 200.
+
+**Usage.** A refused request costs nothing. A withheld answer is charged, as the provider produced it; when a stream is stopped before the provider reported its usage, weir estimates it from the request and the text received. The usage record's `safety` lists each finding as `policy`, `rule`, `stage`, `action` and `count`, and its error kind is `content_blocked`. The same is logged and counted in `weir_safety_findings_total`. The text that matched is never written to the usage log, the logs, traces, the audit log or error messages.
+
+#### Moderation endpoint
+
+A policy with `"moderation": "log"` or `"block"` also sends the texts of a request to one endpoint in the format of [OpenAI's Moderations API](https://developers.openai.com/api/reference/resources/moderations/methods/create). It needs `[safety.moderation]` with `enabled = true` in the configuration:
+
+```toml
+[safety.moderation]
+enabled = true
+url = "https://api.openai.com/v1/moderations"
+key = "..."
+model = "omni-moderation-latest"
+on_failure = "closed"   # or "open"; there is no default
+```
+
+The texts are sent after the policies' masks were applied. An error, a timeout, a redirect or an answer without a verdict on every text counts as a failure. With `closed` a policy that blocks refuses the request with status 503 and the error kind `moderation_unavailable`; with `open` it passes, with a finding whose action is `skipped`. A policy that only logs never refuses a request. weir logs the names of flagged categories, never the text.
+
+#### Limitations
+
+- Each text is checked alone. A match split between two messages or two parts of a message is not found.
+- Images, audio, files and other encoded media, token arrays, identifiers, tool names and schemas are not checked, nor is conversation state that a provider stores and the client refers to by ID. Transcripts and the results of embeddings and image APIs are not checked.
+- Reasoning that a provider signed is checked in requests and can block them, but is not masked, because the provider would refuse it.
+- Detectors read ASCII digits only. Regular words, spelled-out numbers and paraphrases pass. Policies reduce accidental leaks; they do not stop someone who wants to get around them.
+- A stream whose answer is checked is rebuilt from loom's neutral form even when the client and the provider speak the same API, so members only that vendor sends, log probabilities, and choices beyond the first are lost. When a mask changed an answer that is not streamed, its log probabilities are dropped.
+- Moderation covers requests only, and adds its latency to each.
+- The search report of an answer that is checked has no `raw`.
 
 ### Token counting
 
@@ -965,6 +1028,8 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/providers/{id}/credentials` | GET, POST `{"label", "secret", "weight", "disabled", "max_concurrency", "min_interval_ms", "search_min_interval_ms", "price_rate", "spend_cap", "balance"}`; `/{cred}` GET, PATCH, DELETE; `{cred}` is an ID or a label; not paged. Credentials with a spend cap show the read-only `spent` and, while capped, `capped_until` |
 | `/admin/models`, `/admin/models/{name}` | GET; PUT replaces `{"price", "context_window", "max_output_tokens"}`, PATCH changes the members it names, DELETE |
 | `/admin/models/unpriced` | GET: route targets whose models have no price |
+| `/admin/safety-policies`, `/admin/safety-policies/{id}` | GET, POST `{"name", "description", "disabled", "check_request", "check_response", "word_lists", "detectors", "moderation"}`; GET, PATCH, DELETE; both directions are checked unless set; a PATCH replaces `word_lists` and `detectors` whole (see [Content safety](#content-safety)) |
+| `/admin/safety-policies/{id}/test` POST | `{"text": "..."}` shows what the word lists and detectors do with a text: `blocked`, `text` and `findings`; it calls no moderation endpoint and records nothing |
 | `/admin/alerts`, `/admin/alerts/{id}` | GET, POST `{"name", "url", "format", "secret", "events", "enabled"}`; GET, PATCH, DELETE; `enabled` is false unless set, and a disabled endpoint is sent no alerts |
 | `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error`, whether the endpoint is enabled or not |
 | `/admin/budgets`, `/admin/budgets/{subject}` | GET with spending; PUT `{"limits": [...]}`, DELETE |
@@ -981,7 +1046,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 
 Lists take `?limit=` (default 50, at most 500) and `?after=`, and answer with `next`, the cursor of the following page, until the last one.
 
-A route accepts `name`, `kind`, `description`, `strategy`, `stickiness`, `sticky`, `targets`, `rewrite`, `web_search`, `queue_limit` and `queue_wait_ms`. The strategy can be `priority`, `weighted`, `fastest`, `quota` or `least_loaded`. Stickiness can be `auto` (the default), `session` or `off` (see [Sticky sessions](#sticky-sessions)). A target names a `provider` and `model`, or a [nested route](#nested-routes), with optional `priority` and `weight` (0 to 1000000, 0 meaning 1). The route kind is `chat` by default. Embedding, transcription and speech require an `openai` endpoint, and rerank requires a `rerank` endpoint.
+A route accepts `name`, `kind`, `description`, `strategy`, `stickiness`, `sticky`, `targets`, `rewrite`, `web_search`, `safety_policy`, `queue_limit` and `queue_wait_ms`. `safety_policy`, of a route or an application, is the ID of a [content policy](#content-safety), and `null` takes it off. The strategy can be `priority`, `weighted`, `fastest`, `quota` or `least_loaded`. Stickiness can be `auto` (the default), `session` or `off` (see [Sticky sessions](#sticky-sessions)). A target names a `provider` and `model`, or a [nested route](#nested-routes), with optional `priority` and `weight` (0 to 1000000, 0 meaning 1). The route kind is `chat` by default. Embedding, transcription and speech require an `openai` endpoint, and rerank requires a `rerank` endpoint.
 
 A provider's `quota` is its quota source (see [Quotas](#quotas)); a PATCH replaces it whole, and `null` goes back to the preset's. A provider's `web_search` is `{"mode", "adapter", "options"}` (see [Web search](#web-search)); a PATCH replaces it whole, and `null` goes back to the preset's adapter. A route's or a provider's `rewrite` is its list of [rewrite rules](#rewrite-rules); a PATCH replaces it whole, and `[]` clears it. A provider's `models` (at most 2,000 names of at most 256 bytes, trimmed, without repeats) is replaced whole by a PATCH, and `[]` clears it.
 
@@ -1055,6 +1120,7 @@ Logs are JSON or text on standard error (`log.level`, `log.format`), with creden
 | `weir_time_to_first_byte_seconds` | `provider`, `model` | time until the first byte reached the client, a histogram |
 | `weir_tokens_total` | `provider`, `model`, `member`, `type` | tokens: `input`, `cache_read`, `cache_write`, `output`, `audio_input`, `audio_output`, `image_input`, `image_output` |
 | `weir_cost_usd_total` | `provider`, `model`, `member`, `project` | cost at provider prices, in dollars |
+| `weir_safety_findings_total` | `policy`, `rule`, `stage`, `action` | matches of [content policies](#content-safety) |
 | `weir_cooldowns_total` | `provider`, `model`, `credential`, `reason` | credentials and targets sent to cool down: `rate_limit`, `overload` (the whole target, no credential), `forbidden` |
 | `weir_targets_cooling` | `provider`, `reason` | targets and credentials cooling down now: `rate_limit` or `other` |
 | `weir_credential_disables_total` | `provider`, `credential` | credentials turned off because the provider refused them |
@@ -1082,10 +1148,10 @@ weir is a modular Go monolith over one PostgreSQL schema, laid out in hexagonal 
 
 | Package | Holds |
 | --- | --- |
-| `internal/domain/...` | aggregates and their rules: `access` (members, projects, keys, ward identities), `app` (applications and grants), `upstream` (providers, their endpoints, credentials, quotas), `routing`, `spend`, `alert`, `audit`, `usage` |
-| `internal/application/...` | use cases, one package per capability, with the ports they need: `members`, `apps`, `providers`, `routes`, `budgets`, `alerting`, `reports`, `identity`, and `inference`, which admits and charges a model call and routes it: the served snapshot, candidate targets and credentials, strategies and stickiness, cooldowns and outlier ejection, context windows, and the quota view and its poller |
+| `internal/domain/...` | aggregates and their rules: `access` (members, projects, keys, ward identities), `app` (applications and grants), `upstream` (providers, their endpoints, credentials, quotas), `routing`, `spend`, `safety`, `alert`, `audit`, `usage` |
+| `internal/application/...` | use cases, one package per capability, with the ports they need: `members`, `apps`, `providers`, `routes`, `budgets`, `safety` (which also applies the policies to text), `alerting`, `reports`, `identity`, and `inference`, which admits and charges a model call and routes it: the served snapshot, candidate targets and credentials, strategies and stickiness, cooldowns and outlier ejection, context windows, and the quota view and its poller |
 | `internal/port/...` | inbound adapters: `gateway` (the model APIs and their dialects, translated by its `translate` package over [loom](https://github.com/luminyra/loom), the upstream relay with failover on [lane](https://github.com/luminyra/lane)'s Forwarder, and probing), `admin` (the admin API, over the application services only) and `cli` |
-| `internal/adapter/...` | outbound adapters: `persistence` (cask over PostgreSQL), `provider` (endpoints, request shapes and credentials, with `cloud` for Vertex AI tokens, AWS signatures and Bedrock event streams), `quota`, `catalog`, `pricing`, `alerts` and `ward` (token verification, app checks and user events) |
+| `internal/adapter/...` | outbound adapters: `persistence` (cask over PostgreSQL), `provider` (endpoints, request shapes and credentials, with `cloud` for Vertex AI tokens, AWS signatures and Bedrock event streams), `quota`, `catalog`, `pricing`, `alerts`, `moderation` and `ward` (token verification, app checks and user events) |
 | `internal/compose` | the application services built over the adapters, for the composition root and the admin API's tests |
 | `internal/weir` | the composition root: an [ioc](https://github.com/luminyra/ioc) container of adapters, use cases and the process, run by [srv](https://github.com/luminyra/srv) |
 | `web` | the web console, a static site that calls the admin API; not part of the Go module's build |

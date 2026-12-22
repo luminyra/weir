@@ -75,7 +75,12 @@ function RecentRequests({ member, application }: { member?: string; application?
         </span>
       ),
     }),
-    col.display({ id: "status", header: t("common.status"), cell: ({ row: { original: r } }) => <Badge variant={r.status >= 400 ? "destructive" : "success"}>{r.error_kind ? `${r.status} ${reason(r.error_kind)}` : r.status}</Badge> }),
+    col.display({ id: "status", header: t("common.status"), cell: ({ row: { original: r } }) => (
+        <span className="flex flex-col items-start gap-1">
+          <Badge variant={r.status >= 400 ? "destructive" : "success"}>{r.error_kind ? `${r.status} ${reason(r.error_kind)}` : r.status}</Badge>
+          {!!r.safety?.length && <span className="text-xs text-muted-foreground" title={r.safety.map((f) => `${f.policy}: ${f.rule} (${t(`safety.stages.${f.stage}`)}) ${t(`safety.actions.${f.action}`)} × ${f.count}`).join("\n")}>{t("usage.findings", { count: r.safety.reduce((n, f) => n + f.count, 0) })}</span>}
+        </span>
+      ) }),
     col.display({
       id: "tokens",
       header: t("usage.tokensInOut"),

@@ -27,13 +27,14 @@ type applicationPO struct {
 	MaxConcurrency   int                 `db:"max_concurrency"`
 	WardIssuer       string              `db:"ward_issuer"`
 	WardAppID        string              `db:"ward_app_id"`
+	SafetyPolicy     *uuid.UUID          `db:"safety_policy"`
 	Revision         int64               `db:"revision"`
 	CreatedAt        time.Time           `db:"created_at"`
 	UpdatedAt        time.Time           `db:"updated_at"`
 }
 
 func (p applicationPO) domain() app.Application {
-	return app.Application{ID: p.ID, Name: p.Name, Disabled: p.Disabled, Allowed: p.Allowed.V, AllowedProviders: p.AllowedProviders.V, MaxConcurrency: p.MaxConcurrency, WardIssuer: p.WardIssuer, WardAppID: p.WardAppID, Revision: p.Revision, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+	return app.Application{ID: p.ID, Name: p.Name, Disabled: p.Disabled, Allowed: p.Allowed.V, AllowedProviders: p.AllowedProviders.V, MaxConcurrency: p.MaxConcurrency, SafetyPolicy: p.SafetyPolicy, WardIssuer: p.WardIssuer, WardAppID: p.WardAppID, Revision: p.Revision, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
 }
 
 func (s *Store) Application(ctx context.Context, ref string) (app.Application, error) {
@@ -105,14 +106,15 @@ func (s *Store) WriteApplication(ctx context.Context, action string, a *app.Appl
 		if a.AllowedProviders == nil {
 			a.AllowedProviders = []string{"*"}
 		}
-		po := applicationPO{ID: a.ID, Name: a.Name, Disabled: a.Disabled, Allowed: cask.JSON[[]string]{V: a.Allowed}, AllowedProviders: cask.JSON[[]string]{V: a.AllowedProviders}, MaxConcurrency: a.MaxConcurrency, WardIssuer: a.WardIssuer, WardAppID: a.WardAppID, Revision: rev, UpdatedAt: a.UpdatedAt}
+		po := applicationPO{ID: a.ID, Name: a.Name, Disabled: a.Disabled, Allowed: cask.JSON[[]string]{V: a.Allowed}, AllowedProviders: cask.JSON[[]string]{V: a.AllowedProviders}, MaxConcurrency: a.MaxConcurrency, WardIssuer: a.WardIssuer, WardAppID: a.WardAppID, SafetyPolicy: a.SafetyPolicy, Revision: rev, UpdatedAt: a.UpdatedAt}
 		switch action {
 		case "create":
 			a.CreatedAt = a.UpdatedAt
 			po.CreatedAt = a.CreatedAt
-			err = s.applications.Insert(ctx, &po)
+			err = policyErr(s.applications.Insert(ctx, &po))
 		case "update":
-			err = s.applications.Update(ctx, &po, &po.Name, &po.Disabled, &po.Allowed, &po.AllowedProviders, &po.MaxConcurrency, &po.WardIssuer, &po.WardAppID, &po.Revision, &po.UpdatedAt)
+			err = s.applications.Update(ctx, &po, &po.Name, &po.Disabled, &po.Allowed, &po.AllowedProviders, &po.MaxConcurrency, &po.WardIssuer, &po.WardAppID, &po.SafetyPolicy, &po.Revision, &po.UpdatedAt)
+			err = policyErr(err)
 		case "delete":
 			if _, e := s.Budget(ctx, spend.Subject(spend.SubjectApplication, a.ID.String())); !errors.Is(e, domain.ErrNotFound) {
 				if e != nil {
@@ -146,11 +148,12 @@ func (s *Store) Access(ctx context.Context, id string) (inference.Principal, err
 		AllowedProviders  cask.JSON[[]string]                 `db:"allowed_providers"`
 		MemberConcurrency int                                 `db:"member_concurrency"`
 		AppConcurrency    int                                 `db:"app_concurrency"`
+		SafetyPolicy      *uuid.UUID                          `db:"safety_policy"`
 		Revision          int64                               `db:"revision"`
 	}
 	r, err := s.db.Get[row](ctx, `SELECT k.*, m.name AS member_name, m.email AS member_email, m.role,
     m.created_at AS joined, m.updated_at AS modified, a.name AS app_name,
-    a.allowed AS grants, a.allowed_providers, a.revision, m.max_concurrency AS member_concurrency, a.max_concurrency AS app_concurrency,
+    a.allowed AS grants, a.allowed_providers, a.safety_policy, a.revision, m.max_concurrency AS member_concurrency, a.max_concurrency AS app_concurrency,
     COALESCE((SELECT jsonb_object_agg(subject, limits) FROM budgets
         WHERE subject IN ('key:' || k.id, 'member:' || k.member_id::text,
             'project:' || k.project_id::text, 'application:' || a.id::text)), '{}'::jsonb) AS limits
@@ -172,7 +175,7 @@ func (s *Store) Access(ctx context.Context, id string) (inference.Principal, err
 	return inference.Principal{
 		Key: &k, Limits: limits,
 		Member:      access.Member{ID: k.MemberID, Name: r.MemberName, Role: access.Role(r.Role), Email: r.MemberEmail, MaxConcurrency: r.MemberConcurrency, CreatedAt: r.Joined, UpdatedAt: r.Modified},
-		Application: app.Application{ID: k.ApplicationID, Name: r.AppName, Allowed: r.Grants.V, AllowedProviders: r.AllowedProviders.V, MaxConcurrency: r.AppConcurrency, Revision: r.Revision},
+		Application: app.Application{ID: k.ApplicationID, Name: r.AppName, Allowed: r.Grants.V, AllowedProviders: r.AllowedProviders.V, MaxConcurrency: r.AppConcurrency, SafetyPolicy: r.SafetyPolicy, Revision: r.Revision},
 	}, nil
 }
 

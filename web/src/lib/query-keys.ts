@@ -22,6 +22,7 @@ export const qk = {
   budgets: () => ["budgets"] as const,
   budgetSubjects: () => ["budget-subjects"] as const,
   alerts: () => ["alerts"] as const,
+  policies: () => ["safety-policies"] as const,
   proxies: () => ["proxies"] as const,
   models: () => ["models"] as const,
   modelsUnpriced: () => ["models-unpriced"] as const,

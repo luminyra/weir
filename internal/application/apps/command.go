@@ -51,8 +51,10 @@ type Change struct {
 	Allowed          *[]string      `json:"allowed"`
 	AllowedProviders jsontext.Value `json:"allowed_providers"`
 	MaxConcurrency   *int           `json:"max_concurrency"`
-	WardIssuer       *string        `json:"ward_issuer"`
-	WardAppID        *string        `json:"ward_app_id"`
+	// SafetyPolicy is a policy's ID, or null for none.
+	SafetyPolicy jsontext.Value `json:"safety_policy"`
+	WardIssuer   *string        `json:"ward_issuer"`
+	WardAppID    *string        `json:"ward_app_id"`
 }
 
 // grants reads the provider grants the change sets, nil when it sets
@@ -122,6 +124,12 @@ func (c *Commands) apply(ctx context.Context, actor access.Actor, a *app.Applica
 	if change.MaxConcurrency != nil {
 		a.MaxConcurrency = *change.MaxConcurrency
 	}
+	if len(change.SafetyPolicy) > 0 {
+		a.SafetyPolicy = nil
+		if err := json.Unmarshal(change.SafetyPolicy, &a.SafetyPolicy); err != nil {
+			return domain.Invalid("safety_policy", "provide a policy's ID or null")
+		}
+	}
 	if change.WardIssuer != nil {
 		a.WardIssuer = *change.WardIssuer
 	}
@@ -151,7 +159,7 @@ func (c *Commands) write(ctx context.Context, actor access.Actor, action string,
 		return err
 	}
 	changes.Raise(ctx, actor, action, "application", a.ID.String(), map[string]any{"name": a.Name, "disabled": a.Disabled,
-		"allowed": a.Allowed, "allowed_providers": a.AllowedProviders, "max_concurrency": a.MaxConcurrency,
+		"allowed": a.Allowed, "allowed_providers": a.AllowedProviders, "max_concurrency": a.MaxConcurrency, "safety_policy": a.SafetyPolicy,
 		"ward_issuer": a.WardIssuer, "ward_app_id": a.WardAppID, "revision": a.Revision})
 	return nil
 }

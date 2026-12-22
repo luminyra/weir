@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorAlert } from "@/components/error-alert";
 import { PageHeader } from "@/components/page-header";
+import { PolicyName } from "@/components/policy-select";
 import { RewriteEditor } from "@/components/rewrite-editor";
 import { Section } from "@/components/section";
 import { Traffic } from "@/components/traffic";
@@ -98,6 +99,10 @@ export function RouteDetail() {
                 <dd>{isStickiness(r.stickiness) ? t(`routes.stickinesses.${r.stickiness}`) : r.stickiness}</dd>
                 <dt className="text-muted-foreground">{t("providers.webSearch")}</dt>
                 <dd>{isSearchMode(r.web_search) ? t(`routes.webSearchModes.${r.web_search}`) : t("routes.webSearchInherit")}</dd>
+                <dt className="text-muted-foreground">{t("safety.policy")}</dt>
+                <dd>
+                  <PolicyName id={r.safety_policy} />
+                </dd>
                 <dt className="text-muted-foreground">{t("routes.rewriteRules")}</dt>
                 <dd>{r.rewrite?.length ? t("routes.rules", { count: r.rewrite.length }) : t("common.none")}</dd>
               </dl>

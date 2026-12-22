@@ -6,6 +6,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/luminyra/cask v0.7.0
 	github.com/luminyra/codec v0.6.0
+	github.com/luminyra/comb v0.2.1
 	github.com/luminyra/conc v0.5.1
 	github.com/luminyra/conf v0.5.1
 	github.com/luminyra/disc v0.5.2

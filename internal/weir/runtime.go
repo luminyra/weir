@@ -118,6 +118,9 @@ func (a *runtime) data(ctx context.Context) (inference.Data, error) {
 	if d.Models, err = a.store.Models(ctx); err != nil {
 		return d, err
 	}
+	if d.Safety, err = a.store.SafetyPolicies(ctx); err != nil {
+		return d, err
+	}
 	a.prices.SetModels(d.Models)
 	a.loadCatalog(ctx)
 	return d, nil

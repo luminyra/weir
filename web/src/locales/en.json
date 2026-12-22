@@ -122,7 +122,8 @@
       "alerts": "Alerts",
       "audit": "Audit log",
       "me": "My account",
-      "accounts": "Accounts"
+      "accounts": "Accounts",
+      "safety": "Content safety"
     },
     "language": "Language",
     "appearance": "Appearance",
@@ -297,7 +298,9 @@
     "failed": "Failed",
     "failedShare": "{{share}} of requests",
     "clearFilter": "Clear filter",
-    "costSub": "{{per}} per request"
+    "costSub": "{{per}} per request",
+    "findings_one": "{{count}} policy match",
+    "findings_other": "{{count}} policy matches"
   },
   "reasons": {
     "route_queue": "Waited for upstream capacity",
@@ -333,7 +336,10 @@
     "credential_lease_lost": "credential lease lost mid-stream",
     "credential_spend_cap": "Credential reached its spend cap",
     "upstream": "upstream error",
-    "proxy_down": "Proxy down"
+    "proxy_down": "Proxy down",
+    "content_blocked": "Blocked by a content policy",
+    "moderation_unavailable": "Moderation unavailable",
+    "content_policy_unavailable": "Content policy unavailable"
   },
   "providers": {
     "description": "Upstream APIs and their credential pools. Secrets are write-only: weir seals them and never shows them again.",
@@ -651,7 +657,8 @@
       "native": "native: the provider's own search",
       "off": "off: answer without searching",
       "reject": "reject: refuse requests that ask to search"
-    }
+    },
+    "safetyHint": "Checks the route's requests, besides the application's own policy."
   },
   "models": {
     "description": "weir knows the common models of every provider preset. Your own prices win over the synced catalogs, which win over the built-in prices. Rates are USD per million.",
@@ -866,7 +873,8 @@
     "wardApp": "ward app ID",
     "wardAppHint": "Records the ward app this application serves; it grants nothing. weir checks it with ward, which needs ward.address and the app's secret key.",
     "wardOrganization": "ward organization ID",
-    "wardOrganizationHint": "Keys that members make while acting for the organization go to this project."
+    "wardOrganizationHint": "Keys that members make while acting for the organization go to this project.",
+    "safetyHint": "Checks all requests of the application, besides the route's own policy."
   },
   "budgets": {
     "description": "Spending limits per member, key, application or project. weir reserves a request's cost before sending it and settles the real cost after.",
@@ -1283,5 +1291,60 @@
     "title": "You have no access",
     "description": "You are signed in at ward, but weir does not let this account in. Ask an admin to give it a role in ward, or sign out and use another account.",
     "signOut": "Sign out"
+  },
+  "safety": {
+    "description": "Policies that look for listed words, personal data and secrets in requests and answers. A policy applies to the applications and routes that use it.",
+    "policy": "Content policy",
+    "add": "Add policy",
+    "edit": "Edit content policy",
+    "empty": "No content policies.",
+    "checks": "Checks",
+    "requests": "Requests",
+    "responses": "Answers",
+    "rules": "Rules",
+    "strictest": "Strictest action",
+    "action": "Action",
+    "wordCount_one": "{{count}} word",
+    "wordCount_other": "{{count}} words",
+    "moderation": "Moderation endpoint",
+    "moderationHint": "Sends the text of requests to the endpoint in weir's configuration (safety.moderation), and logs or blocks what it flags.",
+    "try": "Try",
+    "tryTitle": "Try {{name}}",
+    "tryHint": "Shows what the word lists and detectors do with a text. Nothing is recorded, and the moderation endpoint is not called.",
+    "text": "Text to check",
+    "nothingFound": "Nothing found",
+    "blocked": "The text would be blocked.",
+    "enable": "Enable {{name}}",
+    "disable": "Disable {{name}}",
+    "deleteConfirm": "Delete content policy {{name}}? Take it off the applications and routes that use it first.",
+    "checkRequest": "Check requests",
+    "checkResponse": "Check answers",
+    "detectorsLegend": "Personal data and secrets",
+    "detectorsHint": "What to do with what each detector finds.",
+    "wordLists": "Word lists",
+    "wordListsHint": "Case, full-width letters and characters put between letters are ignored.",
+    "listName": "List name",
+    "removeList": "Remove word list",
+    "words": "Words, one per line",
+    "allow": "Allowed words, one per line",
+    "wholeWords": "Whole words only",
+    "addList": "Add word list",
+    "actions": {
+      "log": "Log",
+      "mask": "Mask",
+      "block": "Block",
+      "skipped": "Not checked"
+    },
+    "stages": {
+      "request": "request",
+      "response": "answer"
+    },
+    "detectors": {
+      "email": "Email addresses",
+      "phone": "Phone numbers",
+      "china_id": "Chinese ID numbers",
+      "bank_card": "Bank card numbers",
+      "api_key": "API keys"
+    }
   }
 }

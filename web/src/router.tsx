@@ -160,6 +160,12 @@ const alertsRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/alerts"), "Alerts"),
 });
 
+const safetyRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/safety",
+  component: lazyRouteComponent(() => import("@/features/safety"), "Safety"),
+});
+
 const auditRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "/audit",
@@ -175,7 +181,7 @@ const meRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   signInRoute,
-  adminRoute.addChildren([overviewRoute, usageRoute, providersRoute, providerRoute, accountsRoute, proxiesRoute, routesRoute, routeRoute, modelsRoute, modelRoute, membersRoute, keysRoute, applicationsRoute, applicationRoute, budgetsRoute, capacityRoute, alertsRoute, auditRoute]),
+  adminRoute.addChildren([overviewRoute, usageRoute, providersRoute, providerRoute, accountsRoute, proxiesRoute, routesRoute, routeRoute, modelsRoute, modelRoute, membersRoute, keysRoute, applicationsRoute, applicationRoute, budgetsRoute, capacityRoute, safetyRoute, alertsRoute, auditRoute]),
   meRoute,
 ]);
 

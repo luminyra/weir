@@ -125,6 +125,10 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 		if !ok {
 			return
 		}
+		policies, ok := g.contentPolicies(w, d, adm.st, call.Caller, adm.rt, rec)
+		if !ok || !policies.checkFields(ctx, w, d, up.fields) {
+			return
+		}
 		length, known := uploadDuration(up.files[0])
 		if !known {
 			g.o.Logger.DebugContext(ctx, "audio duration unknown; estimated from its size", slog.Int64("bytes", up.files[0].size))
@@ -227,6 +231,18 @@ func (g *Gateway) speech(w http.ResponseWriter, r *http.Request) {
 	adm, ok := g.admitRoute(ctx, w, r, d, call, span, model, speechAPI.kind, upstream.DialectOpenAI, speechAPI.op, &metricRoute)
 	if !ok {
 		return
+	}
+	policies, ok := g.contentPolicies(w, d, adm.st, call.Caller, adm.rt, rec)
+	if !ok {
+		return
+	}
+	if policies != nil {
+		if body, ok = policies.checkBody(ctx, w, d, body); !ok {
+			return
+		}
+		fields = nil
+		_ = json.Unmarshal(body, &fields) // checked above
+		_ = json.Unmarshal(fields["input"], &input)
 	}
 	chars := int64(utf8.RuneCountInString(input))
 	rec.Characters = chars

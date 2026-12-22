@@ -180,6 +180,17 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 			return
 		}
 		st, rt, cands := adm.st, adm.rt, adm.cands
+		policies, ok := g.contentPolicies(w, d, st, p, rt, rec)
+		if !ok {
+			return
+		}
+		if policies != nil {
+			if body, ok = policies.checkBody(ctx, w, d, body); !ok {
+				return
+			}
+			fields = nil
+			_ = json.Unmarshal(body, &fields) // checked above
+		}
 		input := estimateTokens(body)
 		// Only session stickiness applies: weir keeps no cache affinity
 		// for embeddings, rerank or decisions.

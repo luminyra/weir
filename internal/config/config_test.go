@@ -99,6 +99,25 @@ func TestValidate(t *testing.T) {
 	if err := (Proxy{CheckInterval: time.Second}).Validate(); err == nil {
 		t.Error("a 1s proxy check interval accepted")
 	}
+	m := Moderation{Enabled: true, URL: "https://moderation.example.com/v1/moderations", Timeout: time.Second, OnFailure: FailClosed}
+	if err := m.Validate(); err != nil {
+		t.Error(err)
+	}
+	if err := (Moderation{URL: "nonsense"}).Validate(); err != nil {
+		t.Errorf("moderation that is off is checked: %v", err)
+	}
+	for name, change := range map[string]func(*Moderation){
+		"url":        func(m *Moderation) { m.URL = "file:///x" },
+		"user":       func(m *Moderation) { m.URL = "https://u:p@example.com" },
+		"timeout":    func(m *Moderation) { m.Timeout = 0 },
+		"on_failure": func(m *Moderation) { m.OnFailure = "" },
+	} {
+		bad := m
+		change(&bad)
+		if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "safety.moderation") {
+			t.Errorf("moderation %s: %v", name, err)
+		}
+	}
 	if err := (Quota{}).Validate(); err == nil {
 		t.Error("empty quota settings accepted")
 	}

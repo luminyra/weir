@@ -19,13 +19,16 @@ type Application struct {
 	Disabled bool      `json:"disabled"`
 	Allowed  []string  `json:"allowed"`
 	// AllowedProviders grants access to provider IDs. A single * grants all.
-	AllowedProviders []string  `json:"allowed_providers"`
-	MaxConcurrency   int       `json:"max_concurrency,omitempty"`
-	WardIssuer       string    `json:"ward_issuer,omitempty"`
-	WardAppID        string    `json:"ward_app_id,omitempty"`
-	Revision         int64     `json:"revision"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	AllowedProviders []string `json:"allowed_providers"`
+	MaxConcurrency   int      `json:"max_concurrency,omitempty"`
+	// SafetyPolicy is the content policy of the application's requests,
+	// by ID; nil for none.
+	SafetyPolicy *uuid.UUID `json:"safety_policy,omitempty"`
+	WardIssuer   string     `json:"ward_issuer,omitempty"`
+	WardAppID    string     `json:"ward_app_id,omitempty"`
+	Revision     int64      `json:"revision"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 func (a Application) Validate() error {

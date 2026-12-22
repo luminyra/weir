@@ -53,6 +53,7 @@ type Config struct {
 	Usage     Usage            `toml:"usage" env:"USAGE" reload:"restart"`
 	Pricing   Pricing          `toml:"pricing" env:"PRICING"`
 	Alerts    Alerts           `toml:"alerts" env:"ALERTS" reload:"restart"`
+	Safety    Safety           `toml:"safety" env:"SAFETY" reload:"restart"`
 	Probe     Probe            `toml:"probe" env:"PROBE" reload:"restart"`
 	Catalog   Catalog          `toml:"catalog" env:"CATALOG" reload:"restart"`
 	Quota     Quota            `toml:"quota" env:"QUOTA" reload:"restart"`
@@ -266,6 +267,50 @@ func (a Alerts) Validate() error {
 		}
 	}
 	return nil
+}
+
+// Safety configures what content policies need beyond the database.
+type Safety struct {
+	Moderation Moderation `toml:"moderation" env:"MODERATION"`
+}
+
+// Moderation is an endpoint in the format of OpenAI's Moderations API that
+// checks the text of requests whose content policy asks for it.
+type Moderation struct {
+	// Enabled lets policies ask for moderation; when off, no text is sent
+	// and the other settings are not checked.
+	Enabled bool          `toml:"enabled" env:"ENABLED" usage:"send the requests of policies with moderation to the endpoint"`
+	URL     string        `toml:"url" env:"URL" default:"https://api.openai.com/v1/moderations" usage:"moderation endpoint"`
+	Key     string        `toml:"key" env:"KEY" secret:"true" usage:"API key of the moderation endpoint"`
+	Model   string        `toml:"model" env:"MODEL" default:"omni-moderation-latest" usage:"moderation model; empty leaves it to the endpoint"`
+	Timeout time.Duration `toml:"timeout" env:"TIMEOUT" default:"5s" usage:"time moderating one request may take"`
+	// OnFailure is FailOpen or FailClosed, which has no default: whether a
+	// request passes when the endpoint gives no verdict.
+	OnFailure string `toml:"on_failure" env:"ON_FAILURE" usage:"what happens to a request the endpoint gives no verdict on: open lets it pass, closed refuses it"`
+}
+
+// The values of [Moderation.OnFailure].
+const (
+	FailOpen   = "open"
+	FailClosed = "closed"
+)
+
+// Validate checks the settings when moderation is on.
+func (m Moderation) Validate() error {
+	if !m.Enabled {
+		return nil
+	}
+	var errs []error
+	if u, err := url.Parse(m.URL); err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		errs = append(errs, errors.New("safety.moderation.url: expected an HTTP or HTTPS URL"))
+	}
+	if m.Timeout <= 0 {
+		errs = append(errs, errors.New("safety.moderation.timeout: must be positive"))
+	}
+	if m.OnFailure != FailOpen && m.OnFailure != FailClosed {
+		errs = append(errs, errors.New(`safety.moderation.on_failure: choose "open" or "closed"`))
+	}
+	return errors.Join(errs...)
 }
 
 // Internal is the listener of probes and metrics.

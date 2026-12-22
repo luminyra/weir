@@ -87,7 +87,12 @@ type Options struct {
 	// and per probe and quota read; nil records none.
 	TracerProvider trace.TracerProvider
 	Logger         *slog.Logger
-	Version        string
+	// Moderator checks the requests under a content policy that asks for
+	// moderation; nil fails each such check. ModerationFailOpen lets a
+	// request pass when the check fails, instead of refusing it.
+	Moderator          Moderator
+	ModerationFailOpen bool
+	Version            string
 
 	// MaxBodyBytes caps a request body. Zero means 32 MiB.
 	MaxBodyBytes int64

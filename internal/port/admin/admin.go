@@ -28,6 +28,7 @@ import (
 	"github.com/luminyra/weir/internal/application/providers"
 	"github.com/luminyra/weir/internal/application/reports"
 	"github.com/luminyra/weir/internal/application/routes"
+	"github.com/luminyra/weir/internal/application/safety"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/upstream"
@@ -76,6 +77,7 @@ type Services struct {
 	Routes      *routes.Service
 	Budgets     *budgets.Service
 	Alerts      *alerting.Endpoints
+	Safety      *safety.Policies
 	Reports     *reports.Service
 }
 
@@ -227,6 +229,13 @@ func New(o Options) *API {
 	admin("PATCH /weir/v1/admin/alerts/{id}", a.updateAlert)
 	admin("DELETE /weir/v1/admin/alerts/{id}", a.deleteAlert)
 	admin("POST /weir/v1/admin/alerts/{id}/test", a.testAlert)
+
+	admin("GET /weir/v1/admin/safety-policies", a.listPolicies)
+	admin("POST /weir/v1/admin/safety-policies", a.createPolicy)
+	admin("GET /weir/v1/admin/safety-policies/{id}", a.getPolicy)
+	admin("PATCH /weir/v1/admin/safety-policies/{id}", a.updatePolicy)
+	admin("DELETE /weir/v1/admin/safety-policies/{id}", a.deletePolicy)
+	admin("POST /weir/v1/admin/safety-policies/{id}/test", a.testPolicy)
 
 	return a
 }

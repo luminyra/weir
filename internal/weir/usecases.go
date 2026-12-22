@@ -29,6 +29,7 @@ func registerUseCases(root *ioc.Container) {
 		deps := compose.Deps{
 			DefaultRPM: cfg.Gateway.DefaultRPM,
 			DefaultTPM: cfg.Gateway.DefaultTPM,
+			Moderation: cfg.Safety.Moderation.Enabled,
 			Store:      c.Need[*persistence.Store](), Ward: cfg.Ward.Enabled(), Logger: c.Need[*slog.Logger](),
 			Instruments: c.Need[*telemetry.Instruments](),
 			Prices:      c.Need[*pricing.Prices](), Catalog: c.Need[*catalog.Catalog](), Syncer: c.Need[*catalog.Syncer](),

@@ -174,6 +174,7 @@ func (h *harness) data(ctx context.Context) inference.Data {
 	d.Providers, _ = h.st.Providers(ctx)
 	d.Routes, _ = h.st.Routes(ctx)
 	d.Models, _ = h.st.Models(ctx)
+	d.Safety, _ = h.st.SafetyPolicies(ctx)
 
 	h.prices.SetModels(d.Models)
 	return d

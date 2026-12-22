@@ -13,6 +13,7 @@ import (
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
+	"github.com/luminyra/weir/internal/domain/usage"
 	"github.com/luminyra/weir/internal/port/gateway/translate"
 	"github.com/luminyra/weir/internal/port/gateway/translate/websearch"
 )
@@ -95,6 +96,15 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	}
 	if !p.AllowsRoute(st, rt) {
 		g.fail(w, c.dialect, translate.KindNotFound, http.StatusNotFound, "model "+strconvQuote(model)+" does not exist", 0)
+		return
+	}
+	// A counting request leaves no usage record, but its text goes to the
+	// provider as well.
+	policies, ok := g.contentPolicies(w, c.dialect, st, p, rt, &usage.Record{})
+	if !ok {
+		return
+	}
+	if body, ok = policies.checkBody(r.Context(), w, c.dialect, body); !ok {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)

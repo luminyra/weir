@@ -219,6 +219,8 @@ export interface Application {
   allowed_providers?: string[];
   ward_issuer?: string;
   ward_app_id?: string;
+  // safety_policy is the ID of the content policy of its requests.
+  safety_policy?: string;
   created_at: string;
 }
 
@@ -365,6 +367,7 @@ export interface Route {
   targets: Target[];
   rewrite?: unknown[];
   web_search?: string;
+  safety_policy?: string;
 }
 
 export interface TargetStatus {
@@ -478,6 +481,31 @@ export interface UsageRecord {
   ttft_ms?: number;
   duration_ms: number;
   unpriced?: boolean;
+  // safety is what content policies found in the request and its answer.
+  safety?: SafetyFinding[];
+}
+
+// SafetyFinding is a match of a content policy; it never holds the text.
+export interface SafetyFinding {
+  policy: string;
+  rule: string;
+  stage: "request" | "response";
+  action: SafetyAction | "skipped";
+  count: number;
+}
+
+export type SafetyAction = "log" | "mask" | "block";
+
+export interface SafetyPolicy {
+  id: string;
+  name: string;
+  description?: string;
+  disabled: boolean;
+  check_request: boolean;
+  check_response: boolean;
+  word_lists: { name: string; action: SafetyAction; words: string[]; allow?: string[]; whole_words?: boolean }[];
+  detectors: Partial<Record<string, SafetyAction>>;
+  moderation?: "log" | "block";
 }
 
 export interface AuditEntry {

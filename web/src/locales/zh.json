@@ -122,7 +122,8 @@
       "alerts": "告警",
       "audit": "审计日志",
       "me": "我的账户",
-      "accounts": "订阅账号"
+      "accounts": "订阅账号",
+      "safety": "内容安全"
     },
     "language": "语言",
     "appearance": "外观",
@@ -292,7 +293,8 @@
     "failed": "失败",
     "failedShare": "占请求的 {{share}}",
     "clearFilter": "清除筛选",
-    "costSub": "每次请求 {{per}}"
+    "costSub": "每次请求 {{per}}",
+    "findings_other": "策略命中 {{count}} 处"
   },
   "reasons": {
     "route_queue": "等待上游容量",
@@ -328,7 +330,10 @@
     "credential_lease_lost": "凭据租约丢失，流被中断",
     "credential_spend_cap": "凭据达到花费上限",
     "upstream": "上游出错",
-    "proxy_down": "代理断开"
+    "proxy_down": "代理断开",
+    "content_blocked": "被内容策略拦截",
+    "moderation_unavailable": "内容审核不可用",
+    "content_policy_unavailable": "内容策略不可用"
   },
   "providers": {
     "description": "上游 API 及其凭据池。密钥只写不读：weir 加密保存，之后不再显示。",
@@ -642,7 +647,8 @@
       "native": "native：用供应商自己的搜索",
       "off": "off：不搜索，照常回答",
       "reject": "reject：拒绝要求搜索的请求"
-    }
+    },
+    "safetyHint": "检查该路由的请求；应用自己的策略同时生效。"
   },
   "models": {
     "description": "weir 内置了各供应商预设的常用模型。你设置的价格优先于同步的公共目录，公共目录又优先于内置价格。单价为每百万 token 的美元价格。",
@@ -855,7 +861,8 @@
     "wardApp": "ward 应用 ID",
     "wardAppHint": "记录这个应用服务的 ward 应用，不授予任何权限。weir 会向 ward 核对，需要先配置 ward.address 和该应用的密钥。",
     "wardOrganization": "ward 组织 ID",
-    "wardOrganizationHint": "该组织的成员以组织身份创建的密钥会归入这个项目。"
+    "wardOrganizationHint": "该组织的成员以组织身份创建的密钥会归入这个项目。",
+    "safetyHint": "检查该应用的所有请求；路由自己的策略同时生效。"
   },
   "budgets": {
     "description": "按成员、密钥、应用或项目设置花费上限。weir 在发出请求前预留费用，结束后按实际费用结算。",
@@ -1261,5 +1268,59 @@
     "title": "你没有访问权限",
     "description": "你已通过 ward 登录，但 weir 不允许这个账号进入。请联系管理员在 ward 中授予角色，或退出后换一个账号。",
     "signOut": "退出登录"
+  },
+  "safety": {
+    "description": "在请求和回答中查找词表里的词、个人信息和密钥的策略。策略对使用它的应用和路由生效。",
+    "policy": "内容策略",
+    "add": "添加策略",
+    "edit": "编辑内容策略",
+    "empty": "还没有内容策略。",
+    "checks": "检查范围",
+    "requests": "请求",
+    "responses": "回答",
+    "rules": "规则",
+    "strictest": "最严动作",
+    "action": "动作",
+    "wordCount_other": "{{count}} 个词",
+    "moderation": "审核接口",
+    "moderationHint": "把请求文本发送到 weir 配置（safety.moderation）中的审核接口，对其标记的内容记录或拦截。",
+    "try": "试用",
+    "tryTitle": "试用 {{name}}",
+    "tryHint": "显示词表和检测器会如何处理一段文本。不会留下记录，也不会调用审核接口。",
+    "text": "待检查的文本",
+    "nothingFound": "没有发现",
+    "blocked": "这段文本会被拦截。",
+    "enable": "启用 {{name}}",
+    "disable": "停用 {{name}}",
+    "deleteConfirm": "删除内容策略 {{name}}？请先从使用它的应用和路由上取下。",
+    "checkRequest": "检查请求",
+    "checkResponse": "检查回答",
+    "detectorsLegend": "个人信息和密钥",
+    "detectorsHint": "每种检测器发现内容后如何处理。",
+    "wordLists": "词表",
+    "wordListsHint": "忽略大小写、全角字母以及插在字词之间的符号。",
+    "listName": "词表名称",
+    "removeList": "移除词表",
+    "words": "词，每行一个",
+    "allow": "放行的词，每行一个",
+    "wholeWords": "仅匹配完整单词",
+    "addList": "添加词表",
+    "actions": {
+      "log": "记录",
+      "mask": "打码",
+      "block": "拦截",
+      "skipped": "未检查"
+    },
+    "stages": {
+      "request": "请求",
+      "response": "回答"
+    },
+    "detectors": {
+      "email": "邮箱地址",
+      "phone": "电话号码",
+      "china_id": "身份证号",
+      "bank_card": "银行卡号",
+      "api_key": "API 密钥"
+    }
   }
 }

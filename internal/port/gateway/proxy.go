@@ -236,6 +236,13 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		rec.ErrorKind = "key_token_limit"
 		return
 	}
+	policies, ok := g.contentPolicies(w, c.dialect, st, p, rt, rec)
+	if !ok {
+		return
+	}
+	if body, ok = policies.checkBody(ctx, w, c.dialect, body); !ok {
+		return
+	}
 	var cands []inference.Candidate
 	var plans searchPlans
 	var refused []searchRefused
@@ -375,8 +382,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		return g.health.Larger(x.cands, x.tried, limit)
 	}
 	x.relay = func(w http.ResponseWriter, a *lane.Attempt, s *attemptState) error {
+		guard := policies.answer()
 		if pl := plans.of(s.cand); pl != nil && pl.ad != nil {
-			sr := &searchRelay{g: g, pl: pl, client: c.dialect, clientModel: named(s.cand), stream: stream, includeUsage: info.IncludeUsage, admin: p.IsAdmin()}
+			sr := &searchRelay{g: g, pl: pl, client: c.dialect, clientModel: named(s.cand), stream: stream, includeUsage: info.IncludeUsage, admin: p.IsAdmin(),
+				guard: guard, input: input}
 			return sr.relay(w, a, s)
 		}
 		if codex {
@@ -408,6 +417,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 				g.o.Logger.WarnContext(s.ctx, "upstream response cannot be translated", slog.Any("error", err))
 				return err
 			}
+			out, ok, err := guard.body(w, s, c.dialect, out)
+			if !ok {
+				return err
+			}
 			s.status = http.StatusOK
 			writeJSON(w, http.StatusOK, out)
 			return nil
@@ -420,9 +433,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		w.WriteHeader(http.StatusOK)
 		s.status = http.StatusOK
 		relay := &streamRelay{src: events, streamWriter: newStreamWriter(w, g.o.StreamIdleTimeout), attempt: a}
-		usage, err := translate.Stream(s.ctx, relay, from, c.dialect, relay, named(s.cand), info.IncludeUsage)
+		usage, err := translate.Stream(s.ctx, relay, from, guard.dialect(c.dialect), relay, named(s.cand), info.IncludeUsage)
 		s.usage = usage
-		if err != nil {
+		if err = guard.ended(s, input, err); err != nil {
 			s.broke = "stream"
 		}
 		return err

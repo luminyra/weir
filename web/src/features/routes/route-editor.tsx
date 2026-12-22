@@ -11,6 +11,7 @@ import { ComboboxDropdown } from "@/components/combobox-dropdown";
 import { Advanced } from "@/components/advanced";
 import { FormDialog } from "@/components/form-dialog";
 import { FormField } from "@/components/form-field";
+import { PolicySelect } from "@/components/policy-select";
 import { SelectDropdown } from "@/components/select-dropdown";
 import { Autocomplete, AutocompleteContent, AutocompleteEmpty, AutocompleteInput, AutocompleteItem, AutocompleteList } from "@/components/ui/autocomplete";
 import { Button } from "@/components/ui/button";
@@ -44,6 +45,7 @@ const schema = z.object({
   queue_limit: whole(128),
   queue_wait_ms: whole(10000),
   web_search: z.string(),
+  safety_policy: z.string(),
   targets: z.array(target),
 });
 
@@ -54,7 +56,7 @@ const blankTarget: Values["targets"][number] = { type: "model", provider: "", mo
 const text = (n?: number) => (n ? String(n) : "");
 
 function values(r?: Route): Values {
-  if (!r) return { name: "", description: "", kind: "chat", strategy: "priority", stickiness: "auto", queue_limit: "0", queue_wait_ms: "0", web_search: "", targets: [blankTarget] };
+  if (!r) return { name: "", description: "", kind: "chat", strategy: "priority", stickiness: "auto", queue_limit: "0", queue_wait_ms: "0", web_search: "", safety_policy: "", targets: [blankTarget] };
   return {
     name: r.name,
     description: r.description ?? "",
@@ -64,6 +66,7 @@ function values(r?: Route): Values {
     queue_limit: String(r.queue_limit ?? 0),
     queue_wait_ms: String(r.queue_wait_ms ?? 0),
     web_search: r.web_search ?? "",
+    safety_policy: r.safety_policy ?? "",
     targets: r.targets.map((x) => ({ type: x.route ? "route" : "model", provider: x.provider ?? "", model: x.model ?? "", route: x.route ?? "", priority: text(x.priority), weight: text(x.weight) })),
   };
 }
@@ -102,6 +105,7 @@ export function RouteEditor({ route, trigger }: { route?: Route; trigger: ReactE
           queue_limit: v.queue_limit ?? 0,
           queue_wait_ms: v.queue_wait_ms ?? 0,
           web_search: v.web_search,
+          safety_policy: v.safety_policy || null,
           targets: v.targets
             .filter((x) => (x.type === "route" ? x.route : x.provider && x.model))
             .map((x) => ({ ...(x.type === "route" ? { route: x.route } : { provider: x.provider, model: x.model }), priority: x.priority || undefined, weight: x.weight || undefined })),
@@ -161,6 +165,9 @@ export function RouteEditor({ route, trigger }: { route?: Route; trigger: ReactE
         </div>
         <FormField control={form.control} name="web_search" label={t("providers.webSearch")} description={t("routes.webSearchHint")}>
           {(field) => <SelectDropdown id={field.id} items={[{ value: "", label: t("routes.webSearchInherit") }, ...searchModes.map((m) => ({ value: m, label: t(`routes.webSearchModes.${m}`) }))]} value={field.value} onChange={field.onChange} />}
+        </FormField>
+        <FormField control={form.control} name="safety_policy" label={t("safety.policy")} description={t("routes.safetyHint")}>
+          {(field) => <PolicySelect id={field.id} value={field.value} onChange={field.onChange} />}
         </FormField>
         <FormField control={form.control} name="description" label={t("common.description")}>
           {(field) => <Input {...field} />}

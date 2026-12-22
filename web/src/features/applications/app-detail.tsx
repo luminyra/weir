@@ -8,6 +8,7 @@ import { BarList } from "@/components/charts/bar-list";
 import { type Row, TimeChart } from "@/components/charts/time-chart";
 import { ErrorAlert } from "@/components/error-alert";
 import { PageHeader } from "@/components/page-header";
+import { PolicyName } from "@/components/policy-select";
 import { chartHeight, Figure, Figures, Section } from "@/components/section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -128,6 +129,10 @@ export function AppDetail() {
             <dd className="flex flex-wrap gap-1.5">{grantedProviders.length ? grantedProviders.map((p) => <Badge key={p} variant="outline">{p}</Badge>) : t("common.none")}</dd>
             <dt className="text-muted-foreground">{t("common.concurrency")}</dt>
             <dd>{a.max_concurrency || t("common.unlimited")}</dd>
+            <dt className="text-muted-foreground">{t("safety.policy")}</dt>
+            <dd>
+              <PolicyName id={a.safety_policy} />
+            </dd>
             {a.ward_app_id && (
               <>
                 <dt className="text-muted-foreground">{t("applications.wardApp")}</dt>

@@ -1,10 +1,10 @@
-import { Bell, Boxes, ChartColumn, Gauge, KeyRound, Network, LayoutDashboard, type LucideIcon, PiggyBank, Route, ScrollText, Server, Tags, UserRound, Users, WalletCards } from "lucide-react";
+import { Bell, Boxes, ChartColumn, Gauge, KeyRound, Network, LayoutDashboard, type LucideIcon, PiggyBank, Route, ScrollText, Server, ShieldCheck, Tags, UserRound, Users, WalletCards } from "lucide-react";
 
 import type { LinkProps } from "@tanstack/react-router";
 
 export interface NavItem {
   to: NonNullable<LinkProps["to"]>;
-  label: "overview" | "usage" | "providers" | "accounts" | "proxies" | "routes" | "models" | "members" | "keys" | "applications" | "budgets" | "capacity" | "alerts" | "audit" | "me";
+  label: "overview" | "usage" | "providers" | "accounts" | "proxies" | "routes" | "models" | "members" | "keys" | "applications" | "budgets" | "capacity" | "safety" | "alerts" | "audit" | "me";
   icon: LucideIcon;
 }
 
@@ -47,6 +47,7 @@ export function nav(admin: boolean): NavGroup[] {
       title: "operations",
       items: [
         { to: "/capacity", label: "capacity", icon: Gauge },
+        { to: "/safety", label: "safety", icon: ShieldCheck },
         { to: "/alerts", label: "alerts", icon: Bell },
         { to: "/audit", label: "audit", icon: ScrollText },
         { to: "/me", label: "me", icon: UserRound },

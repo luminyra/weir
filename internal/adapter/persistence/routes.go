@@ -25,18 +25,19 @@ type routePO struct {
 	Targets         cask.JSON[[]routing.Target] `db:"targets"`
 	Rewrite         cask.JSON[[]rewrite.Rule]   `db:"rewrite"`
 	WebSearch       string                      `db:"web_search"`
+	SafetyPolicy    *uuid.UUID                  `db:"safety_policy"`
 	CreatedAt       time.Time                   `db:"created_at"`
 	UpdatedAt       time.Time                   `db:"updated_at"`
 }
 
 func (po routePO) domain() routing.Route {
 	return routing.Route{ID: po.ID, Name: po.Name, Description: po.Description, Kind: po.Kind, Strategy: routing.Strategy(po.Strategy), QueueLimit: po.QueueLimit, QueueWaitMillis: po.QueueWaitMillis,
-		Sticky: po.Sticky, Stickiness: routing.Stickiness(po.Stickiness), Targets: po.Targets.V, Rewrite: po.Rewrite.V, WebSearch: po.WebSearch, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
+		Sticky: po.Sticky, Stickiness: routing.Stickiness(po.Stickiness), Targets: po.Targets.V, Rewrite: po.Rewrite.V, WebSearch: po.WebSearch, SafetyPolicy: po.SafetyPolicy, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
 }
 
 func routeRow(r *routing.Route) routePO {
 	return routePO{ID: r.ID, Name: r.Name, Description: r.Description, Kind: r.Kind, Strategy: string(r.Strategy), QueueLimit: r.QueueLimit, QueueWaitMillis: r.QueueWaitMillis, Sticky: r.Sticky,
-		Stickiness: string(r.Stickiness), Targets: cask.JSON[[]routing.Target]{V: r.Targets}, Rewrite: cask.JSON[[]rewrite.Rule]{V: rules(r.Rewrite)}, WebSearch: r.WebSearch, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+		Stickiness: string(r.Stickiness), Targets: cask.JSON[[]routing.Target]{V: r.Targets}, Rewrite: cask.JSON[[]rewrite.Rule]{V: rules(r.Rewrite)}, WebSearch: r.WebSearch, SafetyPolicy: r.SafetyPolicy, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
 // Routes lists the routes by name.
@@ -60,7 +61,7 @@ func (s *Store) CreateRoute(ctx context.Context, r *routing.Route) error {
 	r.CreatedAt = s.stamp()
 	r.UpdatedAt = r.CreatedAt
 	po := routeRow(r)
-	return mapErr(s.routes.Insert(ctx, &po))
+	return policyErr(s.routes.Insert(ctx, &po))
 }
 
 // UpdateRoute writes r, replacing its targets.
@@ -70,7 +71,7 @@ func (s *Store) UpdateRoute(ctx context.Context, r *routing.Route) error {
 	}
 	r.UpdatedAt = s.stamp()
 	po := routeRow(r)
-	return mapErr(s.routes.Update(ctx, &po, &po.Name, &po.Description, &po.Kind, &po.Strategy, &po.QueueLimit, &po.QueueWaitMillis, &po.Sticky, &po.Stickiness, &po.Targets, &po.Rewrite, &po.WebSearch, &po.UpdatedAt))
+	return policyErr(s.routes.Update(ctx, &po, &po.Name, &po.Description, &po.Kind, &po.Strategy, &po.QueueLimit, &po.QueueWaitMillis, &po.Sticky, &po.Stickiness, &po.Targets, &po.Rewrite, &po.WebSearch, &po.SafetyPolicy, &po.UpdatedAt))
 }
 
 // DeleteRoute deletes a route.
