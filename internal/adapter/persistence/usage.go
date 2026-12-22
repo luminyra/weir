@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"uuid"
 
@@ -76,10 +79,42 @@ func (s *Store) InsertUsage(ctx context.Context, records []Usage) error {
 	}
 	rows := make([]usagePO, len(records))
 	for i, u := range records {
+		u = cleanUsage(u)
 		rows[i] = usagePO{usageColumns: usageColumns(u), Events: cask.JSON[[]usage.RoutingEvent]{V: u.RoutingEvents}}
 		rows[i].CreatedAt = u.CreatedAt.UTC()
 	}
 	return s.usage.InsertAll(ctx, rows)
+}
+
+// maxRoute bounds the model name logged for a request: clients send it, and
+// one that names no route is logged too.
+const maxRoute = 512
+
+// cleanUsage returns u with every text and number one that its column
+// stores: a value the driver cannot encode fails the whole batch.
+func cleanUsage(u Usage) Usage {
+	u.Route = u.Route[:min(len(u.Route), maxRoute)]
+	for _, s := range []*string{&u.RequestID, &u.KeyID, &u.Route, &u.Provider, &u.Credential, &u.Session, &u.TraceID,
+		&u.UpstreamModel, &u.ClientDialect, &u.UpstreamDialect, &u.ErrorKind, &u.ClientIP, &u.UserAgent} {
+		*s = cleanText(*s)
+	}
+	for _, n := range []*int{&u.Status, &u.Attempts, &u.TTFTMillis, &u.DurationMillis} {
+		*n = min(max(*n, math.MinInt32), math.MaxInt32) // INTEGER columns
+	}
+	u.RoutingEvents = slices.Clone(u.RoutingEvents)
+	for i := range u.RoutingEvents {
+		e := &u.RoutingEvents[i]
+		for _, s := range []*string{&e.Action, &e.Reason, &e.Provider, &e.Credential, &e.Model} {
+			*s = cleanText(*s)
+		}
+	}
+	return u
+}
+
+// cleanText drops what PostgreSQL refuses in text: NUL and bytes that are
+// not UTF-8. Texts from clients and providers pass through it.
+func cleanText(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\x00", "")
 }
 
 // EnsurePartitions creates the monthly usage partitions up to ahead months
@@ -191,12 +226,18 @@ func (s *Store) SummarizeUsage(ctx context.Context, q reports.UsageQuery) ([]rep
 }
 
 // isForeignKey reports a PostgreSQL foreign key violation.
-func isForeignKey(err error) bool {
+func isForeignKey(err error) bool { return sqlState(err) == "23503" }
+
+// sqlState is the SQLSTATE of a PostgreSQL error, or empty.
+func sqlState(err error) string {
 	state, ok := errors.AsType[interface {
 		error
 		SQLState() string
 	}](err)
-	return ok && state.SQLState() == "23503"
+	if !ok {
+		return ""
+	}
+	return state.SQLState()
 }
 
 // CredentialSpend sums the cost of the requests a provider's credential

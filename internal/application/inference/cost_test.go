@@ -1,6 +1,7 @@
 package inference
 
 import (
+	"math"
 	"testing"
 
 	"github.com/luminyra/toll"
@@ -30,6 +31,10 @@ func TestCostAndEstimate(t *testing.T) {
 	}
 	if got := Estimate(price, false, 1000, 100, 0); got != 0 {
 		t.Errorf("estimate without price %v", got)
+	}
+	// A limit no budget can cover reserves all it can, rather than nothing.
+	if got := Estimate(price, true, 1000, math.MaxInt64, 0); got != math.MaxInt64 {
+		t.Errorf("huge estimate %v", got)
 	}
 	m := Meter(u)
 	if m[toll.Requests] != 1 || m[toll.ReasoningTokens] != 50 {

@@ -252,7 +252,7 @@ func (s *Store) UpdateProvider(ctx context.Context, p *upstream.Provider) error 
 // It reports whether it changed the provider.
 func (s *Store) DisableProvider(ctx context.Context, id uuid.UUID, reason string) (bool, error) {
 	n, err := s.providers.UpdateWhere(ctx, cask.Args{"id": id, "disabled": false},
-		cask.Args{"disabled": true, "disabled_reason": reason, "disabled_by": upstream.DisabledAuto, "updated_at": s.stamp()})
+		cask.Args{"disabled": true, "disabled_reason": cleanText(reason), "disabled_by": upstream.DisabledAuto, "updated_at": s.stamp()})
 	return n > 0, err
 }
 

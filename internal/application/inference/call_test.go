@@ -2,6 +2,8 @@ package inference
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 	"uuid"
@@ -79,6 +81,45 @@ func TestFullQueueRunsTaskSynchronously(t *testing.T) {
 	}
 }
 
+// A panic must neither end the process nor fail the pool, which would run
+// all later work on the requests.
+func TestBackgroundSurvivesPanic(t *testing.T) {
+	pool := conc.NewPool(1, 1)
+	submit(pool, t.Context(), time.Second, func(context.Context) { panic("boom") })
+	ran := false
+	if err := pool.Submit(t.Context(), func() { ran = true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.Close(); err != nil || !ran {
+		t.Fatalf("ran %v, %v", ran, err)
+	}
+}
+
+func TestDrainWaitsForBackground(t *testing.T) {
+	for range 2 { // It works again after a drain.
+		var done atomic.Bool
+		release := make(chan struct{})
+		Background(t.Context(), time.Minute, func(context.Context) { <-release; done.Store(true) })
+		ended, cancel := context.WithCancel(t.Context())
+		cancel()
+		go func() { time.Sleep(20 * time.Millisecond); close(release) }()
+		if err := Drain(t.Context()); err != nil || !done.Load() {
+			t.Fatalf("done %v, %v", done.Load(), err)
+		}
+		if err := Drain(ended); err != nil {
+			t.Fatalf("nothing to drain: %v", err)
+		}
+	}
+	release := make(chan struct{})
+	defer close(release)
+	Background(t.Context(), time.Minute, func(context.Context) { <-release })
+	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+	defer cancel()
+	if err := Drain(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v", err)
+	}
+}
+
 // A lost concurrency lease ends a request in one of these records; the hold
 // is released only when the upstream never got the request.
 func TestSlotLossSettlement(t *testing.T) {
@@ -114,4 +155,62 @@ func TestSlotLossSettlement(t *testing.T) {
 			t.Errorf("%s/%d: %q %v, want %q", tc.kind, tc.cost, event, err, tc.want)
 		}
 	}
+}
+
+// A dearer target raises what the call holds; settling charges the cost
+// once and frees the rest.
+func TestReserveRaises(t *testing.T) {
+	tracker, err := budget.New(&budget.MemoryStore{}, budget.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tracker.Close()
+	p := &Principal{Key: &access.Key{ID: "key"}, Application: app.Application{ID: uuid.NewV7()}}
+	sub := spend.Subject(spend.SubjectApplication, p.Application.ID.String())
+	expect := func(step string, spent, reserved toll.Amount) {
+		t.Helper()
+		s, err := tracker.Spent(t.Context(), sub, budget.Day)
+		if err != nil || s.Spent != spent || s.Reserved != reserved {
+			t.Errorf("%s: %+v %v", step, s, err)
+		}
+	}
+	begin := func(kind string, status int, cost toll.Amount) *Call {
+		r := &usage.Record{ID: uuid.NewV7(), CreatedAt: time.Now(), ErrorKind: kind, Status: status, Cost: cost}
+		call := Begin(p, r)
+		call.Budgets = []budget.Budget{{Subject: sub, Limits: []budget.Limit{{Window: budget.Day, Max: 1000}}}}
+		return call
+	}
+	reserve := func(call *Call, amounts ...toll.Amount) {
+		t.Helper()
+		for _, a := range amounts {
+			if err := call.Reserve(t.Context(), tracker, a); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	call := begin("", 200, 70)
+	reserve(call, 50, 200, 100, 300)
+	expect("raised", 0, 300)
+	if err := call.Reserve(t.Context(), tracker, 1001); err == nil {
+		t.Error("raised beyond the limit")
+	}
+	expect("refused", 0, 300)
+	if _, err := call.Finish(t.Context(), time.Now(), nil, nil); err != nil {
+		t.Error(err)
+	}
+	expect("settled", 70, 0)
+
+	call = begin("server", 500, 0)
+	reserve(call, 50, 200)
+	if event, err := call.Finish(t.Context(), time.Now(), nil, nil); err != nil || event != "budget released" {
+		t.Error(event, err)
+	}
+	expect("released", 70, 0)
+
+	call = begin("uncertain", 502, 0)
+	reserve(call, 50, 200)
+	if event, err := call.Finish(t.Context(), time.Now(), nil, nil); err != nil || event != "budget pending" {
+		t.Error(event, err)
+	}
+	expect("pending", 70, 200)
 }

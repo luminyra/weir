@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -138,29 +139,77 @@ func (w *UsageWriter) Run(ctx context.Context) error {
 	}
 }
 
-// write writes up to one batch and returns what is left. A failed batch
-// stays, unless that leaves more than a buffer's worth waiting.
+// write writes up to one batch and returns what is left. What the database
+// could not take stays, unless that leaves more than a buffer's worth
+// waiting; a record it refuses is dropped alone.
 func (w *UsageWriter) write(ctx context.Context, pending []Usage) []Usage {
 	if len(pending) == 0 {
 		return pending
 	}
 	n := min(len(pending), w.cfg.Batch)
-	batch := pending[:n]
 	ctx, span := w.tracer.Start(ctx, "usage.write", trace.WithNewRoot(), trace.WithAttributes(attribute.Int("weir.usage.records", n)))
 	defer span.End()
-	if err := w.sink.InsertUsage(ctx, batch); err != nil {
+	done, written, err := w.insert(ctx, pending[:n])
+	w.touch(ctx, written)
+	pending = slices.Delete(pending, 0, done)
+	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		if time.Since(w.lastFailure) >= time.Minute {
 			w.lastFailure = time.Now()
-			w.cfg.Logger.ErrorContext(ctx, "cannot write usage records", slog.Int("records", n), slog.Any("error", err))
+			w.cfg.Logger.ErrorContext(ctx, "cannot write usage records", slog.Int("records", n-done), slog.Any("error", err))
 		}
 		if len(pending) > w.cfg.Buffer {
-			w.dropped.Add(int64(n))
-			return slices.Delete(pending, 0, n)
+			w.dropped.Add(int64(n - done))
+			return slices.Delete(pending, 0, n-done)
 		}
-		return pending
 	}
-	ids := make([]string, 0, n)
+	return pending
+}
+
+// insert writes a batch. When the database refuses the data of a record,
+// which fails the whole statement however often it is tried, insert halves
+// the batch until that record is alone, and drops it. It returns how many
+// records from the first are done with, those of them that were written,
+// and the error that stopped it.
+func (w *UsageWriter) insert(ctx context.Context, batch []Usage) (done int, written []Usage, err error) {
+	err = w.sink.InsertUsage(ctx, batch)
+	switch {
+	case err == nil:
+		return len(batch), slices.Clip(batch), nil
+	case !refusesData(err):
+		return 0, nil, err
+	case len(batch) == 1 && sqlState(err) == "23505":
+		// An earlier try stored it, though its answer was lost.
+		return 1, slices.Clip(batch), nil
+	case len(batch) == 1:
+		w.dropped.Add(1)
+		w.cfg.Logger.ErrorContext(ctx, "usage record dropped: the database refuses it", slog.String("id", batch[0].ID.String()),
+			slog.String("request_id", batch[0].RequestID), slog.String("trace_id", batch[0].TraceID), slog.Any("error", err))
+		return 1, nil, nil
+	}
+	half := len(batch) / 2
+	done, written, err = w.insert(ctx, batch[:half])
+	if err != nil {
+		return done, written, err
+	}
+	more, rest, err := w.insert(ctx, batch[half:])
+	return done + more, append(written, rest...), err
+}
+
+// refusesData reports an error that lies in the records rather than in the
+// database's state, so that trying again cannot help: a data exception, a
+// broken constraint or a value beyond a limit.
+func refusesData(err error) bool {
+	state := sqlState(err)
+	return strings.HasPrefix(state, "22") || strings.HasPrefix(state, "23") || strings.HasPrefix(state, "54")
+}
+
+// touch records when the keys of the records written were used.
+func (w *UsageWriter) touch(ctx context.Context, batch []Usage) {
+	if len(batch) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(batch))
 	var latest time.Time
 	for _, u := range batch {
 		if u.KeyID != "" && !slices.Contains(ids, u.KeyID) {
@@ -173,5 +222,4 @@ func (w *UsageWriter) write(ctx context.Context, pending []Usage) []Usage {
 	if err := w.sink.TouchKeys(ctx, ids, latest); err != nil {
 		w.cfg.Logger.WarnContext(ctx, "cannot record when keys were used", slog.Any("error", err))
 	}
-	return slices.Delete(pending, 0, n)
 }

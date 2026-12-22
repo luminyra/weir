@@ -229,6 +229,8 @@ type searchRelay struct {
 	clientModel  string
 	stream       bool
 	includeUsage bool
+	// admin says that the caller may read a provider's own error messages.
+	admin bool
 }
 
 // wantReport reports a request whose answer carries weir_web_search.
@@ -276,6 +278,9 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 		s.usage = u
 		if err != nil {
 			s.broke = "upstream_response"
+			if _, reported := translate.UpstreamErrorOf(err); reported {
+				s.failed = data
+			}
 			return err
 		}
 		if sr.wantReport() {
@@ -342,6 +347,8 @@ func (sr *searchRelay) loop(w http.ResponseWriter, a *lane.Attempt, s *attemptSt
 	if err != nil {
 		return err
 	}
+	// The provider bills every call of the loop, also when a later fails.
+	defer func() { s.usage = sess.Usage() }()
 	var ans *websearch.Answer
 	headers := a.Response.Header
 	for {
@@ -434,7 +441,10 @@ func (sr *searchRelay) upstreamError(w http.ResponseWriter, s *attemptState, res
 	if status == http.StatusTooManyRequests || kind == translate.KindRateLimit {
 		w.Header().Set("Retry-After", sr.g.rateLimit(s.ctx, s.cand, resp.Header))
 	}
-	st, out := translate.UpstreamError(status, body, s.errorDialect, sr.client)
+	st, out := translate.Error(sr.client, kind, status, providerRejected)
+	if sr.admin {
+		st, out = translate.UpstreamError(status, body, s.errorDialect, sr.client)
+	}
 	writeJSON(w, st, out)
 	s.status, s.errorKind = st, kindName(kind)
 	return nil
@@ -480,7 +490,11 @@ func (sr *searchRelay) deliver(w http.ResponseWriter, s *attemptState, ans *webs
 		return nil
 	}
 	if ans.Err != nil {
-		status, body := translate.RenderError(sr.client, ans.Err)
+		shown := ans.Err
+		if !sr.admin && shown.Code != upstream.SearchMissing {
+			shown = &loom.Error{Kind: shown.Kind, Status: shown.Status, Message: providerRejected}
+		}
+		status, body := translate.RenderError(sr.client, shown)
 		if status == http.StatusTooManyRequests {
 			// Some search adapters report a rate limit in a successful HTTP envelope.
 			w.Header().Set("Retry-After", sr.g.rateLimit(s.ctx, s.cand, headers))

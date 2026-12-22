@@ -2,6 +2,10 @@ package inference
 
 import (
 	"context"
+	"errors"
+	"log/slog"
+	"runtime/debug"
+	"strconv"
 	"sync"
 	"time"
 
@@ -23,10 +27,13 @@ type Call struct {
 	Record  *usage.Record
 	Caller  *Principal
 	Budgets []budget.Budget
-	hold    *budget.Hold
-	once    sync.Once
-	event   string
-	err     error
+	// holds are the budget holds of the call, held in total: the first
+	// covers the first target, the others what a dearer one costs more.
+	holds []*budget.Hold
+	held  toll.Amount
+	once  sync.Once
+	event string
+	err   error
 }
 
 func Begin(p *Principal, rec *usage.Record) *Call {
@@ -39,19 +46,43 @@ func Begin(p *Principal, rec *usage.Record) *Call {
 	return call
 }
 
-// Reserve uses the gateway-generated record ID. Caller-supplied correlation
+// Reserve holds an estimate on the budgets. A call that holds less, because
+// it fails over to a dearer target, holds the difference as well; one that
+// holds enough is left as it is. When the difference does not fit, the call
+// keeps what it holds.
+//
+// It uses the gateway-generated record ID. Caller-supplied correlation
 // IDs can repeat across clients and must never identify a budget hold.
 func (c *Call) Reserve(ctx context.Context, b Budget, estimate toll.Amount) error {
-	if c.hold != nil {
-		return nil
+	id := c.Record.ID.String()
+	if c.Reserved() {
+		if estimate <= c.held {
+			return nil
+		}
+		id += "/" + strconv.Itoa(len(c.holds)+1)
 	}
-	h, err := b.Reserve(ctx, c.Record.ID.String(), c.Budgets, estimate)
+	h, err := b.Reserve(ctx, id, c.Budgets, estimate-c.held)
 	if err == nil {
-		c.hold = h
+		c.holds, c.held = append(c.holds, h), estimate
 	}
 	return err
 }
-func (c *Call) Reserved() bool { return c.hold != nil }
+
+// Reserved reports whether the call holds an estimate on the budgets.
+func (c *Call) Reserved() bool { return len(c.holds) > 0 }
+
+// settle charges the cost to the first hold and releases the others.
+func (c *Call) settle(ctx context.Context, cost toll.Amount) error {
+	return errors.Join(c.holds[0].Settle(ctx, cost), release(ctx, c.holds[1:]))
+}
+
+func release(ctx context.Context, holds []*budget.Hold) error {
+	var errs []error
+	for _, h := range holds {
+		errs = append(errs, h.Release(ctx))
+	}
+	return errors.Join(errs...)
+}
 
 // Finish runs after the upstream body closes. A broken stream or a lost
 // response cannot prove zero cost. Leave an unknown hold for TTL recovery.
@@ -59,18 +90,18 @@ func (c *Call) Finish(ctx context.Context, now time.Time, sink Recorder, onSpend
 	c.once.Do(func() {
 		r := c.Record
 		r.DurationMillis = int(now.Sub(r.CreatedAt) / time.Millisecond)
-		if c.hold != nil {
+		if c.Reserved() {
 			bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			switch {
 			case r.Cost > 0 || (r.Status >= 200 && r.Status < 300 && r.ErrorKind == ""):
 				c.event = "budget settled"
-				c.err = c.hold.Settle(bg, r.Cost)
+				c.err = c.settle(bg, r.Cost)
 			case r.ErrorKind == "uncertain" || r.ErrorKind == "canceled" || r.ErrorKind == "upstream_read" || r.ErrorKind == "upstream_response" || r.ErrorKind == "stream" || r.ErrorKind == "credential_lease_lost":
 				c.event = "budget pending"
 			default:
 				c.event = "budget released"
-				c.err = c.hold.Release(bg)
+				c.err = release(bg, c.holds)
 			}
 			if c.err == nil && r.Cost > 0 && onSpend != nil {
 				Background(ctx, 5*time.Second, func(ctx context.Context) { onSpend(ctx, c.Budgets) })
@@ -83,20 +114,51 @@ func (c *Call) Finish(ctx context.Context, now time.Time, sink Recorder, onSpend
 	return c.event, c.err
 }
 
-// Share a process-wide limit for best-effort notifications and persistence.
-var background = sync.OnceValue(func() *conc.Pool { return conc.NewPool(16, 512) })
+// background is the pool of the best-effort notifications and persistence
+// of the process; Drain retires it.
+var background struct {
+	mu   sync.Mutex
+	pool *conc.Pool
+}
 
 // Background schedules bounded work independent of client cancellation.
+// Drain waits for it.
 func Background(ctx context.Context, timeout time.Duration, fn func(context.Context)) {
-	submit(background(), ctx, timeout, fn)
+	background.mu.Lock()
+	if background.pool == nil {
+		background.pool = conc.NewPool(16, 512)
+	}
+	pool := background.pool
+	background.mu.Unlock()
+	submit(pool, ctx, timeout, fn)
+}
+
+// Drain waits until the work of Background has ended or ctx is done. Work
+// scheduled meanwhile runs before its Background returns, or in a new pool.
+func Drain(ctx context.Context) error {
+	background.mu.Lock()
+	pool := background.pool
+	background.pool = nil
+	background.mu.Unlock()
+	if pool == nil {
+		return nil
+	}
+	return pool.CloseContext(ctx)
 }
 
 // Backpressure is preferable to losing a credential disable or spend update.
-// TrySubmit only returns an error when it has not accepted the task.
+// TrySubmit only returns an error when it has not accepted the task. A panic
+// is logged: it would fail the pool, and every later task would then run on
+// the request that scheduled it.
 func submit(pool *conc.Pool, ctx context.Context, timeout time.Duration, fn func(context.Context)) {
 	task := func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer cancel()
+		defer func() {
+			if v := recover(); v != nil {
+				slog.ErrorContext(ctx, "background work panicked", slog.Any("panic", v), slog.String("stack", string(debug.Stack())))
+			}
+		}()
 		fn(ctx)
 	}
 	if err := pool.TrySubmit(task); err != nil {

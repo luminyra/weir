@@ -124,7 +124,7 @@ func (s *Store) DeleteCredential(ctx context.Context, id uuid.UUID) error {
 // the credential.
 func (s *Store) DisableCredential(ctx context.Context, id uuid.UUID, reason string) (bool, error) {
 	n, err := s.credentials.UpdateWhere(ctx, cask.Args{"id": id, "disabled": false},
-		cask.Args{"disabled": true, "disabled_reason": reason, "disabled_by": upstream.DisabledAuto, "updated_at": s.stamp()})
+		cask.Args{"disabled": true, "disabled_reason": cleanText(reason), "disabled_by": upstream.DisabledAuto, "updated_at": s.stamp()})
 	return n > 0, err
 }
 

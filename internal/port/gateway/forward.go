@@ -14,6 +14,7 @@ import (
 	"github.com/luminyra/lane"
 	"github.com/luminyra/loom"
 	"github.com/luminyra/toll"
+	"github.com/luminyra/toll/budget"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/luminyra/weir/internal/application/inference"
@@ -88,6 +89,9 @@ type exchange struct {
 	uncertain              bool
 	busy, slotsUnavailable bool
 	queueError             string
+	// overBudget is why the last target was skipped: it costs more than
+	// the target the budgets first held for, and that does not fit.
+	overBudget *budget.Exceeded
 	// paced reports a target skipped because its credential's next start
 	// came later than the request could wait; paceRetry is the soonest.
 	paced     bool
@@ -116,7 +120,9 @@ type attemptState struct {
 	// errorKind names an error the upstream reported in an answer that
 	// reached the client, such as a vendor's error in a 200 body.
 	errorKind string
-	usage     translate.Usage
+	// failed is a 200 body that reported an error instead of an answer.
+	failed []byte
+	usage  translate.Usage
 	// audio is what an audio API's answer used.
 	audio *speechUsage
 }
@@ -149,6 +155,8 @@ func (x *exchange) forward() {
 		}
 	case a != nil && a.Written():
 		// Done recorded how the answer ended.
+	case a != nil && a.Target.(*attemptState).failed != nil && x.last != nil:
+		x.g.giveUp(x.w, x.dialect, rec, x.model, x.last, x.why, x.raw)
 	case a != nil && a.Target.(*attemptState).relayed:
 		// The last target's response broke off before reaching the client.
 		rec.ErrorKind = a.Target.(*attemptState).broke
@@ -173,6 +181,8 @@ func (x *exchange) forward() {
 			message = "the request timed out waiting for upstream capacity"
 		}
 		rec.Status = x.g.fail(x.w, x.dialect, translate.KindRateLimit, http.StatusTooManyRequests, message, time.Second)
+	case errors.Is(err, lane.ErrUnanswered) && x.overBudget != nil:
+		x.g.overBudget(x.w, x.dialect, rec, x.st, x.overBudget)
 	case errors.Is(err, lane.ErrUnanswered) && x.last == nil && x.slotsUnavailable:
 		rec.ErrorKind = "credential_concurrency_unavailable"
 		rec.Status = x.g.fail(x.w, x.dialect, translate.KindOverloaded, http.StatusServiceUnavailable, "upstream capacity cannot be checked right now", time.Second)
@@ -293,14 +303,35 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 		wait.admitted(x, cand)
 		wait = capacityWait{}
 		canWait = false
+		// Why earlier targets were skipped no longer explains the outcome:
+		// this one has capacity, and what becomes of it does.
+		x.queueError, x.overBudget = "", nil
 		if waited > 0 {
 			rec.RoutingEvents = append(rec.RoutingEvents, usage.RoutingEvent{Action: "wait", Reason: "credential_pace",
 				Provider: cand.Up.Name, Credential: cand.Label(), Model: cand.Target.Model, WaitMillis: int(waited.Milliseconds())})
 		}
+		price, found, fallback := g.router.Price(cand.Target.Model, cand.Up.Preset, x.start)
+		if g.o.Budget != nil && x.call.Reserved() {
+			// A failover to a dearer target must fit the budgets as well.
+			estimate := inference.Rated(x.estimate(price, found), cand.Cred)
+			err := x.call.Reserve(ctx, g.o.Budget, estimate)
+			if exceeded, ok := errors.AsType[*budget.Exceeded](err); ok {
+				release()
+				x.overBudget = exceeded
+				x.recordRouting(cand, "skip", "budget", 0)
+				skipped(x.span, cand, "budget")
+				continue
+			}
+			if err != nil {
+				release()
+				g.budgetUnavailable(ctx, x.w, x.dialect, rec, err)
+				return nil, errAnswered
+			}
+		}
 		rec.Attempts = n
 		rec.Provider, rec.Credential, rec.UpstreamModel, rec.UpstreamDialect = cand.Up.Name, cand.Label(), cand.Target.Model, cand.Endpoint.Dialect
-		s := &attemptState{record: rec, cand: cand, errorDialect: x.errorDialect(cand), release: release}
-		s.price, s.found, s.fallback = g.router.Price(cand.Target.Model, cand.Up.Preset, x.start)
+		s := &attemptState{record: rec, cand: cand, errorDialect: x.errorDialect(cand), release: release,
+			price: price, found: found, fallback: fallback}
 		if !x.call.Reserved() && g.o.Budget != nil {
 			if !g.reserve(ctx, x.w, x.dialect, x.call, x.st, inference.Rated(x.estimate(s.price, s.found), cand.Cred)) {
 				release()
@@ -395,7 +426,12 @@ func (x *exchange) judge(a *lane.Attempt) lane.Verdict {
 		x.uncertain = true
 		return lane.Reject
 	}
-	res := a.Response
+	res, errorBody := a.Response, a.ErrorBody
+	if s.failed != nil && a.Kind != lane.Canceled {
+		// The body reported an error: it counts as if the status had too.
+		kind, _ := translate.Classify(0, s.failed, s.errorDialect)
+		res, errorBody = &http.Response{StatusCode: loom.StatusOf(kind), Header: res.Header.Clone()}, s.failed
+	}
 	if res.StatusCode/100 == 2 {
 		if a.Err != nil {
 			// The accepted response broke off, or cannot be read, before
@@ -418,15 +454,15 @@ func (x *exchange) judge(a *lane.Attempt) lane.Verdict {
 		x.last = &failure{status: codexStatus(res.StatusCode), dialect: s.errorDialect, kind: kind, retryAfter: res.Header.Get("Retry-After")}
 		return lane.Reject
 	}
-	kind, msg, retry := g.judge(s.ctx, c, s.errorDialect, res, a.ErrorBody)
+	kind, msg, retry := g.judge(s.ctx, c, s.errorDialect, res, errorBody)
 	s.kind = kindName(kind)
 	g.o.Metrics.upstreamError(s.ctx, c, res.StatusCode, s.kind)
 	var detail []byte
 	if x.call.Caller.IsAdmin() {
-		detail = a.ErrorBody
+		detail = errorBody
 	}
 	x.last = &failure{status: res.StatusCode, body: detail, dialect: s.errorDialect, kind: kind, retryAfter: res.Header.Get("Retry-After")}
-	if res.StatusCode == http.StatusBadRequest && g.zhipuRejection(s, res.StatusCode, a.ErrorBody) {
+	if s.failed == nil && res.StatusCode == http.StatusBadRequest && g.zhipuRejection(s, res.StatusCode, a.ErrorBody) {
 		x.last.restricted = true
 		return lane.Reject
 	}
@@ -465,6 +501,11 @@ func (x *exchange) done(a *lane.Attempt) {
 	switch {
 	case s.relayed && !a.Written() && a.Verdict == lane.Retry:
 		s.at.fail(outcomeFailover, s.broke)
+		if x.charge == nil && s.usage != (translate.Usage{}) {
+			// The provider bills the calls a search loop completed before
+			// it broke, whichever target answers in the end.
+			x.bill(s)
+		}
 		return
 	case s.relayed:
 	case a.Kind == lane.Canceled:
@@ -478,18 +519,7 @@ func (x *exchange) done(a *lane.Attempt) {
 		return
 	}
 	x.answered = &s.cand
-	u := s.usage
-	rec.InputTokens, rec.CacheReadTokens, rec.CacheWrite5m, rec.CacheWrite1h = u.Input, u.CacheRead, u.CacheWrite5m, u.CacheWrite1h
-	rec.OutputTokens, rec.ReasoningTokens = u.Output, u.Reasoning
-	rec.WebSearchCalls = u.WebSearches
-	if x.charge != nil {
-		rec.Cost, rec.Unpriced = x.charge(s)
-	} else {
-		rec.Cost, rec.Unpriced = inference.Cost(s.price, s.found, usage.Tokens(u))
-	}
-	// The credential's price rate scales what the request cost.
-	rec.Cost = inference.Rated(rec.Cost, s.cand.Cred)
-	rec.Unpriced = rec.Unpriced || s.fallback
+	x.bill(s)
 	switch {
 	case a.Written():
 		rec.Status, rec.ErrorKind = s.status, s.errorKind
@@ -524,7 +554,29 @@ func (x *exchange) done(a *lane.Attempt) {
 		g.health.Success(s.cand)
 	}
 	s.at.succeed(rec)
-	g.measure(s.cand, rec, a, u.Output, x.stream)
+	g.measure(s.cand, rec, a, s.usage.Output, x.stream)
+}
+
+// bill adds what an attempt used and cost to the record.
+func (x *exchange) bill(s *attemptState) {
+	rec, u := x.call.Record, s.usage
+	rec.InputTokens += u.Input
+	rec.CacheReadTokens += u.CacheRead
+	rec.CacheWrite5m += u.CacheWrite5m
+	rec.CacheWrite1h += u.CacheWrite1h
+	rec.OutputTokens += u.Output
+	rec.ReasoningTokens += u.Reasoning
+	rec.WebSearchCalls += u.WebSearches
+	var cost toll.Amount
+	var unpriced bool
+	if x.charge != nil {
+		cost, unpriced = x.charge(s)
+	} else {
+		cost, unpriced = inference.Cost(s.price, s.found, usage.Tokens(u))
+	}
+	// The credential's price rate scales what the request cost.
+	rec.Cost += inference.Rated(cost, s.cand.Cred)
+	rec.Unpriced = rec.Unpriced || unpriced || s.fallback
 }
 
 // request builds the upstream request of an operation for c: its URL, its

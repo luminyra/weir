@@ -6,6 +6,44 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-22
+
+Released as `v0.25.0`. The schema is unchanged.
+
+### Added
+
+- The web search extension takes `accept_direct` with `force`: a non-streaming request then keeps an answer that the model gave without searching, instead of failing. It conflicts with `require_evidence`.
+
+### Changed
+
+- A request that Zhipu's content filter rejects (code 1301) is answered with status 400 and the code `content_restricted`, whether Zhipu reports it with a 400 or inside a 200, and no other target is tried. weir logs the code and the filter categories, never Zhipu's message.
+- A failover to a target dearer than the first reserves the difference on the budgets before it is called. A target whose estimate does not fit is skipped (routing reason `budget`), and when no other target answers the client gets the budget's 429. Before, only the first target's estimate was held, so a failover could spend past a limit.
+
+- Requests translated to Claude choose the thinking settings by the model: Claude 4.6 and later get adaptive thinking with an effort, which the newest models require, and JSON schemas go out as `output_config.format`. The effort a Claude client sets reaches other vendors, with `xhigh` and `max` as `high`; they used to get `medium`.
+- The `http.server.*` metrics no longer carry `server.address` and `server.port`, which came from the client's `Host` header; dashboards that group by them need updating. Client spans record query values as `REDACTED`.
+
+### Fixed
+
+- Usage is counted in full, so costs may rise to what providers bill: one-hour Claude cache writes in streams keep their price instead of the five-minute one, cache writes that the Responses API reports are charged as such, and the reasoning tokens xAI reports apart count as output.
+- A Responses stream with an item weir does not know, such as a `tool_search_call`, keeps its usage and no longer ends with a second, failed event.
+- A settlement no longer loses a deadlock against the sweep of expired holds, which left its cost out of the budgets.
+- An alert receiver whose error message holds NUL or invalid UTF-8 is retried with backoff instead of every few seconds.
+- A request whose `max_tokens` is so large that its estimate overflows no longer passes its budgets with nothing reserved; it is refused as over budget.
+- An error that a provider reports in a body with status 200 counts like the status it stands for: a rate limit cools the credential down and another target answers, and a refused request returns the provider's 4xx. It reached the client as an empty, successful answer.
+- weir no longer stops when its consumer of ward's events does, such as when NATS refuses the credentials during a rotation or the stream is made anew: it logs the error and subscribes again while it keeps serving.
+- An event of ward's whose handling fails is retried until it succeeds, up to 5 minutes apart. It was dropped after ten attempts, so a database outage of a minute could leave the keys of a disabled user working.
+- Alert deliveries no longer record the endpoint's URL in a span; the path or query of a chat webhook is its secret. The delivery span remains.
+- The access log records the client that a proxy in `trusted_proxies` names, as documented, instead of the proxy.
+- Stopping waits for the work a request leaves behind, such as budget alerts, disabled credentials and response bindings, instead of dropping it; a panic in it is logged.
+- Kimi web search asks once more for a search when the model skips a forced one, instead of failing the request at once.
+- A rate limit during a web search loop cools the credential down, and every 429 weir passes on has a `Retry-After` that covers the cooldown.
+- One usage record that PostgreSQL refuses no longer blocks usage logging. Text from clients and providers is stripped of NUL and invalid UTF-8 before it is written, and a logged model name is at most 512 bytes; a record refused all the same is dropped alone, counted and logged, instead of holding up its batch and every record after it until they were lost.
+- Headers and provider messages are cut between characters, never inside one. A long non-ASCII message could keep a refused credential from being recorded as disabled.
+- A web search loop (Kimi, DeepSeek) that fails after its first call records and charges the calls it completed, also when another target answers in the end.
+- Members other than admins no longer read a provider's own message when a web search loop fails or a provider reports an error in a successful response; as elsewhere, they get a generic error.
+- A request is no longer answered with a queue timeout (429) when a paced credential was skipped and another target then rejected or failed it: the client gets that target's outcome.
+- A request body over the limit is recorded with status 413, as it is answered, instead of 400.
+
 ## [0.24.1] - 2026-12-21
 
 Released as `v0.24.1`. The schema is unchanged.

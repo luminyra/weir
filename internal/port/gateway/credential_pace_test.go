@@ -192,3 +192,25 @@ func TestPaceCanceled(t *testing.T) {
 		t.Errorf("canceled wait %v %v", ok, err)
 	}
 }
+
+// A target skipped because it is paced does not hide how the target that
+// took the request answered it.
+func TestPacedSkipKeepsRejection(t *testing.T) {
+	first := newFake(t, openAIUpstream)
+	second := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		writeBody(w, 400, `{"error":{"message":"bad parameter","type":"invalid_request_error"}}`)
+	})
+	rt := newRoute("chat", routing.StrategyPriority, target("a", "up-model", 10, 0), target("b", "up-model", 1, 0))
+	rt.QueueLimit, rt.QueueWaitMillis = 4, 100
+	e := newEnv(t, []upstream.Provider{
+		paced("a", "openai-compatible", first.srv.URL+"/v1", 60000, 0),
+		newProvider("b", "openai-compatible", map[string]string{"openai": second.srv.URL + "/v1"}),
+	}, []routing.Route{rt})
+	if r := e.post("/v1/chat/completions", chatHi); r.status != 200 {
+		t.Fatalf("first %d %s", r.status, r.body)
+	}
+	r := e.post("/v1/chat/completions", chatHi)
+	if rec := e.rec.last(t); r.status != 400 || rec.ErrorKind != "invalid_request" || second.calls.Load() != 1 {
+		t.Errorf("second %d %s %q", r.status, r.body, rec.ErrorKind)
+	}
+}

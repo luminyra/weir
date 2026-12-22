@@ -96,9 +96,9 @@ func New(db *sql.DB, st Store, cfg Config) (*Notifier, error) {
 		if err != nil {
 			return nil, err
 		}
-		if ins := cfg.Telemetry; ins != nil {
-			n.sender.Client.Transport = ins.HTTPTransport(n.sender.Client.Transport)
-		}
+		// The client is not traced: the span of otelhail covers the attempt,
+		// and one of the request would record the URL, whose path or query
+		// is the secret of most chat webhooks.
 	}
 	dc.Send = n.sender.Send
 	dc.DeadLetter = func(ctx context.Context, e hail.Event, err error) error {

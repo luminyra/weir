@@ -213,9 +213,12 @@ func TestWebSearchBufferedVendor(t *testing.T) {
 
 	// A vendor error in a 200 body reaches the client as an error.
 	up.setHandler(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
-		writeBody(w, 200, `{"error":{"code":"1302","message":"limit"}}`)
+		writeBody(w, 200, `{"error":{"code":"1302","message":"limit of org-secret"}}`)
 	})
 	r = e.post("/v1/chat/completions", searchChat)
+	if strings.Contains(r.body, "org-secret") || strings.Contains(r.body, "1302") {
+		t.Errorf("leaked vendor error %s", r.body)
+	}
 	if r.status != 429 || r.header.Get("Retry-After") != "30" || e.rec.last(t).ErrorKind != "rate_limit" {
 		t.Errorf("vendor error %d %s %s", r.status, r.body, e.rec.last(t).ErrorKind)
 	}
@@ -279,8 +282,14 @@ func TestWebSearchKimiLoop(t *testing.T) {
 		writeBody(w, 400, `{"error":{"message":"too long","type":"invalid_request_error"}}`)
 	})
 	r = e.post("/v1/chat/completions", searchChat)
-	if r.status != 400 || !strings.Contains(r.body, "too long") {
+	if r.status != 400 || strings.Contains(r.body, "too long") || !strings.Contains(r.body, providerRejected) {
 		t.Errorf("loop error %d %s", r.status, r.body)
+	}
+	// An admin reads the provider's own message.
+	turns.Store(0)
+	r = e.do(http.MethodPost, "/v1/chat/completions", searchChat, map[string]string{"Authorization": "Bearer " + e.admin})
+	if r.status != 400 || !strings.Contains(r.body, "too long") {
+		t.Errorf("loop error for an admin %d %s", r.status, r.body)
 	}
 }
 
@@ -443,5 +452,65 @@ func TestRequireEvidence(t *testing.T) {
 	}
 	if r = e.post("/v1/chat/completions", searchChat); r.status != 200 {
 		t.Fatal("changed legacy request", r.body)
+	}
+}
+
+const kimiCall = `{"id":"k1","model":"kimi","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":"","tool_calls":[{"id":"ws_1","type":"builtin_function","function":{"name":"$web_search","arguments":"{}"}}]}}],"usage":{"prompt_tokens":100000,"completion_tokens":2000}}`
+
+// The calls a loop completed are recorded and charged when a later one
+// fails: the provider bills them.
+func TestWebSearchLoopFailureIsCharged(t *testing.T) {
+	// 100000 at $3, 2000 at $15 a million, and a search at $0.01.
+	const turn = toll.Amount(340_000_000)
+	for name, second := range map[string]http.HandlerFunc{
+		"400":     func(w http.ResponseWriter, _ *http.Request) { writeBody(w, 400, `{"error":{"message":"org-secret"}}`) },
+		"429":     func(w http.ResponseWriter, _ *http.Request) { writeBody(w, 429, `{"error":{"message":"org-secret"}}`) },
+		"500":     func(w http.ResponseWriter, _ *http.Request) { writeBody(w, 500, `{"error":{"message":"org-secret"}}`) },
+		"in body": func(w http.ResponseWriter, _ *http.Request) { writeBody(w, 200, `{"error":{"message":"org-secret"}}`) },
+		"garbled": func(w http.ResponseWriter, _ *http.Request) { writeBody(w, 200, `{`) },
+		"lost":    func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			up := newFake(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+				if strings.Contains(string(body), `"role":"tool"`) {
+					second(w, r)
+					return
+				}
+				writeBody(w, 200, kimiCall)
+			})
+			e := searchEnv(t, newProvider("kimi", "moonshot", map[string]string{"openai": up.srv.URL + "/v1"}), "")
+			r := e.post("/v1/chat/completions", searchChat)
+			rec := e.rec.last(t)
+			if r.status < 400 || strings.Contains(r.body, "org-secret") {
+				t.Errorf("answer %d %s", r.status, r.body)
+			}
+			if rec.InputTokens != 100000 || rec.OutputTokens != 2000 || rec.WebSearchCalls != 1 || rec.Cost != turn || rec.ErrorKind == "" {
+				t.Errorf("record %+v", rec)
+			}
+		})
+	}
+
+	// Another target answers after the loop broke: both are charged.
+	lost := newFake(t, func(w http.ResponseWriter, _ *http.Request, body []byte) {
+		if strings.Contains(string(body), `"role":"tool"`) {
+			panic(http.ErrAbortHandler)
+		}
+		writeBody(w, 200, kimiCall)
+	})
+	good := newFake(t, func(w http.ResponseWriter, _ *http.Request, body []byte) {
+		if !strings.Contains(string(body), `"role":"tool"`) {
+			writeBody(w, 200, kimiCall)
+			return
+		}
+		writeBody(w, 200, `{"id":"k2","model":"kimi","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`)
+	})
+	e := newEnv(t, []upstream.Provider{
+		newProvider("a", "moonshot", map[string]string{"openai": lost.srv.URL + "/v1"}),
+		newProvider("b", "moonshot", map[string]string{"openai": good.srv.URL + "/v1"}),
+	}, []routing.Route{newRoute("web", routing.StrategyPriority, target("a", "up-model", 10, 0), target("b", "up-model", 1, 0))})
+	searchPrice(e)
+	r := e.post("/v1/chat/completions", searchChat)
+	if rec := e.rec.last(t); r.status != 200 || rec.Provider != "b" || rec.InputTokens != 200000 || rec.WebSearchCalls != 2 || rec.Cost != 2*turn {
+		t.Errorf("failover %d %s %+v", r.status, r.body, rec)
 	}
 }

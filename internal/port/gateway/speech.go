@@ -205,9 +205,9 @@ func (g *Gateway) speech(w http.ResponseWriter, r *http.Request) {
 	var metricRoute *routing.Route
 	defer func() { g.finish(ctx, call, metricRoute) }()
 
-	body, ok := g.readBody(w, r, d)
-	if !ok {
-		rec.Status = http.StatusBadRequest
+	body, status := g.readBody(w, r, d)
+	if status != 0 {
+		rec.Status = status
 		return
 	}
 	var fields map[string]jsontext.Value

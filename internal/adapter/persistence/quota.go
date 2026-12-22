@@ -33,6 +33,7 @@ type quotaPO struct {
 // SaveQuota records a credential's quota and tells every instance. A
 // quota of a provider deleted meanwhile is dropped.
 func (s *Store) SaveQuota(ctx context.Context, q upstream.Quota) error {
+	q.Error, q.Plan, q.Currency = cleanText(q.Error), cleanText(q.Plan), cleanText(q.Currency)
 	payload, err := json.Marshal(q)
 	if err != nil {
 		return err

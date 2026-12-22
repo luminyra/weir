@@ -1,6 +1,9 @@
 package inference
 
 import (
+	"errors"
+	"math"
+
 	"github.com/luminyra/toll"
 
 	"github.com/luminyra/weir/internal/domain/upstream"
@@ -65,12 +68,16 @@ func Estimate(price toll.Price, found bool, inputTokens, maxTokens, searches int
 }
 
 // EstimateUsage is what usage that a request may reach costs, for a
-// budget reservation.
+// budget reservation. A cost that no Amount can hold is the largest one,
+// which every budget refuses.
 func EstimateUsage(price toll.Price, found bool, u toll.Usage) toll.Amount {
 	if !found {
 		return 0
 	}
 	b, err := price.Charge(u, "")
+	if errors.Is(err, toll.ErrOverflow) {
+		return math.MaxInt64
+	}
 	if err != nil {
 		return 0
 	}

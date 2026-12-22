@@ -169,6 +169,9 @@ func registerService(c *ioc.Container) {
 			// Stops after the servers, which may still emit alerts.
 			lifecycle.Add(srv.Serve("alerts", n.Dispatcher()))
 		}
+		// After the servers, whose last requests still add to it, and before
+		// the alerts and the database it writes to.
+		lifecycle.Add(srv.Hook("background", nil, inference.Drain))
 		public, err := publicHandler(c, a)
 		if err != nil {
 			return nil, err
@@ -264,12 +267,13 @@ func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 	}
 	mux.Handle(admin.Prefix, api)
 	mux.Handle("/", a.gw)
-	// Inside the access log, so that it records the client a trusted
-	// proxy names.
-	handler := trans.TrustProxies(cfg.TrustedProxies...)(mux)
+	var handler http.Handler = mux
 	if cfg.AccessLog {
 		handler = sl.HTTPMiddleware(logger, sl.HTTPConfig{SecretKeys: []string{"key"}, RequestIDHeader: "X-Request-Id"})(handler)
 	}
+	// Outside the access log, so that it records the client a trusted
+	// proxy names.
+	handler = trans.TrustProxies(cfg.TrustedProxies...)(handler)
 	// Outermost, so that the access log records the server span, which
 	// continues a trace the client sent in traceparent.
 	return c.Need[*telemetry.Instruments]().HTTP(handler), nil

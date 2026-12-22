@@ -400,6 +400,9 @@ func (s *Session) Next() ([]byte, error) {
 	return s.req.encode()
 }
 
+// Usage is what the calls and searches of the loop used so far.
+func (s *Session) Usage() loom.Usage { return s.usage }
+
 // final is the answer of the loop: the last turn with its usage summed
 // over every call, weir's own tool calls left out, the searches before it,
 // and its citation marks bound to the numbered results.

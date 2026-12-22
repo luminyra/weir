@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 	"uuid"
 
 	"github.com/luminyra/lane"
@@ -20,6 +22,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/upstream"
+	"github.com/luminyra/weir/internal/domain/usage"
 )
 
 func target(prov, model string, priority, weight int) routing.Target {
@@ -277,8 +280,10 @@ func TestRequestErrors(t *testing.T) {
 
 func TestBodyTooLarge(t *testing.T) {
 	e := newEnv(t, nil, nil, func(o *Options) { o.MaxBodyBytes = 10 })
-	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m")); r.status != 413 {
-		t.Errorf("status %d", r.status)
+	for _, path := range []string{"/v1/chat/completions", "/v1/embeddings", "/v1/audio/speech"} {
+		if r := e.post(path, fmt.Sprintf(chatBody, "m")); r.status != 413 || e.rec.last(t).Status != 413 {
+			t.Errorf("%s: status %d, recorded %d", path, r.status, e.rec.last(t).Status)
+		}
 	}
 }
 
@@ -308,6 +313,58 @@ func TestFailoverAndCooldown(t *testing.T) {
 	e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "m"))
 	if bad.calls.Load() != 2 {
 		t.Errorf("after the cooldown the target was called %d times", bad.calls.Load())
+	}
+}
+
+// Some providers report a failure in a body with status 200. It counts like
+// one with the status it stands for, and never reaches the client as an
+// empty answer.
+func TestErrorInSuccessBody(t *testing.T) {
+	setup := func(t *testing.T, body string) (*env, *fake, *fake) {
+		a := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) { writeBody(w, 200, body) })
+		b := newFake(t, openAIUpstream)
+		e := newEnv(t, []upstream.Provider{
+			newProvider("a", "openai-compatible", map[string]string{"openai": a.srv.URL + "/v1"}),
+			newProvider("b", "openai-compatible", map[string]string{"openai": b.srv.URL + "/v1"}),
+		}, []routing.Route{
+			newRoute("m", routing.StrategyPriority, target("a", "up-model", 10, 0), target("b", "up-model", 0, 0)),
+			newRoute("only", routing.StrategyPriority, target("a", "up-model", 0, 0)),
+		})
+		return e, a, b
+	}
+	post := func(e *env, path, model string) response { return e.post(path, fmt.Sprintf(chatBody, model)) }
+	for _, path := range []string{"/v1/chat/completions", "/v1/messages"} {
+		t.Run("rate limit "+path, func(t *testing.T) {
+			e, a, b := setup(t, `{"error":{"message":"slow down","type":"rate_limit_error","code":"rate_limit_exceeded"}}`)
+			for range 2 {
+				if r := post(e, path, "m"); r.status != 200 {
+					t.Fatalf("%d %s", r.status, r.body)
+				}
+			}
+			if a.calls.Load() != 1 || b.calls.Load() != 2 {
+				t.Errorf("calls %d %d: the credential was not cooled down", a.calls.Load(), b.calls.Load())
+			}
+		})
+		t.Run("nobody else "+path, func(t *testing.T) {
+			e, _, _ := setup(t, `{"error":{"message":"slow down","type":"rate_limit_error","code":"rate_limit_exceeded"}}`)
+			if r := post(e, path, "only"); r.status != 429 || r.header.Get("Retry-After") == "" {
+				t.Errorf("%d %v %s", r.status, r.header, r.body)
+			}
+			if rec := e.rec.last(t); rec.Status != 429 || rec.ErrorKind != "rate_limit" {
+				t.Errorf("record %+v", rec)
+			}
+		})
+		t.Run("invalid request "+path, func(t *testing.T) {
+			e, a, b := setup(t, `{"error":{"message":"bad schema","type":"invalid_request_error"}}`)
+			for range 2 {
+				if r := post(e, path, "m"); r.status != 400 {
+					t.Fatalf("%d %s", r.status, r.body)
+				}
+			}
+			if a.calls.Load() != 2 || b.calls.Load() != 0 {
+				t.Errorf("calls %d %d", a.calls.Load(), b.calls.Load())
+			}
+		})
 	}
 }
 
@@ -512,6 +569,13 @@ func TestBudgetExceeded(t *testing.T) {
 	r = e.do(http.MethodPost, "/v1/messages", big, map[string]string{"X-Api-Key": e.key})
 	if r.status != 429 || r.header.Get("Retry-After") != "" {
 		t.Fatalf("never fits: %d %v %s", r.status, r.header, r.body)
+	}
+	// Nor does one whose cost overflows pass for free.
+	for _, limit := range []string{"9223372036854775807", "9000000000000000000", "3000000000"} {
+		r = e.do(http.MethodPost, "/v1/messages", strings.Replace(big, "100000", limit, 1), map[string]string{"X-Api-Key": e.key})
+		if r.status != 429 || r.header.Get("Retry-After") != "" {
+			t.Fatalf("max_tokens %s: %d %v %s", limit, r.status, r.header, r.body)
+		}
 	}
 	if !strings.Contains(r.body, "alice") {
 		t.Errorf("message does not name the member: %s", r.body)
@@ -885,5 +949,98 @@ func TestCredentialPriceRate(t *testing.T) {
 	}
 	if sp, err := tracker.Spent(t.Context(), sub, budget.Day); err != nil || sp.Spent != 52_500 {
 		t.Errorf("settled %+v %v", sp, err)
+	}
+}
+
+// A provider's message is cut between characters, and what clients send
+// is recorded as valid UTF-8: PostgreSQL refuses anything else.
+func TestTruncatedTextIsUTF8(t *testing.T) {
+	up := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		writeBody(w, 401, `{"error":{"message":"x`+strings.Repeat("密钥无效", 30)+`"}}`)
+	})
+	e := newEnv(t, []upstream.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})},
+		[]routing.Route{newRoute("m", routing.StrategyPriority, target("a", "up-model", 0, 0))})
+	e.do(http.MethodPost, "/v1/chat/completions", fmt.Sprintf(chatBody, "m"), map[string]string{"Authorization": "Bearer " + e.key,
+		"User-Agent": "x" + strings.Repeat("密", 100), "X-Session-Id": "x" + strings.Repeat("密", 100)})
+	<-e.dis.ch
+	e.dis.mu.Lock()
+	why := e.dis.why[0]
+	e.dis.mu.Unlock()
+	if !utf8.ValidString(why) || !strings.Contains(why, "密钥无效") {
+		t.Errorf("reason %q", why)
+	}
+	rec := e.rec.last(t)
+	if !utf8.ValidString(rec.UserAgent) || !utf8.ValidString(rec.Session) || len(rec.UserAgent) != 256 || len(rec.Session) != 127 {
+		t.Errorf("user agent %q, session %q", rec.UserAgent, rec.Session)
+	}
+}
+
+// A failover to a dearer target holds what that target may cost, or skips
+// it when the budget has no room for it.
+func TestFailoverRaisesReservation(t *testing.T) {
+	const body = `{"model":"m","max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`
+	for _, tc := range []struct {
+		name      string
+		limit     toll.Amount
+		status    int
+		kind      string
+		calls     int64
+		skippedBy string
+	}{
+		{"fits", toll.Dollar, 200, "", 1, ""},
+		{"does not fit", toll.Dollar / 100, 429, "budget", 0, "budget"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cheap := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+				writeBody(w, 500, `{"error":{"message":"down"}}`)
+			})
+			var tracker *budget.Tracker
+			var sub string
+			reserved := toll.Amount(-1)
+			dear := newFake(t, func(w http.ResponseWriter, r *http.Request, b []byte) {
+				if s, err := tracker.Spent(r.Context(), sub, budget.Day); err == nil {
+					reserved = s.Reserved
+				}
+				openAIUpstream(w, r, b)
+			})
+			e := newEnv(t, []upstream.Provider{
+				newProvider("a", "openai-compatible", map[string]string{"openai": cheap.srv.URL + "/v1"}),
+				newProvider("b", "openai-compatible", map[string]string{"openai": dear.srv.URL + "/v1"}),
+			}, []routing.Route{newRoute("m", routing.StrategyPriority, target("a", "up-model", 10, 0), target("b", "dear", 1, 0))},
+				func(o *Options) {
+					var err error
+					if tracker, err = budget.New(&budget.MemoryStore{}, budget.Config{}); err != nil {
+						t.Fatal(err)
+					}
+					o.Budget = tracker
+				})
+			t.Cleanup(func() { _ = tracker.Close() })
+			rate := func(in, out toll.Rate) *toll.Price {
+				return &toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: in * toll.DollarPerMillion, toll.OutputTokens: out * toll.DollarPerMillion}}
+			}
+			e.prices.SetModels([]routing.Model{{Name: "up-model", Price: rate(3, 15)}, {Name: "dear", Price: rate(300, 1500)}})
+			sub = spend.Subject(spend.SubjectKey, e.keyRec.ID)
+			e.setBudget(spend.Budget{Subject: sub, Limits: []spend.Limit{{Window: "day", Max: tc.limit}}})
+			e.apply()
+
+			r := e.post("/v1/chat/completions", body)
+			rec := e.rec.last(t)
+			if r.status != tc.status || rec.ErrorKind != tc.kind || int64(dear.calls.Load()) != tc.calls {
+				t.Fatalf("status %d %q, %d calls: %s", r.status, rec.ErrorKind, dear.calls.Load(), r.body)
+			}
+			if tc.calls > 0 && reserved < 150*toll.Dollar/1000 {
+				t.Errorf("reserved %v at the dearer target", reserved)
+			}
+			if tc.skippedBy != "" && !slices.ContainsFunc(rec.RoutingEvents, func(ev usage.RoutingEvent) bool {
+				return ev.Action == "skip" && ev.Reason == tc.skippedBy && ev.Provider == "b"
+			}) {
+				t.Errorf("routing events %+v", rec.RoutingEvents)
+			}
+			// Nothing stays held.
+			s, err := tracker.Spent(t.Context(), sub, budget.Day)
+			if err != nil || s.Reserved != 0 || s.Spent != rec.Cost {
+				t.Errorf("spent %+v, cost %v, %v", s, rec.Cost, err)
+			}
+		})
 	}
 }

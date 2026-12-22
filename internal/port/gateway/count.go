@@ -56,8 +56,8 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		g.fail(w, c.dialect, translate.KindRateLimit, http.StatusTooManyRequests, "this key's request rate limit is exceeded", 10*time.Second)
 		return
 	}
-	body, ok := g.readBody(w, r, c.dialect)
-	if !ok {
+	body, status := g.readBody(w, r, c.dialect)
+	if status != 0 {
 		return
 	}
 	// Token counting ignores weir's web search extension.

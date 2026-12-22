@@ -3,6 +3,7 @@ package alerts
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +16,10 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/luminyra/hail"
 	"github.com/luminyra/hail/bot"
+	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/toll"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/luminyra/weir/internal/domain/alert"
 )
@@ -158,6 +162,28 @@ func TestSendTest(t *testing.T) {
 	}
 	if _, err := New(nil, nil, Config{}); err == nil {
 		t.Error("nil database accepted")
+	}
+}
+
+// The path or query of a chat webhook is its secret, so no span has it.
+func TestSpansKeepWebhookSecrets(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	db, _ := sql.Open("pgx", "postgres://nowhere.invalid/x")
+	defer db.Close()
+	spans := tracetest.NewSpanRecorder()
+	ins := telemetry.New(telemetry.WithTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))))
+	n, err := New(db, nil, Config{AllowPrivateNetworks: true, Telemetry: ins})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.SendTest(t.Context(), alert.Endpoint{Name: "ding", URL: srv.URL + "/s3cret?access_token=s3cret", Format: alert.FormatDingTalk}); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range spans.Ended() {
+		if text := fmt.Sprint(s.Name(), s.Attributes()); strings.Contains(text, "s3cret") {
+			t.Errorf("span %s", text)
+		}
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/luminyra/seal"
 	userv1 "github.com/luminyra/ward/api/gen/go/ward/user/v1"
 	wardsdk "github.com/luminyra/ward/sdk"
+	"github.com/nats-io/nats.go"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -200,6 +201,42 @@ func TestConsumerStopsWithoutStream(t *testing.T) {
 	defer cancel()
 	if err := c.Run(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A consumer that stops, such as when NATS refuses the credentials, starts
+// over on a new connection; an error would end the gateway.
+func TestConsumerStartsOver(t *testing.T) {
+	c := NewConsumer(EventsConfig{URL: "nats://127.0.0.1:1"}, &sink{}, slog.New(slog.DiscardHandler))
+	c.retry = time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	conns := map[*nats.Conn]bool{}
+	c.session = func(ctx context.Context, nc *nats.Conn) error {
+		conns[nc] = true
+		if len(conns) < 3 {
+			return errors.New("nats: connection closed")
+		}
+		cancel()
+		return nil
+	}
+	if err := c.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(conns) != 3 {
+		t.Fatalf("%d sessions", len(conns))
+	}
+	for nc := range conns {
+		if !nc.IsClosed() {
+			t.Error("a connection was left open")
+		}
+	}
+}
+
+func TestConsumerRefusesBadConfig(t *testing.T) {
+	c := NewConsumer(EventsConfig{URL: "nats://127.0.0.1:1", CredsFile: t.TempDir() + "/missing"}, &sink{}, slog.New(slog.DiscardHandler))
+	if err := c.Run(t.Context()); err == nil {
+		t.Fatal("missing credentials accepted")
 	}
 }
 

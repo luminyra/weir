@@ -108,6 +108,7 @@ func TestServe(t *testing.T) {
 		"WEIR_CATALOG_ALERT":                 "true",
 		"WEIR_QUOTA_INTERVAL":                "100ms",
 		"WEIR_ADMIN_CORS_ORIGINS":            "https://console.example.com",
+		"WEIR_TRUSTED_PROXIES":               "127.0.0.0/8",
 	}
 	var priceMu sync.Mutex
 	inputCost := "0.000002"
@@ -240,6 +241,15 @@ func TestServe(t *testing.T) {
 	if got := log.String(); strings.Contains(got, "weir_log_probe") || strings.Count(got, "key=*******") < 2 {
 		t.Error("query key was not masked on both APIs")
 	}
+	// The access log names the client behind the trusted proxy.
+	forwarded, _ := http.NewRequest("GET", public+"/v1/models", nil)
+	forwarded.Header.Set("X-Forwarded-For", "203.0.113.7")
+	if resp, err := http.DefaultClient.Do(forwarded); err != nil {
+		t.Fatal(err)
+	} else {
+		resp.Body.Close()
+	}
+	eventually(t, "the client in the access log", func() bool { return strings.Contains(log.String(), "203.0.113.7") })
 
 	// The endpoint comes first: the quota poller alerts once per window.
 	if status, body := call(t, adminKey, "POST", public+"/weir/v1/admin/alerts",

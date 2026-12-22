@@ -535,9 +535,8 @@ func (p *QuotaPoller) readOne(ctx context.Context, src upstream.QuotaSource, u s
 	return q
 }
 
+// truncate cuts s to at most n bytes of valid UTF-8, never inside a
+// character: PostgreSQL refuses text that is not valid UTF-8.
 func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
+	return strings.ToValidUTF8(s[:min(len(s), n)], "")
 }

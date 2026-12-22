@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"strconv"
@@ -97,18 +98,17 @@ func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request, d transla
 	return p, true
 }
 
-// readBody reads the request body or writes the error.
-func (g *Gateway) readBody(w http.ResponseWriter, r *http.Request, d translate.Dialect) ([]byte, bool) {
+// readBody reads the request body, or writes the error and returns the
+// status it answered; the status is zero when the body was read.
+func (g *Gateway) readBody(w http.ResponseWriter, r *http.Request, d translate.Dialect) ([]byte, int) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, g.o.MaxBodyBytes))
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			g.fail(w, d, translate.KindTooLarge, http.StatusRequestEntityTooLarge, "request body too large", 0)
-		} else {
-			g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest, "cannot read the request body", 0)
+			return nil, g.fail(w, d, translate.KindTooLarge, http.StatusRequestEntityTooLarge, "request body too large", 0)
 		}
-		return nil, false
+		return nil, g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest, "cannot read the request body", 0)
 	}
-	return body, true
+	return body, 0
 }
 
 const contentRestricted = "content_restricted"
@@ -170,9 +170,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		}
 	}
 
-	body, ok := g.readBody(w, r, c.dialect)
-	if !ok {
-		rec.Status = http.StatusBadRequest
+	body, status := g.readBody(w, r, c.dialect)
+	if status != 0 {
+		rec.Status = status
 		return
 	}
 	info, err := translate.Peek(body)
@@ -274,8 +274,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	}
 
 	// The budget reserves the request's output limit, or the default.
+	// A limit beyond any model's is as good as MaxInt32, which adds up
+	// without overflowing; upstreams still get the client's own.
+	info.MaxTokens = min(info.MaxTokens, math.MaxInt32)
 	maxTokens := info.MaxTokens
-	if maxTokens == 0 {
+	if maxTokens <= 0 {
 		maxTokens = g.o.DefaultMaxTokens
 	}
 	input := estimateTokens(body)
@@ -373,7 +376,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 	}
 	x.relay = func(w http.ResponseWriter, a *lane.Attempt, s *attemptState) error {
 		if pl := plans.of(s.cand); pl != nil && pl.ad != nil {
-			sr := &searchRelay{g: g, pl: pl, client: c.dialect, clientModel: named(s.cand), stream: stream, includeUsage: info.IncludeUsage}
+			sr := &searchRelay{g: g, pl: pl, client: c.dialect, clientModel: named(s.cand), stream: stream, includeUsage: info.IncludeUsage, admin: p.IsAdmin()}
 			return sr.relay(w, a, s)
 		}
 		if codex {
@@ -398,6 +401,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 			s.usage = usage
 			if err != nil {
 				s.broke = "upstream_response"
+				if _, reported := translate.UpstreamErrorOf(err); reported {
+					s.failed = data
+					return err
+				}
 				g.o.Logger.WarnContext(s.ctx, "upstream response cannot be translated", slog.Any("error", err))
 				return err
 			}
@@ -440,6 +447,10 @@ func (g *Gateway) measure(c inference.Candidate, rec *usage.Record, a *lane.Atte
 	g.health.Observe(c, g.o.now(), max(a.FirstByte.Sub(a.Sent), 0), output, gen)
 }
 
+// providerRejected is what a member who is no admin reads instead of a
+// provider's own message, which can name the account weir calls it with.
+const providerRejected = "the provider rejected the request"
+
 // giveUp answers a request no target served: with the last upstream
 // error, in the client's dialect or with raw as the upstream sent it, or
 // else weir's own.
@@ -450,7 +461,7 @@ func (g *Gateway) giveUp(w http.ResponseWriter, d translate.Dialect, rec *usage.
 		if last.restricted {
 			status, data = restrictedError(d)
 		} else if data == nil {
-			_, data = translate.Error(d, last.kind, status, "the provider rejected the request")
+			_, data = translate.Error(d, last.kind, status, providerRejected)
 		} else if !raw {
 			status, data = translate.UpstreamError(last.status, last.body, last.dialect, d)
 		}
@@ -484,21 +495,33 @@ func (g *Gateway) unpriced(w http.ResponseWriter, d translate.Dialect, rec *usag
 func (g *Gateway) reserve(ctx context.Context, w http.ResponseWriter, d translate.Dialect, call *inference.Call, st *inference.State, estimate toll.Amount) bool {
 	rec := call.Record
 	err := call.Reserve(ctx, g.o.Budget, estimate)
-	exceeded, isExceeded := errors.AsType[*budget.Exceeded](err)
-	switch {
-	case isExceeded:
-		rec.ErrorKind = "budget"
-		rec.Status = g.fail(w, d, translate.KindRateLimit, http.StatusTooManyRequests,
-			budgetMessage(exceeded, st), exceeded.RetryAfter(g.o.now()))
-		return false
-	case err != nil:
-		g.o.Logger.ErrorContext(ctx, "budget reservation failed", slog.Any("error", err), slog.String("request_id", rec.RequestID))
-		rec.ErrorKind = "budget_unavailable"
-		rec.Status = g.fail(w, d, translate.KindOverloaded, http.StatusServiceUnavailable, "budgets cannot be checked right now", time.Second)
+	if exceeded, ok := errors.AsType[*budget.Exceeded](err); ok {
+		g.overBudget(w, d, rec, st, exceeded)
 		return false
 	}
-	trace.SpanFromContext(ctx).AddEvent("budget reserved", trace.WithAttributes(attrBudgetEstimate.Float64(float64(estimate)/1e9)))
+	if err != nil {
+		g.budgetUnavailable(ctx, w, d, rec, err)
+		return false
+	}
+	budgetReserved(ctx, estimate)
 	return true
+}
+
+// budgetUnavailable refuses a request whose budgets cannot be checked.
+func (g *Gateway) budgetUnavailable(ctx context.Context, w http.ResponseWriter, d translate.Dialect, rec *usage.Record, err error) {
+	g.o.Logger.ErrorContext(ctx, "budget reservation failed", slog.Any("error", err), slog.String("request_id", rec.RequestID))
+	rec.ErrorKind = "budget_unavailable"
+	rec.Status = g.fail(w, d, translate.KindOverloaded, http.StatusServiceUnavailable, "budgets cannot be checked right now", time.Second)
+}
+
+// overBudget refuses a request that does not fit a budget.
+func (g *Gateway) overBudget(w http.ResponseWriter, d translate.Dialect, rec *usage.Record, st *inference.State, e *budget.Exceeded) {
+	rec.ErrorKind = "budget"
+	rec.Status = g.fail(w, d, translate.KindRateLimit, http.StatusTooManyRequests, budgetMessage(e, st), e.RetryAfter(g.o.now()))
+}
+
+func budgetReserved(ctx context.Context, estimate toll.Amount) {
+	trace.SpanFromContext(ctx).AddEvent("budget reserved", trace.WithAttributes(attrBudgetEstimate.Float64(float64(estimate)/1e9)))
 }
 
 func budgetMessage(e *budget.Exceeded, st *inference.State) string {
@@ -709,11 +732,10 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
+// truncate cuts s to at most n bytes of valid UTF-8, never inside a
+// character: PostgreSQL refuses text that is not valid UTF-8.
 func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
+	return strings.ToValidUTF8(s[:min(len(s), n)], "")
 }
 
 func strconvQuote(s string) string { return strconv.Quote(truncate(s, 200)) }
