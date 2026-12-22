@@ -91,7 +91,7 @@ bin/weir connect claude-code -undo               # puts back what it changed
 | `weir connect claude-code\|codex [-undo]` | points a coding tool at weir |
 | `weir version` | prints the version |
 
-`weir admin` lists come in pages: `-limit` sets the page size, `-after` continues from the cursor a page printed, and `-all` fetches every page. `-o table|json` picks the output of `weir admin` and `weir usage`: tables on a terminal, JSON otherwise.
+`weir admin` refuses arguments and flags that a command does not use. Its lists come in pages: `-limit` sets the page size, `-after` continues from the cursor a page printed, and `-all` fetches every page. `-o table|json` picks the output of `weir admin` and `weir usage`: tables on a terminal, JSON otherwise.
 
 Commands that call the API read `WEIR_SERVER` (default `http://localhost:8080`) and `WEIR_KEY`, or `-server` and `-key`. When ward signs members in, `WEIR_TOKEN` or `-token` passes a ward access token instead of a key. Bodies are `-data JSON`, `-f file` (`-` for standard input) or `field=value` pairs whose values are parsed as JSON when they can be, so `rpm=60` is a number and `allowed=["claude-*"]` a list.
 

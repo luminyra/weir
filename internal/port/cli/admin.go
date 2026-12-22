@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -71,19 +70,16 @@ func Admin(ctx context.Context, args []string, env Env) error {
 		return usageErr("weir admin needs a resource")
 	}
 	resource, args := args[0], args[1:]
+	commands, ok := adminCommands[resource]
+	if !ok {
+		_, _ = io.WriteString(env.Stderr, adminUsage)
+		return usageErr("unknown resource %q", resource)
+	}
 	var conn connection
+	var in input
 	fs := newFlags("weir admin "+resource, env)
 	conn.flags(fs, env)
-	data := fs.String("data", "", "request body, JSON")
-	file := fs.String("f", "", "file holding the request body; - for standard input")
-	model := fs.String("model", "", "model to test with (providers test)")
-	dialect := fs.String("dialect", "", "endpoint to test (providers test); all when empty")
-	credential := fs.String("credential", "", "credential to test with, by label or ID (providers test); the first enabled when empty")
-	query := fs.String("query", "", "query string for list commands, such as member=alice")
-	traceID := fs.String("trace", "", "the request of one trace ID (usage recent), as its logs and spans show it")
-	limit := fs.Int("limit", 0, "rows per page of a list; the server's default when zero")
-	after := fs.String("after", "", "cursor of the next page, from a previous list")
-	all := fs.Bool("all", false, "fetch every page of a list")
+	in.flags(fs)
 	format := outputFlag(fs, env)
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -92,244 +88,50 @@ func Admin(ctx context.Context, args []string, env Env) error {
 	if err := checkFormat(*format); err != nil {
 		return err
 	}
+	verb, pos := adminVerb(resource, pos)
+	i := slices.IndexFunc(commands, func(c command) bool { return c.verb == verb })
+	if i < 0 {
+		return usageErr("unknown command %q for %s", verb, resource)
+	}
+	cmd := commands[i]
+	if err := cmd.checkFlags(fs, resource); err != nil {
+		return err
+	}
+	path, payload, err := cmd.request(resource, pos, in, env.Stdin)
+	if err != nil {
+		if errors.Is(err, errArguments) {
+			return usageErr("weir admin %s", strings.TrimSpace(cmd.name(resource)+" "+cmd.usage))
+		}
+		return err
+	}
 	c, err := conn.client(env)
 	if err != nil {
 		return err
 	}
-	verb := "list"
-	if len(pos) > 0 {
-		verb, pos = pos[0], pos[1:]
-	}
-	base := "/weir/v1/admin/" + resource
-	body := func(fields []string) ([]byte, error) { return requestBody(*data, *file, fields, env.Stdin) }
-	var method, path string
-	var payload []byte
-	switch resource {
-	case "presets":
-		switch {
-		case verb == "list" && len(pos) == 0:
-			method, path = http.MethodGet, base
-		case verb == "models" && len(pos) <= 1:
-			method, path = http.MethodGet, base+"/models"
-			if len(pos) == 1 {
-				path += "?preset=" + url.QueryEscape(pos[0])
-			}
-		case verb == "routes" && len(pos) >= 1:
-			payload, _ = json.Marshal(map[string]any{"provider": pos[0], "models": pos[1:]})
-			method, path = http.MethodPost, base+"/routes"
-		default:
-			return usageErr("weir admin presets [models [<preset>] | routes <provider> [<model>...]]")
-		}
-	case "status", "audit", "mcp-calls":
-		method, path = http.MethodGet, base
-		if verb != "list" {
-			return usageErr("weir admin %s takes no command", resource)
-		}
-	case "usage":
-		method, path = http.MethodGet, base
-		if verb == "recent" {
-			path += "/recent"
-		}
-	case "alerts":
-		method, path, payload, err = crud(verb, base, pos, body)
-		if err != nil {
-			return err
-		}
-		switch verb {
-		case "test":
-			if len(pos) != 1 {
-				return usageErr("weir admin alerts test <id>")
-			}
-			method, path = http.MethodPost, base+"/"+url.PathEscape(pos[0])+"/test"
-		case "enable", "disable":
-			if len(pos) != 1 {
-				return usageErr("weir admin alerts %s <id>", verb)
-			}
-			payload, _ = json.Marshal(map[string]bool{"enabled": verb == "enable"})
-			method, path = http.MethodPatch, base+"/"+url.PathEscape(pos[0])
-		}
-	case "safety-policies":
-		method, path, payload, err = crud(verb, base, pos, body)
-		if err != nil {
-			return err
-		}
-		if verb == "test" {
-			if len(pos) < 1 {
-				return usageErr("weir admin safety-policies test <id> text=<text>")
-			}
-			if payload, err = body(pos[1:]); err != nil {
-				return err
-			}
-			method, path = http.MethodPost, base+"/"+url.PathEscape(pos[0])+"/test"
-		}
-	case "mcp-servers":
-		method, path, payload, err = mcpServers(verb, base, pos, body)
-		if err != nil {
-			return err
-		}
-	case "apps", "members", "projects", "keys", "providers", "routes":
-		method, path, payload, err = crud(verb, base, pos, body)
-		if err != nil {
-			return err
-		}
-		switch {
-		case resource == "keys" && verb == "revoke":
-			if len(pos) != 1 {
-				return usageErr("weir admin keys revoke <id>")
-			}
-			method, path, payload = http.MethodPatch, base+"/"+url.PathEscape(pos[0]), []byte(`{"revoked":true}`)
-		case resource == "routes" && verb == "status":
-			if len(pos) != 1 {
-				return usageErr("weir admin routes status <id>")
-			}
-			method, path = http.MethodGet, base+"/"+url.PathEscape(pos[0])+"/status"
-		case resource == "providers" && verb == "quota":
-			switch {
-			case len(pos) == 0:
-				method, path = http.MethodGet, "/weir/v1/admin/quota"
-			case len(pos) == 1:
-				method, path = http.MethodGet, base+"/"+url.PathEscape(pos[0])+"/quota"
-			case len(pos) == 2 && pos[1] == "refresh":
-				method, path = http.MethodPost, base+"/"+url.PathEscape(pos[0])+"/quota/refresh"
-			default:
-				return usageErr("weir admin providers quota [<id>] [refresh]")
-			}
-		case resource == "providers" && verb == "link":
-			if len(pos) < 1 {
-				return usageErr("weir admin providers link <id> [data]")
-			}
-			if payload, err = body(pos[1:]); err != nil {
-				return err
-			}
-			return link(ctx, c, env, *format, base+"/"+url.PathEscape(pos[0])+"/oauth", payload)
-		case resource == "providers" && verb == "test":
-			if len(pos) != 1 || *model == "" {
-				return usageErr("weir admin providers test <id> -model <model>")
-			}
-			payload, _ = json.Marshal(map[string]string{"model": *model, "dialect": *dialect, "credential": *credential})
-			method, path = http.MethodPost, base+"/"+url.PathEscape(pos[0])+"/test"
-		case resource == "providers" && verb == "credentials":
-			if len(pos) < 1 {
-				return usageErr("weir admin providers credentials <provider> list|get|add|update|remove")
-			}
-			sub, rest := "list", pos[1:]
-			if len(rest) > 0 {
-				sub, rest = rest[0], rest[1:]
-			}
-			switch sub {
-			case "add":
-				sub = "create"
-			case "remove":
-				sub = "delete"
-			}
-			method, path, payload, err = crud(sub, base+"/"+url.PathEscape(pos[0])+"/credentials", rest, body)
-			if err != nil {
-				return err
-			}
-			if method == "" {
-				return usageErr("unknown command %q for provider credentials", sub)
-			}
-		}
-	case "models":
-		switch verb {
-		case "list":
-			method, path = http.MethodGet, base
-		case "unpriced":
-			method, path = http.MethodGet, base+"/unpriced"
-		case "set", "create", "update":
-			if len(pos) < 1 {
-				return usageErr("weir admin models %s <name> [data]", verb)
-			}
-			if payload, err = body(pos[1:]); err != nil {
-				return err
-			}
-			method, path = http.MethodPut, base+"/"+url.PathEscape(pos[0])
-			if verb == "update" {
-				method = http.MethodPatch // keeps the settings the data leaves out
-			}
-		case "delete":
-			if len(pos) != 1 {
-				return usageErr("weir admin models delete <name>")
-			}
-			method, path = http.MethodDelete, base+"/"+url.PathEscape(pos[0])
-		default:
-			return usageErr("unknown command %q for models", verb)
-		}
-	case "catalog":
-		switch {
-		case (verb == "list" || verb == "status") && len(pos) == 0:
-			method, path = http.MethodGet, base
-		case verb == "sync" && len(pos) == 0:
-			method, path = http.MethodPost, base+"/sync"
-		case verb == "get" && len(pos) == 1:
-			method, path = http.MethodGet, base+"/models/"+url.PathEscape(pos[0])
-		case verb == "get":
-			return usageErr("weir admin catalog get <model>")
-		}
-	case "budgets":
-		method, path, payload, err = budgets(verb, base, pos, body)
-		if err != nil {
-			return err
-		}
-	default:
-		_, _ = io.WriteString(env.Stderr, adminUsage)
-		return usageErr("unknown resource %q", resource)
-	}
-	if method == "" {
-		return usageErr("unknown command %q for %s", verb, resource)
-	}
-	if *traceID != "" && (resource != "usage" || verb != "recent") {
-		return usageErr("-trace applies to weir admin usage recent")
-	}
-	if method == http.MethodGet {
-		q, err := url.ParseQuery(*query)
-		if err != nil {
-			return usageErr("-query: %v", err)
-		}
-		if *limit > 0 {
-			q.Set("limit", strconv.Itoa(*limit))
-		}
-		if *after != "" {
-			q.Set("after", *after)
-		}
-		if *traceID != "" {
-			q.Set("trace_id", *traceID)
-		}
-		if len(q) > 0 {
-			path += "?" + q.Encode()
-		}
+	if cmd.run != nil {
+		return cmd.run(ctx, c, env, *format, path, payload)
 	}
 	var out []byte
-	if *all && method == http.MethodGet {
+	if in.all {
 		out, err = fetchAll(ctx, c, path)
 	} else {
-		out, err = c.do(ctx, method, path, payload)
+		out, err = c.do(ctx, cmd.method, path, payload)
 	}
 	if err != nil {
 		return err
 	}
-	if resource == "alerts" && (verb == "create" || verb == "update") {
-		var created struct {
-			Secret string `json:"secret"`
-		}
-		if json.Unmarshal(out, &created) == nil && created.Secret != "" {
-			_, _ = fmt.Fprintf(env.Stderr, "The signing secret is shown only once; store it now.\n")
+	if cmd.once != "" {
+		var created map[string]jsontext.Value
+		if v := ""; json.Unmarshal(out, &created) == nil && json.Unmarshal(created[cmd.once], &v) == nil && v != "" {
+			_, _ = fmt.Fprintf(env.Stderr, "The %s is shown only once; store it now.\n", strings.Replace(cmd.once, "secret", "signing secret", 1))
 		}
 	}
-	if resource == "keys" && verb == "create" {
-		var created struct {
-			Key string `json:"key"`
-		}
-		if json.Unmarshal(out, &created) == nil && created.Key != "" {
-			_, _ = fmt.Fprintf(env.Stderr, "The key is shown only once; store it now.\n")
-		}
-	}
-	if method == http.MethodDelete {
+	switch {
+	case cmd.method == http.MethodDelete:
 		_, err = fmt.Fprintln(env.Stdout, "deleted")
 		return err
-	}
-	if resource == "mcp-servers" && (verb == "tools" || verb == "refresh") && *format == formatTable {
-		return printTools(env, out)
+	case cmd.table != nil && *format == formatTable:
+		return cmd.table(env, out)
 	}
 	return printOutput(env, *format, out)
 }
@@ -375,112 +177,6 @@ func fetchAll(ctx context.Context, c *client, path string) ([]byte, error) {
 		u.RawQuery = q.Encode()
 		page = u.String()
 	}
-}
-
-func crud(verb, base string, pos []string, body func([]string) ([]byte, error)) (method, path string, payload []byte, err error) {
-	one := func() (string, error) {
-		if len(pos) < 1 {
-			return "", usageErr("%s needs an <id>", verb)
-		}
-		return base + "/" + url.PathEscape(pos[0]), nil
-	}
-	switch verb {
-	case "list":
-		return http.MethodGet, base, nil, nil
-	case "get", "show":
-		path, err = one()
-		return http.MethodGet, path, nil, err
-	case "create":
-		payload, err = body(pos)
-		return http.MethodPost, base, payload, err
-	case "update":
-		if path, err = one(); err != nil {
-			return "", "", nil, err
-		}
-		payload, err = body(pos[1:])
-		return http.MethodPatch, path, payload, err
-	case "delete", "rm":
-		path, err = one()
-		return http.MethodDelete, path, nil, err
-	}
-	return "", "", nil, nil // a resource-specific verb
-}
-
-func mcpServers(verb, base string, pos []string, body func([]string) ([]byte, error)) (method, path string, payload []byte, err error) {
-	want := func(n int, usage string) error {
-		if len(pos) != n {
-			return usageErr("weir admin mcp-servers %s", usage)
-		}
-		path = base + "/" + url.PathEscape(pos[0])
-		return nil
-	}
-	switch verb {
-	case "enable", "disable":
-		err = want(1, verb+" <id>")
-		payload, _ = json.Marshal(map[string]bool{"enabled": verb == "enable"})
-		return http.MethodPatch, path, payload, err
-	case "tools":
-		err = want(1, "tools <id>")
-		return http.MethodGet, path + "/tools", nil, err
-	case "refresh":
-		err = want(1, "refresh <id>")
-		return http.MethodPost, path + "/refresh", nil, err
-	case "grants":
-		err = want(1, "grants <id>")
-		return http.MethodGet, path + "/grants", nil, err
-	case "grant":
-		if len(pos) < 3 {
-			return "", "", nil, usageErr(`weir admin mcp-servers grant <id> <app> <tool>...; "*" for all tools`)
-		}
-		payload, _ = json.Marshal(map[string][]string{"tools": pos[2:]})
-		return http.MethodPut, base + "/" + url.PathEscape(pos[0]) + "/grants/" + url.PathEscape(pos[1]), payload, nil
-	case "revoke":
-		if err = want(2, "revoke <id> <app>"); err != nil {
-			return "", "", nil, err
-		}
-		return http.MethodDelete, path + "/grants/" + url.PathEscape(pos[1]), nil, nil
-	}
-	return crud(verb, base, pos, body)
-}
-
-func budgets(verb, base string, pos []string, body func([]string) ([]byte, error)) (method, path string, payload []byte, err error) {
-	switch verb {
-	case "list":
-		return http.MethodGet, base, nil, nil
-	case "get", "delete":
-		if len(pos) != 1 {
-			return "", "", nil, usageErr("weir admin budgets %s <subject>", verb)
-		}
-		method = http.MethodGet
-		if verb == "delete" {
-			method = http.MethodDelete
-		}
-		return method, base + "/" + url.PathEscape(pos[0]), nil, nil
-	case "set":
-		if len(pos) < 1 {
-			return "", "", nil, usageErr("weir admin budgets set <subject> <window>=<usd>...")
-		}
-		path = base + "/" + url.PathEscape(pos[0])
-		if len(pos) == 1 {
-			payload, err = body(nil)
-			return http.MethodPut, path, payload, err
-		}
-		type limit struct {
-			Window string `json:"window"`
-			Max    string `json:"max"`
-		}
-		var limits []limit
-		for _, p := range pos[1:] {
-			w, m, ok := strings.Cut(p, "=")
-			if !ok || w == "" || m == "" {
-				return "", "", nil, usageErr("a limit is <window>=<usd>, such as month=200, not %q", p)
-			}
-			limits = append(limits, limit{w, strings.TrimPrefix(m, "$")})
-		}
-		payload, err = json.Marshal(map[string]any{"limits": limits})
-		return http.MethodPut, path, payload, err
-	}
-	return "", "", nil, usageErr("unknown command %q for budgets", verb)
 }
 
 // stringFields are the fields whose values are strings even when they

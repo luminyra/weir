@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -47,6 +48,12 @@ func (a *api) last() seen {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.reqs[len(a.reqs)-1]
+}
+
+func (a *api) count() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.reqs)
 }
 
 func testEnv(t *testing.T, vars map[string]string) (Env, *bytes.Buffer, *bytes.Buffer) {
@@ -198,9 +205,30 @@ func TestAdminUsageErrors(t *testing.T) {
 		{"catalog", "get"}, {"catalog", "sync", "now"}, {"catalog", "fly"}, {"routes", "status"}, {"providers", "quota", "a", "b"},
 		{"presets", "routes"}, {"presets", "models", "a", "b"}, {"presets", "fly"},
 		{"members", "-trace", "4bf92f3577b34da6a3ce929d0e0e4736"},
+		// Arguments and flags that a command would ignore.
+		{"members", "list", "alice"}, {"members", "get", "alice", "bob"}, {"members", "delete", "alice", "bob"},
+		{"usage", "fly"}, {"usage", "recent", "x"}, {"models", "unpriced", "x"}, {"keys", "revoke", "a", "b"},
+		{"providers", "quota", "refresh", "a"}, {"providers", "credentials", "a", "get", "k1", "k2"},
+		{"members", "get", "alice", "-limit", "5"}, {"members", "delete", "alice", "-data", "{}"}, {"members", "-model", "m"},
+		{"providers", "create", "name=a", "-credential", "k"}, {"mcp-servers", "grant", "docs", "app", "*", "-data", "{}"},
+		{"status", "-all"}, {"alerts", "enable", "ops", "-f", "x"}, {"budgets", "set", "member:a", "month=1", "-data", "{}"},
 	} {
-		if err := Admin(t.Context(), args, env); err == nil {
-			t.Errorf("%v: no error", args)
+		n := a.count()
+		if err := Admin(t.Context(), args, env); !errors.Is(err, ErrUsage) && (err == nil || !slices.Contains(args, "/no/such/file")) {
+			t.Errorf("%v: %v", args, err)
+		}
+		if a.count() != n {
+			t.Errorf("%v: sent a request", args)
+		}
+	}
+	for want, args := range map[string][]string{
+		"-limit does not apply to weir admin keys revoke":                        {"keys", "revoke", "a", "-limit", "1"},
+		"weir admin providers credentials <provider> update <credential> [data]": {"providers", "credentials", "a", "update"},
+		"weir admin keys revoke <id>":                                            {"keys", "revoke"},
+		`unknown command "credentials fly" for providers`:                        {"providers", "credentials", "a", "fly"},
+	} {
+		if err := Admin(t.Context(), args, env); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: %v, want %q", args, err, want)
 		}
 	}
 	env2, _, _ := testEnv(t, map[string]string{"WEIR_SERVER": a.srv.URL})
