@@ -81,7 +81,8 @@ function RecentRequests({ member, application }: { member?: string; application?
       header: t("usage.tokensInOut"),
       cell: ({ row: { original: r } }) => (
         <span className="whitespace-nowrap">
-          {count(r.input_tokens + r.cache_read_tokens)} / {count(r.output_tokens)}
+          {count(r.input_tokens + r.cache_read_tokens + (r.image_input_tokens ?? 0))} / {count(r.output_tokens + (r.image_output_tokens ?? 0))}
+          {!!r.output_images && <span className="block text-xs text-muted-foreground">{t("usage.imageCount", { count: r.output_images })}</span>}
         </span>
       ),
       meta: { align: "right" },

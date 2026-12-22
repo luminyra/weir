@@ -127,10 +127,11 @@ func (t *tokenLimits) previous(ctx context.Context, id string, window int64) (in
 }
 
 // limitedTokens are the tokens a request counts against its key's tokens
-// per minute: uncached input, cache writes, output and audio. Cache reads count
+// per minute: uncached input, cache writes, output, audio and image tokens. Cache reads count
 // as they do in Anthropic's input limits: not at all.
 func limitedTokens(r *usage.Record) int64 {
-	return r.InputTokens + r.CacheWrite5m + r.CacheWrite1h + r.OutputTokens + r.AudioInputTokens + r.AudioOutputTokens
+	return r.InputTokens + r.CacheWrite5m + r.CacheWrite1h + r.OutputTokens + r.AudioInputTokens + r.AudioOutputTokens +
+		r.ImageInputTokens + r.ImageOutputTokens
 }
 
 // countTokens adds the tokens a request used to its key's current window.

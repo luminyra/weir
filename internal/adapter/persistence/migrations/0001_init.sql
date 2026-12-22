@@ -194,7 +194,7 @@ CREATE TABLE routes (
 	id UUID PRIMARY KEY,
 	name TEXT NOT NULL,
 	description TEXT NOT NULL DEFAULT '',
-	kind TEXT NOT NULL DEFAULT 'chat' CHECK (kind IN ('chat', 'embedding', 'rerank', 'transcription', 'speech')),
+	kind TEXT NOT NULL DEFAULT 'chat' CHECK (kind IN ('chat', 'embedding', 'rerank', 'transcription', 'speech', 'image')),
 	strategy TEXT NOT NULL CHECK (strategy IN ('priority', 'weighted', 'fastest', 'quota', 'least_loaded')),
 	sticky BOOLEAN NOT NULL DEFAULT TRUE,
 	stickiness TEXT NOT NULL DEFAULT 'auto' CHECK (stickiness IN ('auto', 'session', 'off')),
@@ -246,7 +246,8 @@ CREATE TABLE budgets (
 -- Session_id or X-Claude-Code-Session-Id; trace_id is the W3C trace ID,
 -- which ties the record to its spans and log records. Speech requests
 -- count audio tokens, the seconds of audio transcribed or generated, and
--- the characters spoken.
+-- the characters spoken; image requests image tokens and the images sent
+-- and generated.
 CREATE TABLE usage_logs (
 	id UUID NOT NULL,
 	created_at TIMESTAMPTZ NOT NULL,
@@ -277,6 +278,10 @@ CREATE TABLE usage_logs (
 	audio_output_tokens BIGINT NOT NULL DEFAULT 0,
 	audio_seconds BIGINT NOT NULL DEFAULT 0,
 	characters BIGINT NOT NULL DEFAULT 0,
+	image_input_tokens BIGINT NOT NULL DEFAULT 0,
+	image_output_tokens BIGINT NOT NULL DEFAULT 0,
+	input_images BIGINT NOT NULL DEFAULT 0,
+	output_images BIGINT NOT NULL DEFAULT 0,
 	cost BIGINT NOT NULL DEFAULT 0,
 	web_search_calls BIGINT NOT NULL DEFAULT 0,
 	unpriced BOOLEAN NOT NULL DEFAULT FALSE,

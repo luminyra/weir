@@ -2,7 +2,7 @@ import { type FormError, fromRows, isNumber, type KV, row, splitList, toRows } f
 
 // The meters a price is charged by, the common ones first.
 export const commonMeters = ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_5m_tokens", "cache_write_1h_tokens"] as const;
-export const otherMeters = ["reasoning_tokens", "audio_input_tokens", "audio_output_tokens", "web_search_calls", "requests", "images", "output_images", "audio_seconds", "input_characters", "seconds"] as const;
+export const otherMeters = ["reasoning_tokens", "audio_input_tokens", "audio_output_tokens", "image_input_tokens", "image_output_tokens", "web_search_calls", "requests", "images", "output_images", "audio_seconds", "input_characters", "seconds"] as const;
 export const allMeters = [...commonMeters, ...otherMeters];
 
 // The service tiers vendors offer.

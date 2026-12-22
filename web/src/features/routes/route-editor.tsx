@@ -21,7 +21,7 @@ import { providerSuggestions, type Suggestion, unlisted } from "@/lib/presets";
 import { presetModelsQuery, providersQuery, routesQuery } from "@/lib/queries";
 import { required, whole } from "@/lib/schemas";
 
-export const kinds = ["chat", "embedding", "rerank", "transcription", "speech"];
+export const kinds = ["chat", "embedding", "rerank", "transcription", "speech", "image"];
 export const strategies = ["priority", "weighted", "fastest", "quota", "least_loaded"] as const;
 export const stickinesses = ["auto", "session", "off"] as const;
 

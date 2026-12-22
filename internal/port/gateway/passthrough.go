@@ -117,8 +117,13 @@ func (g *Gateway) admitRoute(ctx context.Context, w http.ResponseWriter, r *http
 	resolved(span, rt.Name, len(cands))
 	if len(cands) == 0 {
 		what := kind
-		if op == upstream.OpDecide {
+		switch op {
+		case upstream.OpDecide:
 			what = "decision"
+		case upstream.OpImageEdit:
+			what = "multipart image edit"
+		case upstream.OpImageEditJSON:
+			what = "JSON image edit"
 		}
 		rec.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest,
 			"no provider of model "+strconvQuote(model)+" serves "+what+" requests", 0)

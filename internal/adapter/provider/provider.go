@@ -95,6 +95,7 @@ const (
 	OpTranslate   = upstream.OpTranslate
 	OpSpeech      = upstream.OpSpeech
 	OpDecide      = upstream.OpDecide
+	OpImage       = upstream.OpImage
 )
 
 // Endpoint is one dialect of a provider.
@@ -123,6 +124,8 @@ func URL(e Endpoint, op Op, model string, stream bool) string {
 		return ""
 	case op == OpRerank, op == OpDecide, (op == OpEmbed || op.Audio()) && e.Dialect != upstream.DialectOpenAI:
 		return ""
+	case op.Image() && (e.Dialect != upstream.DialectOpenAI || e.ImagePath(op) == ""):
+		return ""
 	}
 	switch e.Platform {
 	case upstream.PlatformVertex:
@@ -142,6 +145,9 @@ func URL(e Endpoint, op Op, model string, stream bool) string {
 		}
 		if op.Audio() {
 			return e.Base + op.AudioPath()
+		}
+		if op.Image() {
+			return e.Base + e.ImagePath(op)
 		}
 		return e.Base + "/chat/completions"
 	case upstream.DialectResponses:
@@ -177,7 +183,7 @@ func URL(e Endpoint, op Op, model string, stream bool) string {
 // vertexURL serves Vertex AI's publisher models, whose base ends in
 // /publishers/anthropic or /publishers/google.
 func vertexURL(e Endpoint, op Op, model string, stream bool) string {
-	if op == OpEmbed || op.Audio() {
+	if op == OpEmbed || op.Audio() || op.Image() {
 		return ""
 	}
 	m := e.Base + "/models/" + url.PathEscape(model)
@@ -231,6 +237,8 @@ func azureURL(e Endpoint, op Op, model string) string {
 			return e.Base + "/v1/embeddings"
 		case op.Audio():
 			return e.Base + "/v1" + op.AudioPath()
+		case op.Image():
+			return e.Base + "/v1" + e.ImagePath(op)
 		case e.Dialect == upstream.DialectResponses && op == OpCountTokens:
 			return ""
 		case e.Dialect == upstream.DialectResponses:
@@ -250,6 +258,8 @@ func azureURL(e Endpoint, op Op, model string) string {
 		return e.Base + "/deployments/" + url.PathEscape(model) + "/embeddings" + q
 	case op.Audio():
 		return e.Base + "/deployments/" + url.PathEscape(model) + op.AudioPath() + q
+	case op.Image():
+		return e.Base + "/deployments/" + url.PathEscape(model) + e.ImagePath(op) + q
 	case e.Dialect == upstream.DialectResponses:
 		return e.Base + "/responses" + q
 	}
@@ -358,6 +368,11 @@ func Endpoints(p *upstream.Provider) (map[string]Endpoint, error) {
 	opts := options(p, platform)
 	out := map[string]Endpoint{}
 	var problem error
+	images := preset.Images
+	if p.Preset == "" || p.Preset == upstream.PresetCompatible {
+		// weir cannot know what a server of the admin's own offers.
+		images = []string{upstream.ImageGenerations, upstream.ImageEdits, upstream.ImageEditsJSON}
+	}
 	add := func(dialect, base string) {
 		base, err := fill(strings.TrimRight(base, "/"), opts)
 		if err != nil {
@@ -368,7 +383,7 @@ func Endpoints(p *upstream.Provider) (map[string]Endpoint, error) {
 			Dialect: dialect, Base: base, Auth: auth, Platform: platform,
 			Region: opts["region"], APIVersion: opts["api_version"],
 			Compat:    dialect == upstream.DialectOpenAI && p.Preset != "openai" && platform != upstream.PlatformAzure,
-			WebSearch: preset.WebSearch[dialect], Passthrough: preset.Passthrough,
+			WebSearch: preset.WebSearch[dialect], Passthrough: preset.Passthrough, Images: images,
 		}
 	}
 	for d, base := range preset.Endpoints {

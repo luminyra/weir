@@ -50,6 +50,11 @@ type pick struct {
 	route string
 	// md and ll name the model in models.dev and LiteLLM when they differ.
 	md, ll string
+	// kind is the route kind where the catalogs do not tell it.
+	kind string
+	// only takes the price from fix alone: the catalogs do not tell image
+	// tokens from text tokens.
+	only bool
 	// free marks a model the vendor does not charge for; other models
 	// whose rates are all zero stay unpriced.
 	free bool
@@ -65,6 +70,7 @@ type pick struct {
 const (
 	batchHalf     = `{"service_tiers":{"batch":{"factor":"0.5"}}}`
 	voyageBatch   = `{"service_tiers":{"batch":{"factor":"0.67"}}}`
+	imagePrice    = `{"rates":{"input_tokens":"5","image_input_tokens":"8","image_output_tokens":"30"}}`
 	minimaxSearch = `{"rates":{"web_search_calls":"30000"}}`
 )
 
@@ -82,6 +88,8 @@ var vendors = []vendor{
 		{id: "gpt-6.2-sol", route: "gpt-sol"},
 		{id: "gpt-6.1-terra", route: "gpt-terra"},
 		{id: "gpt-6-luna", route: "gpt-luna"},
+		{id: "gpt-image-2.6-sunburst", route: "gpt-image", kind: "image", only: true, fix: imagePrice},
+		{id: "gpt-image-2.6-flare", route: "gpt-image-flare", kind: "image", only: true, fix: imagePrice},
 		{id: "text-embedding-3-large"},
 		{id: "text-embedding-3-small"},
 	}},
@@ -351,13 +359,19 @@ func main() {
 			if m.Price != nil && !pk.free && zero(m.Price) {
 				m.Price = nil
 			}
+			if pk.kind != "" {
+				m.Kind = pk.kind
+			}
+			if pk.only {
+				m.Price = nil
+			}
 			if pk.fix != "" {
 				m.Price = fix(m.Price, pk.fix)
 			}
 			switch {
 			case v.preset == "anthropic" || strings.Contains(pk.id, "anthropic."):
 				longWrite(m.Price, 2)
-			case strings.Contains(pk.id, "gpt-"):
+			case strings.Contains(pk.id, "gpt-") && !pk.only:
 				longWrite(m.Price, 2.5)
 			}
 			if !hasMD && !hasLL {

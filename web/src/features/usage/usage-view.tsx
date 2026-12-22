@@ -32,7 +32,7 @@ export const groupings: Grouping[] = ["model", "route", "provider", "credential"
 type Measure = "requests" | "cost" | "tokens";
 
 function tokensOf(r: UsageRow): number {
-  return r.input_tokens + r.cache_read_tokens + r.cache_write_tokens + r.output_tokens;
+  return r.input_tokens + r.cache_read_tokens + r.cache_write_tokens + r.output_tokens + (r.image_tokens ?? 0);
 }
 
 const measures: Record<Measure, { of: (r: UsageRow) => number; format: (v: number) => string }> = {
@@ -132,6 +132,7 @@ export function UsageView({ path, groups, filter, onFilter, drill, names, recent
     number("cache_read_tokens", t("usage.cacheRead")),
     number("cache_write_tokens", t("usage.cacheWrite")),
     number("output_tokens", t("usage.output")),
+    ...(rows.some((r) => r.output_images) ? [col.accessor((r) => r.output_images ?? 0, { id: "images", header: ({ column }) => <DataTableColumnHeader column={column} title={t("usage.images")} />, cell: ({ getValue }) => count(getValue()), meta: { align: "right" } })] : []),
     col.accessor("duration_p50_ms", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("usage.median")} />, cell: ({ getValue }) => millis(getValue()), meta: { align: "right" } }),
     col.accessor((r) => Number(r.cost), {
       id: "cost",
@@ -151,8 +152,8 @@ export function UsageView({ path, groups, filter, onFilter, drill, names, recent
     download(
       `weir-usage-${by}-${from}-${to}.csv`,
       csv(
-        [by, "requests", "errors", "input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens", "duration_p50_ms", "cost_usd"],
-        rows.map((r) => [r.name || r.group, r.requests, r.errors, r.input_tokens, r.cache_read_tokens, r.cache_write_tokens, r.output_tokens, r.duration_p50_ms, r.cost]),
+        [by, "requests", "errors", "input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens", "image_tokens", "output_images", "duration_p50_ms", "cost_usd"],
+        rows.map((r) => [r.name || r.group, r.requests, r.errors, r.input_tokens, r.cache_read_tokens, r.cache_write_tokens, r.output_tokens, r.image_tokens ?? 0, r.output_images ?? 0, r.duration_p50_ms, r.cost]),
       ),
     );
   const groupItems: Option[] = groups.filter((g) => !scope[g]).map((g) => ({ value: g, label: t(`usage.by.${g}`) }));

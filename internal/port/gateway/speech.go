@@ -106,7 +106,7 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 		var metricRoute *routing.Route
 		defer func() { g.finish(ctx, call, metricRoute) }()
 
-		up, err := readUpload(w, r, g.o.MaxBodyBytes)
+		up, err := readUpload(w, r, g.o.MaxBodyBytes, 1)
 		if err != nil {
 			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 				rec.Status = g.fail(w, d, translate.KindTooLarge, http.StatusRequestEntityTooLarge, "request body too large", 0)
@@ -125,9 +125,9 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		length, known := uploadDuration(up)
+		length, known := uploadDuration(up.files[0])
 		if !known {
-			g.o.Logger.DebugContext(ctx, "audio duration unknown; estimated from its size", slog.Int64("bytes", up.size))
+			g.o.Logger.DebugContext(ctx, "audio duration unknown; estimated from its size", slog.Int64("bytes", up.files[0].size))
 		}
 		secs := billedSeconds(length)
 		prompt := int64(len(up.value("prompt"))/4 + 1)
@@ -153,7 +153,7 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 			var spent speechUsage
 			if isEventStream(a.Response.Header) {
 				events := &sseUsage{}
-				err := g.relayAudio(w, a, s, events)
+				err := g.relayRaw(w, a, s, &eventLines{max: maxEventLine, each: events.event})
 				spent = events.usage
 				s.usage = spent.tokens()
 				s.audio = &spent
@@ -165,7 +165,7 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 			}
 			spent = transcriptionUsage(data)
 			s.usage, s.audio = spent.tokens(), &spent
-			copyAudioHeaders(w.Header(), a.Response.Header)
+			copyRawHeaders(w.Header(), a.Response.Header)
 			s.status = a.Response.StatusCode
 			w.WriteHeader(a.Response.StatusCode)
 			_, err = w.Write(data)
@@ -250,15 +250,15 @@ func (g *Gateway) speech(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case isEventStream(a.Response.Header):
 			events := &sseUsage{}
-			err = g.relayAudio(w, a, s, events)
+			err = g.relayRaw(w, a, s, &eventLines{max: maxEventLine, each: events.event})
 			spent = events.usage
 		case format == "pcm" || strings.HasPrefix(a.Response.Header.Get("Content-Type"), "audio/pcm"):
 			var n counter
-			err = g.relayAudio(w, a, s, &n)
+			err = g.relayRaw(w, a, s, &n)
 			spent.seconds = audio.PCM(int64(n), billedPCMRate(sampleRate), 1).Seconds()
 		default:
 			m := newMeasure()
-			err = g.relayAudio(w, a, s, m)
+			err = g.relayRaw(w, a, s, m)
 			spent.seconds = m.wait(err).Seconds()
 		}
 		s.usage, s.audio = spent.tokens(), &spent
@@ -298,7 +298,7 @@ func billedPCMRate(requested int) int {
 // or estimates it from its size at voiceBytesPerSecond. Since the client
 // writes the container, a measured duration is at least what the upload's
 // size plays at the highest bitrate of its kind (see leastDuration).
-func uploadDuration(up *upload) (time.Duration, bool) {
+func uploadDuration(up *uploadFile) (time.Duration, bool) {
 	if f, d, err := audio.Duration(up.open()); err == nil {
 		return max(d, leastDuration(f, up.size)), true
 	}
@@ -442,19 +442,26 @@ func transcriptionUsage(data []byte) speechUsage {
 	return u
 }
 
-// sseUsage watches a stream of server-sent events as it is relayed for
-// the usage of its done event: transcript.text.done of a transcription,
-// speech.audio.done of speech. Lines longer than maxEventLine, such as
-// audio deltas, are passed over.
+// sseUsage reads the usage of a stream's done event as it is relayed:
+// transcript.text.done of a transcription, speech.audio.done of speech.
 type sseUsage struct {
-	line  []byte
-	skip  bool
 	usage speechUsage
 }
 
+// maxEventLine bounds the lines of an audio stream weir reads; longer
+// ones, such as audio deltas, are passed over.
 const maxEventLine = 64 << 10
 
-func (s *sseUsage) Write(p []byte) (int, error) {
+// eventLines splits a stream of server-sent events written to it into
+// lines and gives each to each, passing over lines longer than max.
+type eventLines struct {
+	max  int
+	each func(line []byte)
+	line []byte
+	skip bool
+}
+
+func (s *eventLines) Write(p []byte) (int, error) {
 	n := len(p)
 	for len(p) > 0 {
 		i := bytes.IndexByte(p, '\n')
@@ -463,7 +470,7 @@ func (s *sseUsage) Write(p []byte) (int, error) {
 			chunk = p[:i]
 		}
 		if !s.skip {
-			if len(s.line)+len(chunk) > maxEventLine {
+			if len(s.line)+len(chunk) > s.max {
 				s.skip, s.line = true, s.line[:0]
 			} else {
 				s.line = append(s.line, chunk...)
@@ -473,11 +480,19 @@ func (s *sseUsage) Write(p []byte) (int, error) {
 			break
 		}
 		if !s.skip {
-			s.event(bytes.TrimRight(s.line, "\r"))
+			s.each(bytes.TrimRight(s.line, "\r"))
 		}
 		s.line, s.skip, p = s.line[:0], false, p[i+1:]
 	}
 	return n, nil
+}
+
+// end gives each a last line the stream did not end with a newline.
+func (s *eventLines) end() {
+	if len(s.line) > 0 && !s.skip {
+		s.each(bytes.TrimRight(s.line, "\r"))
+	}
+	s.line = nil
 }
 
 // event reads a data line of a done event.
@@ -536,12 +551,12 @@ func (m *measure) wait(err error) time.Duration {
 	return <-m.done
 }
 
-// relayAudio writes an audio API's accepted response to the client as
+// relayRaw writes an accepted response of a passthrough API to the client as
 // it comes, flushing each read, and passes what it relays to observe.
-func (g *Gateway) relayAudio(w http.ResponseWriter, a *lane.Attempt, s *attemptState, observe io.Writer) error {
+func (g *Gateway) relayRaw(w http.ResponseWriter, a *lane.Attempt, s *attemptState, observe io.Writer) error {
 	res := a.Response
 	h := w.Header()
-	copyAudioHeaders(h, res.Header)
+	copyRawHeaders(h, res.Header)
 	if isEventStream(res.Header) {
 		h.Set("Cache-Control", "no-cache")
 		h.Set("X-Accel-Buffering", "no")
@@ -570,9 +585,8 @@ func (g *Gateway) relayAudio(w http.ResponseWriter, a *lane.Attempt, s *attemptS
 	}
 }
 
-// copyAudioHeaders copies the headers of an audio answer that say what
-// it is.
-func copyAudioHeaders(dst, src http.Header) {
+// copyRawHeaders copies the headers of an answer that say what it is.
+func copyRawHeaders(dst, src http.Header) {
 	for _, k := range []string{"Content-Type", "Content-Disposition", "Content-Language"} {
 		if v := src.Get(k); v != "" {
 			dst.Set(k, v)

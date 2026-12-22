@@ -39,6 +39,8 @@ const (
 	attrReasoning      = attribute.Key("gen_ai.usage.reasoning.output_tokens")
 	attrAudioSeconds   = attribute.Key("weir.audio.seconds")
 	attrAudioTokens    = attribute.Key("weir.audio.tokens")
+	attrImages         = attribute.Key("weir.images")
+	attrImageTokens    = attribute.Key("weir.images.tokens")
 	attrCharacters     = attribute.Key("weir.audio.characters")
 	attrFirstChunk     = attribute.Key("gen_ai.response.time_to_first_chunk")
 	attrServerAddress  = attribute.Key("server.address")
@@ -106,7 +108,7 @@ func operation(clientAPI string) string {
 		return "embeddings"
 	case routing.KindRerank:
 		return "rerank"
-	case transcriptionsAPI.name, translationsAPI.name, speechAPI.name, decisionsAPI.name:
+	case transcriptionsAPI.name, translationsAPI.name, speechAPI.name, decisionsAPI.name, imageGeneration, imageEdit:
 		return clientAPI
 	}
 	return "chat"
@@ -235,6 +237,12 @@ func (a *attempt) succeed(rec *usage.Record) {
 	}
 	if n := rec.AudioInputTokens + rec.AudioOutputTokens; n > 0 {
 		attrs = append(attrs, attrAudioTokens.Int64(n))
+	}
+	if rec.OutputImages > 0 {
+		attrs = append(attrs, attrImages.Int64(rec.OutputImages))
+	}
+	if n := rec.ImageInputTokens + rec.ImageOutputTokens; n > 0 {
+		attrs = append(attrs, attrImageTokens.Int64(n))
 	}
 	if rec.Characters > 0 {
 		attrs = append(attrs, attrCharacters.Int64(rec.Characters))

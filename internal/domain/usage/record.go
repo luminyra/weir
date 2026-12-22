@@ -51,6 +51,13 @@ type Record struct {
 	// Characters are the characters of the text a speech request
 	// speaks.
 	Characters int64 `json:"characters,omitempty"`
+	// ImageInputTokens and ImageOutputTokens are the image tokens of an
+	// image request whose provider counts them, apart from the text
+	// tokens; InputImages and OutputImages the images it sent and got.
+	ImageInputTokens  int64 `json:"image_input_tokens,omitempty"`
+	ImageOutputTokens int64 `json:"image_output_tokens,omitempty"`
+	InputImages       int64 `json:"input_images,omitempty"`
+	OutputImages      int64 `json:"output_images,omitempty"`
 	// WebSearchCalls counts the web searches the provider ran for the
 	// request, priced at the model's web_search_calls rate.
 	WebSearchCalls int64       `json:"web_search_calls,omitempty"`

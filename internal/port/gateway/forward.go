@@ -125,6 +125,8 @@ type attemptState struct {
 	usage  translate.Usage
 	// audio is what an audio API's answer used.
 	audio *speechUsage
+	// image is what an image API's answer used.
+	image *imageUsage
 }
 
 // forward sends the request to the targets until one answers, and answers

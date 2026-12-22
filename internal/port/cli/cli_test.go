@@ -255,6 +255,13 @@ func TestUsage(t *testing.T) {
 	if err := Usage(t.Context(), []string{"-by", "model"}, env); err != nil || !strings.Contains(out.String(), "AUDIO SECONDS") || !strings.Contains(out.String(), "95") {
 		t.Errorf("speech table: %v\n%s", err, out.String())
 	}
+	out.Reset()
+	a.reply = func(r *http.Request) (int, string) {
+		return 200, `{"rows":[{"group":"gpt-image","requests":2,"image_tokens":1056,"output_images":7,"cost":"0.28"}],"total_cost":"0.28","total_requests":2}`
+	}
+	if err := Usage(t.Context(), []string{"-by", "model"}, env); err != nil || !strings.Contains(out.String(), "IMAGES") || !strings.Contains(out.String(), "1056") || strings.Contains(out.String(), "AUDIO") {
+		t.Errorf("image table: %v\n%s", err, out.String())
+	}
 	a.reply = func(r *http.Request) (int, string) {
 		return 200, `{"rows":[{"group":"0193","name":"alice","requests":3}],"total_cost":"1.50","total_requests":4}`
 	}

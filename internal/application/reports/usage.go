@@ -68,6 +68,10 @@ type UsageRow struct {
 	AudioSeconds int64 `json:"audio_seconds" db:"audio_seconds"`
 	// Characters are the characters of text spoken.
 	Characters int64 `json:"characters" db:"characters"`
+	// ImageTokens are the image tokens of image requests, input and
+	// output; OutputImages the images generated.
+	ImageTokens  int64 `json:"image_tokens" db:"image_tokens"`
+	OutputImages int64 `json:"output_images" db:"output_images"`
 	// WebSearchCalls are the web searches providers ran.
 	WebSearchCalls int64       `json:"web_search_calls" db:"web_search_calls"`
 	Cost           toll.Amount `json:"cost" db:"cost"`

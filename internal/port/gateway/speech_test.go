@@ -443,7 +443,7 @@ func TestUploadLimits(t *testing.T) {
 }
 
 func TestUploadFields(t *testing.T) {
-	u := &upload{fields: []formField{{"model", "a"}, {"include[]", "logprobs"}, {"include[]", "x"}, {"temperature", "0"}}, field: "file", name: `a"b.wav`, mem: []byte("RIFF"), size: 4}
+	u := &upload{fields: []formField{{"model", "a"}, {"include[]", "logprobs"}, {"include[]", "x"}, {"temperature", "0"}}, files: []*uploadFile{{field: "file", name: `a"b.wav`, mem: []byte("RIFF"), size: 4}}}
 	got := string(u.fieldsJSON("b"))
 	if got != `{"model":"b","include[]":["logprobs","x"],"temperature":"0"}` {
 		t.Fatalf("fields %s", got)
@@ -484,10 +484,11 @@ func TestSpeechUsageParsing(t *testing.T) {
 		}
 	}
 	s := &sseUsage{}
+	lines := &eventLines{max: maxEventLine, each: s.event}
 	stream := "event: x\r\ndata: {\"type\":\"transcript.text.delta\"}\r\n\r\n" + "data: " + strings.Repeat("A", maxEventLine+10) + "\n\n" +
 		`data: {"type":"transcript.text.done","usage":{"input_tokens":5,"output_tokens":1}}` + "\n\n"
 	for i := 0; i < len(stream); i += 7 {
-		_, _ = s.Write([]byte(stream[i:min(i+7, len(stream))]))
+		_, _ = lines.Write([]byte(stream[i:min(i+7, len(stream))]))
 	}
 	if s.usage != (speechUsage{reported: true, audioIn: 5, textOut: 1}) {
 		t.Errorf("sse usage %+v", s.usage)

@@ -9,6 +9,10 @@
 # quota: the reader of the vendor's documented balance endpoint, which
 # weir polls for each credential (see internal/quota).
 #
+# images: the image APIs the vendor documents at its openai endpoint:
+# "generations" (/images/generations), "edits" (/images/edits with a
+# multipart form) and "edits-json" (/images/edits with a JSON body).
+#
 # web_search: the adapter of each endpoint dialect that searches the web
 # natively (see the README's Web search section). A provider's own
 # web_search.adapter overrides it.
@@ -29,6 +33,7 @@ web_search.anthropic = "anthropic"
 id = "openai"
 name = "OpenAI"
 endpoints.openai = "https://api.openai.com/v1"
+images = ["generations", "edits", "edits-json"]
 endpoints.responses = "https://api.openai.com/v1"
 # The Decisions API (POST /v1/decisions, gpt-6-luna only).
 endpoints.decisions = "https://api.openai.com/v1"
@@ -75,6 +80,7 @@ id = "zhipu"
 name = "Zhipu (GLM)"
 auth = "both"
 endpoints.openai = "https://open.bigmodel.cn/api/paas/v4"
+images = ["generations"]
 endpoints.anthropic = "https://open.bigmodel.cn/api/anthropic"
 web_search.openai = "zhipu"
 passthrough = ["thinking"]
@@ -84,6 +90,8 @@ id = "bailian"
 name = "Alibaba Cloud Bailian (DashScope)"
 auth = "both"
 endpoints.openai = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+# Edits go to the generations endpoint too, with an image member.
+images = ["generations"]
 endpoints.anthropic = "https://dashscope.aliyuncs.com/apps/anthropic"
 web_search.openai = "dashscope"
 passthrough = ["enable_thinking", "thinking_budget"]
@@ -92,6 +100,9 @@ passthrough = ["enable_thinking", "thinking_budget"]
 id = "volcengine"
 name = "Volcengine Ark"
 endpoints.openai = "https://ark.cn-beijing.volces.com/api/v3"
+# Seedream; edits go to the generations endpoint too, with an image
+# member.
+images = ["generations"]
 # Ark's Responses API, at /responses of the same base, has the search tool.
 web_search.openai = "ark"
 # Chat Completions and Responses both take thinking: {"type": "disabled"}.
@@ -130,6 +141,7 @@ id = "siliconflow"
 name = "SiliconFlow"
 quota = "siliconflow"
 endpoints.openai = "https://api.siliconflow.cn/v1"
+images = ["generations"]
 endpoints.rerank = "https://api.siliconflow.cn/v1"
 
 [[presets]]
@@ -142,6 +154,7 @@ endpoints.openai = "https://openrouter.ai/api/v1"
 id = "xai"
 name = "xAI"
 endpoints.openai = "https://api.x.ai/v1"
+images = ["generations", "edits-json"]
 endpoints.responses = "https://api.x.ai/v1"
 web_search.responses = "xai"
 
@@ -233,6 +246,7 @@ name = "Azure OpenAI"
 platform = "azure"
 options = ["resource", "api_version"]
 endpoints.openai = "https://{resource}.openai.azure.com/openai"
+images = ["generations", "edits"]
 endpoints.responses = "https://{resource}.openai.azure.com/openai"
 
 web_search.responses = "responses"

@@ -601,6 +601,46 @@
           }
         },
         {
+          "id": "gpt-image-2.6-sunburst",
+          "name": "GPT Image 2.6 Sunburst",
+          "route": "gpt-image",
+          "kind": "image",
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "image"
+          ],
+          "price": {
+            "rates": {
+              "image_input_tokens": "8",
+              "image_output_tokens": "30",
+              "input_tokens": "5"
+            }
+          }
+        },
+        {
+          "id": "gpt-image-2.6-flare",
+          "name": "GPT Image 2.6 Flare",
+          "route": "gpt-image-flare",
+          "kind": "image",
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "image"
+          ],
+          "price": {
+            "rates": {
+              "image_input_tokens": "8",
+              "image_output_tokens": "30",
+              "input_tokens": "5"
+            }
+          }
+        },
+        {
           "id": "text-embedding-3-large",
           "name": "text-embedding-3-large",
           "kind": "embedding",

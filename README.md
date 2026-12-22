@@ -4,7 +4,7 @@
 
 A model gateway for a team, assembled from the [Luminyra](https://github.com/luminyra) libraries. One binary and a PostgreSQL database give you:
 
-- one endpoint with application-scoped keys for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place, plus OpenAI embeddings, Cohere-style rerank, OpenAI's Decisions API and OpenAI's speech-to-text and text-to-speech APIs;
+- one endpoint with application-scoped keys for the OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini APIs, so that Claude Code, Codex, SDKs and editors all point at the same place, plus OpenAI embeddings, Cohere-style rerank, OpenAI's Decisions API, OpenAI's image generation and edits and OpenAI's speech-to-text and text-to-speech APIs;
 - routes: a model name that clients ask for, served by one or more provider models or other routes, with priority, weighted, fastest-first or quota-aware choice, sessions kept on a warm prompt cache, and failover before the first byte;
 - translation between the four APIs when a route's provider speaks another one ([loom](https://github.com/luminyra/loom));
 - [web search](#web-search) asked for once in any API and sent as each vendor's native search, with the sources and citations returned in one shape and each search priced;
@@ -84,7 +84,7 @@ bin/weir connect claude-code -undo               # puts back what it changed
 | `weir keygen` | prints a new key for `secrets.key` |
 | `weir admin bootstrap [-name ops] [-email ...]` | creates the first admin member and an admin key, straight in the database; refuses when an admin exists |
 | `weir admin <resource> <command>` | manages weir over the admin API; `weir admin help` lists the resources |
-| `weir usage [-by model] [-from 2026-12-01] [-session ID] [-all]` | shows spending: your own, or everyone's with an admin key; `-by session` totals each client session, `-session` keeps one; audio tokens, seconds and characters appear when any group has speech |
+| `weir usage [-by model] [-from 2026-12-01] [-session ID] [-all]` | shows spending: your own, or everyone's with an admin key; `-by session` totals each client session, `-session` keeps one; audio tokens, seconds and characters appear when any group has speech, image tokens and images when any has images |
 | `weir me [keys [create [data] \| revoke ID] \| budgets]` | shows who you are, your keys and budgets; with a ward token, makes and revokes your own keys |
 | `weir connect claude-code\|codex [-undo]` | points a coding tool at weir |
 | `weir version` | prints the version |
@@ -287,6 +287,7 @@ The **Grok subscription (device authorization)** preset (`grok-oauth`) calls a S
 | `POST /v1/decisions` | OpenAI's [Decisions API](#decisions), for chat routes whose providers have a `decisions` endpoint |
 | `POST /v1/audio/transcriptions`, `POST /v1/audio/translations` | OpenAI speech-to-text, a multipart upload, for `transcription` routes |
 | `POST /v1/audio/speech` | OpenAI text-to-speech, for `speech` routes |
+| `POST /v1/images/generations`, `POST /v1/images/edits` | OpenAI [image generation and edits](#images), for `image` routes |
 | `GET /v1/models`, `GET /v1beta/models` | the chat routes the key may use, in OpenAI, Anthropic (with `Anthropic-Version`) or Gemini form |
 
 A key goes in `Authorization: Bearer`, `x-api-key` or `x-goog-api-key`, or, on Gemini's `/v1beta/` paths only, `?key=`, so each SDK works unchanged; elsewhere a key in the URL is ignored, since proxies and access logs record URLs. Errors, weir's own included, come in the API the client called.
@@ -353,6 +354,45 @@ Seconds are rounded to the nearest second, and to one for any shorter audio, as 
 Price a speech model by one of these: `audio_seconds` for Whisper (`toll.PerMinute` turns $0.006 a minute into a rate), `input_characters` for `tts-1`, or tokens for the GPT models, as LiteLLM's catalog does (`input_cost_per_second`, `input_cost_per_character`, `input_cost_per_audio_token`, `output_cost_per_audio_token`). Since a request is metered by tokens or by duration, never both, a price may carry both kinds of rate: a GPT transcription model with a per-second rate is priced even when it answers in `text`, which reports no tokens. A request whose meters have no rate is logged `unpriced`; the characters and seconds of speech count as one, priced when either is. Budgets reserve a generous estimate: the measured duration at 25 audio tokens and 10 text tokens a second for a transcription, and for speech its characters at two a second.
 
 Speech goes only to OpenAI-compatible endpoints. OpenAI, Azure OpenAI, Groq, Mistral (transcription) and SiliconFlow serve these paths; set `endpoints.openai` for another provider. Gemini's audio, which takes audio in a generation request and returns speech as base64 PCM, and the Realtime APIs are not supported, nor are Vertex AI and Bedrock.
+
+### Images
+
+An `image` route serves `POST /v1/images/generations` and `POST /v1/images/edits`. weir passes the request through to the target's `openai` endpoint with only the model replaced, and returns the provider's answer, or its last error, as the provider sent it. Vendors' own members, such as `background` or `watermark`, pass through.
+
+```sh
+weir admin routes create -data '{"name":"draw","kind":"image","targets":[{"provider":"openai","model":"gpt-image-2.6-sunburst"}]}'
+curl $WEIR/v1/images/generations -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"model":"draw","prompt":"a red kite over a harbour","size":"1024x1024"}'
+curl $WEIR/v1/images/edits -H "Authorization: Bearer $KEY" -F model=draw -F prompt='make the kite blue' -F 'image[]=@kite.png'
+```
+
+An edit is a `multipart/form-data` upload of up to 17 files (16 images and a mask), kept in memory or a temporary file and sent again on a failover as a transcription's file is, or a JSON body. Vendors offer different image APIs, and weir asks a target only for what its preset's vendor documents:
+
+| Preset | Generations | Edits, multipart | Edits, JSON |
+| --- | --- | --- | --- |
+| `openai` | yes | yes | yes |
+| `azure-openai` | yes | yes | no |
+| `xai` | yes | no | yes |
+| `bailian`, `volcengine` | yes, with an `image` member to edit | no | no |
+| `zhipu`, `siliconflow` | yes | no | no |
+| `openai-compatible`, or no preset | yes | yes | yes |
+
+A request no target can serve is answered with 400. SiliconFlow gets `size` as its `image_size`, and its answer's `images` are returned as OpenAI's `data` as well. The other presets have no OpenAI-compatible image API that weir could verify; reach one through an `openai-compatible` provider.
+
+With `"stream": true` a provider that streams answers with server-sent events, partial images (`partial_images`) included, which weir relays as they come. Failover happens only before the first byte reaches the client. Rewrite rules, `allowed` lists, routing, cooldowns, budgets, rate and concurrency limits (image tokens count toward `tpm`) and the usage log work as for speech; the usage log names the client API `image_generation` or `image_edit`.
+
+Vendors bill images by the token or by the image. Price a model by one of these, in dollars per million units:
+
+| Meter | Counts |
+| --- | --- |
+| `image_output_tokens`, else `output_images` | the image tokens of the answer's `usage`, or the images generated: the vendor's own count, else the entries of `data` without an `error`, or the completed images of a stream |
+| `image_input_tokens`, else `images` | the image tokens of the prompt, or the images sent, without the mask |
+| `input_tokens`, `output_tokens` | text tokens |
+
+A price with rates for both uses the tokens when the provider reports them. A price per image needs no token rates. Image tokens whose price has only text rates, as prices synced from LiteLLM do, are charged at the text rate and logged `unpriced`, since vendors charge more for them. OpenAI's current image models have built-in prices. Budgets reserve a generous estimate before the call: the images asked for (`n`, or Ark's `max_images`) at one token per 128 pixels of `size`, or 16,384 tokens each without one, and 6,500 tokens per image sent; the request settles at what it used.
+
+The console's provider test and the prober test an image target with the vendor's models list, since a test image costs money; it shows that the endpoint takes the credential, not that the model works.
+
+Limitations: an answer of more than 64 MiB is refused; a client that leaves before the answer is logged with status 499 and no cost, though the vendor may bill the image; vendors' asynchronous image APIs, image variations and video are not supported, nor are Gemini, Vertex AI and Bedrock images.
 
 ### Web search
 
@@ -593,7 +633,7 @@ weir admin providers update relay -data '{"rewrite":[{"dialects":["openai"],"rem
   "default":{"temperature":0.7},"headers":{"X-Relay-Team":"core"}}]}'
 ```
 
-A rule applies to a request when its `models` (upstream model names or patterns with `*`) and `dialects` (`openai`, `responses`, `anthropic`, `gemini` or `rerank`, the API the provider speaks; speech is `openai`) match, either one empty matching everything. It changes the body by member paths, names joined with dots such as `thinking.budget_tokens`:
+A rule applies to a request when its `models` (upstream model names or patterns with `*`) and `dialects` (`openai`, `responses`, `anthropic`, `gemini` or `rerank`, the API the provider speaks; speech and images are `openai`) match, either one empty matching everything. It changes the body by member paths, names joined with dots such as `thinking.budget_tokens`:
 
 | Member | Does |
 | --- | --- |
@@ -672,7 +712,7 @@ When every credential of every target is cooling down for a rate limit, weir ans
 One instance at a time tests what is out of service and brings it back:
 
 - a credential weir turned off because the provider refused it is tested with its models list, which costs nothing, or, where an endpoint has none (Vertex AI, Bedrock) or it fails for another reason, with a 16-token request for a model a route sends it. When the test succeeds, weir turns the credential on in the database, sends `credential.recovered` and tells every instance through `NOTIFY`. A provider without credentials that weir turned off is tested the same way and sends `provider.recovered`;
-- a target cooling down for an overload, or a credential cooling down for a 403, is tested with a 16-token request; success ends the cooldown in every instance. A target of an `embedding` or `rerank` route is tested with a one-word embedding or a one-document rerank instead, a `transcription` target with half a second of silence as a WAV file, and a `speech` target with "ok" in the voice `alloy`. Rate limit cooldowns end when the provider said they would and are not tested.
+- a target cooling down for an overload, or a credential cooling down for a 403, is tested with a 16-token request; success ends the cooldown in every instance. A target of an `embedding` or `rerank` route is tested with a one-word embedding or a one-document rerank instead, a `transcription` target with half a second of silence as a WAV file, a `speech` target with "ok" in the voice `alloy`, and an `image` target with the models list alone. Rate limit cooldowns end when the provider said they would and are not tested.
 
 The first test comes `probe.min_backoff` after the provider or target went out, and the wait doubles after each failure up to `probe.max_backoff`. A provider or credential an admin turned off (`disabled_by: admin`) stays off, and `no_probe: true` keeps the prober away from a provider and its credentials altogether. The instance that probes holds a lease in PostgreSQL, renewed every `probe.interval` for three intervals; when it stops it lets the lease go, and when it dies another instance takes over once the lease expires, starting its backoffs afresh. Turning a provider on and ending a cooldown are idempotent, so a success alerts once even across a change of holder.
 
@@ -841,7 +881,7 @@ weir admin members update alice max_concurrency=4
 weir admin keys update KEY_ID max_concurrency=2
 ```
 
-The slot is acquired before a budget hold or upstream attempt and kept through fallback and streaming. Model inference, embeddings, rerank and speech use these limits. Token counting uses the existing request-rate limit. Rejections return `429` with `Retry-After`. The request log and console show `application_concurrency`, `member_concurrency` or `key_concurrency`; upstream capacity rejections are recorded as `credential_concurrency`.
+The slot is acquired before a budget hold or upstream attempt and kept through fallback and streaming. Model inference, embeddings, rerank, speech and images use these limits. Token counting uses the existing request-rate limit. Rejections return `429` with `Retry-After`. The request log and console show `application_concurrency`, `member_concurrency` or `key_concurrency`; upstream capacity rejections are recorded as `credential_concurrency`.
 
 ## Budgets
 
@@ -851,7 +891,7 @@ Before a request goes upstream, weir reserves its most expensive outcome: its es
 
 ## Usage and prices
 
-Every request is logged in `usage_logs`, partitioned by month: application, member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, audio tokens, seconds of audio and characters spoken, web searches, cost, time to first byte, duration and the W3C trace ID. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, a record the database refuses is dropped alone, and shutdown writes what is left.
+Every request is logged in `usage_logs`, partitioned by month: application, member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, audio tokens, seconds of audio and characters spoken, image tokens and images, web searches, cost, time to first byte, duration and the W3C trace ID. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, a record the database refuses is dropped alone, and shutdown writes what is left.
 
 A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then the built-in models of the provider's own preset, then the synced LiteLLM catalog, then the built-in models of other presets, then `pricing.litellm_file`, trying `model` and then `preset/model`. The built-in prices are checked against each vendor's pricing page, so they win over the synced list for that vendor's models; the synced list fills in the rest. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. `pricing.fallback` prices the models no source prices. A model with neither is refused, with a 403 in the client's API, to keys whose application, key, member or project has budget limits; keys without limits are served and the request is logged with `unpriced` set. `weir admin models unpriced` lists the routed models without a price, and weir logs a warning for each at startup and on every reload.
 
@@ -928,7 +968,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/alerts`, `/admin/alerts/{id}` | GET, POST `{"name", "url", "format", "secret", "events", "enabled"}`; GET, PATCH, DELETE; `enabled` is false unless set, and a disabled endpoint is sent no alerts |
 | `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error`, whether the endpoint is enabled or not |
 | `/admin/budgets`, `/admin/budgets/{subject}` | GET with spending; PUT `{"limits": [...]}`, DELETE |
-| `/admin/usage` | GET `?by=application\|member\|project\|key\|route\|provider\|credential\|model\|day\|session&split=&from=&to=&application=&member=&project=&session=`; each row totals requests, errors, input, cache and output tokens, `audio_tokens`, `audio_seconds`, `characters`, `web_search_calls` and cost, with the median time to first token (`ttft_p50_ms`) and the median and 95th percentile duration of successful requests (`duration_p50_ms`, `duration_p95_ms`); `split` takes a second dimension and divides each row by it, as `by=day&split=model` for a chart |
+| `/admin/usage` | GET `?by=application\|member\|project\|key\|route\|provider\|credential\|model\|day\|session&split=&from=&to=&application=&member=&project=&session=`; each row totals requests, errors, input, cache and output tokens, `audio_tokens`, `audio_seconds`, `characters`, `image_tokens`, `output_images`, `web_search_calls` and cost, with the median time to first token (`ttft_p50_ms`) and the median and 95th percentile duration of successful requests (`duration_p50_ms`, `duration_p95_ms`); `split` takes a second dimension and divides each row by it, as `by=day&split=model` for a chart |
 | `/admin/usage/recent`, `/admin/audit` | GET `?application=&member=&session=&trace_id=` on recent usage |
 | `/admin/capacity` | GET: live in-flight counts and limits for capped credentials across all replicas |
 | `/admin/routing/recent` | GET `?route=`: up to 30 retries, skips and failures from the last 500 requests within the past hour |
@@ -983,7 +1023,7 @@ POST /v1/messages                  server    http.route, http.response.status_co
 | --- | --- |
 | server, `METHOD route` | as in the OpenTelemetry HTTP conventions; the route is the API's pattern, such as `/v1/chat/completions` or `/v1beta/models/{call}` without the model, or the admin API's, such as `/weir/v1/admin/routes/{id}` |
 | `gateway ROUTE` (`gateway` while the model is unknown) | `gen_ai.operation.name`, `gen_ai.request.model` and `weir.route` (the route asked for), `weir.client_api`, `weir.request_id`, `weir.member`, `weir.key_id`, `weir.session`, `weir.candidates`, `weir.attempts`, `weir.cost_usd`, `weir.error_kind`, `gen_ai.request.stream`, `gen_ai.response.time_to_first_chunk` (seconds, for a stream); events `budget reserved` (`weir.budget.estimate_usd`), `budget settled` or `budget released`, and `target skipped` |
-| `OPERATION MODEL`, one per attempt | `gen_ai.operation.name` (`chat`, `generate_content`, `embeddings`, `rerank`, `transcription`, `translation`, `speech`), `gen_ai.provider.name` (such as `anthropic`, `gcp.vertex_ai`, `aws.bedrock`, else the preset), `gen_ai.request.model` (the upstream model), `gen_ai.request.max_tokens`, `gen_ai.request.stream`, `server.address`, `server.port`, `weir.provider`, `weir.credential` (the label), `weir.upstream_api`, `weir.attempt`, `weir.rewrite.rules`, `weir.cache.auto_breakpoints`, `weir.outcome` (`success`, `failover`, `failed` or `canceled`), `error.type` (weir's error kind, such as `rate_limit`, `overloaded` or `connection`), `weir.cooldown` and `weir.cooldown_seconds`, `weir.disabled`, and on success `gen_ai.usage.input_tokens` (cache included), `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens`, `gen_ai.usage.reasoning.output_tokens`, `weir.audio.seconds`, `weir.audio.tokens` and `weir.audio.characters`; a stream's attempt has a `first chunk` event and ends when the stream does |
+| `OPERATION MODEL`, one per attempt | `gen_ai.operation.name` (`chat`, `generate_content`, `embeddings`, `rerank`, `transcription`, `translation`, `speech`, `image_generation`, `image_edit`), `gen_ai.provider.name` (such as `anthropic`, `gcp.vertex_ai`, `aws.bedrock`, else the preset), `gen_ai.request.model` (the upstream model), `gen_ai.request.max_tokens`, `gen_ai.request.stream`, `server.address`, `server.port`, `weir.provider`, `weir.credential` (the label), `weir.upstream_api`, `weir.attempt`, `weir.rewrite.rules`, `weir.cache.auto_breakpoints`, `weir.outcome` (`success`, `failover`, `failed` or `canceled`), `error.type` (weir's error kind, such as `rate_limit`, `overloaded` or `connection`), `weir.cooldown` and `weir.cooldown_seconds`, `weir.disabled`, and on success `gen_ai.usage.input_tokens` (cache included), `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens`, `gen_ai.usage.reasoning.output_tokens`, `weir.audio.seconds`, `weir.audio.tokens`, `weir.audio.characters`, `weir.images` and `weir.images.tokens`; a stream's attempt has a `first chunk` event and ends when the stream does |
 
 The GenAI attributes follow the [OpenTelemetry GenAI conventions](https://github.com/open-telemetry/semantic-conventions-genai), weir's own are under `weir.`. Spans never hold prompts, responses, keys or other secrets. A failed attempt is a span error; the gateway span is one only for a 5xx, since a 4xx is the client's.
 
@@ -1013,7 +1053,7 @@ Logs are JSON or text on standard error (`log.level`, `log.format`), with creden
 | `weir_upstream_errors_total` | `provider`, `model`, `credential`, `status`, `kind` | every failed upstream attempt, failed over or not |
 | `weir_request_duration_seconds` | `provider`, `model` | time to the end of a request, a histogram |
 | `weir_time_to_first_byte_seconds` | `provider`, `model` | time until the first byte reached the client, a histogram |
-| `weir_tokens_total` | `provider`, `model`, `member`, `type` | tokens: `input`, `cache_read`, `cache_write`, `output`, `audio_input`, `audio_output` |
+| `weir_tokens_total` | `provider`, `model`, `member`, `type` | tokens: `input`, `cache_read`, `cache_write`, `output`, `audio_input`, `audio_output`, `image_input`, `image_output` |
 | `weir_cost_usd_total` | `provider`, `model`, `member`, `project` | cost at provider prices, in dollars |
 | `weir_cooldowns_total` | `provider`, `model`, `credential`, `reason` | credentials and targets sent to cool down: `rate_limit`, `overload` (the whole target, no credential), `forbidden` |
 | `weir_targets_cooling` | `provider`, `reason` | targets and credentials cooling down now: `rate_limit` or `other` |

@@ -59,7 +59,8 @@ type Model struct {
 	Name string `json:"name,omitempty"`
 	// Route names the route a preset creates; empty is the model ID.
 	Route string `json:"route,omitempty"`
-	// Kind is the route kind: chat, the default, embedding or rerank.
+	// Kind is the route kind: chat, the default, embedding, rerank or
+	// image.
 	Kind      string      `json:"kind,omitempty"`
 	Context   int         `json:"context,omitzero"`
 	Output    int         `json:"output,omitzero"`

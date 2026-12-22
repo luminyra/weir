@@ -108,6 +108,8 @@ func probeOp(kind string, ep upstream.Endpoint) upstream.Op {
 		return upstream.OpTranscribe
 	case kind == routing.KindSpeech:
 		return upstream.OpSpeech
+	case kind == routing.KindImage:
+		return upstream.OpImage
 	}
 	return upstream.OpGenerate
 }
@@ -119,6 +121,9 @@ func (g *Gateway) probeEndpoint(ctx context.Context, client *http.Client, p *ups
 	if res.URL == "" {
 		res.Error = "the endpoint cannot serve " + cmp.Or(kind, routing.KindChat) + " requests"
 		return res
+	}
+	if op == upstream.OpImage {
+		return g.probeImages(ctx, client, p, cred, ep, res)
 	}
 	from := translate.For(upstream.DialectOpenAI, false)
 	to := translate.For(ep.Dialect, ep.Compat)
@@ -201,6 +206,28 @@ func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *upstream
 	return resp.StatusCode, truncate(string(reply), 300), ""
 }
 
+// probeImages tests an image endpoint without generating an image, which
+// vendors bill at a price worth more than a test: it asks for the models
+// list, which shows that the endpoint answers and takes the credential.
+// Vendors without a list answer 404 or 405, which shows only the former.
+func (g *Gateway) probeImages(ctx context.Context, client *http.Client, p *upstream.Provider, cred *upstream.Credential, ep upstream.Endpoint, res ProbeResult) ProbeResult {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	res.URL = g.o.Wire.URL(ep, upstream.OpModels, "", false)
+	up := &inference.Upstream{Provider: *p, Endpoints: map[string]upstream.Endpoint{ep.Dialect: ep}, Client: client}
+	start := g.o.now()
+	status, err := g.listModels(ctx, up, ep, cred)
+	res.Status, res.Latency = status, g.o.now().Sub(start).Milliseconds()
+	if status != http.StatusNotFound && status != http.StatusMethodNotAllowed || err != nil {
+		if err = probeError(status, err); err != nil {
+			res.Error = err.Error()
+			return res
+		}
+	}
+	res.OK, res.Output = true, "the endpoint answers; no image was generated"
+	return res
+}
+
 // probeUpload is the form that tests a transcription endpoint: half a
 // second of silence as a 16 kHz WAV file.
 func probeUpload(model string) (*formBody, error) {
@@ -218,6 +245,6 @@ func probeUpload(model string) (*formBody, error) {
 	binary.LittleEndian.PutUint16(wav[34:], 16)
 	copy(wav[36:], "data")
 	binary.LittleEndian.PutUint32(wav[40:], 2*samples)
-	u := &upload{fields: []formField{{"response_format", "json"}}, field: "file", name: "probe.wav", contentType: "audio/wav", mem: wav, size: int64(len(wav))}
+	u := &upload{fields: []formField{{"response_format", "json"}}, files: []*uploadFile{{field: "file", name: "probe.wav", contentType: "audio/wav", mem: wav, size: int64(len(wav))}}}
 	return u.body(u.fieldsJSON(model))
 }

@@ -252,6 +252,9 @@
     "durationP95Note": "The slowest 5% of successful requests take longer than this."
   },
   "usage": {
+    "images": "Images",
+    "imageCount_one": "{{count}} image",
+    "imageCount_other": "{{count}} images",
     "description": "Requests, tokens and cost from the usage log, by UTC day. Group by member or application and click a name to see its own breakdown.",
     "by": {
       "model": "Model",
@@ -718,6 +721,8 @@
       "reasoning_tokens": "Reasoning tokens",
       "audio_input_tokens": "Audio input",
       "audio_output_tokens": "Audio output",
+      "image_input_tokens": "Image input",
+      "image_output_tokens": "Image output",
       "web_search_calls": "Web searches (per million)",
       "requests": "Requests (per million)",
       "images": "Input images",

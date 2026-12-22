@@ -71,6 +71,50 @@ func TestEndpoints(t *testing.T) {
 	}
 }
 
+// Presets offer the image APIs their vendors document, and a server of
+// the admin's own all of them.
+func TestImageURL(t *testing.T) {
+	const gen, edit = "/images/generations", "/images/edits"
+	for preset, want := range map[string][3]string{
+		"openai": {gen, edit, edit}, "xai": {gen, "", edit}, "zhipu": {gen}, "bailian": {gen}, "volcengine": {gen}, "siliconflow": {gen},
+		"deepseek": {}, "openrouter": {}, "groq": {}, "openai-compatible": {gen, edit, edit}, "": {gen, edit, edit},
+	} {
+		eps, err := Endpoints(&upstream.Provider{Name: "p", Preset: preset, Endpoints: map[string]string{"openai": "https://x/v1", "responses": "https://x/v1"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, op := range []Op{upstream.OpImage, upstream.OpImageEdit, upstream.OpImageEditJSON} {
+			if want[i] != "" {
+				want[i] = "https://x/v1" + want[i]
+			}
+			if got := URL(eps["openai"], op, "m", false); got != want[i] {
+				t.Errorf("%s %d: %q, want %q", preset, op, got, want[i])
+			}
+			if got := URL(eps["responses"], op, "m", false); got != "" {
+				t.Errorf("%s responses %d: %q", preset, op, got)
+			}
+		}
+	}
+	for version, want := range map[string][2]string{
+		"":        {"https://r.openai.azure.com/openai/v1/images/generations", "https://r.openai.azure.com/openai/v1/images/edits"},
+		"preview": {"https://r.openai.azure.com/openai/deployments/d/images/generations?api-version=preview", "https://r.openai.azure.com/openai/deployments/d/images/edits?api-version=preview"},
+	} {
+		eps, err := Endpoints(&upstream.Provider{Name: "p", Preset: "azure-openai", Options: map[string]string{"resource": "r", "api_version": version}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a, b := URL(eps["openai"], upstream.OpImage, "d", false), URL(eps["openai"], upstream.OpImageEdit, "d", false); a != want[0] || b != want[1] {
+			t.Errorf("azure %q: %s %s", version, a, b)
+		}
+		if got := URL(eps["openai"], upstream.OpImageEditJSON, "d", false); got != "" {
+			t.Errorf("azure takes no JSON edits: %s", got)
+		}
+	}
+	if got := URL(Endpoint{Dialect: "gemini", Base: "https://v", Platform: upstream.PlatformVertex, Images: []string{"generations"}}, upstream.OpImage, "m", false); got != "" {
+		t.Errorf("vertex: %s", got)
+	}
+}
+
 func TestURL(t *testing.T) {
 	for _, tc := range []struct {
 		e      Endpoint

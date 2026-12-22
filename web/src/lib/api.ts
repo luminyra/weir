@@ -341,6 +341,8 @@ export interface Preset {
   options?: string[];
   quota?: string;
   web_search?: Record<string, string>;
+  // images are the image APIs the vendor documents.
+  images?: string[];
 }
 
 export interface Target {
@@ -414,6 +416,9 @@ export interface UsageRow {
   cache_read_tokens: number;
   cache_write_tokens: number;
   output_tokens: number;
+  // image_tokens and output_images count image requests.
+  image_tokens?: number;
+  output_images?: number;
   cost: string;
   ttft_p50_ms: number;
   duration_p50_ms: number;
@@ -466,6 +471,9 @@ export interface UsageRecord {
   input_tokens: number;
   cache_read_tokens: number;
   output_tokens: number;
+  image_input_tokens?: number;
+  image_output_tokens?: number;
+  output_images?: number;
   cost: string;
   ttft_ms?: number;
   duration_ms: number;

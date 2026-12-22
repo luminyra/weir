@@ -54,6 +54,9 @@ const (
 	KindTranscription = "transcription"
 	// KindSpeech routes serve POST /v1/audio/speech.
 	KindSpeech = "speech"
+	// KindImage routes serve POST /v1/images/generations and
+	// /v1/images/edits.
+	KindImage = "image"
 )
 
 // MaxQueueWaitMillis caps how long a route lets a request wait for
@@ -68,7 +71,8 @@ type Route struct {
 	Name        string    `json:"name"`
 	Description string    `json:"description,omitempty"`
 	// Kind is the API the route serves: KindChat, the default,
-	// KindEmbedding, KindRerank, KindTranscription or KindSpeech.
+	// KindEmbedding, KindRerank, KindTranscription, KindSpeech or
+	// KindImage.
 	Kind     string   `json:"kind"`
 	Strategy Strategy `json:"strategy"`
 	// QueueLimit and QueueWaitMillis bound waiting for upstream capacity:
@@ -145,9 +149,9 @@ func (r *Route) Validate() error {
 	switch r.Kind {
 	case "":
 		r.Kind = KindChat
-	case KindChat, KindEmbedding, KindRerank, KindTranscription, KindSpeech:
+	case KindChat, KindEmbedding, KindRerank, KindTranscription, KindSpeech, KindImage:
 	default:
-		return domain.Invalid("kind", `must be "chat", "embedding", "rerank", "transcription" or "speech"`)
+		return domain.Invalid("kind", `must be "chat", "embedding", "rerank", "transcription", "speech" or "image"`)
 	}
 	switch r.Strategy {
 	case "":

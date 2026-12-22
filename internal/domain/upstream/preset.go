@@ -3,7 +3,10 @@ package upstream
 // Codex uses the developer's ChatGPT credential supplied by the Codex client.
 const (
 	PresetCodex = "codex"
-	CodexBase   = "https://chatgpt.com/backend-api/codex"
+	// PresetCompatible is any OpenAI-compatible server, whose endpoint
+	// the provider names.
+	PresetCompatible = "openai-compatible"
+	CodexBase        = "https://chatgpt.com/backend-api/codex"
 )
 
 // Auth is how a credential is sent to an anthropic endpoint.
@@ -41,4 +44,8 @@ type Preset struct {
 	// keeps them as the client sent them; others such members are
 	// dropped. A same-dialect request passes through whole anyway.
 	Passthrough []string `toml:"passthrough" json:"passthrough,omitempty"`
+	// Images names the image APIs the vendor documents at its openai
+	// endpoint: "generations", "edits" (a multipart form) and
+	// "edits-json".
+	Images []string `toml:"images" json:"images,omitempty"`
 }

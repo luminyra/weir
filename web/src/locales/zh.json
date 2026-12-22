@@ -248,6 +248,8 @@
     "durationP95Note": "最慢的 5% 成功请求耗时超过此值。"
   },
   "usage": {
+    "images": "图片",
+    "imageCount_other": "{{count}} 张图片",
     "description": "来自用量日志的请求、token 和费用，按 UTC 日期统计。按成员或应用分组后，点击名称可单独查看它的明细。",
     "by": {
       "model": "模型",
@@ -708,6 +710,8 @@
       "reasoning_tokens": "推理 token",
       "audio_input_tokens": "音频输入",
       "audio_output_tokens": "音频输出",
+      "image_input_tokens": "图片输入",
+      "image_output_tokens": "图片输出",
       "web_search_calls": "联网搜索（每百万次）",
       "requests": "按请求（每百万次）",
       "images": "输入图片",

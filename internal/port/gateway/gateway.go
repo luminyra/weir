@@ -300,6 +300,8 @@ func New(r *inference.Router, o Options) (*Gateway, error) {
 		"POST /v1/audio/transcriptions":   g.transcribe(transcriptionsAPI),
 		"POST /v1/audio/translations":     g.transcribe(translationsAPI),
 		"POST /v1/audio/speech":           g.speech,
+		"POST /v1/images/generations":     g.image(false),
+		"POST /v1/images/edits":           g.image(true),
 		"GET /v1/models":                  g.models,
 		"GET /v1beta/models":              g.models,
 	} {

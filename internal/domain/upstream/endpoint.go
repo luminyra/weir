@@ -1,6 +1,7 @@
 package upstream
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -25,7 +26,43 @@ const (
 	OpSpeech
 	// OpDecide is OpenAI's /decisions, at a decisions endpoint.
 	OpDecide
+	// OpImage is OpenAI's /images/generations, at an openai endpoint.
+	OpImage
+	// OpImageEdit is OpenAI's /images/edits with a multipart form, at an
+	// openai endpoint.
+	OpImageEdit
+	// OpImageEditJSON is /images/edits with a JSON body.
+	OpImageEditJSON
 )
+
+// The image APIs a vendor's openai endpoint may offer, as presets name
+// them.
+const (
+	ImageGenerations = "generations"
+	ImageEdits       = "edits"
+	ImageEditsJSON   = "edits-json"
+)
+
+// imageOps are the image API each operation needs, and its path under an
+// OpenAI base.
+var imageOps = map[Op]struct{ api, path string }{
+	OpImage:         {ImageGenerations, "/images/generations"},
+	OpImageEdit:     {ImageEdits, "/images/edits"},
+	OpImageEditJSON: {ImageEditsJSON, "/images/edits"},
+}
+
+// Image reports whether the operation is one of the image APIs.
+func (o Op) Image() bool { return imageOps[o].path != "" }
+
+// ImagePath returns the path of an image operation under an OpenAI API
+// base, or "" when the endpoint does not offer it.
+func (e Endpoint) ImagePath(o Op) string {
+	i, ok := imageOps[o]
+	if !ok || !slices.Contains(e.Images, i.api) {
+		return ""
+	}
+	return i.path
+}
 
 // Audio reports whether the operation is one of the audio APIs.
 func (o Op) Audio() bool { return o == OpTranscribe || o == OpTranslate || o == OpSpeech }
@@ -61,6 +98,9 @@ type Endpoint struct {
 	// Passthrough names the vendor members a translated request keeps,
 	// from the preset.
 	Passthrough []string
+	// Images names the image APIs an openai endpoint offers:
+	// ImageGenerations, ImageEdits and ImageEditsJSON.
+	Images []string
 }
 
 // Serves reports whether the endpoint can serve a model. Vertex AI serves

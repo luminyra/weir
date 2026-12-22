@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+The schema changes. An existing database needs, before the new version starts:
+
+```sql
+ALTER TABLE routes DROP CONSTRAINT routes_kind_check;
+ALTER TABLE routes ADD CONSTRAINT routes_kind_check CHECK (kind IN ('chat', 'embedding', 'rerank', 'transcription', 'speech', 'image'));
+ALTER TABLE usage_logs
+	ADD COLUMN image_input_tokens BIGINT NOT NULL DEFAULT 0,
+	ADD COLUMN image_output_tokens BIGINT NOT NULL DEFAULT 0,
+	ADD COLUMN input_images BIGINT NOT NULL DEFAULT 0,
+	ADD COLUMN output_images BIGINT NOT NULL DEFAULT 0;
+```
+
+### Added
+
+- Image generation and edits: `POST /v1/images/generations` and `POST /v1/images/edits` (a multipart form or JSON), for routes of the new kind `image`, with failover, limits, budgets, the usage log and streamed partial images. weir asks each vendor only for the image APIs it documents. Images are priced by the new meters `image_input_tokens` and `image_output_tokens`, or per image by `images` and `output_images`; OpenAI's current image models have built-in prices. `weir usage` and the console show images.
+
 ## [0.28.0] - 2026-12-23
 
 Released as `v0.28.0`. The schema is unchanged.

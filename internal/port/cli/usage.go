@@ -24,6 +24,8 @@ type usageReport struct {
 		AudioTokens  int64       `json:"audio_tokens"`
 		AudioSeconds int64       `json:"audio_seconds"`
 		Characters   int64       `json:"characters"`
+		ImageTokens  int64       `json:"image_tokens"`
+		OutputImages int64       `json:"output_images"`
 		Cost         toll.Amount `json:"cost"`
 	} `json:"rows"`
 	TotalCost     toll.Amount `json:"total_cost"`
@@ -81,15 +83,19 @@ func Usage(ctx context.Context, args []string, env Env) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(env.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
-	speech := false
+	speech, images := false, false
 	for _, r := range rep.Rows {
 		speech = speech || r.AudioTokens > 0 || r.AudioSeconds > 0 || r.Characters > 0
+		images = images || r.ImageTokens > 0 || r.OutputImages > 0
 	}
+	head, gap := "GROUP\tREQUESTS\tERRORS\tINPUT\tCACHE READ\tCACHE WRITE\tOUTPUT\t", "\t\t\t\t\t"
 	if speech {
-		fmt.Fprintln(tw, "GROUP\tREQUESTS\tERRORS\tINPUT\tCACHE READ\tCACHE WRITE\tOUTPUT\tAUDIO TOKENS\tAUDIO SECONDS\tCHARACTERS\tCOST (USD)\t")
-	} else {
-		fmt.Fprintln(tw, "GROUP\tREQUESTS\tERRORS\tINPUT\tCACHE READ\tCACHE WRITE\tOUTPUT\tCOST (USD)\t")
+		head, gap = head+"AUDIO TOKENS\tAUDIO SECONDS\tCHARACTERS\t", gap+"\t\t\t"
 	}
+	if images {
+		head, gap = head+"IMAGE TOKENS\tIMAGES\t", gap+"\t\t"
+	}
+	_, _ = fmt.Fprintln(tw, head+"COST (USD)\t")
 	for _, r := range rep.Rows {
 		g := r.Group
 		if r.Name != "" {
@@ -98,17 +104,15 @@ func Usage(ctx context.Context, args []string, env Env) error {
 		if g == "" {
 			g = "-"
 		}
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t", g, r.Requests, r.Errors, r.InputTokens, r.CacheRead, r.CacheWrite, r.OutputTokens)
 		if speech {
-			fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t\n", g, r.Requests, r.Errors, r.InputTokens, r.CacheRead, r.CacheWrite, r.OutputTokens,
-				r.AudioTokens, r.AudioSeconds, r.Characters, r.Cost)
-			continue
+			_, _ = fmt.Fprintf(tw, "%d\t%d\t%d\t", r.AudioTokens, r.AudioSeconds, r.Characters)
 		}
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t\n", g, r.Requests, r.Errors, r.InputTokens, r.CacheRead, r.CacheWrite, r.OutputTokens, r.Cost)
+		if images {
+			_, _ = fmt.Fprintf(tw, "%d\t%d\t", r.ImageTokens, r.OutputImages)
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t\n", r.Cost)
 	}
-	if speech {
-		fmt.Fprintf(tw, "TOTAL\t%d\t\t\t\t\t\t\t\t\t%s\t\n", rep.TotalRequests, rep.TotalCost)
-		return tw.Flush()
-	}
-	fmt.Fprintf(tw, "TOTAL\t%d\t\t\t\t\t\t%s\t\n", rep.TotalRequests, rep.TotalCost)
+	_, _ = fmt.Fprintf(tw, "TOTAL\t%d\t%s%s\t\n", rep.TotalRequests, gap, rep.TotalCost)
 	return tw.Flush()
 }
