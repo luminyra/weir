@@ -252,6 +252,7 @@ func (c *Client) request(ctx context.Context, s *mcp.Server, in call) (answer, e
 	e, known := c.eras[s.ID]
 	c.mu.Unlock()
 	known = known && e.at.Equal(s.UpdatedAt)
+	var refusal *Error
 	if !known || e.modern {
 		a, err := c.modern(ctx, s, in)
 		if !legacy(err, in.method) {
@@ -260,12 +261,17 @@ func (c *Client) request(ctx context.Context, s *mcp.Server, in call) (answer, e
 			}
 			return a, err
 		}
+		refusal, _ = errors.AsType[*Error](err)
 	}
 	a, err := c.legacy(ctx, s, in)
 	if err == nil {
 		c.remember(s, false)
 	} else if _, ok := errors.AsType[*handshakeError](err); ok {
 		c.forget(s) // find out again: the server may have been replaced
+		if refusal != nil && ctx.Err() == nil {
+			// It speaks no earlier revision, so its error was the answer.
+			return a, refusal
+		}
 	}
 	return a, err
 }

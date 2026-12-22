@@ -350,6 +350,36 @@ func TestCallFails(t *testing.T) {
 	}
 }
 
+// A server of revision 2025-11-25 opens a stream with an event that has an
+// ID and no data, so that the client can resume it.
+func TestPrimingEvent(t *testing.T) {
+	s := fake(t, func(w http.ResponseWriter, _ *http.Request, _ rpc) string {
+		w.Header().Set("Content-Type", "text/event-stream")
+		return "id: 1\nretry: 100\ndata:\n\nid: 2\ndata: {\"jsonrpc\":\"2.0\",\"id\":$ID,\"result\":{\"content\":[]}}\n\n"
+	})
+	if _, err := client(t).Call(t.Context(), s, "", mcp.Tool{Name: "a"}, jsontext.Value(`{}`), nil); err != nil {
+		t.Error(err)
+	}
+}
+
+// A server of the current revision alone may refuse a call with a status
+// that a server of an earlier one answers to everything. Its words are the
+// answer, not those of the handshake it does not know.
+func TestRefusedWithStatus(t *testing.T) {
+	s := fake(t, func(w http.ResponseWriter, _ *http.Request, m rpc) string {
+		if m.Method == "initialize" {
+			w.WriteHeader(404)
+			return ` {"jsonrpc":"2.0","id":$ID,"error":{"code":-32601,"message":"Method not found"}}`
+		}
+		w.WriteHeader(400)
+		return ` {"jsonrpc":"2.0","id":$ID,"error":{"code":-32602,"message":"no such page"}}`
+	})
+	_, err := client(t).Call(t.Context(), s, "", mcp.Tool{Name: "a"}, jsontext.Value(`{}`), nil)
+	if e, ok := errors.AsType[*Error](err); !ok || e.Refusal() != "no such page" {
+		t.Errorf("%v", err)
+	}
+}
+
 // A server that is neither is reported, and asked again the next time.
 func TestNoProtocol(t *testing.T) {
 	var version string

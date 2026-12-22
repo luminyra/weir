@@ -39,7 +39,9 @@ func readEvents(r io.Reader, id int64, progress func(done, total float64)) (*mes
 			}
 			continue // a comment or another field
 		}
-		if len(data) == 0 {
+		if len(bytes.TrimSpace(data)) == 0 {
+			// Nothing, or the empty event that lets a client resume.
+			data = data[:0]
 			continue
 		}
 		var m message
