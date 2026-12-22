@@ -97,6 +97,7 @@ type exchange struct {
 // attemptState is weir's part of one attempt: the target it went to and
 // what came of it.
 type attemptState struct {
+	record          *usage.Record
 	release         func()
 	cand            inference.Candidate
 	ctx             context.Context // the attempt's, with its span
@@ -298,7 +299,7 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 		}
 		rec.Attempts = n
 		rec.Provider, rec.Credential, rec.UpstreamModel, rec.UpstreamDialect = cand.Up.Name, cand.Label(), cand.Target.Model, cand.Endpoint.Dialect
-		s := &attemptState{cand: cand, errorDialect: x.errorDialect(cand), release: release}
+		s := &attemptState{record: rec, cand: cand, errorDialect: x.errorDialect(cand), release: release}
 		s.price, s.found, s.fallback = g.router.Price(cand.Target.Model, cand.Up.Preset, x.start)
 		if !x.call.Reserved() && g.o.Budget != nil {
 			if !g.reserve(ctx, x.w, x.dialect, x.call, x.st, inference.Rated(x.estimate(s.price, s.found), cand.Cred)) {
@@ -425,7 +426,7 @@ func (x *exchange) judge(a *lane.Attempt) lane.Verdict {
 		detail = a.ErrorBody
 	}
 	x.last = &failure{status: res.StatusCode, body: detail, dialect: s.errorDialect, kind: kind, retryAfter: res.Header.Get("Retry-After")}
-	if res.StatusCode == http.StatusBadRequest && c.Up.Preset == "zhipu" && zhipuErrorCode(a.ErrorBody) == "1301" {
+	if res.StatusCode == http.StatusBadRequest && g.zhipuRejection(s, res.StatusCode, a.ErrorBody) {
 		x.last.restricted = true
 		return lane.Reject
 	}

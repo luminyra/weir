@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -390,8 +389,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, pat
 		if !stream {
 			data, err := s.readResponse(a.Response.Body)
 			if err != nil {
-
 				return err
+			}
+			if g.zhipuRejection(s, a.Response.StatusCode, data) {
+				return writeRestricted(w, s, c.dialect)
 			}
 			out, usage, err := translate.Response(data, from, c.dialect, named(s.cand))
 			s.usage = usage
@@ -447,7 +448,7 @@ func (g *Gateway) giveUp(w http.ResponseWriter, d translate.Dialect, rec *usage.
 	case last != nil && last.status > 0 && last.dialect != nil:
 		status, data := last.status, last.body
 		if last.restricted {
-			_, data = translate.CodedError(d, translate.KindInvalidRequest, status, "the provider restricted this request", contentRestricted)
+			status, data = restrictedError(d)
 		} else if data == nil {
 			_, data = translate.Error(d, last.kind, status, "the provider rejected the request")
 		} else if !raw {
@@ -572,20 +573,6 @@ func (g *Gateway) rateLimit(ctx context.Context, c inference.Candidate, headers 
 	return strconv.Itoa(int((wait + time.Second - 1) / time.Second))
 }
 
-// zhipuErrorCode keeps only the four-digit vendor code. Error messages can
-// contain parts of the original request and must stay out of the log.
-func zhipuErrorCode(body []byte) string {
-	var v struct {
-		Error struct {
-			Code string `json:"code"`
-		} `json:"error"`
-	}
-	if json.Unmarshal(body, &v) != nil || len(v.Error.Code) != 4 || strings.Trim(v.Error.Code, "0123456789") != "" {
-		return ""
-	}
-	return v.Error.Code
-}
-
 // judge decides what an upstream error means for the target and its
 // credential, and whether another target or credential may take the
 // request, with the upstream's message. Rate limits, refusals and 403s
@@ -594,11 +581,6 @@ func zhipuErrorCode(body []byte) string {
 func (g *Gateway) judge(ctx context.Context, c inference.Candidate, d translate.Dialect, resp *http.Response, body []byte) (translate.Kind, string, bool) {
 	kind, msg := translate.Classify(resp.StatusCode, body, d)
 	status := resp.StatusCode
-	if status == http.StatusBadRequest && c.Up.Preset == "zhipu" {
-		if code := zhipuErrorCode(body); code != "" {
-			g.o.Logger.InfoContext(ctx, "upstream request rejected", slog.String("target", c.TargetID()), slog.String("provider_code", code))
-		}
-	}
 	switch {
 	case status == http.StatusTooManyRequests || kind == translate.KindRateLimit:
 		if resp.Header == nil {

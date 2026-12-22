@@ -245,6 +245,9 @@ func (sr *searchRelay) relay(w http.ResponseWriter, a *lane.Attempt, s *attemptS
 	if err != nil {
 		return err
 	}
+	if sr.g.zhipuRejection(s, a.Response.StatusCode, data) {
+		return writeRestricted(w, s, sr.client)
+	}
 	ans, err := sr.pl.ad.Decode(data)
 	if err != nil {
 		s.broke = "upstream_response"
@@ -477,9 +480,6 @@ func (sr *searchRelay) deliver(w http.ResponseWriter, s *attemptState, ans *webs
 		return nil
 	}
 	if ans.Err != nil {
-		if s.cand.Up.Preset == "zhipu" && ans.Err.Type == "1301" && ans.Err.Kind == loom.ErrorInvalidRequest {
-			ans.Err = &loom.Error{Kind: loom.ErrorInvalidRequest, Status: http.StatusBadRequest, Code: contentRestricted, Message: "the provider restricted this request"}
-		}
 		status, body := translate.RenderError(sr.client, ans.Err)
 		if status == http.StatusTooManyRequests {
 			// Some search adapters report a rate limit in a successful HTTP envelope.
