@@ -64,12 +64,15 @@ func TestWardMembers(t *testing.T) {
 		}
 	}
 	mux := http.NewServeMux()
-	mux.Handle(admin.Prefix, admin.New(admin.Options{Services: services.Admin(), Auth: gw, Tokens: id}))
+	mux.Handle(admin.Prefix, admin.New(admin.Options{Services: services.Admin(), Auth: gw, Tokens: id, Ward: &admin.WardSignIn{Issuer: issuer, ClientID: "tools"}}))
 	mux.Handle("/", gw)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	h := &harness{t: t, st: st, gw: gw, srv: srv}
 
+	if r := h.must(200, h.call("", "GET", "/weir/v1/auth/methods", "")); !strings.Contains(r.body, `"client_id":"tools"`) || !strings.Contains(r.body, issuer) {
+		t.Fatalf("sign-in methods: %s", r.body)
+	}
 	me := h.must(200, h.call("ann.t.k", "GET", "/weir/v1/me", ""))
 	if !strings.Contains(me.body, `"ward_user_id":"u-ann"`) || !strings.Contains(me.body, `"organization_id":"org-acme"`) {
 		t.Fatalf("me: %s", me.body)
@@ -79,6 +82,15 @@ func TestWardMembers(t *testing.T) {
 	h.must(200, h.call("boss.t.k", "GET", "/weir/v1/admin/members", ""))
 	if r := h.call("boss.t.k", "POST", "/weir/v1/admin/members", `{"name":"local","role":"member"}`); r.status != 400 || !strings.Contains(r.body, "ward signs") {
 		t.Fatalf("manual member: %d %s", r.status, r.body)
+	}
+
+	// Ward says its users' roles; the rest of a member stays weir's.
+	if r := h.call("boss.t.k", "PATCH", "/weir/v1/admin/members/ann", `{"role":"admin"}`); r.status != 400 || !strings.Contains(r.body, "role") {
+		t.Fatalf("role of a ward user: %d %s", r.status, r.body)
+	}
+	h.must(200, h.call("boss.t.k", "PATCH", "/weir/v1/admin/members/ann", `{"max_concurrency":3}`))
+	if r := h.must(200, h.call("ann.t.k", "GET", "/weir/v1/me/key-options", "")); !strings.Contains(r.body, `"models":[]`) || !strings.Contains(r.body, `"default_rpm":0`) {
+		t.Fatalf("key options: %s", r.body)
 	}
 
 	// The project of ann's organization takes her keys.

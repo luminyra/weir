@@ -495,6 +495,9 @@ type Ward struct {
 	// Apps are the ward apps whose access tokens weir takes, the aud of
 	// the tokens.
 	Apps []string `toml:"apps" env:"APPS" usage:"ward apps whose access tokens weir takes"`
+	// ConsoleApp is the ward app that the web console signs members in
+	// with, one of Apps; empty is the first.
+	ConsoleApp string `toml:"console_app" env:"CONSOLE_APP" usage:"ward app the web console signs in with, one of apps; default the first"`
 	// AdminRoles are the app roles that make a user a weir admin; the
 	// other users of Apps are members.
 	AdminRoles []string `toml:"admin_roles" env:"ADMIN_ROLES" default:"weir.admin" usage:"ward app roles that make a user a weir admin"`
@@ -518,6 +521,14 @@ type Ward struct {
 
 // Enabled reports whether ward is the identity source.
 func (w Ward) Enabled() bool { return w.Issuer != "" }
+
+// SignInApp is the ward app that the web console signs members in with.
+func (w Ward) SignInApp() string {
+	if w.ConsoleApp != "" || len(w.Apps) == 0 {
+		return w.ConsoleApp
+	}
+	return w.Apps[0]
+}
 
 // WardWebhook receives the webhooks ward posts of its users.
 type WardWebhook struct {
@@ -549,7 +560,7 @@ type WardEvents struct {
 // Validate checks the settings.
 func (w Ward) Validate() error {
 	if !w.Enabled() {
-		if len(w.Apps) > 0 || w.JWKSURL != "" || w.Address != "" || w.Webhook.Configured() || w.Events.URL != "" {
+		if len(w.Apps) > 0 || w.ConsoleApp != "" || w.JWKSURL != "" || w.Address != "" || w.Webhook.Configured() || w.Events.URL != "" {
 			return errors.New("ward: issuer is required with the other ward settings")
 		}
 		return nil
@@ -569,6 +580,9 @@ func (w Ward) Validate() error {
 	}
 	if len(w.Apps) == 0 {
 		errs = append(errs, errors.New("ward.apps: name the ward apps whose tokens weir takes"))
+	}
+	if w.ConsoleApp != "" && !slices.Contains(w.Apps, w.ConsoleApp) {
+		errs = append(errs, errors.New("ward.console_app: must be one of ward.apps"))
 	}
 	if len(w.AdminRoles) == 0 {
 		errs = append(errs, errors.New("ward.admin_roles: name the roles of weir's admins"))

@@ -4,6 +4,8 @@
 // these prefixes (see cache.ts).
 export const qk = {
   config: () => ["config"] as const,
+  signIn: () => ["sign-in"] as const,
+  wardCallback: () => ["ward-callback"] as const,
   me: (token: string) => ["me", token] as const,
 
   providers: () => ["providers"] as const,
@@ -36,6 +38,8 @@ export const qk = {
   quota: () => ["quota"] as const,
   audit: () => ["audit"] as const,
   meKeys: () => ["me-keys"] as const,
+  meKeyOptions: () => ["me-key-options"] as const,
+  meOrganizations: () => ["me-organizations"] as const,
   meBudgets: () => ["me-budgets"] as const,
 };
 

@@ -165,14 +165,18 @@
     "password": "Password",
     "accountHint": "Sign in with your username and password. To set a first password, sign in with an admin key.",
     "byPassword": "Use a password",
-    "byKey": "Use a key or Ward token",
+    "byKey": "Use a key",
     "required": "Enter your credentials.",
     "throttled": "Too many attempts. Try again in a minute.",
     "setPassword": "Set password",
     "passwordHint": "Choose at least 12 characters for {{name}}. Existing password sessions will end.",
     "confirm": "Confirm password",
     "mismatch": "Passwords do not match.",
-    "expired": "Your session has ended. Sign in again."
+    "expired": "Your session has ended. Sign in again.",
+    "withWard": "Sign in with ward",
+    "wardHint": "Sign in with your team's ward account. Your roles there decide what you see.",
+    "or": "or",
+    "wardFailed": "Signing in at ward failed: {{reason}}"
   },
   "notFound": {
     "title": "Page not found",
@@ -637,7 +641,14 @@
     "viaRoutes": "via {{via}}",
     "rulesOf": "Request rules of {{name}}",
     "rulesButton": "Request rules",
-    "unlistedModel": "This provider's model list doesn't include this model"
+    "unlistedModel": "This provider's model list doesn't include this model",
+    "webSearchHint": "What to do when a client asks to search the web; it overrides the providers' setting.",
+    "webSearchInherit": "Provider's setting",
+    "webSearchModes": {
+      "native": "native: the provider's own search",
+      "off": "off: answer without searching",
+      "reject": "reject: refuse requests that ask to search"
+    }
   },
   "models": {
     "description": "weir knows the common models of every provider preset. Your own prices win over the synced catalogs, which win over the built-in prices. Rates are USD per million.",
@@ -766,7 +777,8 @@
     "createKey": "Create a key",
     "viewKeys": "View keys",
     "viewUsage": "View usage",
-    "wardNote": "This member comes from Ward; its name and email may be overwritten at the next sync."
+    "wardNote": "This member comes from ward: their email and role follow ward and change only there.",
+    "wardDescription": "The people who use the gateway. ward manages them: they appear at their first sign-in, and their roles change there."
   },
   "keys": {
     "description": "API keys for clients. Each belongs to a member and an application; weir stores only a hash.",
@@ -845,7 +857,11 @@
     "detailNote_other": "{{count}} keys",
     "costByRoute": "Cost by route",
     "grants": "Grants",
-    "noKeys": "No key belongs to this application yet."
+    "noKeys": "No key belongs to this application yet.",
+    "wardApp": "ward app ID",
+    "wardAppHint": "Records the ward app this application serves; it grants nothing. weir checks it with ward, which needs ward.address and the app's secret key.",
+    "wardOrganization": "ward organization ID",
+    "wardOrganizationHint": "Keys that members make while acting for the organization go to this project."
   },
   "budgets": {
     "description": "Spending limits per member, key, application or project. weir reserves a request's cost before sending it and settles the real cost after.",
@@ -980,7 +996,13 @@
     "keys": "My keys",
     "revokeConfirm": "Revoke key {{name}}?",
     "whoIn": "{{name}} in {{application}}",
-    "usage": "Your usage"
+    "usage": "Your usage",
+    "keySession": "You signed in with a key, which can only view and revoke. Sign in with your account to create keys.",
+    "organization": "ward organization",
+    "organizationHint": "The key goes to the project that stands for the organization.",
+    "personal": "Personal",
+    "allowedHint": "Only these models; empty allows every model the default application grants.",
+    "advancedSummary": "expiry, rate limits"
   },
   "profile": {
     "title": "Profile",
@@ -1251,5 +1273,10 @@
     "usedOf": "{{window}}: {{used}} of {{limit}}",
     "fiveHours": "5 hours",
     "allowanceUsed": "Allowance used"
+  },
+  "noAccess": {
+    "title": "You have no access",
+    "description": "You are signed in at ward, but weir does not let this account in. Ask an admin to give it a role in ward, or sign out and use another account.",
+    "signOut": "Sign out"
   }
 }

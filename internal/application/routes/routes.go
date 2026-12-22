@@ -99,6 +99,19 @@ func (s *Service) List(ctx context.Context, q page.Query) (page.Page[routing.Rou
 	return s.Repo.RoutesPage(ctx, q)
 }
 
+// Names lists the names of all routes.
+func (s *Service) Names(ctx context.Context) ([]string, error) {
+	list, err := s.Repo.Routes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(list))
+	for i, rt := range list {
+		names[i] = rt.Name
+	}
+	return names, nil
+}
+
 // Get returns a route by ID or name.
 func (s *Service) Get(ctx context.Context, ref string) (routing.Route, error) {
 	if id, err := uuid.Parse(ref); err == nil {

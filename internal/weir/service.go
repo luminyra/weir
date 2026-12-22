@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 	"uuid"
 
@@ -253,6 +254,7 @@ func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 	mux := http.NewServeMux()
 	if id := c.Need[*identity.Service](); id != nil {
 		opts.Tokens = id
+		opts.Ward = &admin.WardSignIn{Issuer: strings.TrimSuffix(cfg.Ward.Issuer, "/"), ClientID: cfg.Ward.SignInApp()}
 		if w := cfg.Ward.Webhook; w.Configured() {
 			h, err := ward.Webhook(ward.WebhookConfig{Secrets: w.Secrets, AppSecrets: w.AppSecrets}, id, logger)
 			if err != nil {

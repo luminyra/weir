@@ -128,6 +128,12 @@ export function AppDetail() {
             <dd className="flex flex-wrap gap-1.5">{grantedProviders.length ? grantedProviders.map((p) => <Badge key={p} variant="outline">{p}</Badge>) : t("common.none")}</dd>
             <dt className="text-muted-foreground">{t("common.concurrency")}</dt>
             <dd>{a.max_concurrency || t("common.unlimited")}</dd>
+            {a.ward_app_id && (
+              <>
+                <dt className="text-muted-foreground">{t("applications.wardApp")}</dt>
+                <dd className="font-mono text-xs leading-5 break-all">{a.ward_app_id}</dd>
+              </>
+            )}
           </dl>
         </Section>
       </div>

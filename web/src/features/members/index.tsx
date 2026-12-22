@@ -37,7 +37,7 @@ import { required, whole } from "@/lib/schemas";
 // Members lists the people who use the gateway.
 export function Members() {
   const { t } = useTranslation();
-  const { me } = useSession();
+  const { me, ward } = useSession();
   const list = useQuery(membersQuery);
   const navigate = useNavigate();
   const [setting, setSetting] = useState<Member | null>(null);
@@ -59,6 +59,7 @@ export function Members() {
               {m.name}
             </Link>
             {m.id === me.member.id && <Badge variant="outline">{t("members.you")}</Badge>}
+            {m.ward_user_id && <Badge variant="secondary">ward</Badge>}
           </span>
           {m.email && <span className="block text-xs text-muted-foreground sm:hidden">{m.email}</span>}
         </>
@@ -93,10 +94,10 @@ export function Members() {
                 <Pencil />
                 {t("common.edit")}
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void navigate({ to: "/keys", search: { member: m.id, create: 1 } })}>
+              {(!ward || m.ward_user_id) && <DropdownMenuItem onClick={() => void navigate({ to: "/keys", search: { member: m.id, create: 1 } })}>
                 <KeyRound />
                 {t("members.createKey")}
-              </DropdownMenuItem>
+              </DropdownMenuItem>}
               <DropdownMenuItem onClick={() => void navigate({ to: "/usage", search: { member: m.id, by: "model" } })}>
                 <ChartColumn />
                 {t("members.viewUsage")}
@@ -111,10 +112,10 @@ export function Members() {
               </DropdownMenuItem>}
               {m.id !== me.member.id && <>
               <DropdownMenuGroup>
-                <DropdownMenuItem onClick={() => patch.mutate({ m, body: { role: m.role === "admin" ? "member" : "admin" } })}>
+                {!(ward && m.ward_user_id) && <DropdownMenuItem onClick={() => patch.mutate({ m, body: { role: m.role === "admin" ? "member" : "admin" } })}>
                   {m.role === "admin" ? <User /> : <Shield />}
                   {m.role === "admin" ? t("members.makeMember") : t("members.makeAdmin")}
-                </DropdownMenuItem>
+                </DropdownMenuItem>}
                 <DropdownMenuItem onClick={() => patch.mutate({ m, body: { disabled: !m.disabled } })}>
                   {m.disabled ? <Power /> : <Ban />}
                   {m.disabled ? t("common.enable") : t("common.disable")}
@@ -135,7 +136,7 @@ export function Members() {
   ]);
   return (
     <>
-      <PageHeader title={t("nav.pages.members")} description={t("members.description")} actions={<AddMember />} />
+      <PageHeader title={t("nav.pages.members")} description={ward ? t("members.wardDescription") : t("members.description")} actions={ward ? undefined : <AddMember />} />
       <ErrorAlert error={list.error} className="mb-4" />
       <Card className="py-0">
         <DataTable columns={cols} rowId={(m) => m.id} data={list.data} loading={list.isPending} search={t("common.search")} sorting={[{ id: "name", desc: false }]} toolbar={<Button size="sm" variant="quiet" className="ml-auto" onClick={exportCSV}><Download />{t("common.export")}</Button>} selectable={(m) => m.id !== me.member.id} bulk={(items, clear) => (
@@ -259,6 +260,8 @@ const editSchema = z.object({ name: required, email: z.union([z.literal(""), z.e
 // role and turning off are in the member's menu.
 function EditMember({ member, onClose }: { member: Member | null; onClose: () => void }) {
   const { t } = useTranslation();
+  const { ward } = useSession();
+  const synced = !!ward && !!member?.ward_user_id;
   const values = (m: Member | null) => ({ name: m?.name ?? "", email: m?.email ?? "", max_concurrency: m?.max_concurrency ? String(m.max_concurrency) : "" });
   const form = useForm({ resolver: zodResolver(editSchema), defaultValues: values(member) });
   useResetOn(member, (m) => m && form.reset(values(m)));
@@ -268,14 +271,14 @@ function EditMember({ member, onClose }: { member: Member | null; onClose: () =>
       open={member !== null}
       onOpenChange={(next) => !next && onClose()}
       title={t("common.editTitle", { name: member?.name ?? "" })}
-      description={member?.ward_user_id ? t("members.wardNote") : undefined}
-      onSubmit={(v) => api.patch(`/weir/v1/admin/members/${enc(member!.id)}`, { name: v.name, email: v.email, max_concurrency: v.max_concurrency ?? 0 })}
+      description={synced ? t("members.wardNote") : undefined}
+      onSubmit={(v) => api.patch(`/weir/v1/admin/members/${enc(member!.id)}`, { name: v.name, ...(synced ? {} : { email: v.email }), max_concurrency: v.max_concurrency ?? 0 })}
     >
       <FormField control={form.control} name="name" label={t("common.name")}>
         {(field) => <Input {...field} />}
       </FormField>
       <FormField control={form.control} name="email" label={t("members.email")}>
-        {(field) => <Input {...field} type="email" />}
+        {(field) => <Input {...field} type="email" disabled={synced} />}
       </FormField>
       <FormField control={form.control} name="max_concurrency" label={t("common.concurrencyLimit")} description={t("members.concurrencyHint")}>
         {(field) => <Input {...field} inputMode="numeric" placeholder={t("common.unlimited")} />}

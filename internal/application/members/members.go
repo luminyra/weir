@@ -72,7 +72,7 @@ func (s *Service) commands() *commands {
 		})
 		s.cmd = commands{
 			createMember: writ.NewCommand("members.CreateMember", createMember{s.Repo}, layers(ward)...),
-			updateMember: writ.NewCommand("members.UpdateMember", updateMember{s.Repo}, layers(forget)...),
+			updateMember: writ.NewCommand("members.UpdateMember", updateMember{s.Repo, s.Ward}, layers(forget)...),
 			// Anyone signed in may edit their own profile.
 			updateProfile: writ.NewCommand("members.UpdateProfile", updateProfile{s.Repo}, chain(false, forget)...),
 			deleteMember:  writ.NewCommand("members.DeleteMember", deleteMember{s.Repo}, layers(forget)...),

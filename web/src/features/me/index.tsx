@@ -1,27 +1,22 @@
-import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import { Ban, Plus } from "lucide-react";
+import { Ban } from "lucide-react";
 import { useState } from "react";
-import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
-import { z } from "zod";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DataTable } from "@/components/data-table/data-table";
 import { columns } from "@/components/data-table/features";
 import { ErrorAlert } from "@/components/error-alert";
-import { FormDialog } from "@/components/form-dialog";
-import { FormField } from "@/components/form-field";
 import { MemberAvatar } from "@/components/member-avatar";
 import { PageHeader } from "@/components/page-header";
 import { SecretDialog } from "@/components/secret-dialog";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/section";
-import { Input } from "@/components/ui/input";
 import { useSession } from "@/context/session";
 import { LimitMeter, useWindowName } from "@/features/budgets/limits";
 import { KeyState } from "@/features/keys/key-state";
+import { CreateKey } from "@/features/me/create-key";
 import { Appearance, Profile } from "@/features/me/profile";
 import { type Grouping, groupings, UsageView } from "@/features/usage/usage-view";
 import { api, type Budget, enc, type Key } from "@/lib/api";
@@ -88,7 +83,7 @@ export function Me() {
       <Appearance />
       <div className="h-6" />
       <div className={(budgets.data?.length ?? 0) > 0 ? "grid gap-6 lg:grid-cols-12" : "grid"}>
-        <Section flush className="lg:col-span-7" title={t("me.keys")} action={<CreateKey onCreated={setSecret} />}>
+        <Section flush className="lg:col-span-7" title={t("me.keys")} description={me.key ? t("me.keySession") : undefined} action={me.key ? undefined : <CreateKey onCreated={setSecret} />}>
           <DataTable columns={cols} rowId={(k) => k.id} data={keys.data} loading={keys.isPending} />
         </Section>
         {(budgets.data?.length ?? 0) > 0 && (
@@ -103,38 +98,5 @@ export function Me() {
       </div>
       <SecretDialog value={secret} onClose={() => setSecret(null)} />
     </>
-  );
-}
-
-const schema = z.object({ name: z.string().trim() });
-
-// CreateKey makes a key of the member's own and shows its secret once.
-function CreateKey({ onCreated }: { onCreated: (secret: string) => void }) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const form = useForm({ resolver: zodResolver(schema), defaultValues: { name: "" } });
-  return (
-    <FormDialog
-      form={form}
-      trigger={
-        <Button size="sm">
-          <Plus data-icon="inline-start" />
-          {t("keys.create")}
-        </Button>
-      }
-      open={open}
-      onOpenChange={(next) => {
-        if (next) form.reset({ name: "" });
-        setOpen(next);
-      }}
-      title={t("keys.create")}
-      submitLabel={t("common.create")}
-      done={null}
-      onSubmit={async (v) => onCreated((await api.post<{ key: string }>("/weir/v1/me/keys", v)).key)}
-    >
-      <FormField control={form.control} name="name" label={t("common.name")}>
-        {(field) => <Input {...field} placeholder="laptop" />}
-      </FormField>
-    </FormDialog>
   );
 }

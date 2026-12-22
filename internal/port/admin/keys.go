@@ -2,6 +2,7 @@ package admin
 
 import (
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/luminyra/errs"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/luminyra/weir/internal/application/apps"
 	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/domain/app"
 )
 
 // --- keys ---
@@ -129,6 +131,21 @@ type ownKeyRequest struct {
 	RPM         int        `json:"rpm"`
 	TPM         int        `json:"tpm"`
 	ExpiresAt   *time.Time `json:"expires_at"`
+}
+
+// myKeyOptions says what a key the caller makes for themselves may have:
+// the routes the default application grants, and the highest rates.
+func (a *API) myKeyOptions(w http.ResponseWriter, r *http.Request, _ *inference.Principal) error {
+	granted, err := a.svc.AppQueries.Get(r.Context(), app.DefaultID.String())
+	if err != nil {
+		return fail(err)
+	}
+	names, err := a.svc.Routes.Names(r.Context())
+	if err != nil {
+		return fail(err)
+	}
+	models := slices.DeleteFunc(names, func(n string) bool { return !granted.Allows(n) })
+	return reply(w, http.StatusOK, map[string]any{"models": models, "default_rpm": a.svc.Keys.DefaultRPM, "default_tpm": a.svc.Keys.DefaultTPM})
 }
 
 // createMyKey makes a key for the member signed in to the console.

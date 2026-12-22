@@ -536,6 +536,9 @@ func TestProvidersRoutesAndTraffic(t *testing.T) {
 	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"chat","targets":[{"provider":"ghost","model":"m"}]}`))
 	h.must(400, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"chat","targets":[]}`))
 	r = h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/routes", `{"name":"chat","targets":[{"provider":"compat","model":"m"}]}`))
+	if o := h.must(200, h.call(h.admin, "GET", "/weir/v1/me/key-options", "")); !strings.Contains(o.body, `"chat"`) {
+		t.Fatalf("key options: %s", o.body)
+	}
 	if r.v["sticky"] != true || str(r.v, "strategy") != "priority" || str(r.v, "stickiness") != "auto" {
 		t.Errorf("route defaults: %s", r.body)
 	}

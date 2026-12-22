@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-22
+
+Released as `v0.26.0`. The schema is unchanged.
+
+### Added
+
+- The web console signs members in at ward: a button on the sign-in page, single sign-on, tokens renewed while the tab is open, and a sign-out that goes through ward. Someone ward knows but weir turns away sees why and can sign out. The ward app needs the console's address as a redirect URI and its origin as an allowed origin, and the nginx image takes ward's origin as `WEIR_WARD`.
+- `ward.console_app` names the ward app the console signs in with, the first of `ward.apps` by default, and `GET /weir/v1/auth/methods` tells the console how members sign in.
+- Members set the models, expiry and rate limits of the keys they make for themselves, and pick the ward organization a key is for. `GET /weir/v1/me/key-options` lists what they may choose.
+- The console links applications to ward apps and projects to ward organizations, edits a project's description, and sets a route's web search mode.
+
+### Changed
+
+- While ward signs members in, weir refuses to change the role of a ward user, which the user's next call used to undo. The console no longer offers it, nor adding members by hand, and marks the members that come from ward.
+- The console offers no key creation to someone signed in with a key, which weir always refused.
+
+### Fixed
+
+- Labels in a console dialog could point at a field of the same name on the page behind it, such as Name when creating a key on the account page.
+
 ## [0.25.1] - 2026-12-22
 
 Released as `v0.25.1`. The schema is unchanged.

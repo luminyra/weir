@@ -1,31 +1,24 @@
-import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Pencil, Plus, Power, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { useForm } from "react-hook-form";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { z } from "zod";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DataTableColumnHeader } from "@/components/data-table/column-header";
 import { DataTable } from "@/components/data-table/data-table";
 import { columns } from "@/components/data-table/features";
 import { ErrorAlert } from "@/components/error-alert";
-import { FormDialog } from "@/components/form-dialog";
-import { RenameDialog } from "@/components/rename-dialog";
 import { AppEditor } from "./app-editor";
-import { FormField } from "@/components/form-field";
+import { ProjectEditor } from "./project-editor";
 import { PageHeader } from "@/components/page-header";
 import { When } from "@/components/when";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { RowMenu } from "@/components/row-menu";
 import { type Application, api, enc, type Project } from "@/lib/api";
 import { appsQuery, projectsQuery, providersQuery } from "@/lib/queries";
-import { required } from "@/lib/schemas";
 
 // The application keys belong to unless they name another; it cannot be
 // turned off or deleted.
@@ -102,26 +95,28 @@ function Apps() {
   );
 }
 
-const projectSchema = z.object({ name: required });
-
 function Projects() {
   const { t } = useTranslation();
   const projects = useQuery(projectsQuery);
-  const [open, setOpen] = useState(false);
-  const [renaming, setRenaming] = useState<Project | null>(null);
-  const form = useForm({ resolver: zodResolver(projectSchema), defaultValues: { name: "" } });
+  const [editing, setEditing] = useState<Project | "new" | null>(null);
   const col = columns<Project>();
   const cols = col.columns([
-    col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.name")} />, cell: ({ getValue }) => <span className="font-medium">{getValue()}</span> }),
+    col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.name")} />, cell: ({ row: { original: p } }) => (
+      <>
+        <span className="font-medium">{p.name}</span>
+        {p.description && <span className="block text-xs text-muted-foreground">{p.description}</span>}
+      </>
+    ) }),
+    ...((projects.data ?? []).some((p) => p.ward_organization_id) ? [col.accessor((p) => p.ward_organization_id ?? "", { id: "organization", header: t("applications.wardOrganization"), cell: ({ getValue }) => <code className="font-mono text-xs text-muted-foreground">{getValue() || "—"}</code> })] : []),
     col.accessor("created_at", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.created")} />, sortFn: "datetime", cell: ({ getValue }) => <When value={getValue()} ago /> }),
     col.display({
       id: "actions",
       meta: { align: "right" },
       cell: ({ row: { original: p } }) => (
         <div className="flex justify-end gap-1">
-        <Button size="sm" variant="quiet" onClick={() => setRenaming(p)}>
+        <Button size="sm" variant="quiet" onClick={() => setEditing(p)}>
           <Pencil />
-          {t("common.rename")}
+          {t("common.edit")}
         </Button>
         <ConfirmDialog
           trigger={
@@ -142,35 +137,17 @@ function Projects() {
       <CardHeader>
         <CardTitle>{t("applications.projects")}</CardTitle>
         <CardAction>
-          <FormDialog
-            form={form}
-            trigger={
-              <Button size="sm">
-                <Plus />
-                {t("applications.addProject")}
-              </Button>
-            }
-            open={open}
-            onOpenChange={(next) => {
-              if (next) form.reset({ name: "" });
-              setOpen(next);
-            }}
-            title={t("applications.addProject")}
-            submitLabel={t("common.add")}
-            done={t("common.done")}
-            onSubmit={(v) => api.post("/weir/v1/admin/projects", v)}
-          >
-            <FormField control={form.control} name="name" label={t("common.name")}>
-              {(field) => <Input {...field} />}
-            </FormField>
-          </FormDialog>
+          <Button size="sm" onClick={() => setEditing("new")}>
+            <Plus />
+            {t("applications.addProject")}
+          </Button>
         </CardAction>
       </CardHeader>
       <div className="border-t">
         <ErrorAlert error={projects.error} className="m-4 w-auto" />
         <DataTable columns={cols} rowId={(p) => p.id} data={projects.data} loading={projects.isPending} empty={t("applications.noProjects")} sorting={[{ id: "name", desc: false }]} />
       </div>
-      <RenameDialog target={renaming} current={renaming?.name ?? ""} title={t("common.renameTitle", { name: renaming?.name ?? "" })} save={(name) => api.patch(`/weir/v1/admin/projects/${enc(renaming!.id)}`, { name })} onClose={() => setRenaming(null)} />
+      <ProjectEditor editing={editing} onClose={() => setEditing(null)} />
     </Card>
   );
 }

@@ -26,7 +26,7 @@ import { useReason } from "@/lib/reasons";
 import { rules, type RuleDraft, toDraft, validateRules } from "@/lib/rewrite";
 import { ModelMark } from "@/components/brand";
 
-import { isStickiness, isStrategy, RouteEditor } from "./route-editor";
+import { isSearchMode, isStickiness, isStrategy, RouteEditor } from "./route-editor";
 
 const page = getRouteApi("/admin/routes/$name");
 
@@ -96,6 +96,8 @@ export function RouteDetail() {
                 <dd>{r.queue_limit ? t("routes.queueValue", { limit: r.queue_limit, wait: r.queue_wait_ms ?? 0 }) : t("common.off")}</dd>
                 <dt className="text-muted-foreground">{t("routes.stickiness")}</dt>
                 <dd>{isStickiness(r.stickiness) ? t(`routes.stickinesses.${r.stickiness}`) : r.stickiness}</dd>
+                <dt className="text-muted-foreground">{t("providers.webSearch")}</dt>
+                <dd>{isSearchMode(r.web_search) ? t(`routes.webSearchModes.${r.web_search}`) : t("routes.webSearchInherit")}</dd>
                 <dt className="text-muted-foreground">{t("routes.rewriteRules")}</dt>
                 <dd>{r.rewrite?.length ? t("routes.rules", { count: r.rewrite.length }) : t("common.none")}</dd>
               </dl>

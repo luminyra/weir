@@ -5,11 +5,14 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { ErrorAlert } from "@/components/error-alert";
+import { NoAccess } from "@/features/auth/no-access";
 import { Skeleton } from "@/components/ui/skeleton";
 import { forgetToken, saveToken, savedToken, type Session, SessionContext } from "@/context/session";
 import type { Credentials } from "@/features/auth/login";
-import { api, cookieSession, ApiError, config as loadConfig, me as signIn, setToken as setApiToken } from "@/lib/api";
+import { api, cookieSession, ApiError, config as loadConfig, me as signIn, setToken as setApiToken, signInMethods, wardSession } from "@/lib/api";
+import { outlivesSession } from "@/lib/cache";
 import { qk } from "@/lib/query-keys";
+import { callback, finish, signIn as signInAtWard, signOutURL } from "@/lib/ward";
 import { router } from "@/router";
 
 // The sign-in page is its own chunk, with the form library it needs; a
@@ -33,18 +36,41 @@ function rejected(e: Error): boolean {
   return e instanceof ApiError && (e.status === 401 || e.status === 403);
 }
 
-// App reads config.json, checks the token kept from an earlier visit, and
-// shows the console to whoever it belongs to, or the sign-in page.
+// The query ward sent the browser back with, read once as the page loads.
+const returned = callback();
+
+// App reads config.json, finishes a sign-in at ward, checks the token kept
+// from an earlier visit, and shows the console to whoever it belongs to,
+// or the sign-in page.
 export function App() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const config = useQuery({ queryKey: qk.config(), queryFn: loadConfig, staleTime: Infinity, retry: false });
-  const [token, setToken] = useState(savedToken);
+  const methods = useQuery({ queryKey: qk.signIn(), queryFn: signInMethods, enabled: config.isSuccess, staleTime: Infinity });
+  const [token, setToken] = useState(() => (returned ? "" : savedToken()));
+  const back = useQuery({
+    queryKey: qk.wardCallback(),
+    queryFn: async () => {
+      forgetToken();
+      await finish(returned!);
+      saveToken(wardSession, false);
+      return true;
+    },
+    enabled: !!returned,
+    staleTime: Infinity,
+    gcTime: Infinity,
+    retry: false,
+  });
+  useEffect(() => {
+    if (back.data) setToken(wardSession);
+  }, [back.data]);
   const me = useQuery({
     queryKey: qk.me(token),
     queryFn: () =>
       signIn(token).catch((e: Error) => {
-        if (rejected(e)) forgetToken();
+        // Someone ward knows but weir turns away stays signed in at ward
+        // until they sign out there.
+        if (rejected(e) && token !== wardSession) forgetToken();
         throw e;
       }),
     enabled: config.isSuccess && token !== "",
@@ -73,6 +99,8 @@ export function App() {
     },
   });
 
+  const wardLogin = useMutation({ mutationKey: ["me", "ward"], gcTime: 0, meta: { inline: true }, mutationFn: () => signInAtWard(methods.data!.ward!) });
+
   const signedIn = token !== "" && me.isSuccess;
   useEffect(() => {
     if (!signedIn) return;
@@ -80,7 +108,7 @@ export function App() {
       forgetToken();
       setApiToken("");
       void router.navigate({ to: "/" });
-      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "config" });
+      queryClient.removeQueries({ predicate: (q) => !outlivesSession(q.queryKey) });
       setToken("");
       toast.error(t("login.expired"));
     };
@@ -89,13 +117,50 @@ export function App() {
     };
   }, [signedIn, queryClient, t]);
 
-  if (config.isPending) return <Booting />;
+  const signOut = async () => {
+    let elsewhere: string | null = null;
+    if (token === cookieSession) {
+      try {
+        await api.post("/weir/v1/auth/logout");
+      } catch {
+        toast.error(t("login.logoutError"));
+        return;
+      }
+    } else if (token === wardSession) {
+      // Signing out goes through ward, or its sign-on would let the
+      // browser straight back in.
+      elsewhere = await signOutURL();
+    }
+    forgetToken();
+    setApiToken("");
+    if (elsewhere) {
+      window.location.assign(elsewhere);
+      return;
+    }
+    void router.navigate({ to: "/" });
+    queryClient.removeQueries({ predicate: (q) => !outlivesSession(q.queryKey) });
+    login.reset();
+    setToken("");
+  };
+
+  if (config.isPending || back.isLoading || (token === "" && savedToken() === wardSession)) return <Booting />;
   if (config.isError) return <ErrorAlert error={config.error} className="mx-auto mt-24 max-w-md" />;
-  const failure = login.error ?? (token ? me.error : null);
+  if (token === wardSession && me.error instanceof ApiError && me.error.status === 403) return <NoAccess message={me.error.message} onSignOut={() => void signOut()} />;
+  const failure = login.error ?? wardLogin.error ?? (token ? me.error : back.error);
+  const failed = (e: Error) => (rejected(e) ? t("login.rejected") : e instanceof ApiError && e.status === 429 ? t("login.throttled") : e === back.error ? t("login.wardFailed", { reason: e.message }) : e.message);
   if (token === "" || me.isError) {
     return (
       <Suspense fallback={null}>
-        <Login passwordAvailable={new URL(config.data.server).origin === window.location.origin && window.isSecureContext} pending={login.isPending} error={failure ? (rejected(failure) ? t("login.rejected") : failure instanceof ApiError && failure.status === 429 ? t("login.throttled") : failure.message) : undefined} onSubmit={(c) => login.mutate(c)} />
+        <Login
+          ward={!!methods.data?.ward}
+          loading={methods.isPending}
+          passwordAvailable={methods.data?.password !== false && new URL(config.data.server).origin === window.location.origin && window.isSecureContext}
+          pending={login.isPending}
+          wardPending={wardLogin.isPending}
+          error={failure ? failed(failure) : undefined}
+          onSubmit={(c) => login.mutate(c)}
+          onWard={() => wardLogin.mutate()}
+        />
       </Suspense>
     );
   }
@@ -106,22 +171,9 @@ export function App() {
     me: me.data,
     admin: me.data.member.role === "admin" && (!me.data.key || !!me.data.key.admin),
     update: (who) => queryClient.setQueryData(qk.me(token), who),
-    signOut: async () => {
-      if (token === cookieSession) {
-        try {
-          await api.post("/weir/v1/auth/logout");
-        } catch {
-          toast.error(t("login.logoutError"));
-          return;
-        }
-      }
-      forgetToken();
-      setApiToken("");
-      void router.navigate({ to: "/" });
-      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "config" });
-      login.reset();
-      setToken("");
-    },
+    ward: methods.data?.ward ?? null,
+    atWard: token === wardSession,
+    signOut: () => void signOut(),
   };
   return (
     <SessionContext value={session}>

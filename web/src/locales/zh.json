@@ -165,14 +165,18 @@
     "password": "密码",
     "accountHint": "使用用户名和密码登录。首次设置密码请先用管理员密钥登录。",
     "byPassword": "使用账号密码登录",
-    "byKey": "使用密钥或 Ward 令牌登录",
+    "byKey": "使用密钥登录",
     "required": "请填写登录信息。",
     "throttled": "尝试次数过多，请稍后再试。",
     "setPassword": "设置密码",
     "passwordHint": "为 {{name}} 设置至少 12 个字符的密码。已有的密码登录会话将失效。",
     "confirm": "确认密码",
     "mismatch": "两次输入的密码不一致。",
-    "expired": "登录已失效，请重新登录。"
+    "expired": "登录已失效，请重新登录。",
+    "withWard": "使用 ward 登录",
+    "wardHint": "使用团队的 ward 账号登录。你能看到什么由 ward 中的角色决定。",
+    "or": "或",
+    "wardFailed": "在 ward 登录失败：{{reason}}"
   },
   "notFound": {
     "title": "页面不存在",
@@ -629,7 +633,14 @@
     "viaRoutes": "经由 {{via}}",
     "rulesOf": "{{name}} 的请求改写",
     "rulesButton": "请求改写",
-    "unlistedModel": "该供应商的模型列表里没有这个模型"
+    "unlistedModel": "该供应商的模型列表里没有这个模型",
+    "webSearchHint": "客户端要求联网搜索时如何处理，优先于供应商的设置。",
+    "webSearchInherit": "跟随供应商",
+    "webSearchModes": {
+      "native": "native：用供应商自己的搜索",
+      "off": "off：不搜索，照常回答",
+      "reject": "reject：拒绝要求搜索的请求"
+    }
   },
   "models": {
     "description": "weir 内置了各供应商预设的常用模型。你设置的价格优先于同步的公共目录，公共目录又优先于内置价格。单价为每百万 token 的美元价格。",
@@ -756,7 +767,8 @@
     "createKey": "创建密钥",
     "viewKeys": "查看密钥",
     "viewUsage": "查看用量",
-    "wardNote": "这个成员由 Ward 同步，名字和邮箱可能在下次同步时被覆盖。"
+    "wardNote": "这个成员来自 ward：邮箱和角色跟随 ward，只能在那里修改。",
+    "wardDescription": "使用网关的人。成员由 ward 管理：首次登录时自动出现，角色在 ward 中修改。"
   },
   "keys": {
     "description": "客户端使用的 API 密钥。每个密钥属于一个成员和一个应用，weir 只保存哈希。",
@@ -835,7 +847,11 @@
     "detailNote_other": "{{count}} 把密钥",
     "costByRoute": "各路由费用",
     "grants": "授权",
-    "noKeys": "还没有密钥属于这个应用。"
+    "noKeys": "还没有密钥属于这个应用。",
+    "wardApp": "ward 应用 ID",
+    "wardAppHint": "记录这个应用服务的 ward 应用，不授予任何权限。weir 会向 ward 核对，需要先配置 ward.address 和该应用的密钥。",
+    "wardOrganization": "ward 组织 ID",
+    "wardOrganizationHint": "该组织的成员以组织身份创建的密钥会归入这个项目。"
   },
   "budgets": {
     "description": "按成员、密钥、应用或项目设置花费上限。weir 在发出请求前预留费用，结束后按实际费用结算。",
@@ -968,7 +984,13 @@
     "keys": "我的密钥",
     "revokeConfirm": "吊销密钥 {{name}}？",
     "whoIn": "{{name}}，应用 {{application}}",
-    "usage": "我的用量"
+    "usage": "我的用量",
+    "keySession": "你用密钥登录，只能查看和吊销。要创建密钥，请用账号登录。",
+    "organization": "ward 组织",
+    "organizationHint": "密钥归入代表该组织的项目。",
+    "personal": "个人",
+    "allowedHint": "只能调用这些模型；留空则可用默认应用允许的全部模型。",
+    "advancedSummary": "过期时间、限流"
   },
   "profile": {
     "title": "个人资料",
@@ -1230,5 +1252,10 @@
     "usedOf": "{{window}} 已用 {{used}} / {{limit}}",
     "fiveHours": "5 小时",
     "allowanceUsed": "额度使用"
+  },
+  "noAccess": {
+    "title": "你没有访问权限",
+    "description": "你已通过 ward 登录，但 weir 不允许这个账号进入。请联系管理员在 ward 中授予角色，或退出后换一个账号。",
+    "signOut": "退出登录"
   }
 }

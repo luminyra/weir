@@ -25,6 +25,11 @@ export const kinds = ["chat", "embedding", "rerank", "transcription", "speech"];
 export const strategies = ["priority", "weighted", "fastest", "quota", "least_loaded"] as const;
 export const stickinesses = ["auto", "session", "off"] as const;
 
+// How a route handles requests that ask to search the web, over its
+// providers' own setting; empty leaves it to them.
+export const searchModes = ["native", "off", "reject"] as const;
+
+export const isSearchMode = (s?: string): s is (typeof searchModes)[number] => (searchModes as readonly string[]).includes(s ?? "");
 export const isStrategy = (s: string): s is (typeof strategies)[number] => (strategies as readonly string[]).includes(s);
 export const isStickiness = (s: string): s is (typeof stickinesses)[number] => (stickinesses as readonly string[]).includes(s);
 
@@ -38,6 +43,7 @@ const schema = z.object({
   stickiness: z.string(),
   queue_limit: whole(128),
   queue_wait_ms: whole(10000),
+  web_search: z.string(),
   targets: z.array(target),
 });
 
@@ -48,7 +54,7 @@ const blankTarget: Values["targets"][number] = { type: "model", provider: "", mo
 const text = (n?: number) => (n ? String(n) : "");
 
 function values(r?: Route): Values {
-  if (!r) return { name: "", description: "", kind: "chat", strategy: "priority", stickiness: "auto", queue_limit: "0", queue_wait_ms: "0", targets: [blankTarget] };
+  if (!r) return { name: "", description: "", kind: "chat", strategy: "priority", stickiness: "auto", queue_limit: "0", queue_wait_ms: "0", web_search: "", targets: [blankTarget] };
   return {
     name: r.name,
     description: r.description ?? "",
@@ -57,6 +63,7 @@ function values(r?: Route): Values {
     stickiness: r.stickiness,
     queue_limit: String(r.queue_limit ?? 0),
     queue_wait_ms: String(r.queue_wait_ms ?? 0),
+    web_search: r.web_search ?? "",
     targets: r.targets.map((x) => ({ type: x.route ? "route" : "model", provider: x.provider ?? "", model: x.model ?? "", route: x.route ?? "", priority: text(x.priority), weight: text(x.weight) })),
   };
 }
@@ -94,6 +101,7 @@ export function RouteEditor({ route, trigger }: { route?: Route; trigger: ReactE
           stickiness: v.stickiness,
           queue_limit: v.queue_limit ?? 0,
           queue_wait_ms: v.queue_wait_ms ?? 0,
+          web_search: v.web_search,
           targets: v.targets
             .filter((x) => (x.type === "route" ? x.route : x.provider && x.model))
             .map((x) => ({ ...(x.type === "route" ? { route: x.route } : { provider: x.provider, model: x.model }), priority: x.priority || undefined, weight: x.weight || undefined })),
@@ -135,7 +143,7 @@ export function RouteEditor({ route, trigger }: { route?: Route; trigger: ReactE
             {t("routes.addTarget")}
           </Button>
         </div>
-              </FieldSet>
+      </FieldSet>
       <Advanced invalid={!!(form.formState.errors.queue_limit || form.formState.errors.queue_wait_ms)} summary={t("common.defaultsOk")}>
         <div className="grid gap-4 sm:grid-cols-2">
           <FormField control={form.control} name="strategy" label={t("routes.strategy")}>
@@ -151,6 +159,9 @@ export function RouteEditor({ route, trigger }: { route?: Route; trigger: ReactE
             {(field) => <Input {...field} type="number" inputMode="numeric" min={0} max={10000} step={100} />}
           </FormField>
         </div>
+        <FormField control={form.control} name="web_search" label={t("providers.webSearch")} description={t("routes.webSearchHint")}>
+          {(field) => <SelectDropdown id={field.id} items={[{ value: "", label: t("routes.webSearchInherit") }, ...searchModes.map((m) => ({ value: m, label: t(`routes.webSearchModes.${m}`) }))]} value={field.value} onChange={field.onChange} />}
+        </FormField>
         <FormField control={form.control} name="description" label={t("common.description")}>
           {(field) => <Input {...field} />}
         </FormField>

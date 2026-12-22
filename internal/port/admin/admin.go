@@ -42,6 +42,7 @@ type API struct {
 	claude  ClaudeFlow
 	chatGPT ChatGPTFlow
 	grok    GrokFlow
+	ward    *WardSignIn
 	svc     Services
 	auth    Authenticator
 	tokens  Tokens
@@ -84,10 +85,19 @@ type Options struct {
 	Services
 	Auth Authenticator
 	// Tokens, when set, takes ward access tokens besides keys.
-	Tokens  Tokens
+	Tokens Tokens
+	// Ward is where the console signs members in, when Tokens is set.
+	Ward    *WardSignIn
 	Claude  ClaudeFlow
 	ChatGPT ChatGPTFlow
 	Grok    GrokFlow
+}
+
+// WardSignIn is where the console sends members to sign in: ward's issuer
+// and the console's app there, an OpenID Connect public client.
+type WardSignIn struct {
+	Issuer   string `json:"issuer"`
+	ClientID string `json:"client_id"`
 }
 
 type ClaudeFlow interface {
@@ -109,7 +119,7 @@ type ChatGPTFlow interface {
 
 // New returns the API.
 func New(o Options) *API {
-	a := &API{svc: o.Services, auth: o.Auth, tokens: o.Tokens, now: time.Now, claude: o.Claude, chatGPT: o.ChatGPT, grok: o.Grok}
+	a := &API{svc: o.Services, auth: o.Auth, tokens: o.Tokens, now: time.Now, claude: o.Claude, chatGPT: o.ChatGPT, grok: o.Grok, ward: o.Ward}
 	m := http.NewServeMux()
 	a.mux = m
 	admin := func(pattern string, h handler) { m.Handle(pattern, a.wrap(h, true)) }
@@ -119,10 +129,12 @@ func New(o Options) *API {
 		a.console.ConsoleStore = o.Console
 		a.console.routes(m, admin, self)
 	}
+	m.Handle("GET /weir/v1/auth/methods", trans.HandlerFunc(a.signInMethods))
 	self("GET /weir/v1/me", a.me)
 	self("PATCH /weir/v1/me", a.updateMe)
 	self("GET /weir/v1/me/keys", a.myKeys)
 	self("POST /weir/v1/me/keys", a.createMyKey)
+	self("GET /weir/v1/me/key-options", a.myKeyOptions)
 	self("DELETE /weir/v1/me/keys/{id}", a.revokeMyKey)
 	self("GET /weir/v1/me/usage", a.myUsage)
 	self("GET /weir/v1/me/budgets", a.myBudgets)
@@ -217,6 +229,13 @@ func New(o Options) *API {
 	admin("POST /weir/v1/admin/alerts/{id}/test", a.testAlert)
 
 	return a
+}
+
+// signInMethods tells the console, before anyone has signed in, how weir
+// signs members in besides keys.
+func (a *API) signInMethods(w http.ResponseWriter, _ *http.Request) error {
+	w.Header().Set("Cache-Control", "no-store")
+	return reply(w, http.StatusOK, map[string]any{"password": a.console.ConsoleStore != nil, "ward": a.ward})
 }
 
 // ServeHTTP serves the API.

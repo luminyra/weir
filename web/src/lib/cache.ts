@@ -23,9 +23,13 @@ export function unauthorized(error: unknown): boolean {
   return status(error) === 401;
 }
 
-// The queries no change refreshes: the console's configuration and who
-// signed in.
-const kept = new Set(["config", "me"]);
+// The queries that signing out keeps: the console's configuration, how
+// weir signs members in, and the end of a sign-in at ward.
+const lasting = new Set(["config", "sign-in", "ward-callback"]);
+
+export function outlivesSession(key: Key): boolean {
+  return lasting.has(String(key[0]));
+}
 
 function same(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -41,9 +45,9 @@ export function startsWith(key: Key, prefix: Key): boolean {
 // invalidates decides whether a successful change refreshes the query
 // under key: false refreshes nothing, a list of keys refreshes the
 // queries under those prefixes, and no meta refreshes every query but
-// the configuration and the signed-in member.
+// those that outlive the session and the signed-in member.
 export function invalidates(meta: false | readonly Key[] | undefined, key: Key): boolean {
   if (meta === false) return false;
-  if (meta === undefined) return !kept.has(String(key[0]));
+  if (meta === undefined) return key[0] !== "me" && !outlivesSession(key);
   return meta.some((prefix) => startsWith(key, prefix));
 }

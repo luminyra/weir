@@ -257,6 +257,15 @@ func TestWard(t *testing.T) {
 	if err := ok.Validate(); err != nil || !ok.Enabled() {
 		t.Fatal(err)
 	}
+	two := ok
+	two.Apps = []string{"tools", "console"}
+	if got := two.SignInApp(); got != "tools" {
+		t.Errorf("console app: %q", got)
+	}
+	two.ConsoleApp = "console"
+	if err := two.Validate(); err != nil || two.SignInApp() != "console" {
+		t.Errorf("console app: %q, %v", two.SignInApp(), err)
+	}
 	local := ok
 	local.Issuer = "http://127.0.0.1:8080"
 	local.Address, local.SecretKeys = "127.0.0.1:9090", map[string]string{"tools": "sk_x"}
@@ -299,6 +308,7 @@ func TestWard(t *testing.T) {
 		"jwks_url http":   func(w *Ward) { w.JWKSURL = "http://ward.internal/keys" },
 		"jwks_url scheme": func(w *Ward) { w.JWKSURL = "ftp://ward.internal/keys" },
 		"jwks_url host":   func(w *Ward) { w.JWKSURL = "https:///keys" },
+		"console app":     func(w *Ward) { w.ConsoleApp = "other" },
 		"no admin roles":  func(w *Ward) { w.AdminRoles = nil },
 		"negative leeway": func(w *Ward) { w.Leeway = -1 },
 		"address alone":   func(w *Ward) { w.Address = "ward:9090" },

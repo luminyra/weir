@@ -1,6 +1,6 @@
 # weir console
 
-The web console of [weir](../README.md): a single-page application that calls weir's admin API with a same-origin password session, key or ward token. It is a static site, built and deployed apart from weir.
+The web console of [weir](../README.md): a single-page application that calls weir's admin API with a sign-in at ward, a same-origin password session, a key or a ward token. It is a static site, built and deployed apart from weir.
 
 ## Build
 
@@ -35,18 +35,25 @@ A server with a path, such as `https://example.com/gw/`, prefixes the API's path
 cors_origins = ["https://console.example.com"]
 ```
 
+## Signing in at ward
+
+The console asks weir (`GET /weir/v1/auth/methods`) how it signs members in. When weir runs with ward, the console signs in there as an OpenID Connect public client: the authorization code flow with PKCE (`S256`), `state` and `nonce`, the endpoints discovered from `<issuer>/.well-known/openid-configuration` (`src/lib/oidc.ts`, `src/lib/ward.ts`). The tokens stay in the tab's sessionStorage, the access token is renewed a minute before it expires, and signing out goes through ward's logout. The app in ward (weir's `ward.console_app`) needs:
+
+- the console's address, such as `https://console.example.com/`, as a redirect URI and a post-logout redirect URI;
+- the console's origin among its allowed origins, for the token endpoint and the list of the user's organizations.
+
 ## Deploy
 
 Upload `dist/` and a `config.json` to any static host or CDN, or run the nginx image:
 
 ```sh
 docker build -t weir-console .
-docker run -p 8081:80 -e WEIR_SERVER=https://weir.example.com weir-console
+docker run -p 8081:80 -e WEIR_SERVER=https://weir.example.com -e WEIR_WARD=https://auth.example.com weir-console
 ```
 
-The image writes `config.json` from `WEIR_SERVER` at start and serves the console with the headers below. On another host, set them yourself:
+The image writes `config.json` from `WEIR_SERVER` at start and serves the console with the headers below; `WEIR_WARD` is the origin of the ward that signs members in, and is left out without one. On another host, set them yourself:
 
-- `Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' https://weir.example.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, with weir's origin in `connect-src`;
+- `Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' https://weir.example.com https://auth.example.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, with weir's and ward's origins in `connect-src`;
 - `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`;
 - `Cache-Control: no-cache` for `index.html`, `no-store` for `config.json`, and a long immutable lifetime for `assets/`, whose names carry their content hash.
 

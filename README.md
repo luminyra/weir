@@ -95,11 +95,11 @@ Commands that call the API read `WEIR_SERVER` (default `http://localhost:8080`) 
 
 ## Web console
 
-The web console is a single-page application in [web/](web), built and deployed on its own: any static host, a CDN, or the nginx image that [web/Dockerfile](web/Dockerfile) builds. weir serves no pages. Sign in with a local member name and password, a weir key or a ward access token. For first setup, sign in with the bootstrap admin key and choose **Members → … → Set password** on your own row. An admin can set or reset a password for each local member. Ward manages its own users. There is no public registration.
+The web console is a single-page application in [web/](web), built and deployed on its own: any static host, a CDN, or the nginx image that [web/Dockerfile](web/Dockerfile) builds. weir serves no pages. Sign in [at ward](#members-and-ward), with a local member name and password, or with a weir key or a ward access token. For first setup, sign in with the bootstrap admin key and choose **Members → … → Set password** on your own row. An admin can set or reset a password for each local member. Ward manages its own users. There is no public registration.
 
 Password login requires a same-origin HTTPS console and API. Each client address may try 20 logins a minute, and 6 for one name; an IPv6 client counts by its /64. There is no limit across clients, so failed logins from elsewhere never lock an admin out; at most two password checks run at once. Behind a reverse proxy, list it in `trusted_proxies` so that the limits count the client rather than the proxy. Changing one's own password allows 6 tries of the current one a minute. A secure HttpOnly cookie holds a random session identifier. Sessions last up to 12 hours, or 30 days with Remember enabled. Signing out revokes the current session. Resetting the password or editing the member invalidates previous sessions. Keep using scoped keys for model API calls.
 
-An admin key manages the whole gateway: an overview of the last 7, 30 or 90 days that opens with what needs attention and a flow of requests from applications through routes to the providers that served them, then charts of requests and failures, cost, cost by model and latency, usage by any dimension charted by day with the recent requests, providers and their credential pools, quotas, traffic and test requests, routes with their live status and traffic, capacity and routing events, the built-in models and your prices, members, keys, applications, projects, budgets, alert endpoints and the audit log. Any other key sees its own keys, budgets and usage. The token stays in the tab's session storage unless you ask the console to remember it on that device.
+An admin key manages the whole gateway: an overview of the last 7, 30 or 90 days that opens with what needs attention and a flow of requests from applications through routes to the providers that served them, then charts of requests and failures, cost, cost by model and latency, usage by any dimension charted by day with the recent requests, providers and their credential pools, quotas, traffic and test requests, routes with their live status and traffic, capacity and routing events, the built-in models and your prices, members, keys, applications, projects, budgets, alert endpoints and the audit log. Any other member sees their own keys, budgets and usage, and makes keys for themselves unless they signed in with a key. The token stays in the tab's session storage unless you ask the console to remember it on that device.
 
 For key and Ward login the console calls the [admin API](#admin-api) with the credential in the `Authorization` header. Settings without a form of their own are edited as JSON. `config.json` beside its `index.html` names the weir it calls, `{"server": "https://weir.example.com"}`; without it the console calls its own origin, as when one reverse proxy serves the console and weir's `/weir/v1/`. A console on another origin needs that origin in `admin.cors_origins`. [web/README.md](web/README.md) covers building, configuring and the headers to serve it with. It is in English and Chinese, follows the system's light or dark scheme unless you pick one from the user menu, has a search (Ctrl K or ⌘K) that jumps to any page, provider or route, and works with a keyboard and a screen reader. It is built from open-source parts: [shadcn/ui](https://ui.shadcn.com) components on [Base UI](https://base-ui.com) in a [shadcn-admin](https://github.com/satnaing/shadcn-admin) layout with its own palette from weir's cover and IBM Plex Sans, [TanStack](https://tanstack.com) Router, Query and Table, forms in react-hook-form and zod, text in i18next, and charts on [Recharts](https://recharts.org) with a color palette checked for color-vision deficiency in both schemes.
 
@@ -167,6 +167,7 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `proxy.check_interval` | `30s` | how often the instance holding the proxy check lease tests each pool proxy; at least `5s` (see [Proxies](#proxies)) |
 | `ward.issuer` | | ward's issuer URL; set, ward signs weir's members in (see [Members and ward](#members-and-ward)); empty runs weir standalone |
 | `ward.apps` | | the ward apps whose access tokens weir takes, the `aud` of the tokens |
+| `ward.console_app` | the first of `ward.apps` | the ward app that the web console signs members in with |
 | `ward.admin_roles` | `[weir.admin]` | ward app roles that make a user a weir admin |
 | `ward.member_roles` | | ward app roles a user needs at all; empty lets every user of `ward.apps` in as a member |
 | `ward.jwks_url` | `<issuer>/.well-known/jwks.json` | where ward's keys are read, such as ward's address inside the cluster when its public URL is not reachable from weir; a plain `http` URL whose host is not a loopback address needs `ward.jwks.allow_http` |
@@ -808,6 +809,16 @@ Model calls keep using weir keys, which only the members of ward users get in th
 
 ward tells weir of its users by webhook (`ward.webhook`) or over NATS JetStream (`ward.events`), or both: an event that arrives twice changes nothing the second time. Over NATS an event is retried until weir has applied it, and weir serves on while NATS is away or refuses it, subscribing again by itself. When ward disables or deletes a user, weir disables the member and revokes every key of theirs in one transaction, with an audit entry, and every instance stops accepting them at once. An admin turns the member back on with `weir admin members update NAME disabled=false`; the revoked keys stay revoked.
 
+**The web console** signs members in at ward's login page when `ward.issuer` is set, as an OpenID Connect public client of the app `ward.console_app` with PKCE. It learns the issuer and the app from `GET /weir/v1/auth/methods`. The tokens stay in the tab's session storage, are renewed before they expire, and signing out goes through ward. The app needs the console's address, such as `https://console.example.com/`, as a redirect URI and a post-logout redirect URI, and its origin among the allowed origins:
+
+```sh
+curl "${admin[@]}" "$ward/v1/apps/${app}:setRedirectURIs" \
+  -d '{"redirectUris":["https://console.example.com/"],"postLogoutRedirectUris":["https://console.example.com/"]}'
+curl "${admin[@]}" "$ward/v1/apps/${app}:setAllowedOrigins" -d '{"allowedOrigins":["https://console.example.com"]}'
+```
+
+A member who belongs to ward organizations picks the one that a new key is for. The role of a ward user is changed in ward; weir refuses to change it. Passwords of local members and keys keep working beside ward.
+
 Members and keys that existed before ward was configured keep working, and admins manage them as before.
 
 ## Rate limits
@@ -897,8 +908,10 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 
 | Path | Methods |
 | --- | --- |
+| `/auth/methods` | GET, without a credential: how members sign in besides keys, `password` and `ward` (`issuer` and `client_id`, or null) |
 | `/weir/v1/me`, `/me/keys`, `/me/usage`, `/me/budgets` | GET: the caller's member, keys, usage and budgets; `/me/usage` takes `by`, `from`, `to` and `session` like `/admin/usage`; with a ward token, `/me` shows the ward identity, and keys and usage span every application |
-| `/me/keys` POST | with a ward token: `{"name", "application", "project", "allowed", "rpm", "tpm", "expires_at"}` makes a key for the caller, never an admin key, and returns it once |
+| `/me/keys` POST | with a ward token or a console session: `{"name", "application", "project", "allowed", "rpm", "tpm", "expires_at"}` makes a key for the caller, never an admin key, and returns it once |
+| `/me/key-options` | GET: what a key the caller makes may have: `models`, the routes the default application grants, and `default_rpm` and `default_tpm`, zero for none |
 | `/me/keys/{id}` DELETE | revokes a key of the caller's and returns it |
 | `/admin/apps`, `/admin/members`, `/admin/projects`, `/admin/keys`, `/admin/providers`, `/admin/routes` | GET, POST; `/{id}` GET, PATCH, DELETE; `{id}` is an ID or a name |
 | `/admin/keys` POST | returns the key once, as `key`; `"disabled": true` makes it turned off |

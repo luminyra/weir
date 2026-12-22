@@ -11,8 +11,8 @@ import { required } from "@/lib/schemas";
 
 const schema = z.object({ name: required });
 
-// RenameDialog changes one name: a project's, a credential's label. It
-// opens while target is set.
+// RenameDialog changes one name, such as a credential's label. It opens
+// while target is set.
 export function RenameDialog({ target, current, title, label, save, onClose }: { target: unknown; current: string; title: string; label?: string; save: (name: string) => Promise<unknown>; onClose: () => void }) {
   const { t } = useTranslation();
   const form = useForm({ resolver: zodResolver(schema), defaultValues: { name: current } });

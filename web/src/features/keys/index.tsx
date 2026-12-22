@@ -212,6 +212,7 @@ const blank = (member: string): Values => ({ name: "", member, application: "", 
 function CreateKey({ member, apps, onCreated, autoOpen, onOpened }: { member: string; apps: Application[]; onCreated: (secret: string) => void; autoOpen?: boolean; onOpened?: () => void }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const { ward } = useSession();
   const members = useQuery(membersQuery);
   const projects = useQuery({ ...projectsQuery, enabled: open });
   const routes = useQuery({ ...routesQuery, enabled: open });
@@ -269,7 +270,7 @@ function CreateKey({ member, apps, onCreated, autoOpen, onOpened }: { member: st
       <div className="grid gap-4 sm:grid-cols-2">
         <FormField control={form.control} name="member" label={t("common.member")}>
           {(field) => (
-            <ComboboxDropdown id={field.id} aria-invalid={field["aria-invalid"]} placeholder={t("keys.chooseMember")} value={field.value} onChange={field.onChange} items={(members.data ?? []).map((m) => ({ value: m.id, label: m.name }))} />
+            <ComboboxDropdown id={field.id} aria-invalid={field["aria-invalid"]} placeholder={t("keys.chooseMember")} value={field.value} onChange={field.onChange} items={(members.data ?? []).filter((m) => !ward || m.ward_user_id).map((m) => ({ value: m.id, label: m.name }))} />
           )}
         </FormField>
         <FormField control={form.control} name="application" label={t("common.application")}>

@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { LogIn } from "lucide-react";
+import { KeyRound, LockKeyhole, LogIn } from "lucide-react";
 import { motion } from "motion/react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -11,8 +11,9 @@ import { FormField } from "@/components/form-field";
 import { Logo } from "@/components/logo";
 import { ease } from "@/components/motion";
 import { Button } from "@/components/ui/button";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 
@@ -25,10 +26,22 @@ const schema = z.object({
 
 export type Credentials = z.output<typeof schema>;
 
-// Keep key access for bootstrap and existing integrations.
-export function Login({ passwordAvailable, error, pending, onSubmit }: { passwordAvailable: boolean; error?: string; pending: boolean; onSubmit: (credentials: Credentials) => void }) {
+type Mode = "ward" | "password" | "key";
+
+const ways = {
+  ward: { icon: LogIn, label: "login.withWard" },
+  password: { icon: LockKeyhole, label: "login.byPassword" },
+  key: { icon: KeyRound, label: "login.byKey" },
+} as const;
+
+// Login signs in at ward when weir names one, with a member's password, or
+// with a key, which every weir takes: it is how the first admin gets in.
+export function Login({ ward, loading, passwordAvailable, error, pending, wardPending, onSubmit, onWard }: { ward: boolean; loading: boolean; passwordAvailable: boolean; error?: string; pending: boolean; wardPending: boolean; onSubmit: (credentials: Credentials) => void; onWard: () => void }) {
   const { t } = useTranslation();
-  const [keyMode, setKeyMode] = useState(!passwordAvailable);
+  const modes: Mode[] = [...(ward ? (["ward"] as const) : []), ...(passwordAvailable ? (["password"] as const) : []), "key"];
+  const [picked, setPicked] = useState<Mode | null>(null);
+  const mode = picked && modes.includes(picked) ? picked : modes[0];
+  const keyMode = mode === "key";
   const form = useForm({ resolver: zodResolver(schema.refine((v) => keyMode ? !!v.token : !!v.name && !!v.password, { path: [keyMode ? "token" : "password"], message: t("login.required") })), defaultValues: { token: "", name: "", password: "", remember: false } });
   return (
     <div className="grid min-h-svh lg:grid-cols-[1.1fr_1fr]">
@@ -46,37 +59,64 @@ export function Login({ passwordAvailable, error, pending, onSubmit }: { passwor
             <Logo className="size-10" />
             <div>
               <h1 className="text-title">{t("login.title")}</h1>
-              <p className="mt-1 text-sm text-muted-foreground">{keyMode ? t("login.description") : t("login.accountHint")}</p>
+              <p className="mt-1 text-sm text-muted-foreground">{t(mode === "ward" ? "login.wardHint" : keyMode ? "login.description" : "login.accountHint")}</p>
             </div>
           </div>
-          <FieldGroup className="gap-5">
-            {keyMode ? <FormField control={form.control} name="token" label={t("login.token")}>
-              {(field) => <Input {...field} type="password" autoComplete="current-password" autoFocus placeholder="weir_…" />}
-            </FormField> : <>
-              <FormField control={form.control} name="name" label={t("login.name")}>
-                {(field) => <Input {...field} autoComplete="username" autoFocus />}
-              </FormField>
-              <FormField control={form.control} name="password" label={t("login.password")}>
-                {(field) => <Input {...field} type="password" autoComplete="current-password" />}
-              </FormField>
-            </>}
-            <FormField control={form.control} name="remember">
-              {({ value, onChange, id }) => (
-                <Field orientation="horizontal">
-                  <Switch id={id} checked={value} onCheckedChange={onChange} />
-                  <FieldLabel htmlFor={id}>{t("login.remember")}</FieldLabel>
-                </Field>
+          {loading ? (
+            <Skeleton className="h-9 w-full" />
+          ) : (
+            <FieldGroup className="gap-5">
+              {mode === "password" && (
+                <>
+                  <FormField control={form.control} name="name" label={t("login.name")}>
+                    {(field) => <Input {...field} autoComplete="username" autoFocus />}
+                  </FormField>
+                  <FormField control={form.control} name="password" label={t("login.password")}>
+                    {(field) => <Input {...field} type="password" autoComplete="current-password" />}
+                  </FormField>
+                </>
               )}
-            </FormField>
-            <ErrorAlert error={error} />
-            <Button type="submit" disabled={pending}>
-              {pending ? <Spinner data-icon="inline-start" /> : <LogIn data-icon="inline-start" />}
-              {t("login.submit")}
-            </Button>
-            {passwordAvailable && <Button variant="ghost" type="button" disabled={pending} onClick={() => { form.reset(); setKeyMode(!keyMode); }}>
-              {keyMode ? t("login.byPassword") : t("login.byKey")}
-            </Button>}
-          </FieldGroup>
+              {keyMode && (
+                <FormField control={form.control} name="token" label={t("login.token")}>
+                  {(field) => <Input {...field} type="password" autoComplete="current-password" autoFocus placeholder="weir_…" />}
+                </FormField>
+              )}
+              {mode !== "ward" && (
+                <FormField control={form.control} name="remember">
+                  {({ value, onChange, id }) => (
+                    <Field orientation="horizontal">
+                      <Switch id={id} checked={value} onCheckedChange={onChange} />
+                      <FieldLabel htmlFor={id}>{t("login.remember")}</FieldLabel>
+                    </Field>
+                  )}
+                </FormField>
+              )}
+              <ErrorAlert error={error} />
+              {mode === "ward" ? (
+                <Button type="button" autoFocus disabled={wardPending} onClick={onWard}>
+                  {wardPending ? <Spinner data-icon="inline-start" /> : <LogIn data-icon="inline-start" />}
+                  {t("login.withWard")}
+                </Button>
+              ) : (
+                <Button type="submit" disabled={pending}>
+                  {pending ? <Spinner data-icon="inline-start" /> : <LogIn data-icon="inline-start" />}
+                  {t("login.submit")}
+                </Button>
+              )}
+              {modes.length > 1 && <FieldSeparator>{t("login.or")}</FieldSeparator>}
+              {modes
+                .filter((m) => m !== mode)
+                .map((m) => {
+                  const { icon: Icon, label } = ways[m];
+                  return (
+                    <Button key={m} variant="ghost" type="button" disabled={pending || wardPending} onClick={() => { form.reset(); setPicked(m); }}>
+                      <Icon data-icon="inline-start" />
+                      {t(label)}
+                    </Button>
+                  );
+                })}
+            </FieldGroup>
+          )}
         </motion.form>
       </div>
     </div>
