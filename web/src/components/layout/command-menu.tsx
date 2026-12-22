@@ -10,8 +10,9 @@ import { nav } from "@/components/layout/nav";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { useSession } from "@/context/session";
-import { accents, type Theme, useTheme } from "@/context/theme-provider";
+import { type Theme, useTheme } from "@/context/theme-provider";
 import { type Language, languages } from "@/i18n";
+import { accents } from "@/lib/accent";
 import { match } from "@/lib/finder";
 import { appsQuery, keysQuery, membersQuery, modelsQuery, providersQuery, routesQuery } from "@/lib/queries";
 

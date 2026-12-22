@@ -3,7 +3,8 @@ import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
-import { type Accent, accents, useTheme } from "@/context/theme-provider";
+import { useTheme } from "@/context/theme-provider";
+import { type Accent, accents } from "@/lib/accent";
 
 // AccentPicker picks the theme color: a swatch per preset, and a last one
 // that opens the system's color picker for a color of one's own.

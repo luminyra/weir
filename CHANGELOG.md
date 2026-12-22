@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-23
+
+Released as `v0.27.0`. The schema is unchanged.
+
+### Changed
+
+- The console's default theme color is a clear blue, shared with ward's console, in place of butter yellow, which stays among the colors to pick. A browser where another color was picked keeps it; the ocean preset is now the blue. Rebuild and deploy the console.
+
 ## [0.26.0] - 2026-12-22
 
 Released as `v0.26.0`. The schema is unchanged.

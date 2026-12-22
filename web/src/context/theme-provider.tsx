@@ -1,15 +1,14 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 
+import { type Accent, defaultAccent, readAccent } from "@/lib/accent";
+
 export type Theme = "system" | "light" | "dark";
 
-// Accent is the theme color: weir's butter, a preset of styles.css, or a
-// custom color.
-export const accents = ["butter", "ocean", "violet", "teal", "emerald", "orange", "pink", "graphite", "custom"] as const;
-export type Accent = (typeof accents)[number];
-
 const storageKey = "weir.scheme";
-const accentKey = "weir.accent";
+const accentKey = "weir.theme-color";
+// Where consoles whose default was butter kept the color.
+const earlierAccentKey = "weir.accent";
 const customKey = "weir.accent.custom";
 const hex = /^#[0-9a-f]{6}$/i;
 export const defaultCustom = "#6366f1";
@@ -39,11 +38,11 @@ function apply(theme: Theme) {
   if (theme !== "system") root.classList.add(theme);
 }
 
-// applyAccent sets data-accent on <html> (none for the butter) and the
+// applyAccent sets data-accent on <html> (none for the default) and the
 // custom color as a CSS variable through the DOM, which the CSP allows.
 function applyAccent(accent: Accent, custom: string) {
   const root = document.documentElement;
-  if (accent === "butter") delete root.dataset.accent;
+  if (accent === defaultAccent) delete root.dataset.accent;
   else root.dataset.accent = accent;
   root.style.setProperty("--accent-custom", custom);
 }
@@ -57,8 +56,7 @@ function read(key: string): string | null {
 }
 
 function savedAccent(): Accent {
-  const a = read(accentKey);
-  return (accents as readonly string[]).includes(a ?? "") ? (a as Accent) : "butter";
+  return readAccent(read(accentKey), read(earlierAccentKey));
 }
 
 function savedCustom(): string {

@@ -6,7 +6,7 @@ import { initials } from "@/lib/avatar";
 const sizes = { sm: "size-7 text-[0.65rem]", md: "size-10 text-sm", lg: "size-20 text-2xl" } as const;
 
 // MemberAvatar is a member's picture, or their initials on the brand's
-// yellow when they have none.
+// color when they have none.
 export function MemberAvatar({ name, src, size = "md", className }: { name: string; src?: string; size?: keyof typeof sizes; className?: string }) {
   return (
     <Avatar className={cn("rounded-full", sizes[size], className)}>

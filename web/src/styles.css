@@ -30,11 +30,10 @@
 
 /* The console's look follows TailAdmin: its neutral gray scale for the
    page, white cards with a hairline border and rounded corners, and one
-   brand color. weir's brand color is a pale butter yellow. Yellow is too
-   light to be text, so it fills (the primary button, switches, the
-   avatar) under dark ink, a yellow wash marks what is selected, and a
-   deep amber stands in for it as text: links and selected items. The
-   river stays for what is healthy and the maple leaf for what is broken.
+   brand color, a clear blue. It fills (the primary button, switches, the
+   avatar) under white, a pale wash of it marks what is selected, and a
+   deeper blue, or a lighter one in the dark, is its text. The river
+   stays for what is healthy and the maple leaf for what is broken.
    Each color is a light-dark() pair, declared on every scope the theme
    declares its own on.
 
@@ -43,10 +42,11 @@
      surface #ffffff               surface #171f2f
      ink     #1d2939 gray-800      ink     #e4e7ec gray-200
      slate   #667085 gray-500      slate   #98a2b3 gray-400
-     butter  #f7d96b               butter  #f2d675
-     amber   #8a6100               amber   #f2d675
+     blue    #2b63f0               blue    #3a6cf4
+     as text #1f54de               as text #8fb4ff
 
-   Ink on butter is above 11:1, amber on surface and page above 5:1.
+   White on the blue is above 4.5:1, the blue as text above 5.4:1 on
+   surface, page and wash.
    shadcn's accent and muted are surfaces; Luminyra's names for those
    mean its accent and its secondary text, so the console uses shadcn's. */
 @layer theme {
@@ -60,11 +60,11 @@
     --weir-slate: light-dark(#667085, #98a2b3);
     --weir-stone: light-dark(#e4e7ec, #242f42);
     --weir-stone-strong: light-dark(#d0d5dd, #344054);
-    --weir-butter: light-dark(#f7d96b, #f2d675);
-    --weir-butter-hover: light-dark(#f2cf4a, #f6e08f);
-    --weir-butter-wash: light-dark(#fef7dc, #2b2a22);
-    --weir-amber: light-dark(#8a6100, #f2d675);
-    --weir-glow: light-dark(#f2cf4a, #e3bb45);
+    --weir-blue: light-dark(#2b63f0, #3a6cf4);
+    --weir-blue-hover: light-dark(#1f54de, #2b63f0);
+    --weir-blue-wash: light-dark(#e9f0ff, #1b2a4d);
+    --weir-blue-ink: light-dark(#1f54de, #8fb4ff);
+    --weir-glow: light-dark(#5a87f7, #6b96ff);
     --weir-river: light-dark(#0e6f68, #4dbfb0);
     --weir-river-wash: light-dark(#e1efec, #183a3a);
     --weir-maple: light-dark(#d92d20, #f97066);
@@ -77,11 +77,11 @@
     --card-foreground: var(--weir-ink);
     --popover: var(--weir-surface);
     --popover-foreground: var(--weir-ink);
-    --primary: var(--weir-butter);
-    --primary-hover: var(--weir-butter-hover);
-    --primary-foreground: light-dark(#1d2939, #101828);
-    --brand-wash: var(--weir-butter-wash);
-    --brand-ink: var(--weir-amber);
+    --primary: var(--weir-blue);
+    --primary-hover: var(--weir-blue-hover);
+    --primary-foreground: #ffffff;
+    --brand-wash: var(--weir-blue-wash);
+    --brand-ink: var(--weir-blue-ink);
     --secondary: var(--weir-raised);
     --secondary-foreground: var(--weir-ink);
     --muted: var(--weir-raised);
@@ -98,8 +98,8 @@
     --ring: var(--weir-glow);
     --sidebar: var(--weir-surface);
     --sidebar-foreground: var(--weir-ink);
-    --sidebar-primary: var(--weir-butter);
-    --sidebar-primary-foreground: light-dark(#1d2939, #101828);
+    --sidebar-primary: var(--weir-blue);
+    --sidebar-primary-foreground: #ffffff;
     --sidebar-accent: var(--weir-raised);
     --sidebar-accent-foreground: var(--weir-ink);
     --sidebar-border: var(--weir-stone);
@@ -125,7 +125,7 @@
   }
 }
 
-/* Theme colors the user may pick instead of the butter (user menu or My
+/* Theme colors the user may pick instead of the blue (user menu or My
    account). The picked one is data-accent on <html>; each preset gives
    its fill, the fill pointed at, the ink on the fill, a wash for what is
    selected, an ink for text in the color and the focus ring, in light
@@ -145,18 +145,19 @@
     --sidebar-primary-foreground: var(--accent-on);
     --sidebar-ring: var(--accent-ring);
   }
-  [data-swatch="butter"] {
-    --accent-fill: var(--weir-butter);
-    --accent-on: light-dark(#1d2939, #101828);
-  }
-  :root[data-accent="ocean"],
-  [data-swatch="ocean"] {
-    --accent-fill: light-dark(#2563eb, #3b82f6);
-    --accent-hover: light-dark(#1d4ed8, #60a5fa);
+  [data-swatch="blue"] {
+    --accent-fill: var(--weir-blue);
     --accent-on: #ffffff;
-    --accent-wash: light-dark(#eaf1fe, #1a2747);
-    --accent-ink: light-dark(#1d4ed8, #93c5fd);
-    --accent-ring: light-dark(#3b82f6, #60a5fa);
+  }
+  /* Yellow is too light to be text: a deep amber stands in for it. */
+  :root[data-accent="butter"],
+  [data-swatch="butter"] {
+    --accent-fill: light-dark(#f7d96b, #f2d675);
+    --accent-hover: light-dark(#f2cf4a, #f6e08f);
+    --accent-on: light-dark(#1d2939, #101828);
+    --accent-wash: light-dark(#fef7dc, #2b2a22);
+    --accent-ink: light-dark(#8a6100, #f2d675);
+    --accent-ring: light-dark(#f2cf4a, #e3bb45);
   }
   :root[data-accent="violet"],
   [data-swatch="violet"] {
@@ -294,8 +295,8 @@
   }
 }
 
-/* Links are ink, underlined in the brand's yellow when pointed at: the
-   yellow is too light to be text, so it marks, as a highlighter would. */
+/* Links are ink, underlined in the theme color when pointed at: some of
+   the colors, such as butter, are too light to be text. */
 .text-link {
   text-decoration-color: var(--primary);
   text-decoration-thickness: 2px;
