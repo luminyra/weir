@@ -241,8 +241,8 @@ func (a *runtime) loadCatalog(ctx context.Context) {
 func (a *runtime) syncCatalogs(ctx context.Context) error {
 	reports, err := a.services.Routes.Sync(ctx, false)
 	for _, r := range reports {
-		if r.Error != "" && err == nil {
-			err = errors.New(r.Source + ": " + r.Error)
+		if r.Error != "" {
+			err = errors.Join(err, errors.New(r.Source+": "+r.Error))
 		}
 	}
 	return err
