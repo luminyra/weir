@@ -182,6 +182,11 @@ func (g *Gateway) image(edit bool) http.HandlerFunc {
 			rec.InputImages, rec.OutputImages = spent.inputs, spent.outputs
 			u, partial := spent.meter(s.price)
 			cost, unpriced := inference.Charge(s.price, s.found, u)
+			if a := spent.author; a != (imageAuthor{}) {
+				price, found, fallback := g.router.Price(a.model, s.cand.Up.Preset, x.start)
+				more, missing := inference.Charge(price, found, toll.Usage{toll.InputTokens: a.in, toll.OutputTokens: a.out})
+				cost, partial = cost+more, partial || missing || fallback
+			}
 			return cost, unpriced || partial
 		}
 		x.forward()
@@ -217,6 +222,10 @@ func jsonImageRequest(fields map[string]jsontext.Value) imageRequest {
 	for name, v := range map[string]any{"model": &req.model, "prompt": &req.prompt, "size": &req.size, "stream": &req.stream, "n": &req.n} {
 		_ = json.Unmarshal(fields[name], v)
 	}
+	// SiliconFlow's name for n.
+	var batch int64
+	_ = json.Unmarshal(fields["batch_size"], &batch)
+	req.n = max(req.n, batch)
 	// Ark's Seedream makes a series of up to max_images when asked to.
 	var series string
 	if _ = json.Unmarshal(fields["sequential_image_generation"], &series); series == "auto" {
@@ -274,11 +283,19 @@ type imageUsage struct {
 	textIn, imageIn, textOut, imageOut int64
 	// inputs are the images of the prompt, outputs the images generated.
 	inputs, outputs int64
+	author          imageAuthor
+}
+
+// imageAuthor is the text model that wrote an SVG after the image the
+// image model made, with its tokens, which OpenAI bills at its own rates.
+type imageAuthor struct {
+	model   string
+	in, out int64
 }
 
 // tokens are the text tokens of the usage, for the record.
 func (u imageUsage) tokens() translate.Usage {
-	return translate.Usage{Input: u.textIn, Output: u.textOut}
+	return translate.Usage{Input: u.textIn + u.author.in, Output: u.textOut + u.author.out}
 }
 
 // meter is the usage in the meters price has rates for, since tokens and
@@ -376,10 +393,15 @@ func imageAnswer(data []byte, req imageRequest) ([]byte, imageUsage) {
 		Data   []picture       `json:"data"`
 		Images jsontext.Value  `json:"images"`
 		Usage  *wireImageUsage `json:"usage"`
+		Author *struct {
+			Model string `json:"model"`
+			In    int64  `json:"input_tokens"`
+			Out   int64  `json:"output_tokens"`
+		} `json:"svg_usage"`
 	}
 	if json.Unmarshal(data, &a) != nil {
 		// The provider answered; assume it made what was asked for.
-		u.outputs = max(req.n, 1)
+		u.outputs = min(max(req.n, 1), maxHoldImages)
 		return data, u
 	}
 	if a.Data == nil && a.Images.Kind() == '[' {
@@ -398,6 +420,9 @@ func imageAnswer(data []byte, req imageRequest) ([]byte, imageUsage) {
 	}
 	if a.Usage != nil {
 		a.Usage.add(&u)
+	}
+	if a.Author != nil {
+		u.author = imageAuthor{a.Author.Model, max(a.Author.In, 0), max(a.Author.Out, 0)}
 	}
 	return data, u
 }

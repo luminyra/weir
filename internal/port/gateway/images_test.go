@@ -172,6 +172,29 @@ func TestImageEditForm(t *testing.T) {
 	}
 }
 
+// OpenAI bills the model that writes an SVG apart from the image model.
+func TestImageSVGAuthor(t *testing.T) {
+	up := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		writeBody(w, 200, `{"data":[{"b64_json":"QUJD"}],"usage":{"input_tokens":10,"output_tokens":1000},
+			"svg_usage":{"model":"writer","input_tokens":2000,"output_tokens":3000,"reasoning_tokens":500,"total_tokens":5000}}`)
+	})
+	e := newEnv(t, []upstream.Provider{newProvider("a", "openai", map[string]string{"openai": up.srv.URL + "/v1"})}, []routing.Route{
+		kindRoute("draw", routing.KindImage, target("a", "gpt-image", 0, 0))})
+	const body = `{"model":"draw","prompt":"x","output_format":"svg"}`
+	prices := map[string]*toll.Price{"gpt-image": imageTokenPrice()}
+	e.price(prices)
+	e.post("/v1/images/generations", body)
+	if rec := e.rec.last(t); !rec.Unpriced || rec.Cost != 50_000+30_000_000 {
+		t.Errorf("author without a price: %+v", rec)
+	}
+	prices["writer"] = &toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: 2 * toll.DollarPerMillion, toll.OutputTokens: 10 * toll.DollarPerMillion}}
+	e.price(prices)
+	e.post("/v1/images/generations", body)
+	if rec := e.rec.last(t); rec.Unpriced || rec.Cost != 50_000+30_000_000+4_000_000+30_000_000 || rec.InputTokens != 2010 || rec.OutputTokens != 3000 {
+		t.Errorf("record %+v", rec)
+	}
+}
+
 func boundary(r *http.Request) string {
 	_, b, _ := strings.Cut(r.Header.Get("Content-Type"), "boundary=")
 	return strings.Trim(b, `"`)
@@ -320,6 +343,7 @@ func TestImageRequestHold(t *testing.T) {
 		`{"n":3,"size":"1024x1024"}`:             {textIn: 1, imageOut: 3 * 8192, outputs: 3},
 		`{"n":-3,"size":"axb"}`:                  {textIn: 1, imageOut: holdImageOutput, outputs: 1},
 		`{"n":999999999}`:                        {textIn: 1, imageOut: maxHoldImages * holdImageOutput, outputs: maxHoldImages},
+		`{"batch_size":4}`:                       {textIn: 1, imageOut: 4 * holdImageOutput, outputs: 4},
 		`{"images":[{},{}]}`:                     {textIn: 1, imageIn: 2 * holdImageInput, imageOut: holdImageOutput, inputs: 2, outputs: 1},
 		`{"image":"data:image/png,"}`:            {textIn: 1, imageIn: holdImageInput, imageOut: holdImageOutput, inputs: 1, outputs: 1},
 		`{"sequential_image_generation":"auto"}`: {textIn: 1, imageOut: 15 * holdImageOutput, outputs: 15},
