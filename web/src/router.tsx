@@ -30,6 +30,15 @@ const adminRoute = createRoute({
   },
 });
 
+// The sign-in page's address, for whoever is signed in by now.
+const signInRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/sign-in",
+  beforeLoad: () => {
+    throw redirect({ to: "/", replace: true });
+  },
+});
+
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 // A page's range lives in the URL; the top bar sets it.
@@ -165,6 +174,7 @@ const meRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
+  signInRoute,
   adminRoute.addChildren([overviewRoute, usageRoute, providersRoute, providerRoute, accountsRoute, proxiesRoute, routesRoute, routeRoute, modelsRoute, modelRoute, membersRoute, keysRoute, applicationsRoute, applicationRoute, budgetsRoute, capacityRoute, alertsRoute, auditRoute]),
   meRoute,
 ]);

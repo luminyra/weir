@@ -28,7 +28,7 @@ export function SchemeToggle() {
         setTheme(dark ? "light" : "dark", { x: box.left + box.width / 2, y: box.top + box.height / 2 });
       }}
     >
-      <AnimatePresence initial={false} mode="popLayout">
+      <AnimatePresence initial={false} mode="wait">
         <motion.span
           key={dark ? "sun" : "moon"}
           className="grid place-items-center"

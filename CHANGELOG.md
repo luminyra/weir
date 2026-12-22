@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-23
+
+Released as `v0.28.0`. The schema is unchanged.
+
+### Changed
+
+- With ward, the console opens at ward's login page instead of a sign-in page of its own, so that members sign in in one place. Signing in with a password or a key, such as the bootstrap admin key, is at `#/sign-in`, which also shows after a sign-in at ward failed. Rebuild and deploy the console.
+
+### Fixed
+
+- Switching the console between light and dark no longer inserts a `<style>` that its Content-Security-Policy blocks.
+
 ## [0.27.0] - 2026-12-23
 
 Released as `v0.27.0`. The schema is unchanged.

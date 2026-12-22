@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -36,12 +36,17 @@ function rejected(e: Error): boolean {
   return e instanceof ApiError && (e.status === 401 || e.status === 403);
 }
 
+const wanted = () => /^#\/sign-in\b/.test(window.location.hash);
+
 // The query ward sent the browser back with, read once as the page loads.
 const returned = callback();
 
 // App reads config.json, finishes a sign-in at ward, checks the token kept
-// from an earlier visit, and shows the console to whoever it belongs to,
-// or the sign-in page.
+// from an earlier visit, and shows the console to whoever it belongs to.
+// Where weir signs members in at ward, whoever is not signed in goes to
+// ward's login page at once. The console's own sign-in page shows without
+// ward, after a sign-in there failed, and at #/sign-in, the way in with a
+// password or a key.
 export function App() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -101,21 +106,44 @@ export function App() {
 
   const wardLogin = useMutation({ mutationKey: ["me", "ward"], gcTime: 0, meta: { inline: true }, mutationFn: () => signInAtWard(methods.data!.ward!) });
 
+  // halted keeps the console from going to ward by itself.
+  const [halted, setHalted] = useState(wanted);
+  useEffect(() => {
+    const onHash = () => wanted() && setHalted(true);
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  // A ward session kept from before that weir refuses now has run out.
+  const ranOut = token === wardSession && !back.data && me.error instanceof ApiError && me.error.status === 401;
+  const failure = login.error ?? wardLogin.error ?? (ranOut ? null : token ? me.error : back.error);
+  const leaving = !!methods.data?.ward && !halted && !failure && !back.isLoading && (ranOut || (token === "" && savedToken() === ""));
+  const gone = useRef(false);
+  const { mutate: leave } = wardLogin;
+  useEffect(() => {
+    if (!leaving || gone.current) return;
+    gone.current = true;
+    leave();
+  }, [leaving, leave]);
+
   const signedIn = token !== "" && me.isSuccess;
   useEffect(() => {
     if (!signedIn) return;
     expire = () => {
+      // Only a session from ward is renewed there, unless it ends right
+      // after ward gave it, as the next one would.
+      const stay = token !== wardSession || (!!returned && performance.now() < 60_000);
+      if (stay) setHalted(true);
       forgetToken();
       setApiToken("");
       void router.navigate({ to: "/" });
       queryClient.removeQueries({ predicate: (q) => !outlivesSession(q.queryKey) });
       setToken("");
-      toast.error(t("login.expired"));
+      if (stay) toast.error(t("login.expired"));
     };
     return () => {
       expire = null;
     };
-  }, [signedIn, queryClient, t]);
+  }, [signedIn, token, queryClient, t]);
 
   const signOut = async () => {
     let elsewhere: string | null = null;
@@ -137,6 +165,7 @@ export function App() {
       window.location.assign(elsewhere);
       return;
     }
+    setHalted(true);
     void router.navigate({ to: "/" });
     queryClient.removeQueries({ predicate: (q) => !outlivesSession(q.queryKey) });
     login.reset();
@@ -146,7 +175,7 @@ export function App() {
   if (config.isPending || back.isLoading || (token === "" && savedToken() === wardSession)) return <Booting />;
   if (config.isError) return <ErrorAlert error={config.error} className="mx-auto mt-24 max-w-md" />;
   if (token === wardSession && me.error instanceof ApiError && me.error.status === 403) return <NoAccess message={me.error.message} onSignOut={() => void signOut()} />;
-  const failure = login.error ?? wardLogin.error ?? (token ? me.error : back.error);
+  if (leaving || (token === "" && methods.isPending)) return <div className="min-h-svh bg-sidebar" role="status" aria-label={t("common.loading")} />;
   const failed = (e: Error) => (rejected(e) ? t("login.rejected") : e instanceof ApiError && e.status === 429 ? t("login.throttled") : e === back.error ? t("login.wardFailed", { reason: e.message }) : e.message);
   if (token === "" || me.isError) {
     return (

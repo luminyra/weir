@@ -34,7 +34,8 @@ const ways = {
   key: { icon: KeyRound, label: "login.byKey" },
 } as const;
 
-// Login signs in at ward when weir names one, with a member's password, or
+// Login shows without ward, or when a sign-in there did not work out or was
+// passed by. It signs in at ward when weir names one, with a member's password, or
 // with a key, which every weir takes: it is how the first admin gets in.
 export function Login({ ward, loading, passwordAvailable, error, pending, wardPending, onSubmit, onWard }: { ward: boolean; loading: boolean; passwordAvailable: boolean; error?: string; pending: boolean; wardPending: boolean; onSubmit: (credentials: Credentials) => void; onWard: () => void }) {
   const { t } = useTranslation();

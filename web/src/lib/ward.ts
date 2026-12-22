@@ -46,12 +46,14 @@ function discover(issuer: string): Promise<Discovery> {
   return d;
 }
 
-// signIn sends the browser to ward.
+// signIn sends the browser to ward, in place of the console's page: Back
+// leads to where the visitor came from, not to a page that sends them off
+// again.
 export async function signIn(p: WardProvider): Promise<void> {
   const d = await discover(p.issuer);
   const pending: Pending = { issuer: p.issuer, client_id: p.client_id, state: randomToken(), nonce: randomToken(), verifier: randomToken(), redirect_uri: redirectURI(window.location), back: window.location.hash };
   sessionStorage.setItem(pendingKey, JSON.stringify(pending));
-  window.location.assign(authorizeURL(d, { clientID: p.client_id, redirectURI: pending.redirect_uri, state: pending.state, nonce: pending.nonce, challenge: await challenge(pending.verifier) }));
+  window.location.replace(authorizeURL(d, { clientID: p.client_id, redirectURI: pending.redirect_uri, state: pending.state, nonce: pending.nonce, challenge: await challenge(pending.verifier) }));
 }
 
 // callback is the query ward sent the browser back with, if this page

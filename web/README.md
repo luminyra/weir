@@ -37,7 +37,7 @@ cors_origins = ["https://console.example.com"]
 
 ## Signing in at ward
 
-The console asks weir (`GET /weir/v1/auth/methods`) how it signs members in. When weir runs with ward, the console signs in there as an OpenID Connect public client: the authorization code flow with PKCE (`S256`), `state` and `nonce`, the endpoints discovered from `<issuer>/.well-known/openid-configuration` (`src/lib/oidc.ts`, `src/lib/ward.ts`). The tokens stay in the tab's sessionStorage, the access token is renewed a minute before it expires, and signing out goes through ward's logout. The app in ward (weir's `ward.console_app`) needs:
+The console asks weir (`GET /weir/v1/auth/methods`) how it signs members in. When weir runs with ward, whoever opens the console without a session goes straight to ward's login page, the one place where members sign in; whether accounts may be signed up for there is the ward app's setting. The console's own sign-in page, with a password or a key, stays at `#/sign-in`, and shows after a sign-in at ward failed. The console signs in at ward as an OpenID Connect public client: the authorization code flow with PKCE (`S256`), `state` and `nonce`, the endpoints discovered from `<issuer>/.well-known/openid-configuration` (`src/lib/oidc.ts`, `src/lib/ward.ts`). The tokens stay in the tab's sessionStorage, the access token is renewed a minute before it expires, and signing out goes through ward's logout. The app in ward (weir's `ward.console_app`) needs:
 
 - the console's address, such as `https://console.example.com/`, as a redirect URI and a post-logout redirect URI;
 - the console's origin among its allowed origins, for the token endpoint and the list of the user's organizations.
