@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -116,6 +117,22 @@ func TestValidate(t *testing.T) {
 		change(&bad)
 		if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "safety.moderation") {
 			t.Errorf("moderation %s: %v", name, err)
+		}
+	}
+	gw := MCP{Enabled: true, Timeout: time.Minute, MaxResultBytes: 1 << 20, ToolsTTL: time.Minute}
+	if err := errors.Join(gw.Validate(), (MCP{Timeout: -1}).Validate()); err != nil {
+		t.Error(err)
+	}
+	for name, change := range map[string]func(*MCP){
+		"timeout":          func(m *MCP) { m.Timeout = time.Hour },
+		"max_result_bytes": func(m *MCP) { m.MaxResultBytes = 0 },
+		"tools_ttl":        func(m *MCP) { m.ToolsTTL = 0 },
+		"log_retention":    func(m *MCP) { m.LogRetention = -1 },
+	} {
+		bad := gw
+		change(&bad)
+		if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "mcp."+name) {
+			t.Errorf("mcp %s: %v", name, err)
 		}
 	}
 	if err := (Quota{}).Validate(); err == nil {

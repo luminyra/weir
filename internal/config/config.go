@@ -29,6 +29,7 @@ import (
 	"github.com/luminyra/trans"
 
 	"github.com/luminyra/weir/internal/domain/alert"
+	"github.com/luminyra/weir/internal/domain/mcp"
 )
 
 // Config is the whole configuration file. Sections tagged reload:"restart"
@@ -54,6 +55,7 @@ type Config struct {
 	Pricing   Pricing          `toml:"pricing" env:"PRICING"`
 	Alerts    Alerts           `toml:"alerts" env:"ALERTS" reload:"restart"`
 	Safety    Safety           `toml:"safety" env:"SAFETY" reload:"restart"`
+	MCP       MCP              `toml:"mcp" env:"MCP" reload:"restart"`
 	Probe     Probe            `toml:"probe" env:"PROBE" reload:"restart"`
 	Catalog   Catalog          `toml:"catalog" env:"CATALOG" reload:"restart"`
 	Quota     Quota            `toml:"quota" env:"QUOTA" reload:"restart"`
@@ -309,6 +311,42 @@ func (m Moderation) Validate() error {
 	}
 	if m.OnFailure != FailOpen && m.OnFailure != FailClosed {
 		errs = append(errs, errors.New(`safety.moderation.on_failure: choose "open" or "closed"`))
+	}
+	return errors.Join(errs...)
+}
+
+// MCP configures the MCP gateway, whose servers admins register.
+type MCP struct {
+	// Enabled serves /mcp and lets weir call the registered servers; when
+	// off, none is called and the other settings are not checked.
+	Enabled bool `toml:"enabled" env:"ENABLED" usage:"offer the tools of the registered MCP servers at /mcp"`
+	// AllowPrivateNetworks lets servers lie on private, loopback and
+	// link-local addresses and use plain HTTP.
+	AllowPrivateNetworks bool          `toml:"allow_private_networks" env:"ALLOW_PRIVATE_NETWORKS" usage:"let MCP servers lie on private networks and use plain HTTP"`
+	Timeout              time.Duration `toml:"timeout" env:"TIMEOUT" default:"1m" usage:"time one tool call may take, unless the server sets its own"`
+	MaxResultBytes       int64         `toml:"max_result_bytes" env:"MAX_RESULT_BYTES" default:"8388608" usage:"largest answer taken from a server, unless it sets its own"`
+	ToolsTTL             time.Duration `toml:"tools_ttl" env:"TOOLS_TTL" default:"5m" usage:"how long a server's list of tools is reused"`
+	// LogRetention is how long the call log is kept.
+	LogRetention time.Duration `toml:"log_retention" env:"LOG_RETENTION" default:"720h" usage:"how long the log of tool calls is kept; 0 keeps it forever"`
+}
+
+// Validate checks the settings when the MCP gateway is on.
+func (m MCP) Validate() error {
+	if !m.Enabled {
+		return nil
+	}
+	var errs []error
+	if m.Timeout <= 0 || m.Timeout > mcp.MaxTimeout {
+		errs = append(errs, errors.New("mcp.timeout: must be positive and at most 10m"))
+	}
+	if m.MaxResultBytes <= 0 || m.MaxResultBytes > mcp.MaxResultBytes {
+		errs = append(errs, errors.New("mcp.max_result_bytes: must be positive and at most 67108864"))
+	}
+	if m.ToolsTTL <= 0 {
+		errs = append(errs, errors.New("mcp.tools_ttl: must be positive"))
+	}
+	if m.LogRetention < 0 {
+		errs = append(errs, errors.New("mcp.log_retention: must not be negative"))
 	}
 	return errors.Join(errs...)
 }

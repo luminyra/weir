@@ -464,3 +464,55 @@ CREATE TABLE credential_pace (
 	next_at TIMESTAMPTZ NOT NULL,
 	PRIMARY KEY (credential_id, kind)
 );
+
+-- Upstream MCP servers whose tools weir offers. The token and the headers
+-- are sealed.
+CREATE TABLE mcp_servers (
+	id UUID PRIMARY KEY,
+	name TEXT NOT NULL,
+	description TEXT NOT NULL DEFAULT '',
+	url TEXT NOT NULL,
+	enabled BOOLEAN NOT NULL DEFAULT FALSE,
+	token TEXT NOT NULL DEFAULT '',
+	headers TEXT NOT NULL DEFAULT '',
+	timeout_ms INTEGER NOT NULL DEFAULT 0 CHECK (timeout_ms BETWEEN 0 AND 600000),
+	max_result_bytes BIGINT NOT NULL DEFAULT 0 CHECK (max_result_bytes >= 0),
+	rpm INTEGER NOT NULL DEFAULT 0 CHECK (rpm >= 0),
+	log_arguments BOOLEAN NOT NULL DEFAULT FALSE,
+	created_at TIMESTAMPTZ NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE UNIQUE INDEX mcp_servers_name ON mcp_servers (lower(name));
+
+-- Which application may use which tools of a server; ["*"] for all.
+CREATE TABLE mcp_grants (
+	server_id UUID NOT NULL REFERENCES mcp_servers (id) ON DELETE CASCADE,
+	application_id UUID NOT NULL REFERENCES applications (id) ON DELETE CASCADE,
+	tools JSONB NOT NULL CHECK (jsonb_typeof(tools) = 'array'),
+	created_at TIMESTAMPTZ NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL,
+	PRIMARY KEY (server_id, application_id)
+);
+CREATE INDEX mcp_grants_application ON mcp_grants (application_id);
+
+-- The calls of MCP tools. Arguments are kept only for servers whose
+-- log_arguments is set.
+CREATE TABLE mcp_calls (
+	id UUID PRIMARY KEY,
+	created_at TIMESTAMPTZ NOT NULL,
+	application_id UUID,
+	member_id UUID,
+	key_id TEXT NOT NULL DEFAULT '',
+	server TEXT NOT NULL DEFAULT '',
+	tool TEXT NOT NULL,
+	outcome TEXT NOT NULL,
+	request_bytes BIGINT NOT NULL DEFAULT 0,
+	result_bytes BIGINT NOT NULL DEFAULT 0,
+	duration_ms INTEGER NOT NULL DEFAULT 0,
+	trace_id TEXT NOT NULL DEFAULT '',
+	client_ip TEXT NOT NULL DEFAULT '',
+	user_agent TEXT NOT NULL DEFAULT '',
+	arguments TEXT NOT NULL DEFAULT '',
+	safety JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(safety) = 'array')
+);
+CREATE INDEX mcp_calls_created ON mcp_calls (created_at);

@@ -27,6 +27,9 @@ export const cookieSession = "@session";
 export const wardSession = "@ward";
 let token = "";
 
+// mcpEndpoint is where MCP clients reach weir.
+export const mcpEndpoint = () => new URL("mcp", root).href;
+
 // authorization is the bearer token of a request, empty for a password
 // session. A ward session that cannot be renewed is over, as on a 401.
 async function authorization(): Promise<string> {
@@ -506,6 +509,72 @@ export interface SafetyPolicy {
   word_lists: { name: string; action: SafetyAction; words: string[]; allow?: string[]; whole_words?: boolean }[];
   detectors: Partial<Record<string, SafetyAction>>;
   moderation?: "log" | "block";
+}
+
+// Status is the configuration weir serves.
+export interface Status {
+  routes: number;
+  problems: string[];
+  budgets: boolean;
+  mcp: boolean;
+}
+
+export interface MCPServer {
+  id: string;
+  name: string;
+  description?: string;
+  url: string;
+  enabled: boolean;
+  has_token: boolean;
+  header_names?: string[];
+  timeout_ms: number;
+  max_result_bytes: number;
+  rpm: number;
+  log_arguments: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MCPTool {
+  name: string;
+  title?: string;
+  description?: string;
+  annotations: { title?: string; readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean };
+}
+
+// MCPTools is what a server answered when weir last asked for its tools.
+export interface MCPTools {
+  tools: MCPTool[];
+  skipped?: { name: string; reason: string }[];
+  protocol_version?: string;
+  read_at?: string;
+  error?: string;
+}
+
+export interface MCPGrant {
+  server_id: string;
+  application_id: string;
+  tools: string[];
+  updated_at: string;
+}
+
+export const mcpOutcomes = ["ok", "tool_error", "unknown_tool", "invalid", "rate_limited", "content_blocked", "upstream_error", "timeout", "canceled", "error"] as const;
+
+export interface MCPCall {
+  id: string;
+  created_at: string;
+  application_id?: string;
+  member_id?: string;
+  key_id?: string;
+  server?: string;
+  tool: string;
+  outcome: (typeof mcpOutcomes)[number];
+  request_bytes: number;
+  result_bytes: number;
+  duration_ms: number;
+  trace_id?: string;
+  arguments?: unknown;
+  safety?: SafetyFinding[];
 }
 
 export interface AuditEntry {

@@ -83,7 +83,7 @@ func registerService(c *ioc.Container) {
 		wire := c.Need[*provider.Wire]()
 		a := &runtime{cfg: cfg, store: st, prices: c.Need[*pricing.Prices](), clients: c.Need[*clients](), logger: logger,
 			tracer: ins.TracerProvider().Tracer(gateway.Instrumentation), counters: c.Need[*resil.SQLCounterStore](),
-			services: services, catalog: c.Need[*catalog.Catalog](), router: c.Need[*inference.Router](), wire: wire,
+			services: services, mcp: c.Need[mcpCatalog]().Catalog, catalog: c.Need[*catalog.Catalog](), router: c.Need[*inference.Router](), wire: wire,
 			poller: c.Need[*inference.QuotaPoller]()}
 		metrics, err := gateway.NewMetrics(ins.MeterProvider())
 		if err != nil {
@@ -104,6 +104,9 @@ func registerService(c *ioc.Container) {
 			opts.Moderator = moderation.New(moderation.Config{URL: m.URL, Key: m.Key, Model: m.Model, Timeout: m.Timeout,
 				Transport: ins.HTTPTransport(http.DefaultTransport.(*http.Transport).Clone())})
 			opts.ModerationFailOpen = m.OnFailure == config.FailOpen
+		}
+		if a.mcp != nil {
+			opts.MCP = &gateway.MCPOptions{Catalog: a.mcp, Record: c.Need[*persistence.CallWriter]().Record}
 		}
 		if t := c.Need[tracker](); t.Tracker != nil {
 			opts.Budget = t.Tracker
@@ -172,6 +175,9 @@ func registerService(c *ioc.Container) {
 		// Before the servers, so that it stops after them and writes what
 		// they recorded while they drained.
 		lifecycle.Add(srv.Worker("usage", c.Need[*persistence.UsageWriter]().Run))
+		if a.mcp != nil {
+			lifecycle.Add(srv.Worker("mcp-calls", c.Need[*persistence.CallWriter]().Run))
+		}
 		if n := c.Need[notifier](); n.Notifier != nil {
 			// Stops after the servers, which may still emit alerts.
 			lifecycle.Add(srv.Serve("alerts", n.Dispatcher()))

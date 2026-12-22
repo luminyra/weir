@@ -27,6 +27,8 @@ type Service struct {
 	Runtime Runtime
 	// Budgets is true when budgets are enforced.
 	Budgets bool
+	// MCP is true when the MCP gateway is on.
+	MCP bool
 }
 
 // SummaryRequest asks for a usage summary. The references are IDs or
@@ -167,10 +169,11 @@ type Status struct {
 	Routes   int      `json:"routes"`
 	Problems []string `json:"problems"`
 	Budgets  bool     `json:"budgets"`
+	MCP      bool     `json:"mcp"`
 }
 
 // Status returns the state of the configuration served.
 func (s *Service) Status() Status {
 	routes, problems := s.Runtime.Served()
-	return Status{Routes: routes, Problems: problems, Budgets: s.Budgets}
+	return Status{Routes: routes, Problems: problems, Budgets: s.Budgets, MCP: s.MCP}
 }

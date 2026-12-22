@@ -24,6 +24,7 @@ import (
 	"github.com/luminyra/weir/internal/application/budgets"
 	"github.com/luminyra/weir/internal/application/identity"
 	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/application/mcp"
 	"github.com/luminyra/weir/internal/application/members"
 	"github.com/luminyra/weir/internal/application/providers"
 	"github.com/luminyra/weir/internal/application/reports"
@@ -78,6 +79,7 @@ type Services struct {
 	Budgets     *budgets.Service
 	Alerts      *alerting.Endpoints
 	Safety      *safety.Policies
+	MCP         *mcp.Servers
 	Reports     *reports.Service
 }
 
@@ -236,6 +238,18 @@ func New(o Options) *API {
 	admin("PATCH /weir/v1/admin/safety-policies/{id}", a.updatePolicy)
 	admin("DELETE /weir/v1/admin/safety-policies/{id}", a.deletePolicy)
 	admin("POST /weir/v1/admin/safety-policies/{id}/test", a.testPolicy)
+
+	admin("GET /weir/v1/admin/mcp-servers", a.listMCPServers)
+	admin("POST /weir/v1/admin/mcp-servers", a.createMCPServer)
+	admin("GET /weir/v1/admin/mcp-servers/{id}", a.getMCPServer)
+	admin("PATCH /weir/v1/admin/mcp-servers/{id}", a.updateMCPServer)
+	admin("DELETE /weir/v1/admin/mcp-servers/{id}", a.deleteMCPServer)
+	admin("GET /weir/v1/admin/mcp-servers/{id}/tools", a.mcpTools)
+	admin("POST /weir/v1/admin/mcp-servers/{id}/refresh", a.mcpTools)
+	admin("GET /weir/v1/admin/mcp-servers/{id}/grants", a.listMCPGrants)
+	admin("PUT /weir/v1/admin/mcp-servers/{id}/grants/{app}", a.putMCPGrant)
+	admin("DELETE /weir/v1/admin/mcp-servers/{id}/grants/{app}", a.deleteMCPGrant)
+	admin("GET /weir/v1/admin/mcp-calls", a.listMCPCalls)
 
 	return a
 }

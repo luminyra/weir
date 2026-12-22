@@ -11,6 +11,7 @@ require (
 	github.com/luminyra/conf v0.5.1
 	github.com/luminyra/disc v0.5.2
 	github.com/luminyra/disc/consul v0.5.2
+	github.com/luminyra/dock v0.2.0
 	github.com/luminyra/dove v0.5.2
 	github.com/luminyra/dove/nats v0.7.3
 	github.com/luminyra/errs v0.2.0

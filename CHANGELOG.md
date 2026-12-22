@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-The schema changes. An existing database needs, before the new version starts:
+The schema changes in place (pre-1.0, one `0001_init.sql`). Recreate the database of an instance that ran an earlier version, or stop weir and run this on the database of v0.27.0 or v0.28.0, whose schema is the same; the last statement records the new checksum of `0001_init.sql`, without which weir refuses to start:
 
 ```sql
 ALTER TABLE routes DROP CONSTRAINT routes_kind_check;
@@ -34,12 +34,63 @@ CREATE UNIQUE INDEX safety_policies_name ON safety_policies (lower(name));
 ALTER TABLE applications ADD COLUMN safety_policy UUID REFERENCES safety_policies (id);
 ALTER TABLE routes ADD COLUMN safety_policy UUID REFERENCES safety_policies (id);
 ALTER TABLE usage_logs ADD COLUMN safety JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(safety) = 'array');
+
+CREATE TABLE mcp_servers (
+	id UUID PRIMARY KEY,
+	name TEXT NOT NULL,
+	description TEXT NOT NULL DEFAULT '',
+	url TEXT NOT NULL,
+	enabled BOOLEAN NOT NULL DEFAULT FALSE,
+	token TEXT NOT NULL DEFAULT '',
+	headers TEXT NOT NULL DEFAULT '',
+	timeout_ms INTEGER NOT NULL DEFAULT 0 CHECK (timeout_ms BETWEEN 0 AND 600000),
+	max_result_bytes BIGINT NOT NULL DEFAULT 0 CHECK (max_result_bytes >= 0),
+	rpm INTEGER NOT NULL DEFAULT 0 CHECK (rpm >= 0),
+	log_arguments BOOLEAN NOT NULL DEFAULT FALSE,
+	created_at TIMESTAMPTZ NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE UNIQUE INDEX mcp_servers_name ON mcp_servers (lower(name));
+
+CREATE TABLE mcp_grants (
+	server_id UUID NOT NULL REFERENCES mcp_servers (id) ON DELETE CASCADE,
+	application_id UUID NOT NULL REFERENCES applications (id) ON DELETE CASCADE,
+	tools JSONB NOT NULL CHECK (jsonb_typeof(tools) = 'array'),
+	created_at TIMESTAMPTZ NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL,
+	PRIMARY KEY (server_id, application_id)
+);
+CREATE INDEX mcp_grants_application ON mcp_grants (application_id);
+
+CREATE TABLE mcp_calls (
+	id UUID PRIMARY KEY,
+	created_at TIMESTAMPTZ NOT NULL,
+	application_id UUID,
+	member_id UUID,
+	key_id TEXT NOT NULL DEFAULT '',
+	server TEXT NOT NULL DEFAULT '',
+	tool TEXT NOT NULL,
+	outcome TEXT NOT NULL,
+	request_bytes BIGINT NOT NULL DEFAULT 0,
+	result_bytes BIGINT NOT NULL DEFAULT 0,
+	duration_ms INTEGER NOT NULL DEFAULT 0,
+	trace_id TEXT NOT NULL DEFAULT '',
+	client_ip TEXT NOT NULL DEFAULT '',
+	user_agent TEXT NOT NULL DEFAULT '',
+	arguments TEXT NOT NULL DEFAULT '',
+	safety JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(safety) = 'array')
+);
+CREATE INDEX mcp_calls_created ON mcp_calls (created_at);
+
+UPDATE cask_migrations SET checksum = '5c6154da212e29c89e3ea9e75fb31fdacb2b71d8d87ae58f461b511669f63183' WHERE version = 1;
 ```
 
 ### Added
 
 - Image generation and edits: `POST /v1/images/generations` and `POST /v1/images/edits` (a multipart form or JSON), for routes of the new kind `image`, with failover, limits, budgets, the usage log and streamed partial images. weir asks each vendor only for the image APIs it documents. Images are priced by the new meters `image_input_tokens` and `image_output_tokens`, or per image by `images` and `output_images`; OpenAI's current image models have built-in prices. `weir usage` and the console show images.
 - Content safety: policies, assigned to applications and routes, that check the text of requests and answers against word lists and detectors of emails, phone numbers, Chinese ID numbers, bank cards and API keys, and log, mask or block a match, in streams too. The usage log records what was found, never the text. `[safety.moderation]` optionally sends requests to an endpoint in OpenAI's moderations format; it is off by default. `/weir/v1/admin/safety-policies`, `weir admin safety-policies` and the console manage them.
+- MCP gateway: `/mcp` offers the tools of registered Model Context Protocol servers, in revision 2026-07-28 and the three before it, to the applications they are granted to, named `<server>__<tool>`. Servers have sealed credentials, a timeout, a size limit and a rate limit, and must be public HTTPS endpoints unless `mcp.allow_private_networks` is set. Calls are logged without arguments by default. It is off until `mcp.enabled` is set, and so is each server until it is enabled. `/weir/v1/admin/mcp-servers`, `/weir/v1/admin/mcp-calls`, `weir admin mcp-servers`, `weir admin mcp-calls` and the console manage it.
+- `GET /weir/v1/admin/status` reports `mcp`, whether the MCP gateway is on.
 
 ## [0.28.0] - 2026-12-23
 

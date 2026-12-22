@@ -102,6 +102,17 @@ func TestAdminCommands(t *testing.T) {
 		{[]string{"safety-policies", "test", "pii", "text=123"}, "POST", "/weir/v1/admin/safety-policies/pii/test", `{"text":"123"}`},
 		{[]string{"safety-policies", "delete", "pii"}, "DELETE", "/weir/v1/admin/safety-policies/pii", ""},
 		{[]string{"apps", "update", "editor", "safety_policy=null"}, "PATCH", "/weir/v1/admin/apps/editor", `{"safety_policy":null}`},
+		{[]string{"mcp-servers"}, "GET", "/weir/v1/admin/mcp-servers", ""},
+		{[]string{"mcp-servers", "create", "name=docs", "url=https://docs.example.com/mcp", "token=123"}, "POST", "/weir/v1/admin/mcp-servers", `{"name":"docs","url":"https://docs.example.com/mcp","token":"123"}`},
+		{[]string{"mcp-servers", "enable", "docs"}, "PATCH", "/weir/v1/admin/mcp-servers/docs", `{"enabled":true}`},
+		{[]string{"mcp-servers", "disable", "docs"}, "PATCH", "/weir/v1/admin/mcp-servers/docs", `{"enabled":false}`},
+		{[]string{"mcp-servers", "tools", "docs"}, "GET", "/weir/v1/admin/mcp-servers/docs/tools", ""},
+		{[]string{"mcp-servers", "refresh", "docs"}, "POST", "/weir/v1/admin/mcp-servers/docs/refresh", ""},
+		{[]string{"mcp-servers", "grants", "docs"}, "GET", "/weir/v1/admin/mcp-servers/docs/grants", ""},
+		{[]string{"mcp-servers", "grant", "docs", "editor", "search", "read"}, "PUT", "/weir/v1/admin/mcp-servers/docs/grants/editor", `{"tools":["search","read"]}`},
+		{[]string{"mcp-servers", "revoke", "docs", "editor"}, "DELETE", "/weir/v1/admin/mcp-servers/docs/grants/editor", ""},
+		{[]string{"mcp-servers", "delete", "docs"}, "DELETE", "/weir/v1/admin/mcp-servers/docs", ""},
+		{[]string{"mcp-calls", "-query", "server=docs", "-limit", "5"}, "GET", "/weir/v1/admin/mcp-calls", ""},
 		{[]string{"models", "unpriced"}, "GET", "/weir/v1/admin/models/unpriced", ""},
 		{[]string{"models", "set", "gpt-x", `price={"rates":{"input_tokens":"1"}}`}, "PUT", "/weir/v1/admin/models/gpt-x", `{"price":{"rates":{"input_tokens":"1"}}}`},
 		{[]string{"models"}, "GET", "/weir/v1/admin/models", ""},
@@ -180,7 +191,7 @@ func TestAdminUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
 		nil, {"help"}, {"planets"}, {"status", "now"}, {"members", "get"}, {"members", "update"}, {"members", "fly"},
 		{"keys", "revoke"}, {"providers", "test", "a"}, {"providers", "credentials"}, {"providers", "credentials", "a", "fly"},
-		{"providers", "credentials", "a", "update"}, {"models", "set"}, {"models", "delete"}, {"alerts", "test"}, {"alerts", "enable"}, {"safety-policies", "test"}, {"safety-policies", "fly"}, {"models", "fly"},
+		{"providers", "credentials", "a", "update"}, {"models", "set"}, {"models", "delete"}, {"alerts", "test"}, {"alerts", "enable"}, {"safety-policies", "test"}, {"safety-policies", "fly"}, {"mcp-servers", "enable"}, {"mcp-servers", "tools"}, {"mcp-servers", "refresh"}, {"mcp-servers", "grants"}, {"mcp-servers", "grant", "a", "b"}, {"mcp-servers", "revoke", "a"}, {"mcp-servers", "fly"}, {"mcp-calls", "get"}, {"models", "fly"},
 		{"budgets", "get"}, {"budgets", "set"}, {"budgets", "set", "member:a", "month"}, {"budgets", "fly"},
 		{"members", "create", "-data", "{"}, {"members", "create", "-data", "{}", "a=b"}, {"members", "create", "novalue"},
 		{"members", "create", "-f", "/no/such/file"},
@@ -306,5 +317,20 @@ func TestDefaultEnv(t *testing.T) {
 	}
 	if (Env{}).get("X") != "" {
 		t.Error("nil lookup")
+	}
+}
+
+func TestToolsTable(t *testing.T) {
+	var out, notes strings.Builder
+	env := Env{Stdout: &out, Stderr: &notes}
+	if err := printTools(env, []byte(`{"tools":[{"name":"search","description":"Finds."}],"skipped":[{"name":"bad name","reason":"the name"}],"error":"no answer"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "search") || !strings.Contains(notes.String(), "bad name: the name") || !strings.Contains(notes.String(), "no answer") {
+		t.Errorf("%s\n%s", out.String(), notes.String())
+	}
+	notes.Reset()
+	if err := printTools(env, []byte(`{"tools":[]}`)); err != nil || !strings.Contains(notes.String(), "Not read yet") {
+		t.Errorf("%v %s", err, notes.String())
 	}
 }

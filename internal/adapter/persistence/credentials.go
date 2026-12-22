@@ -160,10 +160,12 @@ func (s *Store) ResealCredentials(ctx context.Context) (int, error) {
 		}
 		n += int(changed)
 	}
-	m, err := s.resealProxies(ctx)
-	n += m
-	if err != nil {
-		return n, err
+	for _, reseal := range []func(context.Context) (int, error){s.resealProxies, s.resealMCPServers} {
+		m, err := reseal(ctx)
+		n += m
+		if err != nil {
+			return n, err
+		}
 	}
 	alerts, err := s.db.List[alertEndpointPO](ctx, "SELECT * FROM alert_endpoints")
 	if err != nil {

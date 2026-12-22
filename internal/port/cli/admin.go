@@ -39,6 +39,12 @@ const adminUsage = `usage: weir admin <resource> <command> [flags]
   safety-policies                         list | get | create | update | delete, as above; test <id> text=<text>
                                           shows what a policy does with a text; assign one with
                                           safety_policy=<id> on an app or a route, null for none
+  mcp-servers                             list | get | create | update | delete, as above; enable <id> |
+                                          disable <id>; tools <id> | refresh <id>: what it offers;
+                                          grants <id> | grant <id> <app> <tool>... | revoke <id> <app>:
+                                          who may use it, "*" for all its tools
+  mcp-calls                               the calls of MCP tools; -query filters by application,
+                                          member, server and outcome
   budgets                                 list | get <subject> | set <subject> <window>=<usd>... | delete <subject>
   catalog                                 status | sync | get <model>: the synced models.dev and LiteLLM catalogs
   presets                                 the provider presets; models [<preset>] lists the built-in models
@@ -112,7 +118,7 @@ func Admin(ctx context.Context, args []string, env Env) error {
 		default:
 			return usageErr("weir admin presets [models [<preset>] | routes <provider> [<model>...]]")
 		}
-	case "status", "audit":
+	case "status", "audit", "mcp-calls":
 		method, path = http.MethodGet, base
 		if verb != "list" {
 			return usageErr("weir admin %s takes no command", resource)
@@ -153,6 +159,11 @@ func Admin(ctx context.Context, args []string, env Env) error {
 				return err
 			}
 			method, path = http.MethodPost, base+"/"+url.PathEscape(pos[0])+"/test"
+		}
+	case "mcp-servers":
+		method, path, payload, err = mcpServers(verb, base, pos, body)
+		if err != nil {
+			return err
 		}
 	case "apps", "members", "projects", "keys", "providers", "routes":
 		method, path, payload, err = crud(verb, base, pos, body)
@@ -315,6 +326,9 @@ func Admin(ctx context.Context, args []string, env Env) error {
 		_, err = fmt.Fprintln(env.Stdout, "deleted")
 		return err
 	}
+	if resource == "mcp-servers" && (verb == "tools" || verb == "refresh") && *format == formatTable {
+		return printTools(env, out)
+	}
 	return printOutput(env, *format, out)
 }
 
@@ -390,6 +404,43 @@ func crud(verb, base string, pos []string, body func([]string) ([]byte, error)) 
 	return "", "", nil, nil // a resource-specific verb
 }
 
+func mcpServers(verb, base string, pos []string, body func([]string) ([]byte, error)) (method, path string, payload []byte, err error) {
+	want := func(n int, usage string) error {
+		if len(pos) != n {
+			return usageErr("weir admin mcp-servers %s", usage)
+		}
+		path = base + "/" + url.PathEscape(pos[0])
+		return nil
+	}
+	switch verb {
+	case "enable", "disable":
+		err = want(1, verb+" <id>")
+		payload, _ = json.Marshal(map[string]bool{"enabled": verb == "enable"})
+		return http.MethodPatch, path, payload, err
+	case "tools":
+		err = want(1, "tools <id>")
+		return http.MethodGet, path + "/tools", nil, err
+	case "refresh":
+		err = want(1, "refresh <id>")
+		return http.MethodPost, path + "/refresh", nil, err
+	case "grants":
+		err = want(1, "grants <id>")
+		return http.MethodGet, path + "/grants", nil, err
+	case "grant":
+		if len(pos) < 3 {
+			return "", "", nil, usageErr(`weir admin mcp-servers grant <id> <app> <tool>...; "*" for all tools`)
+		}
+		payload, _ = json.Marshal(map[string][]string{"tools": pos[2:]})
+		return http.MethodPut, base + "/" + url.PathEscape(pos[0]) + "/grants/" + url.PathEscape(pos[1]), payload, nil
+	case "revoke":
+		if err = want(2, "revoke <id> <app>"); err != nil {
+			return "", "", nil, err
+		}
+		return http.MethodDelete, path + "/grants/" + url.PathEscape(pos[1]), nil, nil
+	}
+	return crud(verb, base, pos, body)
+}
+
 func budgets(verb, base string, pos []string, body func([]string) ([]byte, error)) (method, path string, payload []byte, err error) {
 	switch verb {
 	case "list":
@@ -432,7 +483,7 @@ func budgets(verb, base string, pos []string, body func([]string) ([]byte, error
 
 // stringFields are the fields whose values are strings even when they
 // look like numbers, such as price_rate=0.5.
-var stringFields = []string{"price_rate", "text"}
+var stringFields = []string{"price_rate", "text", "token"}
 
 // requestBody builds a JSON body from -data, -f or field=value pairs.
 func requestBody(data, file string, fields []string, stdin io.Reader) ([]byte, error) {

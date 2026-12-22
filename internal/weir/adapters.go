@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 	"uuid"
 
@@ -24,10 +25,12 @@ import (
 	"github.com/luminyra/weir/internal/adapter/alerts"
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	"github.com/luminyra/weir/internal/adapter/catalog/presets"
+	"github.com/luminyra/weir/internal/adapter/mcpclient"
 	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/adapter/ward"
+	appmcp "github.com/luminyra/weir/internal/application/mcp"
 	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/domain/alert"
 )
@@ -60,6 +63,10 @@ type verifier struct{ *ward.Verifier }
 
 // instance names this process to the leases it holds.
 type instance string
+
+// mcpCatalog keeps the tools of the MCP servers; its Catalog is nil when
+// the MCP gateway is off.
+type mcpCatalog struct{ *appmcp.Catalog }
 
 func registerAdapters(c *ioc.Container) {
 	c.Provide(func(c *ioc.Container) (*telemetry.Instruments, error) {
@@ -130,6 +137,24 @@ func registerAdapters(c *ioc.Container) {
 		cfg, ins := c.Need[*config.Config]().Usage, c.Need[*telemetry.Instruments]()
 		return persistence.NewUsageWriter(c.Need[*persistence.Store](), persistence.UsageWriterConfig{Buffer: cfg.Buffer, Batch: cfg.Batch, Interval: cfg.Interval,
 			Logger: c.Need[*slog.Logger](), TracerProvider: ins.TracerProvider()}), nil
+	})
+	c.Provide(func(c *ioc.Container) (mcpCatalog, error) {
+		cfg, ins, logger := c.Need[*config.Config]().MCP, c.Need[*telemetry.Instruments](), c.Need[*slog.Logger]()
+		if !cfg.Enabled {
+			return mcpCatalog{}, nil
+		}
+		client, err := mcpclient.New(mcpclient.Config{Version: c.Need[Options]().Version, MaxResultBytes: cfg.MaxResultBytes,
+			AllowPrivateNetworks: cfg.AllowPrivateNetworks,
+			Wrap: func(rt http.RoundTripper) http.RoundTripper {
+				return ins.HTTPTransport(rt, telemetry.WithRedactedPath())
+			}})
+		if err != nil {
+			return mcpCatalog{}, err
+		}
+		return mcpCatalog{appmcp.NewCatalog(appmcp.CatalogConfig{Client: client, TTL: cfg.ToolsTTL, Timeout: cfg.Timeout, Logger: logger})}, nil
+	})
+	c.Provide(func(c *ioc.Container) (*persistence.CallWriter, error) {
+		return persistence.NewCallWriter(c.Need[*persistence.Store](), c.Need[*slog.Logger]()), nil
 	})
 	c.Provide(func(c *ioc.Container) (*pricing.Prices, error) {
 		prices := pricing.New()

@@ -82,6 +82,17 @@ enabled = false
 # verdict on, "open" lets it pass.
 # on_failure = "closed"
 
+[mcp]
+# The MCP gateway at /mcp, for the tools of the MCP servers admins
+# register. It is off until enabled: no server is called.
+enabled = false
+# Servers on private networks, and plain HTTP to them.
+# allow_private_networks = false
+# timeout = "1m"
+# max_result_bytes = 8388608
+# tools_ttl = "5m"
+# log_retention = "720h"
+
 [log]
 level = "info"
 # format = "text"

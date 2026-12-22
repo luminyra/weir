@@ -1,7 +1,8 @@
 // Package gateway serves the model APIs that clients call: OpenAI Chat
 // Completions and Responses, Anthropic Messages and Gemini
 // generateContent, and passes OpenAI embeddings, rerank, decisions and
-// the audio APIs through. It authenticates the caller's key, resolves the model
+// the audio and image APIs through. It also offers the tools of MCP
+// servers. It authenticates the caller's key, resolves the model
 // to a route, reserves budget, picks a target, translates the request with
 // loom, fails over before the first response byte, and records usage and
 // cost.
@@ -92,7 +93,9 @@ type Options struct {
 	// request pass when the check fails, instead of refusing it.
 	Moderator          Moderator
 	ModerationFailOpen bool
-	Version            string
+	// MCP serves the tools of MCP servers at /mcp; nil serves none.
+	MCP     *MCPOptions
+	Version string
 
 	// MaxBodyBytes caps a request body. Zero means 32 MiB.
 	MaxBodyBytes int64
@@ -174,6 +177,7 @@ type Gateway struct {
 	queues   routeQueues
 	pacer    CredentialPacer
 	shared   sharedTokens
+	mcp      *mcpGateway
 
 	limitMu    sync.Mutex
 	limiters   map[string]*list.Element
@@ -312,6 +316,12 @@ func New(r *inference.Router, o Options) (*Gateway, error) {
 	} {
 		// The server span and its metrics take the pattern's route.
 		g.mux.HandleFunc(pattern, route(pattern, h))
+	}
+	if o.MCP != nil {
+		g.mcp = &mcpGateway{g: g, o: *o.MCP}
+		for _, method := range []string{"POST", "GET", "DELETE"} {
+			g.mux.HandleFunc(method+" /mcp", route(method+" /mcp", g.mcp.serve))
+		}
 	}
 	return g, nil
 }
@@ -455,10 +465,16 @@ func (g *Gateway) limit(ctx context.Context, k *access.Key) bool {
 	if rpm == 0 {
 		rpm = g.o.DefaultRPM
 	}
+	return g.admit(ctx, k.ID, rpm)
+}
+
+// admit admits one more use of id under a cap of rpm a minute; zero is no
+// cap.
+func (g *Gateway) admit(ctx context.Context, id string, rpm int) bool {
 	if rpm <= 0 {
 		return true
 	}
-	l, err := g.limiter(k.ID, rpm)
+	l, err := g.limiter(id, rpm)
 	if err != nil {
 		g.warnLimiter(err)
 		return false
@@ -466,7 +482,7 @@ func (g *Gateway) limit(ctx context.Context, k *access.Key) bool {
 	if l.local.Do(ctx, func(context.Context) error { return nil }) != nil {
 		return false
 	}
-	return l.shared == nil || l.shared.Allow(ctx, k.ID)
+	return l.shared == nil || l.shared.Allow(ctx, id)
 }
 
 func (g *Gateway) warnLimiter(err error) {

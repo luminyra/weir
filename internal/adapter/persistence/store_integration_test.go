@@ -5,6 +5,7 @@ package persistence_test
 import (
 	"encoding/json/jsontext"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -21,6 +22,7 @@ import (
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/audit"
+	"github.com/luminyra/weir/internal/domain/mcp"
 	"github.com/luminyra/weir/internal/domain/rewrite"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/spend"
@@ -242,14 +244,25 @@ func TestProvidersSealed(t *testing.T) {
 	// Rotation: a store with a new primary key opens the old value and
 	// seals it again.
 	old := make([]byte, 32)
+	tools := mcp.Server{Name: "docs", URL: "https://docs.example.com", Token: "t-old", Headers: map[string]string{"X-Team": "h-old"}}
+	if err := st.CreateMCPServer(ctx, &tools); err != nil {
+		t.Fatal(err)
+	}
+	var sealed, headers string
+	if err := db.Pool().QueryRowContext(ctx, "SELECT token, headers FROM mcp_servers").Scan(&sealed, &headers); err != nil || strings.Contains(sealed+headers, "old") || strings.Contains(headers, "X-Team") {
+		t.Errorf("MCP secrets stored as %q %q %v", sealed, headers, err)
+	}
 	next := make([]byte, 32)
 	next[0] = 1
 	ring, _ := safe.NewKeyring(safe.Key{ID: "2", Secret: next}, safe.Key{ID: "1", Secret: old})
 	ring = ring.WithScheme("wenc1")
 	st2 := persistence.New(db, ring)
 	n, err := st2.ResealCredentials(ctx)
-	if err != nil || n != 1 {
+	if err != nil || n != 2 {
 		t.Fatalf("reseal %d %v", n, err)
+	}
+	if s, err := st2.MCPServer(ctx, tools.ID); err != nil || s.Token != "t-old" || s.Headers["X-Team"] != "h-old" {
+		t.Errorf("MCP server after rotation %+v %v", s, err)
 	}
 	if n, _ := st2.ResealCredentials(ctx); n != 0 {
 		t.Errorf("resealed again: %d", n)

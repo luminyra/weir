@@ -24,17 +24,20 @@ import (
 
 	"github.com/luminyra/weir/internal/adapter/catalog"
 	"github.com/luminyra/weir/internal/adapter/catalog/presets"
+	"github.com/luminyra/weir/internal/adapter/mcpclient"
 	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/adapter/provider"
 	"github.com/luminyra/weir/internal/adapter/quota"
 	"github.com/luminyra/weir/internal/application/inference"
+	appmcp "github.com/luminyra/weir/internal/application/mcp"
 	"github.com/luminyra/weir/internal/compose"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/alert"
 	"github.com/luminyra/weir/internal/domain/app"
+	"github.com/luminyra/weir/internal/domain/mcp"
 	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/domain/usage"
 	"github.com/luminyra/weir/internal/port/admin"
@@ -111,12 +114,18 @@ func newHarness(t *testing.T, recorders ...gateway.Recorder) *harness {
 	}
 	t.Cleanup(func() { _ = tracker.Close() })
 	logger := slog.New(slog.DiscardHandler)
+	mcpClient, err := mcpclient.New(mcpclient.Config{Version: "test", MaxResultBytes: 1 << 20, AllowPrivateNetworks: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := appmcp.NewCatalog(appmcp.CatalogConfig{Client: mcpClient, Logger: logger})
 	wire := provider.NewWire()
 	router, err := inference.NewRouter(inference.Build(h.data(ctx), wire, clients), inference.RouterOptions{Prices: h.prices, Quota: quota.Reader{}, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}
-	options := gateway.Options{Keys: st, Wire: wire, CredentialSlots: st, CallerSlots: st, Budget: tracker, Logger: logger, KeyCacheTTL: time.Minute}
+	options := gateway.Options{Keys: st, Wire: wire, CredentialSlots: st, CallerSlots: st, Budget: tracker, Logger: logger, KeyCacheTTL: time.Minute,
+		MCP: &gateway.MCPOptions{Catalog: tools, Record: func(c mcp.Call) { _ = st.InsertMCPCalls(ctx, []mcp.Call{c}) }}}
 	if len(recorders) > 0 {
 		options.Recorder = recorders[0]
 	}
@@ -126,6 +135,9 @@ func newHarness(t *testing.T, recorders ...gateway.Recorder) *harness {
 	}
 	reload := func(ctx context.Context) error {
 		h.gw.Apply(inference.Build(h.data(ctx), wire, clients))
+		servers, _ := st.MCPServers(ctx)
+		grants, _ := st.MCPGrants(ctx)
+		tools.Apply(servers, grants)
 		return nil
 	}
 	h.cat = &catalog.Catalog{}
@@ -151,7 +163,7 @@ func newHarness(t *testing.T, recorders ...gateway.Recorder) *harness {
 		return reports, err
 	})
 	services := compose.NewServices(compose.Deps{Store: st, Wards: trustedWard{},
-		Reload: reload, Logger: logger, Tracker: tracker, Notifier: h.alerts, Prices: h.prices, Catalog: h.cat, Syncer: syncCatalog})
+		Reload: reload, Logger: logger, Tracker: tracker, Notifier: h.alerts, Prices: h.prices, Catalog: h.cat, Syncer: syncCatalog, MCP: tools})
 	services.Bind(h.gw, router.NewQuotaPoller(inference.QuotaOptions{}))
 	api := admin.New(admin.Options{Services: services.Admin(), Auth: h.gw})
 	mux := http.NewServeMux()

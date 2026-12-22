@@ -15,6 +15,7 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 - spending limits per application, key, member and project, by day, week, month or a rolling window, reserved before a request and settled at its real cost ([toll](https://github.com/luminyra/toll)), and requests and tokens per minute per key;
 - shared concurrency limits per application, member and key, with the rejecting scope shown in recent requests;
 - opt-in [content safety](#content-safety) policies per application or route that log, mask or block listed words, personal data and secrets in requests and answers, streamed ones included;
+- an opt-in [MCP gateway](#mcp-gateway): one Model Context Protocol endpoint with the tools of the MCP servers granted to an application, their credentials kept in weir, with allow lists, rate limits and a call log;
 - a usage log of every request with tokens, cost and latency, and Prometheus metrics;
 - an admin HTTP/JSON API, a command line and a [web console](#web-console), with weir's own members and admin keys or with [ward](https://github.com/luminyra/ward) signing members in.
 
@@ -100,7 +101,7 @@ The web console is a single-page application in [web/](web), built and deployed 
 
 Password login requires a same-origin HTTPS console and API. Each client address may try 20 logins a minute, and 6 for one name; an IPv6 client counts by its /64. There is no limit across clients, so failed logins from elsewhere never lock an admin out; at most two password checks run at once. Behind a reverse proxy, list it in `trusted_proxies` so that the limits count the client rather than the proxy. Changing one's own password allows 6 tries of the current one a minute. A secure HttpOnly cookie holds a random session identifier. Sessions last up to 12 hours, or 30 days with Remember enabled. Signing out revokes the current session. Resetting the password or editing the member invalidates previous sessions. Keep using scoped keys for model API calls.
 
-An admin key manages the whole gateway: an overview of the last 7, 30 or 90 days that opens with what needs attention and a flow of requests from applications through routes to the providers that served them, then charts of requests and failures, cost, cost by model and latency, usage by any dimension charted by day with the recent requests, providers and their credential pools, quotas, traffic and test requests, routes with their live status and traffic, capacity and routing events, the built-in models and your prices, members, keys, applications, projects, budgets, content policies, alert endpoints and the audit log. Any other member sees their own keys, budgets and usage, and makes keys for themselves unless they signed in with a key. The token stays in the tab's session storage unless you ask the console to remember it on that device.
+An admin key manages the whole gateway: an overview of the last 7, 30 or 90 days that opens with what needs attention and a flow of requests from applications through routes to the providers that served them, then charts of requests and failures, cost, cost by model and latency, usage by any dimension charted by day with the recent requests, providers and their credential pools, quotas, traffic and test requests, routes with their live status and traffic, capacity and routing events, the built-in models and your prices, members, keys, applications, projects, budgets, content policies, MCP servers with their grants and calls, alert endpoints and the audit log. Any other member sees their own keys, budgets and usage, and makes keys for themselves unless they signed in with a key. The token stays in the tab's session storage unless you ask the console to remember it on that device.
 
 For key and Ward login the console calls the [admin API](#admin-api) with the credential in the `Authorization` header. Settings without a form of their own are edited as JSON. `config.json` beside its `index.html` names the weir it calls, `{"server": "https://weir.example.com"}`; without it the console calls its own origin, as when one reverse proxy serves the console and weir's `/weir/v1/`. A console on another origin needs that origin in `admin.cors_origins`. [web/README.md](web/README.md) covers building, configuring and the headers to serve it with. It is in English and Chinese, follows the system's light or dark scheme unless you pick one from the user menu, has a search (Ctrl K or ⌘K) that jumps to any page, provider or route, and works with a keyboard and a screen reader. It is built from open-source parts: [shadcn/ui](https://ui.shadcn.com) components on [Base UI](https://base-ui.com) in a [shadcn-admin](https://github.com/satnaing/shadcn-admin) layout with its own palette from weir's cover and IBM Plex Sans, [TanStack](https://tanstack.com) Router, Query and Table, forms in react-hook-form and zod, text in i18next, and charts on [Recharts](https://recharts.org) with a color palette checked for color-vision deficiency in both schemes.
 
@@ -168,6 +169,11 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `safety.moderation.enabled` | `false` | let content policies ask a moderation endpoint about requests (see [Moderation endpoint](#moderation-endpoint)); when off nothing is sent and the other keys are not checked |
 | `safety.moderation.url`, `key`, `model`, `timeout` | OpenAI's, none, `omni-moderation-latest`, `5s` | the endpoint's whole URL, its bearer token, the model to name, and the time all calls about one request may take |
 | `safety.moderation.on_failure` | required when enabled | `closed` refuses a request the endpoint gives no verdict on, `open` lets it pass |
+| `mcp.enabled` | `false` | serve `/mcp` and let weir call the registered MCP servers (see [MCP gateway](#mcp-gateway)); when off none is called and the other keys are not checked |
+| `mcp.allow_private_networks` | `false` | let MCP servers lie on private, loopback and link-local addresses and use plain HTTP |
+| `mcp.timeout`, `mcp.max_result_bytes` | `1m`, `8 MiB` | time one tool call may take, at most `10m`, and the largest answer taken, at most 64 MiB, unless the server sets its own |
+| `mcp.tools_ttl` | `5m` | how long a server's list of tools is reused |
+| `mcp.log_retention` | `720h` | how long the log of tool calls is kept; `0` keeps it forever |
 | `proxy.check_interval` | `30s` | how often the instance holding the proxy check lease tests each pool proxy; at least `5s` (see [Proxies](#proxies)) |
 | `ward.issuer` | | ward's issuer URL; set, ward signs weir's members in (see [Members and ward](#members-and-ward)); empty runs weir standalone |
 | `ward.apps` | | the ward apps whose access tokens weir takes, the `aud` of the tokens |
@@ -561,6 +567,7 @@ The texts are sent after the policies' masks were applied. An error, a timeout, 
 - Reasoning that a provider signed is checked in requests and can block them, but is not masked, because the provider would refuse it.
 - Detectors read ASCII digits only. Regular words, spelled-out numbers and paraphrases pass. Policies reduce accidental leaks; they do not stop someone who wants to get around them.
 - A stream whose answer is checked is rebuilt from loom's neutral form even when the client and the provider speak the same API, so members only that vendor sends, log probabilities, and choices beyond the first are lost. When a mask changed an answer that is not streamed, its log probabilities are dropped.
+- Of the calls through the [MCP gateway](#mcp-gateway), the application's policy checks arguments and results; route policies and moderation do not apply.
 - Moderation covers requests only, and adds its latency to each.
 - The search report of an answer that is checked has no `raw`.
 
@@ -569,6 +576,48 @@ The texts are sent after the policies' masks were applied. An error, a timeout, 
 Non-streaming responses above 64 MiB fail with HTTP 502 and release the reservation. A stream without its protocol terminator records a stream error. Known usage is charged, with unresolved holds left for expiry. Members other than admins receive generic provider errors without provider account details.
 
 Token counting shares the key rate limit and has a ten-second upstream budget. Token counting asks the first available target whose provider counts natively (Anthropic `count_tokens`, Gemini `countTokens`, OpenAI `responses/input_tokens`), preferring the client's API and translating the request otherwise. Only when none can does weir estimate: four bytes a token, with each image or other base64 blob counted as 1,600 tokens instead of its size. `X-Weir-Token-Count: upstream` or `estimate` says which.
+
+## MCP gateway
+
+weir can offer the tools of several [Model Context Protocol](https://modelcontextprotocol.io/specification/2026-07-28) servers at one endpoint, `/mcp`. A client connects with its weir key and sees the tools an admin granted to the key's application; the servers' own credentials stay in weir. The gateway is off by default, and so is each server until it is turned on:
+
+```toml
+[mcp]
+enabled = true
+```
+
+```sh
+weir admin mcp-servers create name=docs url=https://mcp.example.com/mcp token="$DOCS_TOKEN"
+weir admin mcp-servers refresh docs                 # reads and shows its tools
+weir admin mcp-servers grant docs editor search read_page
+weir admin mcp-servers enable docs
+```
+
+An MCP client is configured with the URL `https://weir.example.com/mcp` and the header `Authorization: Bearer weir_...`. A reverse proxy in front of weir must pass `/mcp` on as well.
+
+**Protocol.** Clients speak Streamable HTTP in revision 2026-07-28, or 2025-11-25, 2025-06-18 or 2025-03-26 with a handshake; `GET` and `DELETE` answer 405, as weir keeps no sessions with clients. weir speaks 2026-07-28 with a server and falls back to the earlier three, holding a session per application when the server opens one. A request that a browser sends from another site's page gets 403.
+
+**Tools.** A tool is called `<server>__<tool>`, so a server's name, up to 32 lower-case letters, digits and hyphens, is part of its interface. A grant names the tools an application may use, or `*` alone for all, those the server adds later included. A tool that is not granted, or whose server is off, answers like one that does not exist. Changes take effect at the next request on every instance. weir reads a server's tools when somebody who may use it first connects, reads them again in the background after `mcp.tools_ttl`, and keeps the last ones while the server fails. It leaves out tools whose name or schema the protocol does not allow and shows why.
+
+**Limits.** Each call counts as one request against the key's requests per minute, and against the server's own `rpm`, which all keys share. A call ends after the server's `timeout_ms` and an answer larger than its `max_result_bytes` is refused; `mcp.timeout` and `mcp.max_result_bytes` are the defaults. A request to `/mcp` is at most 4 MiB. What goes wrong with a call comes back as an error result the model can read. It holds the server's own refusal when there is one, and never an address or a credential.
+
+**Outbound requests.** weir connects to a server only over HTTPS and only to public addresses, checked when it connects, so a name that resolves to a private, loopback or link-local address is refused. `mcp.allow_private_networks` lifts both rules for servers inside your network. Redirects are not followed and the environment's proxy is not used. The token and the headers are sealed in the database like provider credentials, and the API never shows them. Changing a server's URL to another host requires sending them again.
+
+**Content safety.** The application's [content policy](#content-safety) checks the arguments and the text and structured results of each call: it logs, masks or refuses them. The moderation endpoint is not asked.
+
+**Call log.** Each call is logged with its key, member, application, server, tool, outcome, sizes, duration, trace ID, client address and what the content policy found, and kept for `mcp.log_retention`. Arguments are not logged unless the server has `log_arguments`; then they are kept as the content policy left them, up to 16 KiB. Results are never logged. The outcomes are `ok`, `tool_error` (the tool ran and failed), `unknown_tool`, `invalid`, `rate_limited`, `content_blocked`, `upstream_error`, `timeout`, `canceled` and `error`.
+
+### Limitations of the MCP gateway
+
+- Tools only: no resources, prompts, completions, sampling, elicitation, tasks or change notifications. Clients learn of new tools when they list them again.
+- Embedded resources and resource links in a result are passed on as text that holds their JSON, and a structured result that is not an object as text.
+- A server is reached with one token or fixed headers for everybody; weir does not sign in with OAuth, and the server does not learn who called. The HTTP+SSE transport of revision 2024-11-05 and stdio servers are not supported.
+- Budgets, concurrency limits and the usage log cover model calls only.
+- weir does not check arguments against a tool's schema; the server does.
+- Descriptions and results come from the servers and reach the model as they are. Register servers you trust, and grant tools by name rather than `*` where you do not control what a server adds.
+- A client of an earlier revision can cancel a call only through the instance that runs it, and closing its connection does not cancel it.
+- Many model APIs limit a tool's name to 64 characters, the server's name included; weir does not shorten names.
+- The console lists the tools as the instance it reaches last read them.
 
 ## Cloud platforms
 
@@ -1030,6 +1079,10 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/models/unpriced` | GET: route targets whose models have no price |
 | `/admin/safety-policies`, `/admin/safety-policies/{id}` | GET, POST `{"name", "description", "disabled", "check_request", "check_response", "word_lists", "detectors", "moderation"}`; GET, PATCH, DELETE; both directions are checked unless set; a PATCH replaces `word_lists` and `detectors` whole (see [Content safety](#content-safety)) |
 | `/admin/safety-policies/{id}/test` POST | `{"text": "..."}` shows what the word lists and detectors do with a text: `blocked`, `text` and `findings`; it calls no moderation endpoint and records nothing |
+| `/admin/mcp-servers`, `/admin/mcp-servers/{id}` | GET, POST `{"name", "description", "url", "enabled", "token", "headers", "timeout_ms", "max_result_bytes", "rpm", "log_arguments"}`; GET, PATCH, DELETE; `enabled` is false unless set. A server shows `has_token` and `header_names`, never their values; a PATCH replaces `headers` whole (see [MCP gateway](#mcp-gateway)) |
+| `/admin/mcp-servers/{id}/tools`, `/admin/mcp-servers/{id}/refresh` | GET: the server's `tools` as this instance last read them, those `skipped` and why, `protocol_version`, `read_at` and `error`; POST to `refresh` reads them now, whether the server is enabled or not |
+| `/admin/mcp-servers/{id}/grants`, `/admin/mcp-servers/{id}/grants/{app}` | GET; PUT `{"tools": ["search"]}` or `["*"]` lets an application use the tools in place of those granted before, DELETE takes them away |
+| `/admin/mcp-calls` | GET `?application=&member=&server=&outcome=`: the log of tool calls, newest first |
 | `/admin/alerts`, `/admin/alerts/{id}` | GET, POST `{"name", "url", "format", "secret", "events", "enabled"}`; GET, PATCH, DELETE; `enabled` is false unless set, and a disabled endpoint is sent no alerts |
 | `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error`, whether the endpoint is enabled or not |
 | `/admin/budgets`, `/admin/budgets/{subject}` | GET with spending; PUT `{"limits": [...]}`, DELETE |
@@ -1055,9 +1108,9 @@ Provider credentials are write-only: the API shows `has_credential` and each cre
 ## Operating
 
 - Run several instances against one database for availability; each reloads on notifications and every `reload_interval`. Cooldowns, key request rates and alert deliveries are shared through the database, and catalog syncs, probing and quota reads are claimed there by one instance at a time. `session` stickiness needs no sharing; `auto` keeps sessions per instance unless `gateway.share_sessions` is on, so behind a load balancer without client affinity turn it on.
-- An hourly task creates the coming usage partitions, drops those past `usage.retention`, and sweeps expired cooldowns, rate counters and alert claims.
+- An hourly task creates the coming usage partitions, drops those past `usage.retention`, deletes tool calls past `mcp.log_retention`, and sweeps expired cooldowns, rate counters and alert claims.
 - Keep `internal.address` private; it serves `/metrics` (see [Observability](#observability)).
-- Rotate the sealing key by moving it to `secrets.previous` under its ID and setting a new `secrets.key` and `secrets.key_id`; weir seals every credential again at startup.
+- Rotate the sealing key by moving it to `secrets.previous` under its ID and setting a new `secrets.key` and `secrets.key_id`; weir seals every credential, the MCP servers' included, again at startup.
 - Upstream requests use the environment's proxy settings, a provider's own `proxy`, or a proxy of the pool, which one instance tests every `proxy.check_interval` (see [Proxies](#proxies)).
 
 ## Observability
@@ -1121,6 +1174,8 @@ Logs are JSON or text on standard error (`log.level`, `log.format`), with creden
 | `weir_tokens_total` | `provider`, `model`, `member`, `type` | tokens: `input`, `cache_read`, `cache_write`, `output`, `audio_input`, `audio_output`, `image_input`, `image_output` |
 | `weir_cost_usd_total` | `provider`, `model`, `member`, `project` | cost at provider prices, in dollars |
 | `weir_safety_findings_total` | `policy`, `rule`, `stage`, `action` | matches of [content policies](#content-safety) |
+| `weir_mcp_calls_total` | `server`, `tool`, `outcome` | calls of [MCP tools](#mcp-gateway); a tool that does not exist is `unknown` |
+| `weir_mcp_call_duration_seconds` | `server`, `outcome` | time a call of an MCP tool took, a histogram |
 | `weir_cooldowns_total` | `provider`, `model`, `credential`, `reason` | credentials and targets sent to cool down: `rate_limit`, `overload` (the whole target, no credential), `forbidden` |
 | `weir_targets_cooling` | `provider`, `reason` | targets and credentials cooling down now: `rate_limit` or `other` |
 | `weir_credential_disables_total` | `provider`, `credential` | credentials turned off because the provider refused them |
@@ -1148,10 +1203,10 @@ weir is a modular Go monolith over one PostgreSQL schema, laid out in hexagonal 
 
 | Package | Holds |
 | --- | --- |
-| `internal/domain/...` | aggregates and their rules: `access` (members, projects, keys, ward identities), `app` (applications and grants), `upstream` (providers, their endpoints, credentials, quotas), `routing`, `spend`, `safety`, `alert`, `audit`, `usage` |
-| `internal/application/...` | use cases, one package per capability, with the ports they need: `members`, `apps`, `providers`, `routes`, `budgets`, `safety` (which also applies the policies to text), `alerting`, `reports`, `identity`, and `inference`, which admits and charges a model call and routes it: the served snapshot, candidate targets and credentials, strategies and stickiness, cooldowns and outlier ejection, context windows, and the quota view and its poller |
-| `internal/port/...` | inbound adapters: `gateway` (the model APIs and their dialects, translated by its `translate` package over [loom](https://github.com/luminyra/loom), the upstream relay with failover on [lane](https://github.com/luminyra/lane)'s Forwarder, and probing), `admin` (the admin API, over the application services only) and `cli` |
-| `internal/adapter/...` | outbound adapters: `persistence` (cask over PostgreSQL), `provider` (endpoints, request shapes and credentials, with `cloud` for Vertex AI tokens, AWS signatures and Bedrock event streams), `quota`, `catalog`, `pricing`, `alerts`, `moderation` and `ward` (token verification, app checks and user events) |
+| `internal/domain/...` | aggregates and their rules: `access` (members, projects, keys, ward identities), `app` (applications and grants), `upstream` (providers, their endpoints, credentials, quotas), `routing`, `spend`, `safety`, `mcp`, `alert`, `audit`, `usage` |
+| `internal/application/...` | use cases, one package per capability, with the ports they need: `members`, `apps`, `providers`, `routes`, `budgets`, `safety` (which also applies the policies to text), `mcp` (with the catalog of the servers' tools), `alerting`, `reports`, `identity`, and `inference`, which admits and charges a model call and routes it: the served snapshot, candidate targets and credentials, strategies and stickiness, cooldowns and outlier ejection, context windows, and the quota view and its poller |
+| `internal/port/...` | inbound adapters: `gateway` (the model APIs and their dialects, translated by its `translate` package over [loom](https://github.com/luminyra/loom), the upstream relay with failover on [lane](https://github.com/luminyra/lane)'s Forwarder, probing, and the MCP endpoint on [dock](https://github.com/luminyra/dock)), `admin` (the admin API, over the application services only) and `cli` |
+| `internal/adapter/...` | outbound adapters: `persistence` (cask over PostgreSQL), `provider` (endpoints, request shapes and credentials, with `cloud` for Vertex AI tokens, AWS signatures and Bedrock event streams), `quota`, `catalog`, `pricing`, `alerts`, `moderation`, `mcpclient` (the client side of MCP) and `ward` (token verification, app checks and user events) |
 | `internal/compose` | the application services built over the adapters, for the composition root and the admin API's tests |
 | `internal/weir` | the composition root: an [ioc](https://github.com/luminyra/ioc) container of adapters, use cases and the process, run by [srv](https://github.com/luminyra/srv) |
 | `web` | the web console, a static site that calls the admin API; not part of the Go module's build |

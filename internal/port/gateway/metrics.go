@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/domain/mcp"
 	"github.com/luminyra/weir/internal/domain/safety"
 	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/domain/usage"
@@ -29,6 +30,8 @@ type Metrics struct {
 	cools    metric.Int64Counter
 	upErrors metric.Int64Counter
 	findings metric.Int64Counter
+	mcpCalls metric.Int64Counter
+	mcpTime  metric.Float64Histogram
 	disables metric.Int64Counter
 	credOffs metric.Int64Counter
 	meter    metric.Meter
@@ -79,6 +82,13 @@ func NewMetrics(mp metric.MeterProvider) (*Metrics, error) {
 		return nil, err
 	}
 	if out.findings, err = m.Int64Counter("weir.safety.findings", metric.WithUnit("{match}"), metric.WithDescription("Matches of content policies by policy, rule, stage and action.")); err != nil {
+		return nil, err
+	}
+	if out.mcpCalls, err = m.Int64Counter("weir.mcp.calls", metric.WithUnit("{call}"), metric.WithDescription("Calls of MCP tools by server, tool and outcome.")); err != nil {
+		return nil, err
+	}
+	if out.mcpTime, err = m.Float64Histogram("weir.mcp.call.duration", metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(latencyBuckets...),
+		metric.WithDescription("Time a call of an MCP tool took, by server and outcome.")); err != nil {
 		return nil, err
 	}
 	if out.cools, err = m.Int64Counter("weir.cooldowns", metric.WithUnit("{cooldown}"), metric.WithDescription("Targets or credentials sent to cool down, by provider, model, credential and reason.")); err != nil {
@@ -219,6 +229,20 @@ func (m *Metrics) safety(ctx context.Context, f safety.Finding) {
 	}
 	m.findings.Add(ctx, int64(f.Count), metric.WithAttributes(attribute.String("policy", f.Policy), attribute.String("rule", f.Rule),
 		attribute.String("stage", f.Stage), attribute.String("action", string(f.Action))))
+}
+
+// mcpCall records a call of an MCP tool. Names no server has are not
+// recorded: a client chooses them.
+func (m *Metrics) mcpCall(ctx context.Context, c mcp.Call) {
+	if m == nil {
+		return
+	}
+	server, tool := c.Server, c.Tool
+	if c.Outcome == mcp.OutcomeUnknownTool {
+		server, tool = cmp.Or(server, "unknown"), "unknown"
+	}
+	m.mcpCalls.Add(ctx, 1, metric.WithAttributes(attribute.String("server", server), attribute.String("tool", tool), attribute.String("outcome", c.Outcome)))
+	m.mcpTime.Record(ctx, float64(c.DurationMillis)/1000, metric.WithAttributes(attribute.String("server", server), attribute.String("outcome", c.Outcome)))
 }
 
 func (m *Metrics) upstreamError(ctx context.Context, c inference.Candidate, status int, kind string) {

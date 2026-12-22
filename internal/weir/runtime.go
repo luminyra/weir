@@ -23,6 +23,7 @@ import (
 	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/pricing"
 	"github.com/luminyra/weir/internal/application/inference"
+	appmcp "github.com/luminyra/weir/internal/application/mcp"
 	"github.com/luminyra/weir/internal/compose"
 	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/port/gateway"
@@ -45,6 +46,7 @@ type runtime struct {
 	tracer   trace.Tracer
 	counters *resil.SQLCounterStore
 	services *compose.Services
+	mcp      *appmcp.Catalog // nil when the MCP gateway is off
 	catalog  *catalog.Catalog
 	grok     grok.Flow // links and refreshes Grok subscriptions
 
@@ -137,6 +139,11 @@ func (a *runtime) reload(ctx context.Context) error {
 		a.logger.ErrorContext(ctx, "configuration not reloaded; the previous one stays", slog.Any("error", err))
 		return err
 	}
+	if err := a.loadMCP(ctx); err != nil {
+		a.lastError = err.Error()
+		a.logger.ErrorContext(ctx, "MCP servers not reloaded; the previous ones stay", slog.Any("error", err))
+		return err
+	}
 	cools, err := a.store.Cooldowns(ctx)
 	if err != nil {
 		a.logger.WarnContext(ctx, "cannot read shared cooldowns", slog.Any("error", err))
@@ -151,6 +158,23 @@ func (a *runtime) reload(ctx context.Context) error {
 	a.router.ApplyQuotas(quotas...)
 	a.lastError = ""
 	a.report(ctx, st)
+	return nil
+}
+
+// loadMCP applies the MCP servers and grants.
+func (a *runtime) loadMCP(ctx context.Context) error {
+	if a.mcp == nil {
+		return nil
+	}
+	servers, err := a.store.MCPServers(ctx)
+	if err != nil {
+		return err
+	}
+	grants, err := a.store.MCPGrants(ctx)
+	if err != nil {
+		return err
+	}
+	a.mcp.Apply(servers, grants)
 	return nil
 }
 
@@ -259,6 +283,11 @@ func (a *runtime) maintain(ctx context.Context) {
 		}
 		if len(dropped) > 0 {
 			a.logger.InfoContext(ctx, "old usage partitions dropped", slog.Any("partitions", dropped))
+		}
+	}
+	if keep := a.cfg.MCP.LogRetention; keep > 0 {
+		if _, err := a.store.SweepMCPCalls(ctx, time.Now().Add(-keep)); err != nil {
+			a.logger.ErrorContext(ctx, "cannot delete old MCP calls", slog.Any("error", err))
 		}
 	}
 	if _, err := a.store.SweepCooldowns(ctx); err != nil {

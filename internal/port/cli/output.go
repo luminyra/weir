@@ -57,6 +57,10 @@ var columns = map[string][]string{
 	"targets":   {"route", "provider", "model", "fallback"},
 	"endpoints": {"id", "name", "format", "url", "events", "enabled"},
 	"policies":  {"id", "name", "check_request", "check_response", "detectors", "moderation", "disabled"},
+	"servers":   {"id", "name", "url", "enabled", "has_token", "rpm", "log_arguments"},
+	"tools":     {"name", "title", "description"},
+	"grants":    {"application_id", "tools", "updated_at"},
+	"calls":     {"created_at", "application_id", "server", "tool", "outcome", "request_bytes", "result_bytes", "duration_ms", "trace_id"},
 	"presets":   {"name", "platform", "auth", "endpoints"},
 	"sources":   {"source", "models", "synced_at", "skipped", "added", "removed", "repriced", "error"},
 	"results":   {"dialect", "ok", "status", "latency_ms", "error"},
@@ -85,6 +89,35 @@ func printOutput(env Env, format string, data []byte) error {
 	var next string
 	if v, ok := obj["next"]; ok && json.Unmarshal(v, &next) == nil && next != "" {
 		_, _ = fmt.Fprintf(env.Stderr, "More: -after %s, or -all\n", next)
+	}
+	return nil
+}
+
+// printTools prints the tools of an MCP server as rows, and what else the
+// answer says of them to stderr.
+func printTools(env Env, data []byte) error {
+	var out struct {
+		Tools   []map[string]jsontext.Value `json:"tools"`
+		Skipped []struct {
+			Name   string `json:"name"`
+			Reason string `json:"reason"`
+		} `json:"skipped"`
+		ReadAt string `json:"read_at"`
+		Error  string `json:"error"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return printJSON(env.Stdout, data)
+	}
+	if err := printRows(env.Stdout, "tools", out.Tools); err != nil {
+		return err
+	}
+	for _, s := range out.Skipped {
+		_, _ = fmt.Fprintf(env.Stderr, "Left out: %s: %s\n", s.Name, s.Reason)
+	}
+	if out.Error != "" {
+		_, _ = fmt.Fprintf(env.Stderr, "The last read failed: %s\n", out.Error)
+	} else if out.ReadAt == "" {
+		_, _ = fmt.Fprintln(env.Stderr, "Not read yet: weir admin mcp-servers refresh <id>")
 	}
 	return nil
 }

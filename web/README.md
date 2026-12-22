@@ -28,7 +28,7 @@ The console is assembled from open-source parts rather than written from scratch
 { "server": "https://weir.example.com" }
 ```
 
-A server with a path, such as `https://example.com/gw/`, prefixes the API's paths. Without the file, or without `server`, the console calls its own origin: put the console and weir's `/weir/v1/` behind one reverse proxy and no CORS is involved. A console on another origin needs that origin in weir's `admin.cors_origins`:
+A server with a path, such as `https://example.com/gw/`, prefixes the API's paths. Without the file, or without `server`, the console calls its own origin: put the console and weir's `/weir/v1/` behind one reverse proxy (with `/mcp` too when MCP clients use the address the console shows) and no CORS is involved. A console on another origin needs that origin in weir's `admin.cors_origins`:
 
 ```toml
 [admin]

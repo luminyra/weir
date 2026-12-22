@@ -23,7 +23,7 @@ import { useWindowName } from "@/features/budgets/limits";
 import { api, type Quota, type UsageRow } from "@/lib/api";
 import { buildFlow, type NodeState } from "@/lib/flow";
 import { compactMoney, count, dayAfter, days, millis, money, percent, relative, shortDay, utcDay } from "@/lib/format";
-import { appsQuery, budgetsQuery, providersQuery, usageQuery } from "@/lib/queries";
+import { appsQuery, budgetsQuery, providersQuery, usageQuery, statusQuery } from "@/lib/queries";
 import { qk } from "@/lib/query-keys";
 import { fallback, fromOf } from "@/lib/range";
 import { byGroup } from "@/lib/series";
@@ -36,12 +36,6 @@ import { FlowView } from "./flow-view";
 import { GettingStarted } from "./getting-started";
 
 const page = getRouteApi("/admin/");
-
-interface Status {
-  routes: number;
-  problems: string[];
-  budgets: boolean;
-}
 
 interface RouteRow {
   route: string;
@@ -73,7 +67,7 @@ export function Overview() {
   const range = { from, to: dayAfter(to) };
   const xs = days(from, to);
   const [view, setView] = useState<"flow" | "table">("flow");
-  const status = useQuery({ queryKey: qk.status(), queryFn: () => api.get<Status>("/weir/v1/admin/status") });
+  const status = useQuery(statusQuery);
   const byDay = useQuery(usageQuery({ ...range, by: "day" }));
   const routeDays = useQuery(usageQuery({ ...range, by: "route", split: "day" }));
   const appRoute = useQuery(usageQuery({ ...range, by: "application", split: "route" }));

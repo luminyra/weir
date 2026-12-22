@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/luminyra/cask"
+	"github.com/luminyra/dock"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/seal/safe"
 
@@ -104,6 +105,8 @@ func TestServe(t *testing.T) {
 		"WEIR_ALERTS_ALLOW_PRIVATE_NETWORKS": "true",
 		"WEIR_LIFECYCLE_SHUTDOWN_TIMEOUT":    "10s",
 		"WEIR_PROBE_INTERVAL":                "50ms",
+		"WEIR_MCP_ENABLED":                   "true",
+		"WEIR_MCP_ALLOW_PRIVATE_NETWORKS":    "true",
 		"WEIR_PROBE_MIN_BACKOFF":             "100ms",
 		"WEIR_CATALOG_ALERT":                 "true",
 		"WEIR_QUOTA_INTERVAL":                "100ms",
@@ -217,6 +220,7 @@ func TestServe(t *testing.T) {
 	})
 
 	testConsoleLogin(t, public, adminKey, root)
+	testMCP(t, public, internal, adminKey, log)
 
 	// The console, deployed elsewhere, may call the admin API from its
 	// origin; other origins get no CORS headers.
@@ -514,6 +518,54 @@ func TestReplicaRevocationChecksAccessOnEveryRequest(t *testing.T) {
 	}
 	if code := status(); code != 401 {
 		t.Fatalf("first request after revocation returned %d", code)
+	}
+}
+
+// testMCP registers an MCP server and calls its tool through weir.
+func testMCP(t *testing.T, base, internal, key string, log *syncBuffer) {
+	t.Helper()
+	srv, err := dock.NewServer(dock.Options{Identity: dock.Static(dock.Principal{Subject: "weir"})})
+	if err == nil {
+		err = srv.Add(dock.NewTool("hello", dock.Spec{Input: dock.Object()}, func(context.Context, struct{}) (string, error) { return "hello from docs", nil }))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := httptest.NewServer(srv)
+	t.Cleanup(up.Close)
+	admin := base + "/weir/v1/admin/"
+	for _, c := range []struct{ method, path, body string }{
+		{"POST", "apps", `{"name":"agents"}`},
+		{"POST", "mcp-servers", `{"name":"docs","enabled":true,"token":"mcp-hidden","url":"` + up.URL + `/secret-path"}`},
+		{"PUT", "mcp-servers/docs/grants/agents", `{"tools":["*"]}`},
+	} {
+		if status, body := call(t, key, c.method, admin+c.path, c.body); status >= 300 {
+			t.Fatalf("%s %s: %d %s", c.method, c.path, status, body)
+		}
+	}
+	_, body := call(t, key, "POST", admin+"keys", `{"member":"root","application":"agents","name":"agent"}`)
+	var created struct {
+		Key string `json:"key"`
+	}
+	if err := json.Unmarshal([]byte(body), &created); err != nil {
+		t.Fatal(err)
+	}
+	status, body := call(t, created.Key, "POST", base+"/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"docs__hello","arguments":{}}}`)
+	if status != 200 || !strings.Contains(body, "hello from docs") {
+		t.Fatalf("MCP call: %d %s", status, body)
+	}
+	eventually(t, "the call to be logged", func() bool {
+		_, body := call(t, key, "GET", admin+"mcp-calls?outcome=ok", "")
+		return strings.Contains(body, `"tool":"hello"`) && strings.Contains(body, "trace_id")
+	})
+	if _, body := call(t, "", "GET", internal+"/metrics", ""); !strings.Contains(body, `weir_mcp_calls_total{`) || strings.Contains(body, "secret-path") {
+		t.Error("the call is not in the metrics, or the server's path is")
+	}
+	if _, body := call(t, key, "GET", admin+"status", ""); !strings.Contains(body, `"mcp":true`) {
+		t.Errorf("status %s", body)
+	}
+	if strings.Contains(log.String(), "mcp-hidden") {
+		t.Error("the log holds the server's token")
 	}
 }
 

@@ -22,6 +22,7 @@ import (
 	"github.com/luminyra/weir/internal/application/apps"
 	"github.com/luminyra/weir/internal/application/budgets"
 	"github.com/luminyra/weir/internal/application/changes"
+	"github.com/luminyra/weir/internal/application/mcp"
 	"github.com/luminyra/weir/internal/application/members"
 	"github.com/luminyra/weir/internal/application/providers"
 	"github.com/luminyra/weir/internal/application/reports"
@@ -63,6 +64,10 @@ type Deps struct {
 	Clients func(proxy string) (*http.Client, error)
 	// Moderation is set when the configuration has a moderation endpoint.
 	Moderation bool
+	// MCP keeps the tools of the MCP servers; nil when the MCP gateway is
+	// off. MCPPrivate lets the servers lie on private networks.
+	MCP        *mcp.Catalog
+	MCPPrivate bool
 	// Alerts configures the alert jobs and the catalog alert.
 	Alerts AlertSettings
 }
@@ -91,6 +96,7 @@ type Services struct {
 	Budgets     *budgets.Service
 	Alerts      *alerting.Endpoints
 	Safety      *safety.Policies
+	MCP         *mcp.Servers
 	Watch       *alerting.Watch
 	Reports     *reports.Service
 }
@@ -119,9 +125,10 @@ func NewServices(d Deps) *Services {
 	s.Budgets = &budgets.Service{Repo: st, Directory: s.Members, Changes: s.Changes, Layers: layers}
 	s.Alerts = &alerting.Endpoints{Repo: st, Sender: sender, Changes: s.Changes, Layers: layers}
 	s.Safety = &safety.Policies{Repo: st, Moderation: d.Moderation, Changes: s.Changes, Layers: layers}
+	s.MCP = &mcp.Servers{Repo: st, Directory: s.Members, Catalog: d.MCP, AllowPrivateNetworks: d.MCPPrivate, Changes: s.Changes, Layers: layers}
 	s.Watch = &alerting.Watch{Repo: st, Sender: sender, Levels: d.Alerts.Levels, Location: d.Alerts.Location,
 		KeyExpiryWarning: d.Alerts.KeyExpiryWarning, QuotaThreshold: d.Alerts.QuotaThreshold, Logger: d.Logger}
-	s.Reports = &reports.Service{Repo: st, Operations: st, Directory: s.Members, Budgets: d.Tracker != nil}
+	s.Reports = &reports.Service{Repo: st, Operations: st, Directory: s.Members, Budgets: d.Tracker != nil, MCP: d.MCP != nil}
 	if d.Tracker != nil {
 		s.Budgets.Tracker, s.Watch.Tracker = d.Tracker, d.Tracker
 	}
@@ -156,5 +163,5 @@ func (s *Services) Bind(gw *gateway.Gateway, quota providers.QuotaReader) *Servi
 // Admin returns the services the admin API calls.
 func (s *Services) Admin() admin.Services {
 	return admin.Services{AppCommands: s.AppCommands, AppQueries: s.AppQueries, Keys: s.Keys, Members: s.Members,
-		Providers: s.Providers, Routes: s.Routes, Budgets: s.Budgets, Alerts: s.Alerts, Safety: s.Safety, Reports: s.Reports}
+		Providers: s.Providers, Routes: s.Routes, Budgets: s.Budgets, Alerts: s.Alerts, Safety: s.Safety, MCP: s.MCP, Reports: s.Reports}
 }

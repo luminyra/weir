@@ -156,6 +156,7 @@ func geminiUpstream(w http.ResponseWriter, r *http.Request, body []byte) {
 type keyStore struct {
 	limits map[string][]budget.Limit
 	policy *uuid.UUID // the application's content policy
+	app    uuid.UUID
 	state  func() *inference.State
 	mu     sync.Mutex
 	keys   map[string]access.Key
@@ -186,7 +187,7 @@ func (s *keyStore) Access(ctx context.Context, id string) (Principal, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Principal{Key: &k, Member: m, Limits: s.limits, Application: app.Application{Allowed: []string{"*"}, SafetyPolicy: s.policy}}, nil
+	return Principal{Key: &k, Member: m, Limits: s.limits, Application: app.Application{ID: s.app, Allowed: []string{"*"}, SafetyPolicy: s.policy}}, nil
 }
 
 type recorder struct {
