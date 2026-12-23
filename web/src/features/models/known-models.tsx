@@ -79,7 +79,7 @@ export function KnownModels({ onOverride }: { onOverride: (m: Model) => void }) 
       cell: ({ row: { original: m } }) => (
         <div className="group/brand flex min-w-0 items-center gap-3">
           <BrandMark brand={brandOfModel(m.model) ?? brandOfPreset(m.preset)} name={m.model} size="md" tile className="group-hover/brand:scale-110" />
-          <div className="flex max-w-52 min-w-0 flex-col">
+          <div className="flex max-w-52 min-w-0 @max-3xl/table:max-w-40 flex-col">
           <Link to="/models/$name" params={{ name: m.model }} title={m.model} className="truncate font-medium text-link hover:underline">
             {m.model}
           </Link>
@@ -88,7 +88,7 @@ export function KnownModels({ onOverride }: { onOverride: (m: Model) => void }) 
         </div>
       ),
     }),
-    col.accessor("preset", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.provider")} />, cell: ({ getValue }) => <Labelled mark={<PresetMark preset={getValue()} size="xs" />} className="whitespace-nowrap">{getValue()}</Labelled> }),
+    col.accessor("preset", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.provider")} />, meta: { className: "@max-[52rem]/table:hidden" }, cell: ({ getValue }) => <Labelled mark={<PresetMark preset={getValue()} size="xs" />} className="whitespace-nowrap">{getValue()}</Labelled> }),
     col.accessor(sortPrice("input_tokens"), { id: "input", header: ({ column }) => <DataTableColumnHeader column={column} title={t("models.inputPerM")} />, meta: { align: "right" }, cell: ({ row }) => price(row.original, "input_tokens") }),
     col.accessor(sortPrice("output_tokens"), { id: "output", header: ({ column }) => <DataTableColumnHeader column={column} title={t("models.outputPerM")} />, meta: { align: "right" }, cell: ({ row }) => price(row.original, "output_tokens") }),
     col.accessor(sortPrice("cache_read_tokens"), {
@@ -97,7 +97,7 @@ export function KnownModels({ onOverride }: { onOverride: (m: Model) => void }) 
       meta: { align: "right", className: "max-2xl:hidden" },
       cell: ({ row }) => price(row.original, "cache_read_tokens"),
     }),
-    col.accessor((m) => m.info.context ?? 0, { id: "context", header: ({ column }) => <DataTableColumnHeader column={column} title={t("models.context")} />, meta: { align: "right" }, cell: ({ getValue }) => (getValue() ? tokens(getValue()) : "—") }),
+    col.accessor((m) => m.info.context ?? 0, { id: "context", header: ({ column }) => <DataTableColumnHeader column={column} title={t("models.context")} />, meta: { align: "right", className: "@max-[52rem]/table:hidden" }, cell: ({ getValue }) => (getValue() ? tokens(getValue()) : "—") }),
     col.display({
       id: "source",
       header: t("models.priceFrom"),
@@ -113,6 +113,7 @@ export function KnownModels({ onOverride }: { onOverride: (m: Model) => void }) 
     col.display({
       id: "routes",
       header: t("nav.pages.routes"),
+      meta: { className: "@max-[62rem]/table:hidden" },
       cell: ({ row: { original: m } }) =>
         m.routes?.length ? (
           <span className="flex max-w-36 flex-col gap-0.5">

@@ -1,13 +1,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import i18next from "i18next";
-import { FlaskConical, Pencil, Plus, Trash2, X } from "lucide-react";
+import { FlaskConical, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { type Control, useFieldArray, useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DataTableColumnHeader } from "@/components/data-table/column-header";
 import { DataTable } from "@/components/data-table/data-table";
 import { columns } from "@/components/data-table/features";
@@ -16,6 +15,7 @@ import { FormDialog } from "@/components/form-dialog";
 import { FormField } from "@/components/form-field";
 import { PageHeader } from "@/components/page-header";
 import { SelectDropdown } from "@/components/select-dropdown";
+import { RowMenu } from "@/components/row-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -56,10 +56,11 @@ export function Safety() {
         </span>
       ),
     }),
-    col.display({ id: "checks", header: t("safety.checks"), cell: ({ row: { original: p } }) => [p.check_request && t("safety.requests"), p.check_response && t("safety.responses")].filter(Boolean).join(", ") || t("common.none") }),
+    col.display({ id: "checks", header: t("safety.checks"), meta: { className: "@max-[52rem]/table:hidden" }, cell: ({ row: { original: p } }) => [p.check_request && t("safety.requests"), p.check_response && t("safety.responses")].filter(Boolean).join(", ") || t("common.none") }),
     col.display({
       id: "rules",
       header: t("safety.rules"),
+      meta: { className: "@max-[52rem]/table:hidden" },
       cell: ({ row: { original: p } }) => (
         <span className="flex max-w-96 flex-wrap gap-1.5">
           {p.word_lists.map((l) => (
@@ -88,7 +89,7 @@ export function Safety() {
     }),
     col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: p } }) => <EnabledToggle policy={p} /> }),
     col.display({
-      id: "buttons",
+      id: "actions",
       meta: { align: "right" },
       cell: ({ row: { original: p } }) => (
         <div className="flex items-center justify-end gap-1.5">
@@ -96,20 +97,7 @@ export function Safety() {
             <FlaskConical />
             {t("safety.try")}
           </Button>
-          <Button size="sm" variant="quiet" onClick={() => edit(p)}>
-            <Pencil />
-            {t("common.edit")}
-          </Button>
-          <ConfirmDialog
-            trigger={
-              <Button size="sm" variant="quietDanger">
-                <Trash2 />
-                {t("common.delete")}
-              </Button>
-            }
-            description={t("safety.deleteConfirm", { name: p.name })}
-            onConfirm={() => api.del(`${path}/${enc(p.id)}`)}
-          />
+          <RowMenu name={p.name} onEdit={() => edit(p)} danger={{ label: t("common.delete"), icon: <Trash2 />, confirm: t("safety.deleteConfirm", { name: p.name }), onSelect: () => api.del(`${path}/${enc(p.id)}`) }} />
         </div>
       ),
     }),

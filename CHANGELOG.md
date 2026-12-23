@@ -6,10 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The console has the ticket look of ward's console, from `ticket.css` of `@luminyra/theme`: the way around it on a blue field, the page on a white sheet torn along the perforation, and tickets for the overview, the figures, providers, routes, models, applications and your account. The sign-in page is the same ticket, with weir's drawing on its stub. Pages, fields and permissions are the same.
+- Tables fit their page from 1024 pixels up: a narrow one leaves out its lesser columns, which the row's own page or its editor shows, and a row's actions are one edit button and a menu on every list.
+
 ### Fixed
 
 - Dates and times follow the console's language when it is changed, without a reload; some stayed in English.
-- Screen readers get names for the date pickers and the lists of choices.
+- The edge of the sidebar lines up with the page.
+- Loading placeholders show again.
+- Screen readers get one main landmark, names for the folded sidebar's links, the date pickers, the lists of choices and the action columns, and the confirming button and field errors are legible in both schemes.
 
 ## [0.29.0] - 2026-12-23
 

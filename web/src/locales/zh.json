@@ -88,6 +88,7 @@
     "saved": "我已保存"
   },
   "table": {
+    "actions": "操作",
     "pageOf": "第 {{page}} / {{pages}} 页",
     "pageOfMore": "第 {{page}} / {{pages}}+ 页",
     "previous": "上一页",
@@ -178,7 +179,6 @@
     "expired": "登录已失效，请重新登录。",
     "withWard": "使用 ward 登录",
     "wardHint": "使用团队的 ward 账号登录。你能看到什么由 ward 中的角色决定。",
-    "or": "或",
     "wardFailed": "在 ward 登录失败：{{reason}}"
   },
   "notFound": {

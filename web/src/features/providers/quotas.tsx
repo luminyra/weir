@@ -9,7 +9,7 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/componen
 import { Meter, MeterLabel } from "@/components/ui/meter";
 import { Spinner } from "@/components/ui/spinner";
 import { api, type Quota } from "@/lib/api";
-import { relative } from "@/lib/format";
+import { amount, relative } from "@/lib/format";
 
 // Quotas is what the provider says is left of each credential's
 // allowance.
@@ -51,10 +51,10 @@ export function Quotas({ name, path, quotas }: { name: string; path: string; quo
               {q.balance !== undefined && (
                 <span className="flex flex-wrap items-center gap-2 text-sm tabular-nums">
                   <span className={q.low_balance !== undefined && q.balance < q.low_balance ? "text-destructive" : undefined}>
-                    {t("providers.balance", { value: `${q.balance.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${q.currency ?? ""}`.trim() })}
+                    {t("providers.balance", { value: `${amount(q.balance, 2)} ${q.currency ?? ""}`.trim() })}
                   </span>
                   {q.estimated && <Badge variant="outline">{t("providers.estimated")}</Badge>}
-                  {q.low_balance !== undefined && <span className="text-xs text-muted-foreground">{t("providers.lowMark", { value: q.low_balance.toLocaleString() })}</span>}
+                  {q.low_balance !== undefined && <span className="text-xs text-muted-foreground">{t("providers.lowMark", { value: amount(q.low_balance) })}</span>}
                 </span>
               )}
               {q.rests_until && <span className="text-xs text-destructive">{t("providers.restsUntil", { when: relative(q.rests_until) })}</span>}

@@ -1,10 +1,10 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Pencil, Plus, Power, Trash2 } from "lucide-react";
+import { Plus, Power, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
-import { ConfirmDialog } from "@/components/confirm-dialog";
+import { AppMark } from "@/components/app-mark";
 import { DataTableColumnHeader } from "@/components/data-table/column-header";
 import { DataTable } from "@/components/data-table/data-table";
 import { columns } from "@/components/data-table/features";
@@ -50,18 +50,23 @@ function Apps() {
 
   const col = columns<Application>();
   const cols = col.columns([
-    col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.name")} />, cell: ({ row: { original: a } }) => <Link to="/applications/$id" params={{ id: a.id }} className="font-medium whitespace-nowrap text-link hover:underline">{a.name}</Link> }),
+    col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.name")} />, cell: ({ row: { original: a } }) => (
+      <span className="flex min-w-0 items-center gap-3">
+        <AppMark app={a} />
+        <Link to="/applications/$id" params={{ id: a.id }} className="text-link truncate font-medium">{a.name}</Link>
+      </span>
+    ) }),
     col.accessor((a) => a.allowed.join(", "), { id: "models", header: t("applications.models"), meta: { className: "min-w-40" }, cell: ({ row: { original: a } }) => <span>{a.allowed.includes("*") ? t("applications.all") : a.allowed.join(", ") || <span className="text-muted-foreground">{t("common.none")}</span>}</span> }),
     col.accessor(
       (a) => {
         const ids = a.allowed_providers ?? ["*"];
         return ids.includes("*") ? t("applications.all") : ids.map((id) => providerNames.get(id) ?? id).join(", ") || t("common.none");
       },
-      { id: "providers", header: t("nav.pages.providers"), meta: { className: "min-w-40" } },
+      { id: "providers", header: t("nav.pages.providers"), meta: { className: "min-w-40 @max-[52rem]/table:hidden" } },
     ),
-    col.accessor((a) => a.max_concurrency ?? 0, { id: "concurrency", header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.concurrency")} />, cell: ({ getValue }) => getValue() || t("applications.unlimited") }),
+    col.accessor((a) => a.max_concurrency ?? 0, { id: "concurrency", header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.concurrency")} />, meta: { className: "@max-[62rem]/table:hidden" }, cell: ({ getValue }) => getValue() || t("applications.unlimited") }),
     col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: a } }) => (a.disabled ? <Badge variant="destructive">{t("members.disabled")}</Badge> : <Badge variant="success">{t("members.active")}</Badge>) }),
-    col.accessor("created_at", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.created")} />, sortFn: "datetime", cell: ({ getValue }) => <When value={getValue()} ago /> }),
+    col.accessor("created_at", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.created")} />, meta: { className: "@max-3xl/table:hidden" }, sortFn: "datetime", cell: ({ getValue }) => <When value={getValue()} ago /> }),
     col.display({
       id: "actions",
       meta: { align: "right" },
@@ -107,28 +112,13 @@ function Projects() {
         {p.description && <span className="block text-xs text-muted-foreground">{p.description}</span>}
       </>
     ) }),
-    ...((projects.data ?? []).some((p) => p.ward_organization_id) ? [col.accessor((p) => p.ward_organization_id ?? "", { id: "organization", header: t("applications.wardOrganization"), cell: ({ getValue }) => <code className="font-mono text-xs text-muted-foreground">{getValue() || "—"}</code> })] : []),
+    ...((projects.data ?? []).some((p) => p.ward_organization_id) ? [col.accessor((p) => p.ward_organization_id ?? "", { id: "organization", header: t("applications.wardOrganization"), meta: { className: "@max-3xl/table:hidden" }, cell: ({ getValue }) => <code className="font-mono text-xs text-muted-foreground">{getValue() || "—"}</code> })] : []),
     col.accessor("created_at", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.created")} />, sortFn: "datetime", cell: ({ getValue }) => <When value={getValue()} ago /> }),
     col.display({
       id: "actions",
       meta: { align: "right" },
       cell: ({ row: { original: p } }) => (
-        <div className="flex justify-end gap-1">
-        <Button size="sm" variant="quiet" onClick={() => setEditing(p)}>
-          <Pencil />
-          {t("common.edit")}
-        </Button>
-        <ConfirmDialog
-          trigger={
-            <Button size="sm" variant="quietDanger">
-              <Trash2 />
-              {t("common.delete")}
-            </Button>
-          }
-          description={t("applications.deleteProject", { name: p.name })}
-          onConfirm={() => api.del(`/weir/v1/admin/projects/${enc(p.id)}`)}
-        />
-        </div>
+        <RowMenu name={p.name} onEdit={() => setEditing(p)} danger={{ label: t("common.delete"), icon: <Trash2 />, confirm: t("applications.deleteProject", { name: p.name }), onSelect: () => api.del(`/weir/v1/admin/projects/${enc(p.id)}`) }} />
       ),
     }),
   ]);

@@ -68,7 +68,7 @@ export function TrafficCell({ requests, errors, daily }: { requests: number; err
   return (
     <span className="inline-flex items-center justify-end gap-3">
       {/* The same three slots with no traffic, so the counts line up. */}
-      <span className="inline-block w-[72px] max-md:hidden">
+      <span className="inline-block w-[72px] max-md:hidden @max-3xl/table:hidden">
         <Sparkline values={daily} stroke={bad ? "var(--destructive)" : "var(--flow)"} width={72} height={20} />
       </span>
       <span className={requests ? "min-w-12 tabular-nums" : "min-w-12 text-muted-foreground tabular-nums"}>{count(requests)}</span>

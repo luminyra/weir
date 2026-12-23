@@ -87,11 +87,11 @@ export function Keys() {
       ) }),
     col.accessor("id", { header: "ID", enableSorting: false, meta: { className: "hidden" }, cell: ({ getValue }) => <code className="font-mono text-xs text-muted-foreground">{getValue()}</code> }),
     col.accessor((k) => memberName(k.member_id), { id: "member", header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.member")} />, meta: { className: "max-md:hidden" }, cell: ({ getValue }) => <Clip max="max-w-28">{getValue()}</Clip> }),
-    col.accessor((k) => appName(k.application_id), { id: "application", header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.application")} />, meta: { className: "max-md:hidden" }, cell: ({ getValue }) => <Clip max="max-w-28">{getValue()}</Clip> }),
+    col.accessor((k) => appName(k.application_id), { id: "application", header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.application")} />, meta: { className: "max-md:hidden @max-3xl/table:hidden" }, cell: ({ getValue }) => <Clip max="max-w-28">{getValue()}</Clip> }),
     col.accessor(scope, {
       id: "scope",
       header: t("keys.scope"),
-      meta: { className: "min-w-32 max-xl:hidden" },
+      meta: { className: "min-w-32 @max-[66rem]/table:hidden" },
       cell: ({ row: { original: k }, getValue }) => (
         <span className="flex flex-wrap items-center gap-1">
           {k.admin && <Badge variant="outline">{t("keys.admin")}</Badge>}
@@ -103,13 +103,13 @@ export function Keys() {
     }),
     col.display({
       id: "concurrency",
-      meta: { className: "max-xl:hidden" },
+      meta: { className: "@max-[72rem]/table:hidden" },
       header: t("common.concurrency"),
       cell: ({ row: { original: k } }) => <InlineNumber zero={t("common.unlimited")} label={t("common.concurrencyLimit")} value={k.max_concurrency} save={(max_concurrency) => patch.mutateAsync({ k, body: { max_concurrency } })} />,
     }),
     col.accessor((k) => k.last_used_at ?? "", {
       id: "lastUsed",
-      meta: { className: "max-sm:hidden" },
+      meta: { className: "max-sm:hidden @max-3xl/table:hidden" },
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("keys.lastUsed")} />,
       cell: ({ getValue }) => <span className="whitespace-nowrap text-muted-foreground">{getValue() ? relative(getValue()) : t("keys.never")}</span>,
     }),

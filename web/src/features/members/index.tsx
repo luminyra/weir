@@ -21,7 +21,7 @@ import { FormField } from "@/components/form-field";
 import { InlineNumber } from "@/components/inline-number";
 import { PageHeader } from "@/components/page-header";
 import { SelectDropdown } from "@/components/select-dropdown";
-import { When } from "@/components/when";
+import { Clip, When } from "@/components/when";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -65,7 +65,7 @@ export function Members() {
         </>
       ),
     }),
-    col.accessor((m) => m.email ?? "", { id: "email", meta: { className: "max-sm:hidden" }, header: ({ column }) => <DataTableColumnHeader column={column} title={t("members.email")} />, cell: ({ getValue }) => <span className="text-muted-foreground">{getValue() || "—"}</span> }),
+    col.accessor((m) => m.email ?? "", { id: "email", meta: { className: "w-[26%] max-w-0 max-sm:hidden @max-xl/table:hidden" }, header: ({ column }) => <DataTableColumnHeader column={column} title={t("members.email")} />, cell: ({ getValue }) => <Clip max="" className="text-muted-foreground">{getValue() || "—"}</Clip> }),
     col.accessor("role", {
       meta: { className: "max-md:hidden" },
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("members.role")} />,
@@ -74,11 +74,11 @@ export function Members() {
     col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: m } }) => (m.disabled ? <Badge variant="destructive">{t("members.disabled")}</Badge> : <Badge variant="success">{t("members.active")}</Badge>) }),
     col.display({
       id: "concurrency",
-      meta: { className: "max-lg:hidden" },
+      meta: { className: "max-lg:hidden @max-[52rem]/table:hidden" },
       header: t("common.concurrency"),
       cell: ({ row: { original: m } }) => <InlineNumber zero={t("common.unlimited")} label={t("common.concurrencyLimit")} value={m.max_concurrency} save={(max_concurrency) => patch.mutateAsync({ m, body: { max_concurrency } })} />,
     }),
-    col.accessor("created_at", { meta: { className: "max-lg:hidden" }, header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.created")} />, sortFn: "datetime", cell: ({ getValue }) => <When value={getValue()} ago /> }),
+    col.accessor("created_at", { meta: { className: "max-lg:hidden @max-3xl/table:hidden" }, header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.created")} />, sortFn: "datetime", cell: ({ getValue }) => <When value={getValue()} ago /> }),
     col.display({
       id: "actions",
       header: () => <span className="sr-only">{t("common.actions")}</span>,

@@ -35,8 +35,8 @@ export function Routes() {
         </Link>
       ),
     }),
-    col.accessor("kind", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("routes.kind")} />, cell: ({ getValue }) => <span className="text-muted-foreground">{getValue()}</span> }),
-    col.accessor("strategy", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("routes.strategy")} />, cell: ({ getValue }) => <span>{getValue()}</span> }),
+    col.accessor("kind", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("routes.kind")} />, meta: { className: "@max-3xl/table:hidden" }, cell: ({ getValue }) => <span className="text-muted-foreground">{getValue()}</span> }),
+    col.accessor("strategy", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("routes.strategy")} />, meta: { className: "@max-[52rem]/table:hidden" }, cell: ({ getValue }) => <span>{getValue()}</span> }),
     col.accessor((r) => r.targets.map(describe).join(", "), {
       id: "targets",
       header: t("routes.targets"),

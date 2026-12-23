@@ -39,7 +39,7 @@ export function InlineNumber({ value = 0, save, label, max = 2147483647, zero }:
         if (draft === "" || !Number.isInteger(n) || n < 0 || n > max) setDraft(String(value));
         else if (n !== value) saving.mutate(n);
       }}
-      className="h-8 w-[4.5rem] max-sm:w-24 max-sm:text-sm border-transparent bg-transparent px-2 tabular-nums shadow-none! [appearance:textfield] placeholder:text-muted-foreground hover:border-input focus-visible:border-ring focus-visible:bg-card dark:bg-transparent [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+      className="h-8 w-[4.5rem] placeholder-shown:w-[5.5rem] max-sm:w-24 max-sm:text-sm border-transparent bg-transparent px-2 tabular-nums shadow-none! [appearance:textfield] placeholder:text-muted-foreground hover:border-input focus-visible:border-ring focus-visible:bg-card dark:bg-transparent [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
     />
   );
 }

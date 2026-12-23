@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { Activity, CircleAlert, CircleCheck, CircleDollarSign, Timer, TriangleAlert, Waypoints } from "lucide-react";
+import { Activity, CircleAlert, CircleCheck, CircleDollarSign, type LucideIcon, Timer, TriangleAlert, Waypoints } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -11,12 +11,11 @@ import { DataTableColumnHeader } from "@/components/data-table/column-header";
 import { DataTable } from "@/components/data-table/data-table";
 import { columns } from "@/components/data-table/features";
 import { ErrorAlert } from "@/components/error-alert";
-import { PageHeader } from "@/components/page-header";
-import { chartHeight, Figure, Figures, Section } from "@/components/section";
+import { RangeSelect } from "@/components/layout/top-bar";
+import { chartHeight, FigureValue, Section } from "@/components/section";
 import { Segmented } from "@/components/segmented";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { Meter, MeterLabel } from "@/components/ui/meter";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useWindowName } from "@/features/budgets/limits";
@@ -56,7 +55,8 @@ function unusual(values: number[]): number {
 }
 
 // Overview answers, for the range in the top bar: is traffic flowing,
-// what does it cost, and what is broken.
+// what does it cost, and what is broken. The ticket of weir's own on top
+// holds the four headline numbers.
 export function Overview() {
   const { t } = useTranslation();
   const windowName = useWindowName();
@@ -146,12 +146,12 @@ export function Overview() {
     col.accessor("route", {
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.route")} />,
       cell: ({ row }) => (
-        <Link to="/routes/$name" params={{ name: row.original.route }} className="font-medium whitespace-nowrap hover:underline">
+        <Link to="/routes/$name" params={{ name: row.original.route }} title={row.original.route} className="block max-w-56 truncate font-medium hover:underline @max-md/table:max-w-24">
           {row.original.route || t("overview.unrouted")}
         </Link>
       ),
     }),
-    col.display({ id: "trend", header: () => <span className="sr-only">{t("overview.trend")}</span>, cell: ({ row }) => <Sparkline values={row.original.daily} stroke="var(--flow)" width={88} />, meta: { className: "max-sm:hidden" } }),
+    col.display({ id: "trend", header: () => <span className="sr-only">{t("overview.trend")}</span>, cell: ({ row }) => <Sparkline values={row.original.daily} stroke="var(--flow)" width={88} />, meta: { className: "max-sm:hidden @max-3xl/table:hidden" } }),
     col.accessor("requests", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.requests")} />, cell: ({ getValue }) => count(getValue()), meta: { align: "right" } }),
     col.accessor((r) => (r.requests ? r.errors / r.requests : 0), {
       id: "errorRate",
@@ -163,9 +163,43 @@ export function Overview() {
   ]);
 
   const failedShare = total ? errors / total : 0;
+  const figures: { icon: LucideIcon; label: string; value: string; tone?: "alert"; sub: string }[] = [
+    { icon: Activity, label: t("common.requests"), value: count(total), sub: t("overview.onDay", { value: count(last?.requests ?? 0), day: to === today ? t("overview.todayName") : shortDay(to) }) },
+    { icon: CircleDollarSign, label: t("common.cost"), value: money(byDay.data?.total_cost ?? "0"), sub: t("overview.onDay", { value: money(last?.cost ?? "0"), day: to === today ? t("overview.todayName") : shortDay(to) }) },
+    { icon: TriangleAlert, label: t("overview.failedFigure"), value: percent(errors, total), tone: failedShare >= 0.05 ? "alert" : undefined, sub: t("overview.failed", { count: errors, value: count(errors) }) },
+    { icon: Timer, label: t("overview.medianDuration"), value: millis(latency), sub: t("overview.medianDurationNote") },
+  ];
   return (
     <>
-      <PageHeader title={t("nav.pages.overview")} description={t("overview.range", { from: shortDay(from), to: shortDay(to) })} />
+      <title>{`${t("nav.pages.overview")} · weir`}</title>
+      <section className="ticket mb-6 grid overflow-hidden rounded-3xl bg-ticket [--notch:12px] [--art:17rem] [--stub:calc(100%-var(--art))] max-lg:mask-none lg:grid-cols-[1fr_var(--art)] xl:[--art:24rem]">
+        <div className="flex min-w-0 flex-col p-5 sm:p-8 xl:p-10">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0">
+              <h1 className="text-title">{t("nav.pages.overview")}</h1>
+              <p className="mt-1 text-muted-foreground">{t("overview.range", { from: shortDay(from), to: shortDay(to) })}</p>
+            </div>
+            <RangeSelect />
+          </div>
+          <dl className="mt-8 grid flex-1 grid-cols-2 content-end gap-x-6 sm:gap-x-10">
+            {figures.map((f) => (
+              <div key={f.label} className="flex min-w-0 flex-col border-t border-ticket-line pt-3 pb-4">
+                <dt className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <f.icon className="size-4 shrink-0 max-sm:hidden" aria-hidden="true" />
+                  <span className="truncate">{f.label}</span>
+                </dt>
+                <dd className="flex min-w-0 flex-col">
+                  {loadingDays ? <Skeleton className="mt-1 h-9 w-28 bg-ticket-line/60" /> : <FigureValue value={f.value} tone={f.tone} className="mt-1" />}
+                  <span className="mt-0.5 line-clamp-2 min-h-4 text-xs text-muted-foreground tabular-nums">{f.sub}</span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+        <div className="drawing hidden items-center border-l-2 border-dashed border-background lg:grid">
+          <img src={`${import.meta.env.BASE_URL}cover.webp`} alt="" width={640} height={480} className="w-full" />
+        </div>
+      </section>
       <ErrorAlert error={status.error ?? byDay.error ?? appRoute.error ?? routeProvider.error} className="mb-4" />
       <GettingStarted requests={total} />
 
@@ -201,13 +235,6 @@ export function Overview() {
           </AlertDescription>
         </Alert>
       )}
-
-      <Figures className="mb-6">
-          <Figure icon={Activity} loading={loadingDays} label={t("common.requests")} value={count(total)} sub={t("overview.onDay", { value: count(last?.requests ?? 0), day: to === today ? t("overview.todayName") : shortDay(to) })} />
-          <Figure icon={CircleDollarSign} loading={loadingDays} label={t("common.cost")} value={money(byDay.data?.total_cost ?? "0")} sub={t("overview.onDay", { value: money(last?.cost ?? "0"), day: to === today ? t("overview.todayName") : shortDay(to) })} />
-          <Figure icon={TriangleAlert} loading={loadingDays} label={t("overview.failedFigure")} value={percent(errors, total)} tone={failedShare >= 0.05 ? "alert" : undefined} sub={t("overview.failed", { count: errors, value: count(errors) })} />
-          <Figure icon={Timer} loading={loadingDays} label={t("overview.medianDuration")} value={millis(latency)} sub={t("overview.medianDurationNote")} />
-      </Figures>
 
       <Section
         title={t("overview.flow.title")}
@@ -320,14 +347,7 @@ export function Overview() {
 
       <Section className="mt-6" title={t("overview.budgetsAndAllowances")} description={t("overview.budgetsNote")}>
         {tight.length === 0 && quotaLow.length === 0 ? (
-          <Empty className="py-6">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <CircleCheck />
-              </EmptyMedia>
-              <EmptyDescription>{t("overview.allRoom")}</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <EmptyState icon={CircleCheck} className="py-6">{t("overview.allRoom")}</EmptyState>
         ) : (
           <ul className="grid gap-x-8 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
             {tight.slice(0, 6).map(({ b, l, used, max }) => (

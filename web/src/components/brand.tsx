@@ -12,8 +12,8 @@ import { brandOfModel, brandOfPreset, dimInDark, monochrome } from "@/lib/brands
 const marks = import.meta.glob<string>("../assets/brands/*.svg", { eager: true, query: "?url", import: "default" });
 const url = (brand: string) => marks[`../assets/brands/${brand}.svg`];
 
-const sizes = { xs: "size-3.5", sm: "size-4", md: "size-5", lg: "size-7" } as const;
-const tiles = { xs: "size-5 rounded-md", sm: "size-6 rounded-md", md: "size-8 rounded-lg", lg: "size-11 rounded-xl" } as const;
+const sizes = { xs: "size-3.5", sm: "size-4", md: "size-5", lg: "size-7", xl: "size-16" } as const;
+const tiles = { xs: "size-5 rounded-md", sm: "size-6 rounded-md", md: "size-8 rounded-lg", lg: "size-11 rounded-xl", xl: "size-24 rounded-2xl" } as const;
 
 export type BrandSize = keyof typeof sizes;
 
@@ -26,7 +26,7 @@ export function BrandMark({ brand, name, size = "sm", tile, className }: { brand
   const mark = src ? (
     <img src={src} alt="" aria-hidden="true" draggable={false} className={cn("shrink-0 select-none", sizes[size], monochrome.has(brand!) && "dark:invert dark:hue-rotate-180", !tile && dimInDark.has(brand!) && "dark:rounded-[30%] dark:bg-white/85 dark:p-px", !tile && className)} />
   ) : (
-    <span aria-hidden="true" className={cn("grid shrink-0 place-items-center rounded-[30%] bg-muted font-semibold text-muted-foreground uppercase", sizes[size], size === "lg" ? "text-sm" : "text-[0.6rem]", !tile && className)}>
+    <span aria-hidden="true" className={cn("grid shrink-0 place-items-center rounded-[30%] bg-muted font-semibold text-muted-foreground uppercase", sizes[size], size === "xl" ? "text-3xl" : size === "lg" ? "text-sm" : "text-[0.6rem]", !tile && className)}>
       {(name ?? "?").replace(/^[^a-z0-9]+/i, "").charAt(0) || "?"}
     </span>
   );

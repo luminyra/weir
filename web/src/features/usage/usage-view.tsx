@@ -110,8 +110,8 @@ export function UsageView({ path, groups, filter, onFilter, drill, names, recent
 
   const totalCost = Number(summary.data?.total_cost ?? 0);
   const col = columns<UsageRow>();
-  const number = (key: "requests" | "input_tokens" | "cache_read_tokens" | "cache_write_tokens" | "output_tokens", title: string) =>
-    col.accessor(key, { header: ({ column }) => <DataTableColumnHeader column={column} title={title} />, cell: ({ getValue }) => count(getValue()), meta: { align: "right" } });
+  const number = (key: "requests" | "input_tokens" | "cache_read_tokens" | "cache_write_tokens" | "output_tokens", title: string, className?: string) =>
+    col.accessor(key, { header: ({ column }) => <DataTableColumnHeader column={column} title={title} />, cell: ({ getValue }) => count(getValue()), meta: { align: "right", className } });
   const tableColumns = col.columns([
     col.accessor((r) => r.name || r.group, {
       id: "group",
@@ -129,17 +129,17 @@ export function UsageView({ path, groups, filter, onFilter, drill, names, recent
       meta: { align: "right" },
     }),
     number("input_tokens", t("usage.input")),
-    number("cache_read_tokens", t("usage.cacheRead")),
-    number("cache_write_tokens", t("usage.cacheWrite")),
+    number("cache_read_tokens", t("usage.cacheRead"), "@max-[62rem]/table:hidden"),
+    number("cache_write_tokens", t("usage.cacheWrite"), "@max-[62rem]/table:hidden"),
     number("output_tokens", t("usage.output")),
     ...(rows.some((r) => r.output_images) ? [col.accessor((r) => r.output_images ?? 0, { id: "images", header: ({ column }) => <DataTableColumnHeader column={column} title={t("usage.images")} />, cell: ({ getValue }) => count(getValue()), meta: { align: "right" } })] : []),
-    col.accessor("duration_p50_ms", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("usage.median")} />, cell: ({ getValue }) => millis(getValue()), meta: { align: "right" } }),
+    col.accessor("duration_p50_ms", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("usage.median")} />, cell: ({ getValue }) => millis(getValue()), meta: { align: "right", className: "@max-3xl/table:hidden" } }),
     col.accessor((r) => Number(r.cost), {
       id: "cost",
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.cost")} />,
       cell: ({ row: { original: r } }) => (
         <span className="inline-flex items-center justify-end gap-2">
-          <span className="hidden h-1 w-12 overflow-hidden rounded-full bg-muted sm:inline-block" aria-hidden="true">
+          <span className="hidden h-1 w-12 overflow-hidden rounded-full bg-muted sm:inline-block @max-3xl/table:hidden" aria-hidden="true">
             <span className="block h-full w-(--share) rounded-full bg-flow" style={{ "--share": `${totalCost ? (Number(r.cost) / totalCost) * 100 : 0}%` } as React.CSSProperties} />
           </span>
           {money(r.cost)}

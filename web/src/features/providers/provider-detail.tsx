@@ -1,20 +1,18 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { Ban, Link2, Power, Trash2, Unplug } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { PresetMark } from "@/components/brand";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorAlert } from "@/components/error-alert";
-import { PageHeader } from "@/components/page-header";
-import { Section } from "@/components/section";
+import { IdTicket, IdTicketSkeleton } from "@/components/id-ticket";
 import { Traffic } from "@/components/traffic";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { api, enc, type Provider, type Quota } from "@/lib/api";
 import { presetsQuery, proxiesQuery } from "@/lib/queries";
@@ -50,12 +48,45 @@ export function ProviderDetail() {
   const search = p && webSearch(p, presets.data?.find((x) => x.id === p.preset)?.web_search);
   return (
     <>
-      <PageHeader
-        title={name}
-        icon={p && <PresetMark preset={p.preset} size="lg" tile />}
-        description={p && (p.preset ? t("providers.fromPreset", { preset: p.preset }) : t("providers.custom"))}
+      {provider.isPending && <IdTicketSkeleton />}
+      {p && <IdTicket
+        name={name}
+        mark={<PresetMark preset={p.preset} size="xl" />}
+        status={<ProviderState p={p} />}
+        description={p.preset ? t("providers.fromPreset", { preset: p.preset }) : t("providers.custom")}
+        label={t("providers.endpoints")}
+        facts={[
+          ...endpoints.map(([dialect, url]): [string, ReactNode] => [dialect, <span key={dialect} className="font-mono text-xs leading-5 font-normal break-all">{url}</span>]),
+          [
+            t("providers.proxy"),
+            <span key="proxy" className="flex min-w-0 flex-wrap items-center gap-x-2">
+              {pool ? (
+                <Link to="/proxies" className="text-link inline-flex min-w-0 items-center gap-1.5">
+                  <span className={pool.state === "up" ? "size-2 shrink-0 rounded-full bg-success" : pool.state === "down" ? "size-2 shrink-0 rounded-full bg-destructive" : "size-2 shrink-0 rounded-full bg-muted-foreground/40"} aria-hidden="true" />
+                  {pool.name}
+                  <span className="truncate font-mono text-xs font-normal text-muted-foreground">{new URL(pool.url).host}</span>
+                </Link>
+              ) : p.proxy ? (
+                <span className="font-mono text-xs font-normal break-all">{p.proxy}</span>
+              ) : (
+                <span className="font-normal text-muted-foreground">{t("providers.proxyNone")}</span>
+              )}
+              <ProviderSettings provider={p} path={path} preset={presets.data?.find((x) => x.id === p.preset)} trigger={<Button size="xs" variant="ghost" className="-my-1 -ml-2 text-link">{p.proxy || p.proxy_id ? t("common.edit") : t("providers.setProxy")}</Button>} />
+            </span>,
+          ],
+          [
+            t("providers.webSearch"),
+            search ? (
+              <span key="search" className="flex flex-wrap items-center gap-2">
+                <Badge variant={search.mode === "native" ? "success" : "outline"}>{t(`providers.webSearchMode.${search.mode}`)}</Badge>
+                {search.adapter && <span className="font-mono text-xs font-normal">{search.adapter}</span>}
+              </span>
+            ) : (
+              <span key="search" className="font-normal text-muted-foreground">{t("providers.webSearchNone")}</span>
+            ),
+          ],
+        ]}
         actions={
-          p && (
             <>
               <ProviderSettings provider={p} path={path} preset={presets.data?.find((x) => x.id === p.preset)} onTest={() => setRerun((n) => n + 1)} />
               <Button variant="outline" disabled={toggle.isPending} onClick={() => toggle.mutate(!p.disabled)}>
@@ -74,11 +105,9 @@ export function ProviderDetail() {
                 onDone={() => void navigate({ to: "/providers" })}
               />
             </>
-          )
         }
-      />
+      />}
       <ErrorAlert error={provider.error} className="mb-4" />
-      {provider.isPending && <Skeleton className="h-40 w-full" />}
       {p && (
         <div className="grid items-start gap-6 2xl:grid-cols-[minmax(0,1fr)_22rem]">
           <div className="flex min-w-0 flex-col gap-6">
@@ -104,57 +133,14 @@ export function ProviderDetail() {
                 </AlertDescription>
               </Alert>
             )}
-            <Section title={t("providers.endpoints")}>
-              <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-[minmax(0,7rem)_1fr] sm:gap-y-2 [&>div>dd]:max-sm:mb-2">
-                {endpoints.map(([k, u]) => (
-                  <div key={k} className="contents">
-                    <dt className="text-muted-foreground">{k}</dt>
-                    <dd className="min-w-0 font-mono text-xs leading-5 break-all">{u}</dd>
-                  </div>
-                ))}
-                <div className="contents">
-                  <dt className="text-muted-foreground">{t("providers.proxy")}</dt>
-                  <dd className="flex min-w-0 items-center gap-2 text-xs leading-5">
-                    {pool ? (
-                      <Link to="/proxies" className="inline-flex items-center gap-1.5 text-link hover:underline">
-                        <span className={pool.state === "up" ? "size-2 rounded-full bg-success" : pool.state === "down" ? "size-2 rounded-full bg-destructive" : "size-2 rounded-full bg-muted-foreground/40"} aria-hidden="true" />
-                        {pool.name}
-                        <span className="font-mono text-muted-foreground">{new URL(pool.url).host}</span>
-                      </Link>
-                    ) : p.proxy ? (
-                      <span className="font-mono break-all">{p.proxy}</span>
-                    ) : (
-                      <span className="text-muted-foreground">{t("providers.proxyNone")}</span>
-                    )}
-                    <ProviderSettings provider={p} path={path} preset={presets.data?.find((x) => x.id === p.preset)} trigger={<Button size="xs" variant="ghost" className="text-link">{p.proxy || p.proxy_id ? t("common.edit") : t("providers.setProxy")}</Button>} />
-                  </dd>
-                </div>
-                <div className="contents">
-                  <dt className="text-muted-foreground">{t("providers.webSearch")}</dt>
-                  <dd className="min-w-0 text-xs leading-5">
-                    {search ? (
-                      <>
-                        <Badge variant={search.mode === "native" ? "success" : "outline"}>{t(`providers.webSearchMode.${search.mode}`)}</Badge>
-                        {search.adapter && <span className="ml-2 font-mono">{search.adapter}</span>}
-                      </>
-                    ) : (
-                      <span className="text-muted-foreground">{t("providers.webSearchNone")}</span>
-                    )}
-                  </dd>
-                </div>
-              </dl>
-            </Section>
             {p.preset !== "codex" && <Credentials provider={p} path={path} platform={presets.data?.find((x) => x.id === p.preset)?.platform} />}
             <ProviderModels provider={p} path={path} />
             {!signsIn(p.preset) && <TestPanel rerun={rerun} path={path} preset={p.preset} credentials={p.credentials ?? []} auto={justAdded === 1 && (p.credentials?.length ?? 0) > 0} onAuto={() => void navigate({ to: ".", search: {}, replace: true })} />}
           </div>
-          <aside className="order-first grid items-start gap-6 md:grid-cols-2 2xl:sticky 2xl:top-20 2xl:order-none 2xl:flex 2xl:flex-col" aria-label={t("providers.liveStatus")}>
+          <aside className="order-first grid items-start gap-6 md:grid-cols-2 md:max-2xl:[&>:only-child]:col-span-2 2xl:sticky 2xl:top-20 2xl:order-none 2xl:flex 2xl:flex-col" aria-label={t("providers.liveStatus")}>
             <Card size="sm">
               <CardHeader>
                 <CardTitle>{t("providers.liveStatus")}</CardTitle>
-                <CardAction>
-                  <ProviderState p={p} />
-                </CardAction>
               </CardHeader>
               <CardContent>
                 <Traffic by="provider" name={p.name} />

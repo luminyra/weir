@@ -7,7 +7,7 @@ import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
 import { type Row, TimeChart } from "@/components/charts/time-chart";
-import { PageHeader } from "@/components/page-header";
+import { IdTicket } from "@/components/id-ticket";
 import { chartHeight, Figure, Figures, Section } from "@/components/section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -70,9 +70,9 @@ export function ModelDetail() {
   const priced = !!used.data?.price?.rates && Object.keys(used.data.price.rates).length > 0;
   return (
     <>
-      <PageHeader
-        title={name}
-        icon={<ModelMark model={name} size="lg" tile />}
+      <IdTicket
+        name={name}
+        mark={<ModelMark model={name} size="xl" />}
         description={used.isPending ? undefined : [used.data?.info?.name && used.data.info.name !== name ? used.data.info.name : "", mine ? t("models.ownPrice") : first ? t("models.fromPresets", { presets: builtIn.map((m) => m.preset).join(", ") }) : priced ? t("models.fromCatalog") : t("models.noPrice")].filter(Boolean).join(" · ")}
         actions={
           <Button variant={priced ? "outline" : "default"} onClick={edit}>
@@ -80,30 +80,27 @@ export function ModelDetail() {
             {mine ? t("common.edit") : t("models.setPrice")}
           </Button>
         }
+        label={t("models.price")}
+        facts={[
+          ...meters.map((m): [string, string] => [t(`models.meters.${m}`), perMillion(charged(m))]),
+          [t("models.context"), context ? tokens(context) : ""],
+          [t("models.maxOutput"), used.data?.max_output_tokens ? tokens(used.data.max_output_tokens) : ""],
+        ]}
+        note={
+          <>
+            <span>{t("models.perMillion")}</span>
+            {mine && first && <span>{t("models.wins")}</span>}
+          </>
+        }
       />
-      <Figures className="mb-6 lg:grid-cols-3">
+      <Figures columns={3} className="mb-6">
         <Figure icon={Activity} loading={usage.isPending} label={t("common.requests")} value={count(requests)} sub={t("range.last", { count: span })} />
         <Figure icon={CircleDollarSign} loading={usage.isPending} label={t("common.cost")} value={money(cost)} />
         <Figure icon={Timer} loading={usage.isPending} label={t("overview.medianDuration")} value={p50 ? millis(p50) : "—"} />
       </Figures>
       <div className="grid gap-6 lg:grid-cols-12">
-        <Section className="lg:col-span-7" title={t("overview.requestsPerDay")}>
+        <Section className="lg:col-span-12" title={t("overview.requestsPerDay")}>
           <TimeChart data={series} loading={usage.isPending} kind="bar" series={[{ key: "requests", label: t("common.requests"), color: "var(--flow)" }]} format={(v) => count(v)} height={chartHeight} empty={t("overview.noRequests")} />
-        </Section>
-        <Section className="lg:col-span-5" title={t("models.price")} description={t("models.perMillion")}>
-          <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-3 text-sm">
-            {meters.map((m) => (
-              <div key={m} className="contents">
-                <dt className="text-muted-foreground">{t(`models.meters.${m}`)}</dt>
-                <dd className="text-right font-medium tabular-nums">{perMillion(charged(m))}</dd>
-              </div>
-            ))}
-            <dt className="text-muted-foreground">{t("models.context")}</dt>
-            <dd className="text-right tabular-nums">{context ? tokens(context) : "—"}</dd>
-            <dt className="text-muted-foreground">{t("models.maxOutput")}</dt>
-            <dd className="text-right tabular-nums">{used.data?.max_output_tokens ? tokens(used.data.max_output_tokens) : "—"}</dd>
-          </dl>
-          {mine && first && <p className="text-xs text-muted-foreground">{t("models.wins")}</p>}
         </Section>
         <Section className="lg:col-span-12" title={t("models.usedBy")}>
           {using.length === 0 ? (

@@ -1,6 +1,7 @@
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import { type Alert, type Application, api, type Budget, enc, type Key, listAll, type MCPServer, type Member, type Model, type Preset, type PresetModel, type Project, type Provider, type Proxy, type Route, type SafetyPolicy, type Status, type Summary, type TargetStatus, type UsageRecord } from "@/lib/api";
+import { tintAt, tintOf } from "@/lib/avatar";
 import { qk } from "@/lib/query-keys";
 
 // The lists several pages share, read whole and cached under one key each
@@ -57,6 +58,15 @@ export const policiesQuery = queryOptions({
   queryKey: qk.policies(),
   queryFn: () => listAll<SafetyPolicy>("/weir/v1/admin/safety-policies", "policies"),
 });
+
+// useAppTint is the tint of an application everywhere in the console: they
+// take the tints in the order they were created, so that the first eight all
+// differ and a new one changes none of the others.
+export function useAppTint(id: string): string {
+  const apps = useQuery(appsQuery).data ?? [];
+  const place = [...apps].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)).findIndex((a) => a.id === id);
+  return place < 0 ? tintOf(id) : tintAt(place);
+}
 
 export const mcpServersQuery = queryOptions({
   queryKey: qk.mcpServers(),

@@ -1,12 +1,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Pencil, Plus, Send, Trash2 } from "lucide-react";
+import { Plus, Send, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
+import { cn } from "cn";
 import { z } from "zod";
 
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DataTableColumnHeader } from "@/components/data-table/column-header";
 import { DataTable } from "@/components/data-table/data-table";
 import { columns } from "@/components/data-table/features";
@@ -15,6 +15,7 @@ import { FormDialog } from "@/components/form-dialog";
 import { FormField } from "@/components/form-field";
 import { PageHeader } from "@/components/page-header";
 import { SelectDropdown } from "@/components/select-dropdown";
+import { RowMenu } from "@/components/row-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -45,9 +46,9 @@ export function Alerts() {
   const col = columns<Alert>();
   const cols = col.columns([
     col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.name")} />, cell: ({ getValue }) => <span className="font-medium whitespace-nowrap">{getValue()}</span> }),
-    col.accessor("format", { header: t("alerts.format"), cell: ({ getValue }) => <span>{getValue()}</span> }),
-    col.accessor((a) => a.url.replace(/(\?|#).*/, "…"), { id: "url", header: "URL", cell: ({ getValue }) => <code className="block max-w-80 truncate font-mono text-[13px]" title={getValue()}>{getValue()}</code> }),
-    col.accessor((a) => (a.events?.length ? a.events.join(", ") : t("alerts.all")), { id: "events", header: t("alerts.events"), cell: ({ getValue }) => <span className="text-muted-foreground">{getValue()}</span> }),
+    col.accessor("format", { header: t("alerts.format"), meta: { className: "@max-[52rem]/table:hidden" }, cell: ({ getValue }) => <span>{getValue()}</span> }),
+    col.accessor((a) => a.url.replace(/(\?|#).*/, "…"), { id: "url", header: "URL", meta: { className: "w-[40%] max-w-0 @max-xl/table:hidden" }, cell: ({ getValue }) => <code className="block truncate font-mono text-[13px]" title={getValue()}>{getValue()}</code> }),
+    col.accessor((a) => (a.events?.length ? a.events.join(", ") : t("alerts.all")), { id: "events", header: t("alerts.events"), meta: { className: "w-[25%] max-w-0 @max-[52rem]/table:hidden" }, cell: ({ getValue }) => <span className="line-clamp-2 text-muted-foreground" title={getValue()}>{getValue()}</span> }),
     col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: a } }) => <EnabledToggle alert={a} /> }),
     col.display({
       id: "actions",
@@ -55,20 +56,7 @@ export function Alerts() {
       cell: ({ row: { original: a } }) => (
         <div className="flex items-center justify-end gap-1.5">
           <SendTest alert={a} />
-          <Button size="sm" variant="quiet" onClick={() => edit(a)}>
-            <Pencil />
-            {t("common.edit")}
-          </Button>
-          <ConfirmDialog
-            trigger={
-              <Button size="sm" variant="quietDanger">
-                <Trash2 />
-                {t("common.delete")}
-              </Button>
-            }
-            description={t("alerts.deleteConfirm", { name: a.name })}
-            onConfirm={() => api.del(`/weir/v1/admin/alerts/${enc(a.id)}`)}
-          />
+          <RowMenu name={a.name} onEdit={() => edit(a)} danger={{ label: t("common.delete"), icon: <Trash2 />, confirm: t("alerts.deleteConfirm", { name: a.name }), onSelect: () => api.del(`/weir/v1/admin/alerts/${enc(a.id)}`) }} />
         </div>
       ),
     }),
@@ -117,7 +105,7 @@ function SendTest({ alert }: { alert: Alert }) {
   const outcome = test.error ? test.error.message : test.data ? (test.data.ok ? t("alerts.delivered") : (test.data.error ?? t("common.failed"))) : "";
   return (
     <>
-      {outcome && <span className={test.data?.ok ? "text-xs text-success" : "text-xs text-destructive"}>{outcome}</span>}
+      {outcome && <span title={outcome} className={cn("line-clamp-3 max-w-56 text-right text-xs", test.data?.ok ? "text-success" : "text-destructive")}>{outcome}</span>}
       <Button size="sm" variant="outline" disabled={test.isPending} onClick={() => test.mutate()}>
         {test.isPending ? <Spinner /> : <Send />}
         {t("alerts.sendTest")}

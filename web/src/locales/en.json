@@ -88,6 +88,7 @@
     "saved": "I've saved it"
   },
   "table": {
+    "actions": "Actions",
     "pageOf": "Page {{page}} of {{pages}}",
     "pageOfMore": "Page {{page}} of {{pages}}+",
     "previous": "Previous page",
@@ -178,7 +179,6 @@
     "expired": "Your session has ended. Sign in again.",
     "withWard": "Sign in with ward",
     "wardHint": "Sign in with your team's ward account. Your roles there decide what you see.",
-    "or": "or",
     "wardFailed": "Signing in at ward failed: {{reason}}"
   },
   "notFound": {

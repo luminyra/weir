@@ -45,6 +45,7 @@ export function CallLog({ servers }: { servers: MCPServer[] }) {
     col.display({
       id: "caller",
       header: t("common.application"),
+      meta: { className: "@max-[52rem]/table:hidden" },
       cell: ({ row: { original: c } }) => (
         <span className="flex max-w-44 flex-col leading-tight">
           <span className="truncate">{apps.data?.find((a) => a.id === c.application_id)?.name ?? c.application_id ?? "—"}</span>
@@ -70,9 +71,9 @@ export function CallLog({ servers }: { servers: MCPServer[] }) {
         const text = JSON.stringify(c.arguments);
         return <Clip max="max-w-48" className="font-mono text-xs">{text}</Clip>;
       },
-      meta: { className: "max-xl:hidden" },
+      meta: { className: "@max-[60rem]/table:hidden" },
     }),
-    col.display({ id: "size", header: t("mcp.bytes"), cell: ({ row: { original: c } }) => <Hint content={t("mcp.bytesHint")}><span className="whitespace-nowrap">{count(c.request_bytes)} / {count(c.result_bytes)}</span></Hint>, meta: { align: "right" } }),
+    col.display({ id: "size", header: t("mcp.bytes"), cell: ({ row: { original: c } }) => <Hint content={t("mcp.bytesHint")}><span className="whitespace-nowrap">{count(c.request_bytes)} / {count(c.result_bytes)}</span></Hint>, meta: { align: "right", className: "@max-3xl/table:hidden" } }),
     col.display({ id: "duration", header: t("usage.duration"), cell: ({ row }) => millis(row.original.duration_ms), meta: { align: "right" } }),
   ]);
   return (

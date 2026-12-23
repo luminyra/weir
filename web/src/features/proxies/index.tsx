@@ -1,14 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Activity, Network, Pencil, Plus, Server, Timer, Trash2 } from "lucide-react";
+import { Activity, Network, Plus, Server, Timer, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { StatusPill, type Tone } from "@/components/cells";
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DataTableColumnHeader } from "@/components/data-table/column-header";
 import { DataTable } from "@/components/data-table/data-table";
 import { columns } from "@/components/data-table/features";
@@ -17,6 +16,7 @@ import { FormDialog } from "@/components/form-dialog";
 import { FormField } from "@/components/form-field";
 import { PageHeader } from "@/components/page-header";
 import { Figure, Figures } from "@/components/section";
+import { RowMenu } from "@/components/row-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -25,7 +25,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { Hint } from "@/components/when";
 import { api, enc, type Proxy, type ProxyCheck } from "@/lib/api";
-import { relative } from "@/lib/format";
+import { relative, time } from "@/lib/format";
 import { proxiesQuery } from "@/lib/queries";
 import { required } from "@/lib/schemas";
 
@@ -53,6 +53,8 @@ export function Proxies() {
           <span className="flex min-w-0 flex-col">
             <span className="font-medium">{p.name}</span>
             {p.description && <span className="truncate text-xs text-muted-foreground">{p.description}</span>}
+            {/* The column of providers is left out of a narrow table. */}
+            {p.providers.length > 0 && <span className="hidden text-xs text-muted-foreground @max-[52rem]/table:inline">{p.providers.join(", ")}</span>}
           </span>
         </span>
       ),
@@ -74,6 +76,7 @@ export function Proxies() {
     col.accessor((p) => p.providers.length, {
       id: "providers",
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("nav.pages.providers")} />,
+      meta: { className: "@max-[52rem]/table:hidden" },
       cell: ({ row: { original: p } }) =>
         p.providers.length === 0 ? (
           <span className="text-muted-foreground">{t("proxies.unused")}</span>
@@ -87,26 +90,13 @@ export function Proxies() {
           </span>
         ),
     }),
-    col.display({ id: "check", meta: { wide: true }, header: t("proxies.lastTest"), cell: ({ row: { original: p } }) => <TestCell proxy={p} /> }),
+    col.display({ id: "check", meta: { wide: true, className: "@max-3xl/table:max-w-40" }, header: t("proxies.lastTest"), cell: ({ row: { original: p } }) => <TestCell proxy={p} /> }),
     col.display({
       id: "actions",
       meta: { align: "right" },
       cell: ({ row: { original: p } }) => (
         <div className="flex items-center justify-end gap-1">
-          <Button size="sm" variant="quiet" onClick={() => setEditing(p)}>
-            <Pencil />
-            {t("common.edit")}
-          </Button>
-          <ConfirmDialog
-            trigger={
-              <Button size="sm" variant="quietDanger" disabled={p.providers.length > 0}>
-                <Trash2 />
-                {t("common.delete")}
-              </Button>
-            }
-            description={t("proxies.deleteConfirm", { name: p.name })}
-            onConfirm={() => api.del(`/weir/v1/admin/proxies/${enc(p.id)}`)}
-          />
+          <RowMenu name={p.name} onEdit={() => setEditing(p)} danger={{ label: t("common.delete"), icon: <Trash2 />, disabled: p.providers.length > 0, confirm: t("proxies.deleteConfirm", { name: p.name }), onSelect: () => api.del(`/weir/v1/admin/proxies/${enc(p.id)}`) }} />
         </div>
       ),
     }),
@@ -161,11 +151,11 @@ export function ProxyState({ proxy }: { proxy: Proxy }) {
   const at = proxy.state === "down" ? proxy.down_since : proxy.check?.at;
   return (
     <span className="flex flex-col items-start gap-1">
-      <StatusPill tone={stateTones[proxy.state]} pulse={proxy.state === "down"}>
+      <StatusPill tone={stateTones[proxy.state]}>
         {t(`proxies.states.${proxy.state}`)}
       </StatusPill>
       {at && (
-        <Hint content={new Date(at).toLocaleString()}>
+        <Hint content={time(at)}>
           <span className="text-xs whitespace-nowrap text-muted-foreground">{proxy.state === "down" ? t("proxies.downSince", { since: relative(at) }) : t("proxies.checkedAt", { when: relative(at) })}</span>
         </Hint>
       )}
@@ -203,7 +193,7 @@ function TestCell({ proxy }: { proxy: Proxy }) {
       <div className="flex min-w-0 flex-col text-sm">
         {test.error ? <span className="text-destructive">{test.error.message}</span> : check ? <Outcome check={check} /> : <span className="text-muted-foreground">{t("proxies.untested")}</span>}
         {check && !test.isPending && (
-          <Hint content={new Date(check.at).toLocaleString()}>
+          <Hint content={time(check.at)}>
             <span className="text-xs text-muted-foreground">{relative(check.at)}</span>
           </Hint>
         )}

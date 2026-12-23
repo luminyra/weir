@@ -57,11 +57,13 @@ export function Providers() {
     col.accessor((p) => p.preset || t("providers.custom"), {
       id: "preset",
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("providers.preset")} />,
+      meta: { className: "@max-3xl/table:hidden" },
       cell: ({ row, getValue }) => <Labelled mark={<PresetMark preset={row.original.preset} size="xs" />} className="text-muted-foreground">{getValue()}</Labelled>,
     }),
     col.accessor((p) => Object.keys(p.resolved_endpoints ?? p.endpoints ?? {}).join(", "), {
       id: "apis",
       header: t("providers.apis"),
+      meta: { className: "@max-[52rem]/table:hidden" },
       cell: ({ getValue }) => <span className="text-muted-foreground">{getValue() || "—"}</span>,
     }),
     col.display({

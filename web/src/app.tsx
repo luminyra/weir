@@ -216,22 +216,23 @@ export function App() {
 function Booting() {
   const { t } = useTranslation();
   return (
-    <div className="min-h-svh md:grid md:grid-cols-[16rem_1fr]" role="status" aria-label={t("common.loading")}>
-      <div className="hidden flex-col gap-3 border-r bg-sidebar px-4 py-5 md:flex">
-        <Skeleton className="mb-3 h-7 w-24" />
+    <div className="grid min-h-svh bg-sidebar max-md:grid-rows-[4rem_1fr] md:grid-cols-[18rem_1fr]" role="status" aria-label={t("common.loading")}>
+      <div className="hidden flex-col gap-4 px-7 py-5 md:flex">
+        <Skeleton className="mb-4 h-7 w-24 bg-on-field/15" />
         {Array.from({ length: 8 }, (_, i) => (
-          <Skeleton key={i} className="h-5 w-36" />
+          <Skeleton key={i} className="h-5 w-36 bg-on-field/15" />
         ))}
       </div>
-      <div className="mx-auto w-full max-w-6xl px-4 py-16 sm:px-8">
-        <Skeleton className="h-7 w-48" />
-        <Skeleton className="mt-2 h-4 w-80 max-w-full" />
+      <div className="bg-background max-md:row-start-2 md:torn">
+        <div className="mx-auto w-full max-w-[82rem] p-4 sm:p-6 lg:px-12 lg:pt-20">
+        <Skeleton className="h-64 rounded-3xl bg-ticket" />
         <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
           {Array.from({ length: 4 }, (_, i) => (
             <Skeleton key={i} className="h-24" />
           ))}
         </div>
         <Skeleton className="mt-4 h-56" />
+        </div>
       </div>
     </div>
   );

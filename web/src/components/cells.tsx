@@ -10,25 +10,11 @@ import { Sparkline } from "@/components/charts/sparkline";
 
 export type Tone = "ok" | "warn" | "bad" | "off" | "info";
 
-const tones: Record<Tone, string> = {
-  ok: "bg-success/10 text-success [--dot:var(--success)]",
-  warn: "bg-warning/12 text-warning [--dot:var(--warning)]",
-  bad: "bg-destructive/10 text-destructive [--dot:var(--destructive)]",
-  off: "bg-muted text-muted-foreground [--dot:var(--muted-foreground)]",
-  info: "bg-brand-wash text-foreground [--dot:var(--brand-ink)]",
-};
+const tones: Record<Tone, string> = { ok: "pill-ok", warn: "pill-warn", bad: "pill-bad", off: "pill-off", info: "pill-info" };
 
 // StatusPill is a state with a dot and a word, never color alone.
-export function StatusPill({ tone, children, pulse }: { tone: Tone; children: ReactNode; pulse?: boolean }) {
-  return (
-    <span className={cn("inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap", tones[tone])}>
-      <span className="relative flex size-1.5" aria-hidden="true">
-        {pulse && <span className="absolute inline-flex size-full animate-ping rounded-full bg-(--dot) opacity-60" />}
-        <span className="relative inline-flex size-1.5 rounded-full bg-(--dot)" />
-      </span>
-      {children}
-    </span>
-  );
+export function StatusPill({ tone, children }: { tone: Tone; children: ReactNode }) {
+  return <span className={cn("pill", tones[tone])}>{children}</span>;
 }
 
 // MeterCell is a part of a whole as a bar with its numbers under it: the
@@ -55,7 +41,7 @@ export function TrendCell({ value, daily, bad }: { value: ReactNode; daily: numb
   return (
     <span className="inline-flex items-center justify-end gap-3">
       {daily.some(Boolean) && (
-        <span className="max-md:hidden">
+        <span className="max-md:hidden @max-3xl/table:hidden">
           <Sparkline values={daily} stroke={bad ? "var(--destructive)" : "var(--flow)"} width={72} height={22} />
         </span>
       )}

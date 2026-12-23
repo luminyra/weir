@@ -7,7 +7,7 @@ import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorAlert } from "@/components/error-alert";
-import { PageHeader } from "@/components/page-header";
+import { IdTicket, IdTicketSkeleton } from "@/components/id-ticket";
 import { PolicyName } from "@/components/policy-select";
 import { RewriteEditor } from "@/components/rewrite-editor";
 import { Section } from "@/components/section";
@@ -51,11 +51,22 @@ export function RouteDetail() {
 
   return (
     <>
-      <PageHeader
-        title={name}
-        description={r?.description}
+      {route.isPending && <IdTicketSkeleton />}
+      {r && <IdTicket
+        name={name}
+        icon={RouteIcon}
+        description={r.description}
+        label={t("routes.settings")}
+        facts={[
+          [t("routes.kind"), r.kind],
+          [t("routes.strategy"), isStrategy(r.strategy) ? t(`routes.strategies.${r.strategy}`) : r.strategy],
+          [t("routes.queue"), r.queue_limit ? t("routes.queueValue", { limit: r.queue_limit, wait: r.queue_wait_ms ?? 0 }) : t("common.off")],
+          [t("routes.stickiness"), isStickiness(r.stickiness) ? t(`routes.stickinesses.${r.stickiness}`) : r.stickiness],
+          [t("providers.webSearch"), isSearchMode(r.web_search) ? t(`routes.webSearchModes.${r.web_search}`) : t("routes.webSearchInherit")],
+          [t("safety.policy"), <PolicyName key="policy" id={r.safety_policy} />],
+          [t("routes.rewriteRules"), r.rewrite?.length ? t("routes.rules", { count: r.rewrite.length }) : t("common.none")],
+        ]}
         actions={
-          r && (
             <>
               <RouteEditor
                 route={r}
@@ -79,34 +90,12 @@ export function RouteDetail() {
                 onDone={() => void navigate({ to: "/routes" })}
               />
             </>
-          )
         }
-      />
+      />}
       <ErrorAlert error={route.error ?? status.error} className="mb-4" />
-      {route.isPending && <Skeleton className="h-40 w-full" />}
       {r && (
         <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,1fr)_22rem]">
           <div className="flex min-w-0 flex-col gap-6">
-            <Section title={t("routes.settings")}>
-              <dl className="grid grid-cols-[minmax(0,9rem)_1fr] gap-x-4 gap-y-2.5 text-sm">
-                <dt className="text-muted-foreground">{t("routes.kind")}</dt>
-                <dd>{r.kind}</dd>
-                <dt className="text-muted-foreground">{t("routes.strategy")}</dt>
-                <dd>{isStrategy(r.strategy) ? t(`routes.strategies.${r.strategy}`) : r.strategy}</dd>
-                <dt className="text-muted-foreground">{t("routes.queue")}</dt>
-                <dd>{r.queue_limit ? t("routes.queueValue", { limit: r.queue_limit, wait: r.queue_wait_ms ?? 0 }) : t("common.off")}</dd>
-                <dt className="text-muted-foreground">{t("routes.stickiness")}</dt>
-                <dd>{isStickiness(r.stickiness) ? t(`routes.stickinesses.${r.stickiness}`) : r.stickiness}</dd>
-                <dt className="text-muted-foreground">{t("providers.webSearch")}</dt>
-                <dd>{isSearchMode(r.web_search) ? t(`routes.webSearchModes.${r.web_search}`) : t("routes.webSearchInherit")}</dd>
-                <dt className="text-muted-foreground">{t("safety.policy")}</dt>
-                <dd>
-                  <PolicyName id={r.safety_policy} />
-                </dd>
-                <dt className="text-muted-foreground">{t("routes.rewriteRules")}</dt>
-                <dd>{r.rewrite?.length ? t("routes.rules", { count: r.rewrite.length }) : t("common.none")}</dd>
-              </dl>
-            </Section>
             <Section flush title={t("routes.targets")} description={t("routes.targetsNote")}>
                 <Table>
                   <TableHeader className="max-sm:hidden">

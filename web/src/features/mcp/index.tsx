@@ -1,14 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import i18next from "i18next";
-import { Pencil, PlugZap, Plus, Trash2, TriangleAlert, Wrench } from "lucide-react";
+import { PlugZap, Plus, Trash2, TriangleAlert, Wrench } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { Advanced } from "@/components/advanced";
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { CopyButton } from "@/components/copy-button";
 import { DataTableColumnHeader } from "@/components/data-table/column-header";
 import { DataTable } from "@/components/data-table/data-table";
@@ -20,6 +19,7 @@ import { KVEditor } from "@/components/kv-editor";
 import { PageHeader } from "@/components/page-header";
 import { Segmented } from "@/components/segmented";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { RowMenu } from "@/components/row-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -63,8 +63,9 @@ export function MCP() {
     }),
     col.accessor("url", {
       header: t("mcp.url"),
+      meta: { className: "w-[36%] max-w-0 @max-xl/table:hidden" },
       cell: ({ row: { original: s } }) => (
-        <span className="flex max-w-80 flex-col">
+        <span className="flex flex-col">
           <span className="truncate font-mono text-[13px]" title={s.url}>{s.url}</span>
           <span className="truncate text-xs text-muted-foreground">{[s.has_token && t("mcp.token"), ...(s.header_names ?? [])].filter(Boolean).join(", ") || t("mcp.noCredentials")}</span>
         </span>
@@ -73,6 +74,7 @@ export function MCP() {
     col.display({
       id: "limits",
       header: t("mcp.limits"),
+      meta: { className: "@max-[52rem]/table:hidden" },
       cell: ({ row: { original: s } }) => (
         <span className="flex flex-wrap gap-1.5">
           <span>{s.rpm ? t("mcp.rpmValue", { count: s.rpm }) : t("common.unlimited")}</span>
@@ -82,7 +84,7 @@ export function MCP() {
     }),
     col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: s } }) => <EnabledToggle server={s} /> }),
     col.display({
-      id: "buttons",
+      id: "actions",
       meta: { align: "right" },
       cell: ({ row: { original: s } }) => (
         <div className="flex items-center justify-end gap-1.5">
@@ -90,20 +92,7 @@ export function MCP() {
             <Wrench />
             {t("mcp.toolsAndAccess")}
           </Button>
-          <Button size="sm" variant="quiet" onClick={() => edit(s)}>
-            <Pencil />
-            {t("common.edit")}
-          </Button>
-          <ConfirmDialog
-            trigger={
-              <Button size="sm" variant="quietDanger">
-                <Trash2 />
-                {t("common.delete")}
-              </Button>
-            }
-            description={t("mcp.deleteConfirm", { name: s.name })}
-            onConfirm={() => api.del(`${path}/${enc(s.id)}`)}
-          />
+          <RowMenu name={s.name} onEdit={() => edit(s)} danger={{ label: t("common.delete"), icon: <Trash2 />, confirm: t("mcp.deleteConfirm", { name: s.name }), onSelect: () => api.del(`${path}/${enc(s.id)}`) }} />
         </div>
       ),
     }),
@@ -239,7 +228,7 @@ function ServerEditor({ form, server, onClose }: { form: Form; server: MCPServer
             ]}
           />
         )}
-        {elsewhere && <p className="text-sm text-warning-foreground">{t("mcp.moved")}</p>}
+        {elsewhere && <p className="text-sm text-warning">{t("mcp.moved")}</p>}
         {credentials === "replace" && (
           <>
             {old && <p className="text-sm text-muted-foreground">{t("mcp.replaceHint")}</p>}

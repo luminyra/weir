@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { Ban } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -9,7 +9,8 @@ import { DataTable } from "@/components/data-table/data-table";
 import { columns } from "@/components/data-table/features";
 import { ErrorAlert } from "@/components/error-alert";
 import { MemberAvatar } from "@/components/member-avatar";
-import { PageHeader } from "@/components/page-header";
+import { IdTicket } from "@/components/id-ticket";
+import { RangeSelect } from "@/components/layout/top-bar";
 import { SecretDialog } from "@/components/secret-dialog";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/section";
@@ -76,7 +77,19 @@ export function Me() {
   ]);
   return (
     <>
-      <PageHeader title={t("nav.pages.me")} icon={<MemberAvatar name={me.member.name} src={me.member.avatar} />} description={me.application ? t("me.whoIn", { name: me.member.name, application: me.application.name }) : me.member.name} />
+      <IdTicket
+        name={me.member.name}
+        title={t("nav.pages.me")}
+        mark={<MemberAvatar name={me.member.name} src={me.member.avatar} size="lg" />}
+        status={t("nav.pages.me")}
+        label={t("profile.title")}
+        facts={[
+          [t("members.role"), me.member.role === "admin" ? t("finder.admin") : t("finder.member")],
+          [t("members.email"), me.member.email],
+          [t("common.application"), me.application?.name],
+          ...(me.key ? [[t("common.key"), me.key.name || <span key="key" className="font-mono text-xs">{me.key.id}</span>] as [string, ReactNode]] : []),
+        ]}
+      />
       <ErrorAlert error={keys.error ?? budgets.error} className="mb-4" />
       <Profile />
       <div className="h-6" />
@@ -93,7 +106,10 @@ export function Me() {
         )}
       </div>
       <div className="mt-8">
-        <h2 className="mb-4 text-title">{t("me.usage")}</h2>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-4 px-1">
+          <h2 className="text-xl font-semibold">{t("me.usage")}</h2>
+          <RangeSelect />
+        </div>
         <UsageView path="/weir/v1/me/usage" groups={own} filter={filter} onFilter={(search) => navigate({ search, replace: true })} />
       </div>
       <SecretDialog value={secret} onClose={() => setSecret(null)} />

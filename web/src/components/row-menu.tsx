@@ -31,7 +31,7 @@ export function RowMenu({ name, onEdit, actions = [], danger, size = "sm" }: { n
           <DropdownMenuTrigger render={<Button size={size === "sm" ? "icon-sm" : "icon"} variant={size === "sm" ? "ghost" : "outline"} aria-label={t("members.actions", { name })} />}>
             <Ellipsis />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-44">
+          <DropdownMenuContent align="end" className="w-auto min-w-44">
             {actions.map((a) => (
               <DropdownMenuItem key={a.label} disabled={a.disabled} onClick={() => void a.onSelect()}>
                 {a.icon}

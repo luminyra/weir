@@ -10,19 +10,21 @@ function sidebarOpen(): boolean {
 }
 
 // AuthenticatedLayout is the shell of a signed-in console: the sidebar,
-// the top bar and the page, whose blocks rise in turn as the route
-// changes (.page-enter in styles.css).
+// and on a sheet torn off it the top bar and the page, whose blocks rise in
+// turn as the route changes (.page-enter in styles.css).
 export function AuthenticatedLayout() {
   const pathname = useLocation({ select: (l) => l.pathname });
   return (
     <SidebarProvider defaultOpen={sidebarOpen()}>
       <AppSidebar />
-      <SidebarInset className="min-w-0">
-        <TopBar />
-        <main key={pathname} className="page-enter mx-auto w-full max-w-(--breakpoint-2xl) p-4 pb-16 md:p-6 md:pb-16">
-          <Crumbs />
-          <Outlet />
-        </main>
+      <SidebarInset className="min-w-0 bg-sidebar">
+        <div className="flex flex-1 flex-col bg-background md:torn">
+          <TopBar />
+          <main key={pathname} className="page-enter mx-auto w-full max-w-[82rem] flex-1 p-4 pb-20 sm:p-6 lg:px-12 lg:pt-6">
+            <Crumbs />
+            <Outlet />
+          </main>
+        </div>
       </SidebarInset>
     </SidebarProvider>
   );

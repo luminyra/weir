@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { useWindowName } from "@/features/budgets/limits";
 import { signsIn } from "@/features/providers/sign-in";
 import { api, type Credential, enc, type Provider, type Quota, type QuotaWindow } from "@/lib/api";
-import { count, dayAfter, days, money, relative, utcDay } from "@/lib/format";
+import { amount, count, dayAfter, days, money, relative, utcDay } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
 import { providersQuery, usageQuery } from "@/lib/queries";
 import { fromOf } from "@/lib/range";
@@ -103,7 +103,7 @@ export function Accounts() {
         </Link>
       ),
     }),
-    col.accessor("state", { header: t("common.state"), cell: ({ row: { original: a } }) => <StatusPill tone={toneOf(a.state)} pulse={a.state === "out" || a.state === "capped" || a.state === "proxy"}>{stateText(a.state)}</StatusPill> }),
+    col.accessor("state", { header: t("common.state"), cell: ({ row: { original: a } }) => <StatusPill tone={toneOf(a.state)}>{stateText(a.state)}</StatusPill> }),
     col.accessor("requests", {
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.requests")} />,
       meta: { align: "right" },
@@ -118,7 +118,7 @@ export function Accounts() {
         a.tightest ? (
           <MeterCell value={a.tightest.used} max={a.tightest.limit} label={a.tightest.unit === "%" ? t("accounts.usedPercent", { window: windowLabel(a.tightest.name), used: Math.round(a.tightest.used) }) : t("accounts.usedOf", { window: windowLabel(a.tightest.name), used: count(a.tightest.used), limit: count(a.tightest.limit) })} sub={a.tightest.resets_at ? t("accounts.renews", { when: relative(a.tightest.resets_at) }) : undefined} />
         ) : a.quota?.balance !== undefined ? (
-          <span className="flex items-center gap-1.5 tabular-nums"><Wallet className="size-3.5 text-muted-foreground" />{t("accounts.balance", { value: `${a.quota.balance.toLocaleString()} ${a.quota.currency ?? ""}`.trim() })}</span>
+          <span className="flex items-center gap-1.5 tabular-nums"><Wallet className="size-3.5 text-muted-foreground" />{t("accounts.balance", { value: `${amount(a.quota.balance)} ${a.quota.currency ?? ""}`.trim() })}</span>
         ) : a.quota?.error ? (
           <span className="line-clamp-1 text-xs text-destructive" title={a.quota.error}>{t("accounts.readFailed")}</span>
         ) : (
@@ -128,7 +128,7 @@ export function Accounts() {
     col.display({
       id: "cap",
       header: t("accounts.spendCap"),
-      meta: { className: "min-w-40 max-lg:hidden", wide: true },
+      meta: { className: "min-w-40 max-lg:hidden @max-[52rem]/table:hidden", wide: true },
       cell: ({ row: { original: a } }) =>
         a.cred.spend_cap ? (
           <MeterCell value={Number(a.cred.spent ?? 0)} max={Number(a.cred.spend_cap.amount)} label={`${money(a.cred.spent ?? "0")} / ${money(a.cred.spend_cap.amount)}`} sub={a.cred.capped_until ? t("accounts.resumes", { when: relative(a.cred.capped_until) }) : windowName(a.cred.spend_cap.window)} />

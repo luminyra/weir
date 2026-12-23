@@ -2,6 +2,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@luminyra/theme";
+@import "@luminyra/theme/ticket.css";
 @import "@fontsource-variable/ibm-plex-sans/wdth.css";
 
 @source "./";
@@ -11,117 +12,78 @@
    for Chinese. Monospace is kept for what is copied: keys and IDs. */
 @theme {
   --font-sans: "IBM Plex Sans Variable", "Noto Sans SC Variable", "Noto Sans SC", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-
-  /* A scale of about 1.25: figures, page titles, section titles, body
-     and small print. */
-  --text-figure: 2.5rem;
-  --text-figure--line-height: 1;
-  --text-figure--letter-spacing: -0.02em;
-  --text-figure--font-weight: 500;
-  --text-title: 1.75rem;
-  --text-title--line-height: 2.125rem;
-  --text-title--letter-spacing: -0.015em;
-  --text-title--font-weight: 600;
-  --text-section: 1rem;
-  --text-section--line-height: 1.5rem;
-  --text-section--letter-spacing: -0.005em;
-  --text-section--font-weight: 600;
 }
 
-/* The console's look follows TailAdmin: its neutral gray scale for the
-   page, white cards with a hairline border and rounded corners, and one
-   brand color, a clear blue. It fills (the primary button, switches, the
-   avatar) under white, a pale wash of it marks what is selected, and a
-   deeper blue, or a lighter one in the dark, is its text. The river
-   stays for what is healthy and the maple leaf for what is broken.
-   Each color is a light-dark() pair, declared on every scope the theme
-   declares its own on.
-
-     light                         dark
-     page    #f9fafb gray-50       page    #101828 gray-900
-     surface #ffffff               surface #171f2f
-     ink     #1d2939 gray-800      ink     #e4e7ec gray-200
-     slate   #667085 gray-500      slate   #98a2b3 gray-400
-     blue    #2b63f0               blue    #3a6cf4
-     as text #1f54de               as text #8fb4ff
-
-   White on the blue is above 4.5:1, the blue as text above 5.4:1 on
-   surface, page and wash.
-   shadcn's accent and muted are surfaces; Luminyra's names for those
-   mean its accent and its secondary text, so the console uses shadcn's. */
+/* The console has the ticket look of ward's: the field holds the way around, a
+   white sheet torn along a perforation holds the page, and what weir is
+   about, a provider, a route, a model or an application, is a ticket on the
+   warm paper of its drawing. The brand color is for what is pressed or
+   selected, the tints only tell things apart, and charts have a palette of
+   their own. The colors are the theme's (ticket.css), but for weir's blue;
+   this names them as shadcn's components do. shadcn's accent and muted are
+   surfaces; Luminyra's names for those mean its accent and its secondary
+   text, so the console uses shadcn's. */
 @layer theme {
   :root,
   .light,
   .dark {
-    --weir-paper: light-dark(#f9fafb, #101828);
-    --weir-surface: light-dark(#ffffff, #171f2f);
-    --weir-raised: light-dark(#f2f4f7, #1d2939);
-    --weir-ink: light-dark(#1d2939, #e4e7ec);
-    --weir-slate: light-dark(#667085, #98a2b3);
-    --weir-stone: light-dark(#e4e7ec, #242f42);
-    --weir-stone-strong: light-dark(#d0d5dd, #344054);
-    --weir-blue: light-dark(#2b63f0, #3a6cf4);
-    --weir-blue-hover: light-dark(#1f54de, #2b63f0);
-    --weir-blue-wash: light-dark(#e9f0ff, #1b2a4d);
-    --weir-blue-ink: light-dark(#1f54de, #8fb4ff);
-    --weir-glow: light-dark(#5a87f7, #6b96ff);
-    --weir-river: light-dark(#0e6f68, #4dbfb0);
-    --weir-river-wash: light-dark(#e1efec, #183a3a);
-    --weir-maple: light-dark(#d92d20, #f97066);
-    --weir-ochre: light-dark(#b54708, #fdb022);
+    /* weir's blue. */
+    --lm-brand: light-dark(#2b63f0, #3a6cf4);
+    --lm-brand-hover: light-dark(#1f54de, #2b63f0);
+    --lm-brand-ink: light-dark(#1f54de, #9dbcff);
 
     --radius: 0.75rem;
-    --background: var(--weir-paper);
-    --foreground: var(--weir-ink);
-    --card: var(--weir-surface);
-    --card-foreground: var(--weir-ink);
-    --popover: var(--weir-surface);
-    --popover-foreground: var(--weir-ink);
-    --primary: var(--weir-blue);
-    --primary-hover: var(--weir-blue-hover);
-    --primary-foreground: #ffffff;
-    --brand-wash: var(--weir-blue-wash);
-    --brand-ink: var(--weir-blue-ink);
-    --secondary: var(--weir-raised);
-    --secondary-foreground: var(--weir-ink);
-    --muted: var(--weir-raised);
-    --muted-foreground: var(--weir-slate);
-    --accent: var(--weir-raised);
-    --accent-foreground: var(--weir-ink);
-    --destructive: var(--weir-maple);
-    --success: var(--weir-river);
-    --warning: var(--weir-ochre);
-    --link: var(--weir-ink);
-    --flow: var(--weir-river);
-    --border: var(--weir-stone);
-    --input: var(--weir-stone-strong);
-    --ring: var(--weir-glow);
-    --sidebar: var(--weir-surface);
-    --sidebar-foreground: var(--weir-ink);
-    --sidebar-primary: var(--weir-blue);
-    --sidebar-primary-foreground: #ffffff;
-    --sidebar-accent: var(--weir-raised);
-    --sidebar-accent-foreground: var(--weir-ink);
-    --sidebar-border: var(--weir-stone);
-    --sidebar-ring: var(--weir-glow);
-    --weir-shade: light-dark(rgb(16 24 40 / 0.05), rgb(0 0 0 / 0.3));
+    --background: var(--lm-sheet);
+    --foreground: var(--lm-sheet-ink);
+    --card: var(--lm-sheet-raised);
+    --card-foreground: var(--lm-sheet-ink);
+    --popover: var(--lm-sheet-float);
+    --popover-foreground: var(--lm-sheet-ink);
+    --primary: var(--lm-brand);
+    --primary-hover: var(--lm-brand-hover);
+    --primary-foreground: var(--lm-on-brand);
+    --secondary: var(--lm-sheet-sunk);
+    --secondary-foreground: var(--lm-sheet-ink);
+    --muted: var(--lm-sheet-sunk);
+    --muted-foreground: var(--lm-sheet-muted);
+    --accent: var(--lm-sheet-sunk);
+    --accent-foreground: var(--lm-sheet-ink);
+    --destructive: var(--lm-bad);
+    --success: var(--lm-ok);
+    --warning: var(--lm-warn);
+    --link: var(--lm-sheet-ink);
+    --border: var(--lm-sheet-line);
+    --input: var(--lm-sheet-line-strong);
+    --ring: var(--lm-brand-ring);
+    --sidebar: var(--lm-field);
+    --sidebar-foreground: var(--lm-on-field);
+    --sidebar-muted: var(--lm-on-field-muted);
+    --sidebar-ring: var(--lm-field-ring);
+    --sidebar-primary: var(--lm-brand);
+    --sidebar-primary-foreground: var(--lm-on-brand);
+    --sidebar-accent: var(--lm-sheet-sunk);
+    --sidebar-accent-foreground: var(--lm-sheet-ink);
+    --sidebar-border: transparent;
+    --weir-shade: light-dark(rgb(16 32 80 / 0.06), rgb(0 0 0 / 0.3));
     --weir-lift: light-dark(rgb(16 24 40 / 0.1), rgb(0 0 0 / 0.45));
 
+    --flow: var(--lm-ok);
+
     /* Chart series, in a fixed order that passed the data-viz palette
-       checks in both schemes, against the surface (adjacent pairs: CVD
-       ΔE ≥ 8.1, normal vision ≥ 16.4, every slot ≥ 3:1): river, ochre,
+       checks in both schemes, against the sheet's cards (adjacent pairs:
+       CVD ΔE ≥ 8.1, normal vision ≥ 16.4, every slot ≥ 3:1): river, ochre,
        blue, plum, moss and violet, drawn from the cover. "Other" is gray.
-       Maple is never a series: it marks failures. Quiet marks (cost bars)
-       are the stone's ink. */
+       Failures are the red of what is broken, never a series. Quiet marks
+       (cost bars) are a strong line's. */
     --chart-1: light-dark(#008a7e, #22a596);
     --chart-2: light-dark(#c27c12, #cf8f2e);
     --chart-3: light-dark(#3d73c9, #5b8fe0);
     --chart-4: light-dark(#a8558f, #c375ab);
     --chart-5: light-dark(#5e8f22, #7fae3e);
     --chart-6: light-dark(#7a62c4, #9583e0);
-    --chart-other: light-dark(#98a2b3, #667085);
-    --chart-quiet: light-dark(#d0d5dd, #4b5a72);
-    --chart-grid: light-dark(#f2f4f7, #263247);
+    --chart-other: light-dark(#8c96ad, #7c8bb0);
+    --chart-quiet: light-dark(#a9b7d3, #566a9b);
+    --chart-grid: var(--lm-sheet-line);
   }
 }
 
@@ -135,18 +97,15 @@
    bg-(--accent-fill): a rule here would lose to the buttons' reset. */
 @layer theme {
   :root[data-accent] {
-    --primary: var(--accent-fill);
-    --primary-hover: var(--accent-hover);
-    --primary-foreground: var(--accent-on);
-    --brand-wash: var(--accent-wash);
-    --brand-ink: var(--accent-ink);
-    --ring: var(--accent-ring);
-    --sidebar-primary: var(--accent-fill);
-    --sidebar-primary-foreground: var(--accent-on);
-    --sidebar-ring: var(--accent-ring);
+    --lm-brand: var(--accent-fill);
+    --lm-brand-hover: var(--accent-hover);
+    --lm-on-brand: var(--accent-on);
+    --lm-brand-wash: var(--accent-wash);
+    --lm-brand-ink: var(--accent-ink);
+    --lm-brand-ring: var(--accent-ring);
   }
   [data-swatch="blue"] {
-    --accent-fill: var(--weir-blue);
+    --accent-fill: light-dark(#2b63f0, #3a6cf4);
     --accent-on: #ffffff;
   }
   /* Yellow is too light to be text: a deep amber stands in for it. */
@@ -218,13 +177,14 @@
     --accent-fill: var(--accent-custom, #6366f1);
     --accent-hover: light-dark(oklch(from var(--accent-fill) calc(l - 0.07) c h), oklch(from var(--accent-fill) calc(l + 0.07) c h));
     --accent-on: oklch(from var(--accent-fill) clamp(0.16, (0.7 - l) * 1000, 1) 0.01 h);
-    --accent-wash: light-dark(color-mix(in srgb, var(--accent-fill) 12%, #ffffff), color-mix(in srgb, var(--accent-fill) 20%, #171f2f));
+    --accent-wash: light-dark(color-mix(in srgb, var(--accent-fill) 12%, #ffffff), color-mix(in srgb, var(--accent-fill) 20%, #131d36));
     --accent-ink: light-dark(oklch(from var(--accent-fill) min(l, 0.5) c h), oklch(from var(--accent-fill) max(l, 0.82) c h));
     --accent-ring: var(--accent-fill);
   }
 }
 
 @theme inline {
+  --color-sidebar-muted: var(--sidebar-muted);
   /* TailAdmin's shadow-theme-xs, under buttons and inputs. */
   --shadow-soft: 0 1px 2px 0 var(--weir-shade);
   --color-background: var(--background);
@@ -236,8 +196,6 @@
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary-hover: var(--primary-hover);
-  --color-brand-wash: var(--brand-wash);
-  --color-brand-ink: var(--brand-ink);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -249,6 +207,15 @@
   --color-warning: var(--warning);
   --color-link: var(--link);
   --color-flow: var(--flow);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-chart-other: var(--chart-other);
+  --color-chart-quiet: var(--chart-quiet);
+  --color-chart-grid: var(--chart-grid);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -260,15 +227,6 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
-  --color-chart-6: var(--chart-6);
-  --color-chart-other: var(--chart-other);
-  --color-chart-quiet: var(--chart-quiet);
-  --color-chart-grid: var(--chart-grid);
 }
 
 @layer base {
@@ -306,6 +264,12 @@
   text-decoration-line: underline;
 }
 
+/* Chart ticks are the secondary text, not the muted surface Recharts would
+   take, so they read on a dark card. */
+.recharts-cartesian-axis-tick-value {
+  fill: var(--muted-foreground);
+}
+
 /* No scrollbars anywhere: pages, menus, lists and tables scroll by
    wheel, touch and keyboard without a visible track. This also covers
    Base UI's one injected rule, which the CSP keeps it from adding. */
@@ -336,12 +300,6 @@
     radial-gradient(farthest-side at 100% 50%, var(--edge), transparent) right / 0.75rem 100% no-repeat scroll;
 }
 
-/* Chart ticks are slate, not the muted ink Recharts would take, so they
-   read on the dark card. */
-.recharts-cartesian-axis-tick-value {
-  fill: var(--muted-foreground);
-}
-
 /* Motion. A page rises into place as it opens, its blocks one after
    another; cards and figures lift a little when pointed at; placeholders
    shimmer while their content loads. All of it is CSS, so it costs no
@@ -364,7 +322,7 @@
   }
 }
 
-@keyframes weir-shimmer {
+@keyframes weir-sweep {
   from {
     background-position: 150% 0;
   }
@@ -376,7 +334,7 @@
 /* The blocks of a page, and the cards of a grid, rise in turn. */
 .page-enter > *,
 .stagger > * {
-  animation: weir-rise 0.5s var(--ease-out-quint) both;
+  animation: weir-rise 0.5s var(--ease-out-quint) backwards;
 }
 .page-enter > :nth-child(2) { animation-delay: 40ms; }
 .page-enter > :nth-child(3) { animation-delay: 80ms; }
@@ -405,11 +363,12 @@
     0 4px 8px -4px var(--weir-lift);
 }
 
-/* A placeholder: a band of light that sweeps across it. */
-.shimmer {
-  background-image: linear-gradient(100deg, var(--muted) 30%, color-mix(in oklch, var(--muted), var(--card) 70%) 50%, var(--muted) 70%);
+/* A placeholder: a band of light that sweeps across it. It is not called
+   shimmer, which is a utility of shadcn's that clips to text. */
+.sweep {
+  background-image: linear-gradient(100deg, transparent 30%, color-mix(in oklch, var(--card), transparent 45%) 50%, transparent 70%);
   background-size: 200% 100%;
-  animation: weir-shimmer 1.4s linear infinite;
+  animation: weir-sweep 1.4s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,22 +1,22 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { ChartColumn, KeyRound, Pencil, Power, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { BarList } from "@/components/charts/bar-list";
 import { type Row, TimeChart } from "@/components/charts/time-chart";
 import { ErrorAlert } from "@/components/error-alert";
-import { PageHeader } from "@/components/page-header";
+import { IdTicket, IdTicketSkeleton } from "@/components/id-ticket";
 import { PolicyName } from "@/components/policy-select";
 import { chartHeight, Figure, Figures, Section } from "@/components/section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { RowMenu } from "@/components/row-menu";
 import { api, enc } from "@/lib/api";
+import { initials } from "@/lib/avatar";
 import { count, dayAfter, days, money, percent, utcDay } from "@/lib/format";
-import { appsQuery, keysQuery, membersQuery, providersQuery, usageQuery } from "@/lib/queries";
+import { appsQuery, keysQuery, membersQuery, providersQuery, usageQuery, useAppTint } from "@/lib/queries";
 import { fromOf } from "@/lib/range";
 
 import { AppEditor } from "./app-editor";
@@ -44,7 +44,8 @@ export function AppDetail() {
   const routes = useQuery(usageQuery({ ...range, by: "route" }));
   const toggle = useMutation({ mutationFn: (disabled: boolean) => api.patch(`/weir/v1/admin/apps/${enc(id)}`, { disabled }) });
   const a = apps.data?.find((x) => x.id === id);
-  if (apps.isPending) return <Skeleton className="h-40 w-full" />;
+  const tint = useAppTint(id);
+  if (apps.isPending) return <IdTicketSkeleton />;
   if (!a) return <ErrorAlert error={t("applications.notFound")} />;
 
   const providerNames = new Map((providers.data ?? []).map((p) => [p.id, p.name]));
@@ -58,9 +59,20 @@ export function AppDetail() {
 
   return (
     <>
-      <PageHeader
-        title={a.name}
-        description={a.disabled ? <Badge variant="destructive">{t("members.disabled")}</Badge> : t("applications.detailNote", { count: own.length })}
+      <IdTicket
+        name={a.name}
+        mark={<span className="text-5xl font-semibold">{initials(a.name)}</span>}
+        tint={tint}
+        status={a.disabled && <Badge variant="destructive">{t("members.disabled")}</Badge>}
+        description={!a.disabled && t("applications.detailNote", { count: own.length })}
+        label={t("applications.grants")}
+        facts={[
+          [t("applications.models"), <Badges key="models" items={a.allowed.map((m) => (m === "*" ? t("applications.all") : m))} />],
+          [t("nav.pages.providers"), <Badges key="providers" items={grantedProviders} />],
+          [t("common.concurrency"), a.max_concurrency || t("common.unlimited")],
+          [t("safety.policy"), <PolicyName key="policy" id={a.safety_policy} />],
+          ...(a.ward_app_id ? [[t("applications.wardApp"), <span key="ward" className="font-mono text-xs leading-5 font-normal break-all">{a.ward_app_id}</span>] as [string, ReactNode]] : []),
+        ]}
         actions={
           <>
             <Button variant="outline" nativeButton={false} render={<Link to="/usage" search={{ application: id, by: "model" }} />}>
@@ -90,7 +102,7 @@ export function AppDetail() {
           </>
         }
       />
-      <Figures className="mb-6 lg:grid-cols-3">
+      <Figures columns={3} className="mb-6">
         <Figure icon={Activity} loading={daily.isPending} label={t("common.requests")} value={count(total)} sub={t("range.last", { count: span })} />
         <Figure icon={CircleDollarSign} loading={daily.isPending} label={t("common.cost")} value={money(daily.data?.total_cost ?? "0")} />
         <Figure icon={TriangleAlert} loading={daily.isPending} label={t("traffic.failed")} value={percent(errors, total)} tone={total > 0 && errors / total >= 0.05 ? "alert" : undefined} />
@@ -102,7 +114,7 @@ export function AppDetail() {
         <Section className="lg:col-span-5" title={t("applications.costByRoute")}>
           <BarList items={(routes.data?.rows ?? []).map((r) => ({ key: r.group, label: r.group || "—", value: Number(r.cost) }))} format={(v) => money(v)} empty={t("overview.noPriced")} />
         </Section>
-        <Section className="lg:col-span-7" flush title={t("nav.pages.keys")} action={<Button size="sm" variant="outline" nativeButton={false} render={<Link to="/keys" search={{ create: 1 }} />}><KeyRound />{t("keys.create")}</Button>}>
+        <Section className="lg:col-span-12" flush title={t("nav.pages.keys")} action={<Button size="sm" variant="outline" nativeButton={false} render={<Link to="/keys" search={{ create: 1 }} />}><KeyRound />{t("keys.create")}</Button>}>
           {own.length === 0 ? (
             <p className="px-6 pb-6 text-sm text-muted-foreground">{t("applications.noKeys")}</p>
           ) : (
@@ -121,28 +133,21 @@ export function AppDetail() {
             </ul>
           )}
         </Section>
-        <Section className="self-start lg:col-span-5" title={t("applications.grants")}>
-          <dl className="grid grid-cols-[minmax(0,6rem)_1fr] gap-x-4 gap-y-3 text-sm">
-            <dt className="text-muted-foreground">{t("applications.models")}</dt>
-            <dd className="flex flex-wrap gap-1.5">{a.allowed.length ? a.allowed.map((m) => <Badge key={m} variant="outline">{m === "*" ? t("applications.all") : m}</Badge>) : t("common.none")}</dd>
-            <dt className="text-muted-foreground">{t("nav.pages.providers")}</dt>
-            <dd className="flex flex-wrap gap-1.5">{grantedProviders.length ? grantedProviders.map((p) => <Badge key={p} variant="outline">{p}</Badge>) : t("common.none")}</dd>
-            <dt className="text-muted-foreground">{t("common.concurrency")}</dt>
-            <dd>{a.max_concurrency || t("common.unlimited")}</dd>
-            <dt className="text-muted-foreground">{t("safety.policy")}</dt>
-            <dd>
-              <PolicyName id={a.safety_policy} />
-            </dd>
-            {a.ward_app_id && (
-              <>
-                <dt className="text-muted-foreground">{t("applications.wardApp")}</dt>
-                <dd className="font-mono text-xs leading-5 break-all">{a.ward_app_id}</dd>
-              </>
-            )}
-          </dl>
-        </Section>
       </div>
       <AppEditor editing={editing ? a : null} onClose={() => setEditing(false)} />
     </>
+  );
+}
+
+// Badges names what an application may use, or says there is nothing.
+function Badges({ items }: { items: string[] }) {
+  const { t } = useTranslation();
+  if (items.length === 0) return t("common.none");
+  return (
+    <span className="flex flex-wrap gap-1.5">
+      {items.map((i) => (
+        <Badge key={i} variant="outline">{i}</Badge>
+      ))}
+    </span>
   );
 }

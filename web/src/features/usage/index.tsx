@@ -61,14 +61,14 @@ function RecentRequests({ member, application }: { member?: string; application?
   const col = columns<UsageRecord>();
   const recordColumns = col.columns([
     col.display({ id: "time", header: t("common.time"), cell: ({ row }) => <When value={row.original.created_at} /> }),
-    col.display({ id: "route", header: t("common.route"), cell: ({ row }) => <Clip max="max-w-36">{row.original.route ?? "—"}</Clip> }),
+    col.display({ id: "route", header: t("common.route"), meta: { className: "@max-3xl/table:hidden" }, cell: ({ row }) => <Clip max="max-w-36">{row.original.route ?? "—"}</Clip> }),
     col.display({
       id: "served",
       header: t("usage.servedBy"),
       cell: ({ row: { original: r } }) => (
         <span className="flex items-center gap-2.5 whitespace-nowrap">
           {r.upstream_model && <ModelMark model={r.upstream_model} provider={r.provider} size="xs" tile />}
-          <span className="flex max-w-60 min-w-0 flex-col leading-tight">
+          <span className="flex max-w-60 min-w-0 @max-3xl/table:max-w-32 flex-col leading-tight">
             <span className="truncate" title={r.upstream_model}>{r.upstream_model || "—"}</span>
             <span className="truncate text-xs text-muted-foreground">{[r.provider, r.credential].filter(Boolean).join(" · ")}</span>
           </span>
@@ -92,8 +92,8 @@ function RecentRequests({ member, application }: { member?: string; application?
       ),
       meta: { align: "right" },
     }),
-    col.display({ id: "ttft", header: t("usage.firstToken"), cell: ({ row }) => millis(row.original.ttft_ms), meta: { align: "right", className: "max-xl:hidden" } }),
-    col.display({ id: "duration", header: t("usage.duration"), cell: ({ row }) => millis(row.original.duration_ms), meta: { align: "right" } }),
+    col.display({ id: "ttft", header: t("usage.firstToken"), cell: ({ row }) => millis(row.original.ttft_ms), meta: { align: "right", className: "@max-[62rem]/table:hidden" } }),
+    col.display({ id: "duration", header: t("usage.duration"), cell: ({ row }) => millis(row.original.duration_ms), meta: { align: "right", className: "@max-[52rem]/table:hidden" } }),
     col.display({ id: "cost", header: t("common.cost"), cell: ({ row: { original: r } }) => (r.unpriced ? <Badge variant="warning">{t("common.unpriced")}</Badge> : money(r.cost)), meta: { align: "right" } }),
   ]);
   return (

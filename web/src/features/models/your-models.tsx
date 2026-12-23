@@ -1,13 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DataTableColumnHeader } from "@/components/data-table/column-header";
 import { DataTable } from "@/components/data-table/data-table";
 import { columns } from "@/components/data-table/features";
 import { ErrorAlert } from "@/components/error-alert";
+import { RowMenu } from "@/components/row-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
@@ -34,13 +34,13 @@ export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
   const unpriced = useQuery({ queryKey: qk.modelsUnpriced(), queryFn: () => api.get<{ targets: Unpriced[] }>("/weir/v1/admin/models/unpriced").then((r) => r.targets ?? []) });
 
   const col = columns<Model>();
-  const rate = (meter: string, title: string) =>
-    col.accessor((m) => Number(rateOf(m, meter) ?? -1), { id: meter, header: ({ column }) => <DataTableColumnHeader column={column} title={title} />, meta: { align: "right" }, cell: ({ row }) => { const r = rateOf(row.original, meter); return perMillion(r === undefined || r === "" ? undefined : Number(r)); } });
+  const rate = (meter: string, title: string, className?: string) =>
+    col.accessor((m) => Number(rateOf(m, meter) ?? -1), { id: meter, header: ({ column }) => <DataTableColumnHeader column={column} title={title} />, meta: { align: "right", className }, cell: ({ row }) => { const r = rateOf(row.original, meter); return perMillion(r === undefined || r === "" ? undefined : Number(r)); } });
   const cols = col.columns([
     col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.model")} />, cell: ({ getValue }) => <Link to="/models/$name" params={{ name: getValue() }} className="group/brand inline-flex items-center gap-3 font-medium text-link hover:underline"><ModelMark model={getValue()} size="sm" tile className="group-hover/brand:scale-110" />{getValue()}</Link> }),
     rate("input_tokens", t("models.inputPerM")),
     rate("output_tokens", t("models.outputPerM")),
-    rate("cache_read_tokens", t("models.cacheReadPerM")),
+    rate("cache_read_tokens", t("models.cacheReadPerM"), "@max-[52rem]/table:hidden"),
     col.accessor((m) => m.context_window ?? 0, {
       id: "context",
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("models.context")} />,
@@ -50,7 +50,7 @@ export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
     col.accessor((m) => m.max_output_tokens ?? 0, {
       id: "maxOutput",
       header: ({ column }) => <DataTableColumnHeader column={column} title={t("models.maxOutput")} />,
-      meta: { align: "right" },
+      meta: { align: "right", className: "@max-[52rem]/table:hidden" },
       cell: ({ getValue }) => (getValue() ? tokens(getValue()) : "—"),
     }),
     col.display({
@@ -58,21 +58,7 @@ export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
       meta: { align: "right" },
       cell: ({ row: { original: m } }) => (
         <div className="flex justify-end gap-1.5">
-          <Button size="sm" variant="quiet" onClick={() => onEdit(m)}>
-            <Pencil />
-            {t("common.edit")}
-          </Button>
-          <ConfirmDialog
-            trigger={
-              <Button size="sm" variant="quietDanger">
-                <Trash2 />
-                {t("common.remove")}
-              </Button>
-            }
-            description={t("models.removeConfirm", { name: m.name })}
-            confirmLabel={t("common.remove")}
-            onConfirm={() => api.del(`/weir/v1/admin/models/${enc(m.name)}`)}
-          />
+          <RowMenu name={m.name} onEdit={() => onEdit(m)} danger={{ label: t("common.remove"), icon: <Trash2 />, confirm: t("models.removeConfirm", { name: m.name }), confirmLabel: t("common.remove"), onSelect: () => api.del(`/weir/v1/admin/models/${enc(m.name)}`) }} />
         </div>
       ),
     }),
