@@ -224,6 +224,7 @@ function Spenders({ span }: { span: Span }) {
   const navigate = useNavigate();
   const [by, setBy] = useState<(typeof spenders)[number]>("application");
   const q = useQuery(usageQuery({ ...rangeOf(span), by }));
+  const apps = useQuery(appsQuery);
   const rows = (q.data?.rows ?? []).filter((r) => Number(r.cost) > 0).sort((a, b) => Number(b.cost) - Number(a.cost));
   return (
     <Section
@@ -234,7 +235,7 @@ function Spenders({ span }: { span: Span }) {
         </Link>
       }
     >
-      <Segmented label={t("overview.spendersBy")} value={by} onChange={setBy} items={spenders.map((k) => ({ value: k, label: t(`common.${k}`) }))} className="w-full [&>button]:flex-1" />
+      <Segmented label={t("overview.spendersBy")} value={by} onChange={setBy} items={spenders.map((k) => ({ value: k, label: t(`common.${k}`) }))} className="w-full [&>button]:flex-auto" />
       <ErrorAlert error={q.error} />
       {q.isPending ? (
         <Skeleton className="h-40 w-full" />
@@ -246,7 +247,7 @@ function Spenders({ span }: { span: Span }) {
           format={money}
           total={Number(q.data!.total_cost)}
           items={rows.slice(0, 5).map((r) => {
-            const name = r.name || r.group || t("overview.flow.noApplication");
+            const name = r.name || (by === "application" && apps.data?.find((a) => a.id === r.group)?.name) || r.group || t("overview.flow.noApplication");
             return {
               key: r.group,
               name,
