@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-23
+
+Released as `v0.30.0`. The schema is unchanged. Only the console changes; deploy it again.
+
 ### Changed
 
 - The console has the ticket look of ward's console, from `ticket.css` of `@luminyra/theme`: the way around it on a blue field, the page on a white sheet torn along the perforation, and tickets for the overview, the figures, providers, routes, models, applications and your account. The sign-in page is the same ticket, with weir's drawing on its stub. Pages, fields and permissions are the same.
