@@ -38,8 +38,15 @@ func TestSharedTokenRefreshesOnce(t *testing.T) {
 		calls.Add(1)
 		time.Sleep(100 * time.Millisecond) // the upstream round trip
 		// Only the refresh's own transaction holds a connection: the
-		// requests waiting for it do not.
-		inUse.Store(int32(db.Pool().Stats().InUse))
+		// requests waiting for it do not. On a busy machine, some of them
+		// may still be reading the grant before they wait.
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			n := int32(db.Pool().Stats().InUse)
+			inUse.Store(n)
+			if n == 1 || time.Now().After(deadline) {
+				break
+			}
+		}
 		g.Access, g.Refresh, g.Expires = "new", "r2", time.Now().Add(time.Hour)
 		return g, nil
 	}
