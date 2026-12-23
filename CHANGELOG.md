@@ -9,9 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - The console's `config.json` takes a `look_domain`, such as `example.com`: the language, the scheme and the theme color picked in one console below it are then those of all, and so are the first two when picked on the login page of a ward with the same `look_domain`. Without it nothing changes. An older console ignores it.
+- The console draws where requests go: the routes page as a flow from the names clients ask for through upstream models to providers, with shares and the order of backups; each route's page down to its credentials as they stand now, and who served it in the last two weeks.
 
 ### Changed
 
+- The overview begins with requests, cost, failures and the median duration, each with its trend and its change from the range before, and shows the days by provider and who spends the most. The usage page has the same figures, and a ranking that leads on to each entry.
+- Problems of the service and refusals of vendors are told in the language of the console, with what to do; the original words are a click away.
 - The edges of fields and buttons in the web console are lighter and alike, and darken when pointed at or when the system asks for more contrast; a field, its label and the button beside it line up. Days are picked from the calendar that all consoles share, which works from the keyboard.
 - The language, the theme color and the scheme are three buttons in the console's top bar. The user menu no longer has them, and on a phone it shows the picture alone.
 

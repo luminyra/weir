@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { UsageRow } from "./api.ts";
-import { buildFlow, layout, other } from "./flow.ts";
+import { buildFlow, other } from "./flow.ts";
 
 const row = (group: string, split: string, requests: number, errors = 0): UsageRow => ({
   group,
@@ -30,6 +30,7 @@ test("the flow joins applications, routes and providers", () => {
   assert.equal(byId.get("2:")?.label, "not served");
   assert.equal(byId.get("2:openai")?.state, "off");
   assert.equal(f.links.length, 6);
+  assert.deepEqual(f.nodes.filter((n) => n.column === 2).map((n) => n.key), ["anthropic", "openai", ""]);
 });
 
 test("quiet nodes fold into other", () => {
@@ -37,14 +38,6 @@ test("quiet nodes fold into other", () => {
   const routes = f.nodes.filter((n) => n.column === 1);
   assert.deepEqual(routes.map((n) => n.key).sort(), ["r1", "r2", other].sort());
   assert.equal(routes.find((n) => n.key === other)?.requests, 5);
-});
-
-test("layout fills the height and stacks bands without overlap", () => {
-  const f = layout(buildFlow([row("a", "x", 60), row("b", "x", 40)], [row("x", "p", 70), row("x", "q", 30)], names), 200, 10);
-  const x = f.nodes.find((n) => n.id === "1:x")!;
-  assert.equal(Math.round(x.height), 190);
-  const [first, second] = f.links.filter((l) => l.target === x).sort((a, b) => a.ty - b.ty);
-  assert.ok(Math.abs(first.ty + first.width / 2 - (second.ty - second.width / 2)) < 1e-9);
 });
 
 test("providers that are off and unserved requests keep their own node", () => {

@@ -117,9 +117,9 @@ describe("what the overview says", { concurrency: 3 }, () => {
   test("its figures are those of the usage page, and what needs doing leads to where it is done", async () => {
     const { page, close } = await open("");
     await todos(page).getByRole("button", { name: "Show all 7" }).click();
-    assert.deepEqual(await todos(page).locator("li p.font-medium").allInnerTexts(), ["route cellar-llama", "anthropic / spare is off", "llama-in-the-cellar is off", "Budget of Tomás Ortega: 101% spent", "Budget of Reading room: 93% spent", "zhipu / coding-plan: 88% of the allowance used", "anthropic / main: allowance not read"]);
-    assert.deepEqual(await todos(page).getByRole("link").evaluateAll((links) => links.map((a) => a.getAttribute("href"))), ["/#/providers/anthropic", "/#/providers/llama-in-the-cellar", "/#/budgets", "/#/budgets", "/#/providers/zhipu", "/#/providers/anthropic"]);
-    const figures = await page.locator("dl").first().innerText();
+    assert.deepEqual(await todos(page).locator("li p.font-medium").allInnerTexts(), ["Route cellar-llama has a problem", "anthropic / spare is off", "llama-in-the-cellar is off", "Budget of Tomás Ortega: 101% spent", "Budget of Reading room: 93% spent", "zhipu / coding-plan: 88% of the allowance used", "anthropic / main: allowance not read"]);
+    assert.deepEqual(await todos(page).getByRole("link").evaluateAll((links) => links.map((a) => a.getAttribute("href"))), ["/#/routes/cellar-llama", "/#/providers/anthropic", "/#/providers/llama-in-the-cellar", "/#/budgets", "/#/budgets", "/#/providers/zhipu", "/#/providers/anthropic"]);
+    const figures = await page.locator('[class*="container/figures"]').first().innerText();
     await page.getByRole("link", { name: "Usage by route" }).click();
     await page.getByRole("tab", { name: "Breakdown" }).waitFor();
     const requests = await page.getByText(/^[\d,]{4,}$/).first().innerText();
@@ -133,7 +133,7 @@ describe("what the overview says", { concurrency: 3 }, () => {
     await todos(page).getByText("llama-in-the-cellar is off", { exact: true }).waitFor();
     await page.getByRole("group", { name: /requests from/ }).waitFor();
     await page.getByRole("region", { name: "Busiest routes" }).getByText("the database did not answer").waitFor();
-    assert.match(await page.locator("dl").first().innerText(), /Requests/);
+    assert.match(await page.locator('[class*="container/figures"]').first().innerText(), /Requests/);
     await close();
   });
 

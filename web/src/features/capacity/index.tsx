@@ -14,7 +14,7 @@ import { Activity, Clock, KeyRound, RefreshCw, Shuffle, Route as RouteIcon } fro
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { BarList, type Share } from "@/components/charts/bar-list";
+import { BarList, type RankedItem } from "@luminyra/console/charts/bar-list";
 import { Meter, MeterLabel } from "@/components/ui/meter";
 import { api, type CredentialCapacity, type TargetStatus, type UsageRecord } from "@/lib/api";
 import { percent, relative, time, when } from "@/lib/format";
@@ -146,8 +146,8 @@ export function Capacity() {
   const full = tracked.filter((c) => (c.in_flight ?? 0) >= c.max_concurrency).length;
   const events = (activity.data ?? []).flatMap((r) => r.routing_events ?? []);
   const reasons = [...events.reduce((m, e) => m.set(e.reason, (m.get(e.reason) ?? 0) + 1), new Map<string, number>()).entries()].sort((a, b) => b[1] - a[1]);
-  const shares: Share[] = reasons.slice(0, 5).map(([k, n]) => ({ key: k, label: reason(k), value: n }));
-  if (reasons.length > 5) shares.push({ key: "other", label: <span className="text-muted-foreground">{t("common.other")}</span>, value: reasons.slice(5).reduce((n, [, v]) => n + v, 0) });
+  const shares: RankedItem[] = reasons.slice(0, 5).map(([k, n]) => ({ key: k, name: reason(k), label: reason(k), value: n }));
+  if (reasons.length > 5) shares.push({ key: "other", name: t("common.other"), label: <span className="text-muted-foreground">{t("common.other")}</span>, value: reasons.slice(5).reduce((n, [, v]) => n + v, 0) });
   const queue = targets.data?.queue_limit ? targets.data : undefined;
 
   return (
@@ -188,7 +188,7 @@ export function Capacity() {
             )}
           </Section>
           <Section className="lg:col-span-5" title={t("capacity.whyPassedOver")} description={t("capacity.pastHourNote")}>
-            <BarList items={shares} format={(v) => String(v)} empty={t("capacity.noEvents")} />
+            <BarList label={t("capacity.whyPassedOver")} items={shares} format={(v) => String(v)} empty={t("capacity.noEvents")} />
           </Section>
         </div>
         <Section flush title={t("capacity.recentActivity")} description={t("capacity.recentNote")}>

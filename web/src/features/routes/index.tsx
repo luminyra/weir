@@ -1,9 +1,12 @@
 import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
 import { DataTable } from "@luminyra/console/data-table/data-table";
+import { ErrorAlert } from "@luminyra/console/error-alert";
+import { FlowEmpty } from "@luminyra/console/flow-empty";
 import { columns } from "@luminyra/console/lib/table";
 import { PageHeader } from "@luminyra/console/page-header";
 import { Button } from "@luminyra/console/ui/button";
 import { Card } from "@luminyra/console/ui/card";
+import { Skeleton } from "@luminyra/console/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
@@ -12,16 +15,19 @@ import { useTranslation } from "react-i18next";
 import { Labelled, ModelMark } from "@/components/brand";
 import { TrafficCell, useTraffic } from "@/components/traffic";
 import type { Route, Target } from "@/lib/api";
-import { routesQuery } from "@/lib/queries";
+import { providersQuery, routesQuery } from "@/lib/queries";
 
+import { RouteFlow } from "./route-flow";
 import { RouteEditor } from "./route-editor";
 
 const describe = (x: Target) => (x.route ? `→ ${x.route}` : `${x.provider} / ${x.model}`);
 
-// Routes lists the model names clients ask for.
+// Routes is where every model name clients ask for goes, as a flow and as a
+// table.
 export function Routes() {
   const { t } = useTranslation();
   const list = useQuery(routesQuery);
+  const providers = useQuery(providersQuery);
   const traffic = useTraffic("route");
   const col = columns<Route>();
   const cols = col.columns([
@@ -73,9 +79,45 @@ export function Routes() {
           />
         }
       />
-      <Card className="py-0">
-        <DataTable error={list.error} columns={cols} rowId={(r) => r.id} data={list.data} loading={list.isPending} search={t("common.search")} empty={t("routes.empty")} sorting={[{ id: "name", desc: false }]} />
-      </Card>
+      <ErrorAlert error={list.error} className="mb-5" />
+      {list.isPending ? (
+        <Skeleton className="h-[32rem] w-full rounded-xl" />
+      ) : (
+        list.data && (
+          <Card className="gap-0 overflow-hidden py-0">
+            {list.data.length ? (
+              <RouteFlow routes={list.data} table={(kept) => <DataTable columns={cols} rowId={(r) => r.id} data={list.data.filter((r) => kept.has(`route:${r.name}`))} empty={t("routes.empty")} sorting={[{ id: "name", desc: false }]} />} />
+            ) : (
+              <FlowEmpty
+                columns={[
+                  { title: t("routes.flow.asked"), kind: "route" },
+                  { title: t("routes.flow.models"), kind: "model" },
+                  { title: t("nav.pages.providers"), kind: "provider" },
+                ]}
+                action={
+                  providers.data?.length === 0 ? (
+                    <Button size="sm" nativeButton={false} render={<Link to="/providers" search={{ create: 1 }} />}>
+                      <Plus />
+                      {t("overview.flow.next.provider")}
+                    </Button>
+                  ) : (
+                    <RouteEditor
+                      trigger={
+                        <Button size="sm">
+                          <Plus />
+                          {t("routes.add")}
+                        </Button>
+                      }
+                    />
+                  )
+                }
+              >
+                {t(providers.data?.length === 0 ? "routes.flow.emptyProviders" : "routes.flow.empty")}
+              </FlowEmpty>
+            )}
+          </Card>
+        )
+      )}
     </>
   );
 }

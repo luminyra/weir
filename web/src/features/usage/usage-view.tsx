@@ -1,8 +1,11 @@
 import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
+import { BarList } from "@luminyra/console/charts/bar-list";
+import { Metric } from "@luminyra/console/charts/metric";
 import { DataTable } from "@luminyra/console/data-table/data-table";
 import { ErrorAlert } from "@luminyra/console/error-alert";
 import { columns } from "@luminyra/console/lib/table";
-import { Figure, Figures, Section } from "@luminyra/console/section";
+import { Figures, Section } from "@luminyra/console/section";
+import { MemberAvatar } from "@luminyra/console/member-avatar";
 import { Segmented } from "@luminyra/console/segmented";
 import { type Option, SelectDropdown } from "@luminyra/console/select-dropdown";
 import { Button } from "@luminyra/console/ui/button";
@@ -11,20 +14,21 @@ import { Field, FieldLabel } from "@luminyra/console/ui/field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@luminyra/console/ui/tabs";
 import { Hint } from "@luminyra/console/when";
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { Activity, CircleDollarSign, Coins, Download, TriangleAlert, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Labelled, ModelMark, ProviderMark } from "@/components/brand";
-import { color } from "@/components/charts/colors";
+import { color } from "@luminyra/console/lib/chart-colors";
 import { chartHeight } from "@/components/charts/height";
-import { type Row, type Series, TimeChart } from "@/components/charts/time-chart";
+import { type Row, type Series, TimeChart } from "@luminyra/console/charts/time-chart";
 import { DateRangePicker } from "@luminyra/console/date-picker";
 import { api, type Summary, type UsageRow } from "@/lib/api";
 import { csv, download } from "@/lib/csv";
 import { compactMoney, count, dayAfter, days, millis, money, percent, utcDay, shortDay } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
-import { pivot } from "@/lib/series";
+import { before, pivot } from "@/lib/series";
 
 export type Grouping = "model" | "route" | "provider" | "credential" | "member" | "key" | "application" | "project" | "day" | "session";
 
@@ -70,6 +74,7 @@ const isDrill = (g: string): g is Drill => (drillable as readonly string[]).incl
 // The filter lives in the page's URL, and so does the tab where views adds some.
 export function UsageView({ path, groups, filter, onFilter, drill, names, views }: { path: string; groups: Grouping[]; filter: UsageFilter; onFilter: (f: UsageFilter) => void; drill?: boolean; names?: (kind: Drill, id: string) => string | undefined; views?: Views }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const from = filter.from ?? utcDay(29);
   const to = filter.to ?? utcDay(0);
   const [measure, setMeasure] = useState<Measure>("requests");
@@ -84,12 +89,15 @@ export function UsageView({ path, groups, filter, onFilter, drill, names, views 
   const view = views ? (filter.view ?? "breakdown") : "breakdown";
   const summary = useQuery({ queryKey: qk.usage(path, { ...range, by }), queryFn: () => api.get<Summary>(path, { ...range, by }) });
   const daily = useQuery({ queryKey: qk.usage(path, { ...range, by: "day", split: split ? by : "" }), queryFn: () => api.get<Summary>(path, { ...range, by: "day", split: split ? by : undefined }) });
+  const past = before(from, to);
+  const then = useQuery({ queryKey: qk.usage(path, { ...scope, from: past.from, to: dayAfter(past.to), by: "day" }), queryFn: () => api.get<Summary>(path, { ...scope, from: past.from, to: dayAfter(past.to), by: "day" }) });
   const rows = summary.data?.rows ?? [];
   const xs = days(from, to);
   const sum = (f: (r: UsageRow) => number) => rows.reduce((n, r) => n + f(r), 0);
   const tokens = sum(tokensOf);
   const errors = sum((r) => r.errors);
   const m = measures[measure];
+  const ranked = [...rows].filter((r) => m.of(r) > 0).sort((a, b) => m.of(b) - m.of(a));
   const byLabel = t(`usage.by.${by}`);
 
   // The stacked chart: per day, one series per busiest value of the
@@ -117,6 +125,15 @@ export function UsageView({ path, groups, filter, onFilter, drill, names, views 
     d.cacheWrite = Number(d.cacheWrite) + r.cache_write_tokens;
     d.output = Number(d.output) + r.output_tokens;
   }
+
+  // Each figure day by day, and what it was over as many days before.
+  const requests = summary.data?.total_requests ?? 0;
+  const trend = (of: (r: UsageRow) => number, format: (v: number) => string) => {
+    const at = new Map<string, number>();
+    for (const r of dayRows) at.set(r.group, (at.get(r.group) ?? 0) + of(r));
+    return { values: xs.map((x) => at.get(x) ?? 0), label: (i: number) => t("overview.dayValue", { day: shortDay(xs[i]), value: format(at.get(xs[i]) ?? 0) }) };
+  };
+  const was = (of: (r: UsageRow) => number) => (then.data?.total_requests ? then.data.rows.reduce((n, r) => n + of(r), 0) : undefined);
 
   const totalCost = Number(summary.data?.total_cost ?? 0);
   const col = columns<UsageRow>();
@@ -150,7 +167,7 @@ export function UsageView({ path, groups, filter, onFilter, drill, names, views 
       cell: ({ row: { original: r } }) => (
         <span className="inline-flex items-center justify-end gap-2">
           <span className="hidden h-1 w-12 overflow-hidden rounded-full bg-muted sm:inline-block @max-3xl/table:hidden" aria-hidden="true">
-            <span className="block h-full w-(--share) rounded-full bg-flow" style={{ "--share": `${totalCost ? (Number(r.cost) / totalCost) * 100 : 0}%` } as React.CSSProperties} />
+            <span className="block h-full w-(--share) rounded-full bg-(--chart-solo)" style={{ "--share": `${totalCost ? (Number(r.cost) / totalCost) * 100 : 0}%` } as React.CSSProperties} />
           </span>
           {money(r.cost)}
         </span>
@@ -178,6 +195,26 @@ export function UsageView({ path, groups, filter, onFilter, drill, names, views 
       >
         <TimeChart data={stack.data} series={stack.series} kind="bar" loading={daily.isPending} format={m.format} height={chartHeight} empty={t("usage.noRequests")} />
       </Section>
+      {split && ranked.length > 1 && (
+        <Section title={t("usage.ranking", { by: byLabel.toLocaleLowerCase(), measure: t(`usage.measure.${measure}`) })} description={isDrill(by) && drill ? t("usage.rankingNote") : undefined}>
+          <BarList
+            label={t("usage.ranking", { by: byLabel.toLocaleLowerCase(), measure: t(`usage.measure.${measure}`) })}
+            format={m.format}
+            total={sum(m.of)}
+            items={ranked.slice(0, 8).map((r) => {
+              const name = r.name || r.group || "—";
+              return {
+                key: r.group,
+                name,
+                label: name,
+                icon: by === "model" ? <ModelMark model={r.group} size="xs" tile /> : by === "provider" ? <ProviderMark provider={r.group} size="xs" tile /> : by === "member" ? <MemberAvatar name={name} size="sm" /> : undefined,
+                value: m.of(r),
+                ...(r.group && drill && isDrill(by) ? { onOpen: () => onFilter({ ...filter, [by]: r.group, by: "model" }) } : by === "route" && r.group && drill ? { onOpen: () => void navigate({ to: "/routes/$name", params: { name: r.group } }) } : by === "provider" && r.group && drill ? { onOpen: () => void navigate({ to: "/providers/$name", params: { name: r.group } }) } : {}),
+              };
+            })}
+          />
+        </Section>
+      )}
       <Section title={t("usage.tokensPerDay")}>
         <TimeChart
           data={[...tokenDays.values()]}
@@ -230,25 +267,17 @@ export function UsageView({ path, groups, filter, onFilter, drill, names, views 
       </div>
       <ErrorAlert error={summary.error ?? daily.error} />
       <Figures>
-        <Figure icon={Activity} loading={summary.isPending} label={t("common.requests")} value={count(summary.data?.total_requests ?? 0)} sub={`${shortDay(from)} – ${shortDay(to)}`} />
-        <Figure icon={CircleDollarSign} loading={summary.isPending} label={t("common.cost")} value={money(summary.data?.total_cost ?? "0")} sub={t("usage.costSub", { per: money(Number(summary.data?.total_cost ?? 0) / Math.max(1, summary.data?.total_requests ?? 0)) })} />
-        <Figure
-          icon={Coins}
+        <Metric icon={Activity} loading={summary.isPending} label={t("common.requests")} value={count(requests)} {...(requests ? { change: { now: requests, before: was((r) => r.requests), good: "none", days: past.days }, trend: trend((r) => r.requests, count) } : {})} />
+        <Metric icon={CircleDollarSign} loading={summary.isPending} label={t("common.cost")} value={money(summary.data?.total_cost ?? "0")} {...(requests ? { change: { now: Number(summary.data?.total_cost ?? 0), before: was((r) => Number(r.cost)), good: "none", days: past.days }, trend: trend((r) => Number(r.cost), money) } : {})} />
+        <Metric icon={Coins} loading={summary.isPending} label={t("usage.measure.tokens")} value={count(tokens)} {...(tokens ? { change: { now: tokens, before: was(tokensOf), good: "none", days: past.days }, trend: trend(tokensOf, count) } : {})} />
+        <Metric
+          icon={TriangleAlert}
           loading={summary.isPending}
-          label={t("usage.measure.tokens")}
-          value={count(tokens)}
-          sub={
-            tokens
-              ? t("usage.fromCache", {
-                  share: percent(
-                    sum((r) => r.cache_read_tokens),
-                    tokens,
-                  ),
-                })
-              : undefined
-          }
+          label={t("overview.failedFigure")}
+          value={percent(errors, requests)}
+          tone={errors / Math.max(1, requests) >= 0.05 ? "alert" : undefined}
+          {...(requests ? { change: { now: errors / requests, before: then.data?.total_requests ? then.data.rows.reduce((n, r) => n + r.errors, 0) / then.data.total_requests : undefined, good: "down", days: past.days, points: true }, trend: trend((r) => r.errors, (v) => t("usage.failedCount", { value: count(v) })) } : {})}
         />
-        <Figure icon={TriangleAlert} loading={summary.isPending} label={t("usage.failed")} value={count(errors)} tone={errors / Math.max(1, summary.data?.total_requests ?? 0) >= 0.05 ? "alert" : undefined} sub={t("usage.failedShare", { share: percent(errors, summary.data?.total_requests ?? 0) })} />
       </Figures>
       {views ? (
         <Tabs value={view} onValueChange={(v) => onFilter({ ...filter, view: v === "breakdown" ? undefined : (v as UsageFilter["view"]) })}>

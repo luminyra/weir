@@ -1,7 +1,7 @@
 import { cn } from "cn";
 import type { ReactNode } from "react";
 
-import { Sparkline } from "@/components/charts/sparkline";
+import { Sparkline } from "@luminyra/console/charts/sparkline";
 
 export { StatusPill, TitleCell, type Tone } from "@luminyra/console/cells";
 
@@ -30,7 +30,7 @@ export function TrendCell({ value, daily, bad }: { value: ReactNode; daily: numb
     <span className="inline-flex items-center justify-end gap-3">
       {daily.some(Boolean) && (
         <span className="max-md:hidden @max-3xl/table:hidden">
-          <Sparkline values={daily} stroke={bad ? "var(--destructive)" : "var(--flow)"} width={72} height={22} />
+          <Sparkline values={daily} color={bad ? "var(--destructive)" : undefined} height={22} className="w-18" />
         </span>
       )}
       <span className="tabular-nums">{value}</span>

@@ -11,9 +11,9 @@ import { Activity, CircleDollarSign, TriangleAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { BarList } from "@/components/charts/bar-list";
+import { BarList } from "@luminyra/console/charts/bar-list";
 import { chartHeight } from "@/components/charts/height";
-import { type Row, TimeChart } from "@/components/charts/time-chart";
+import { type Row, TimeChart } from "@luminyra/console/charts/time-chart";
 import { PolicyName } from "@/components/policy-select";
 import { api, enc } from "@/lib/api";
 import { count, dayAfter, days, money, percent, utcDay } from "@/lib/format";
@@ -109,10 +109,10 @@ export function AppDetail() {
       </Figures>
       <div className="grid gap-5 lg:grid-cols-12">
         <Section className="lg:col-span-7" title={t("overview.requestsPerDay")}>
-          <TimeChart data={series} loading={daily.isPending} kind="bar" series={[{ key: "requests", label: t("common.requests"), color: "var(--flow)" }]} format={(v) => count(v)} height={chartHeight} empty={t("overview.noRequests")} />
+          <TimeChart data={series} loading={daily.isPending} kind="bar" series={[{ key: "requests", label: t("common.requests"), color: "var(--chart-solo)" }]} format={(v) => count(v)} height={chartHeight} empty={t("overview.noRequests")} />
         </Section>
         <Section className="lg:col-span-5" title={t("applications.costByRoute")}>
-          <BarList items={(routes.data?.rows ?? []).map((r) => ({ key: r.group, label: r.group || "—", value: Number(r.cost) }))} format={(v) => money(v)} empty={t("overview.noPriced")} />
+          <BarList label={t("applications.costByRoute")} items={(routes.data?.rows ?? []).map((r) => ({ key: r.group, name: r.group || "—", label: r.group || "—", value: Number(r.cost) }))} format={(v) => money(v)} empty={t("overview.noPriced")} />
         </Section>
         <Section className="lg:col-span-12" flush title={t("nav.pages.keys")} action={<Button size="sm" variant="outline" nativeButton={false} render={<Link to="/keys" search={{ create: 1 }} />}><KeyRound />{t("keys.create")}</Button>}>
           {own.length === 0 ? (

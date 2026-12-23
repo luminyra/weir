@@ -121,7 +121,6 @@
   "overview": {
     "unrouted": "Unrouted",
     "medianDuration": "Median duration",
-    "offByWeir": "turned off by weir",
     "offByAdmin": "turned off by an admin",
     "requestsPerDay": "Requests per day",
     "succeeded": "Succeeded",
@@ -135,8 +134,7 @@
     "durationP95": "Duration, 95th percentile",
     "noSuccessful": "No successful requests yet.",
     "busiestRoutes": "Busiest routes",
-    "range": "{{from}} to {{to}}, in UTC days.",
-    "onDay": "{{value}} {{day}}",
+    "range": "{{from}} to {{to}}, in UTC days",
     "todayName": "today",
     "failedFigure": "Failed",
     "failedShort": "Failed",
@@ -150,17 +148,11 @@
     "flow": {
       "title": "Where requests went",
       "note": "From applications through routes to the providers that served them. Band width is the number of requests.",
-      "view": "View",
-      "asFlow": "Flow",
-      "asTable": "Table",
-      "legend": "Legend",
-      "healthy": "Flowing",
-      "broken": "5% or more failed, provider off, or not served",
+      "broken": "At least 5% failed, or the provider is off, or none served them",
       "applications": "Applications",
       "routes": "Routes",
       "providers": "Providers",
       "summary": "{{requests}} requests from {{apps}} applications through {{routes}} routes to {{providers}} providers.",
-      "node": "{{name}}: {{requests}} requests, {{failed}} failed",
       "unserved": "Not served",
       "noApplication": "No application",
       "failedShare": "Failed",
@@ -169,14 +161,37 @@
       "band": "Flow",
       "to": "To",
       "showAll_one": "Show the {{count}} band",
-      "showAll_other": "Show all {{count}} bands"
+      "showAll_other": "Show all {{count}} bands",
+      "requests_one": "{{value}} request",
+      "requests_other": "{{value}} requests",
+      "failedOf": "{{share}} failed",
+      "partial": "Partly off",
+      "unservedNote": "No provider served them",
+      "search": "Search apps, routes or providers",
+      "problems": "Problems",
+      "legendWidth": "Width is requests, color is the provider",
+      "ofAll": "Of all requests",
+      "state": "State",
+      "seeRequests": "See the latest requests",
+      "seeUsage": "See usage",
+      "openRoute": "Open route",
+      "next": {
+        "provider": "Add a provider",
+        "route": "Create a route",
+        "key": "Create a key"
+      },
+      "empty": {
+        "provider": "Once a provider is connected, this shows which route each application's requests take and who serves them.",
+        "route": "A provider is connected. Create a route that points a model name at it.",
+        "key": "The routes are ready. Create a key and send the first request, and its way is drawn here."
+      }
     },
     "durationP95Note": "The slowest 5% of successful requests take longer than this.",
     "todo": "To do",
     "todoNone": "Nothing needs doing: every provider is on, and every budget and allowance has room.",
     "showAll_one": "Show all {{count}}",
     "showAll_other": "Show all {{count}}",
-    "problem": "Problem in the configuration",
+    "problem": "The service reports a problem",
     "because": ": ",
     "isOff": "{{name}} is off",
     "budgetUsed": "Budget of {{name}}: {{share}} spent",
@@ -196,15 +211,48 @@
     "gatewayHint": "What weir serves with right now.",
     "credentials": "Credentials",
     "live": "Capacity",
-    "onOf": "{{on}} of {{total}} on",
     "source": {
       "status": "service status",
       "quotas": "provider allowances"
     },
     "fix": {
       "provider": "See provider",
-      "budget": "See budgets"
-    }
+      "budget": "See budgets",
+      "policy": "See policy",
+      "route": "See route"
+    },
+    "dayValue": "{{day}}: {{value}}",
+    "perDay": "Day by day",
+    "perDayNote": "Stacked by provider, in the colors of the flow above.",
+    "measure": "Measure",
+    "otherOrNone": "Other or not served",
+    "spenders": "Who spends the most",
+    "spendersBy": "Rank by",
+    "allSpenders": "All",
+    "noSpend": "No priced requests in this range.",
+    "stateOn": "On",
+    "problems": {
+      "unknown": "See the details for its words.",
+      "ofPolicy": "Content policy {{name}} cannot be used",
+      "ofProvider": "Provider {{name}} cannot be used",
+      "ofRoute": "Route {{name}} has a problem",
+      "policy": "Something in it is wrong, and requests under it are refused. Correct the policy.",
+      "proxy": "Its proxy address is wrong. Check the proxy.",
+      "provider": "Its endpoint is wrong. Check the provider.",
+      "nesting": "It and other routes point at each other, so its route targets are left out. Change its targets.",
+      "target": "No provider can serve its target {{target}}. Turn the provider on, or pick another target.",
+      "route": "Its configuration is wrong. Check its targets."
+    },
+    "refusals": {
+      "key": "Turned off by weir: the vendor does not accept the key. Replace it, then turn it on.",
+      "access": "Turned off by weir: the vendor denies access. Check what the account may do.",
+      "money": "Turned off by weir: the vendor account is out of money. Top it up, then turn it on.",
+      "unreachable": "Turned off by weir: the vendor cannot be reached. Check the address and the proxy.",
+      "failing": "Turned off by weir: its requests keep failing. See the original error."
+    },
+    "quotaUnreadNote": "The vendor did not tell how much is left. weir will ask again.",
+    "showRaw": "Show the original error",
+    "hideRaw": "Hide the original error"
   },
   "usage": {
     "images": "Images",
@@ -231,7 +279,6 @@
     "measureLabel": "Measure",
     "range": "Range",
     "groupBy": "Group by",
-    "fromCache": "{{share}} from cache",
     "perDayBy": "Per day, by {{by}}",
     "perDay": "Per day",
     "noRequests": "No requests in this range.",
@@ -250,16 +297,17 @@
     "filterSession": "Filter by session",
     "noRecent": "No requests yet.",
     "failed": "Failed",
-    "failedShare": "{{share}} of requests",
     "clearFilter": "Clear filter",
-    "costSub": "{{per}} per request",
     "findings_one": "{{count}} policy match",
     "findings_other": "{{count}} policy matches",
     "views": {
       "breakdown": "Breakdown",
       "trends": "Trends",
       "requests": "Latest requests"
-    }
+    },
+    "ranking": "Ranking by {{by}}: {{measure}}",
+    "rankingNote": "Press one to see its usage alone.",
+    "failedCount": "{{value}} failed"
   },
   "reasons": {
     "route_queue": "Waited for upstream capacity",
@@ -603,7 +651,6 @@
     "rules_one": "{{count}} rule",
     "rules_other": "{{count}} rules",
     "target": "Target",
-    "targetsNote": "Where the route sends requests, in its configuration.",
     "toRoute": "Route {{name}}",
     "tpsValue": "{{value}} tokens/s",
     "ttftValue": "first token {{value}} ms",
@@ -618,7 +665,56 @@
       "off": "off: answer without searching",
       "reject": "reject: refuse requests that ask to search"
     },
-    "safetyHint": "Checks the route's requests, besides the application's own policy."
+    "safetyHint": "Checks the route's requests, besides the application's own policy.",
+    "flow": {
+      "label": "Which models and providers each name goes to",
+      "title": "The way a request takes",
+      "asked": "Name clients ask for",
+      "models": "Upstream models",
+      "credentialColumn": "Credentials",
+      "search": "Search names, models or providers",
+      "strategies": {
+        "priority": "By priority, then failover",
+        "weighted": "Shared by weight",
+        "fastest": "The fastest",
+        "quota": "The most quota left",
+        "least_loaded": "The least busy"
+      },
+      "notes": {
+        "priority": "The highest priority goes first; when it fails or rests, the next takes over.",
+        "weighted": "Each request picks a target by weight, and another when it fails.",
+        "fastest": "Each request goes to the target measured fastest now.",
+        "quota": "Each request goes to the target with the most quota left.",
+        "least_loaded": "Each request goes to the least busy target."
+      },
+      "allOff": "Every target is off",
+      "someOff_one": "{{count}} target is off",
+      "someOff_other": "{{count}} targets are off",
+      "targetOff": "The provider is off, so nothing goes this way",
+      "backup": "Backup {{n}}",
+      "backupLong": "Backup {{n}}, when those before fail",
+      "first": "First choice",
+      "firstShare": "First choice, {{share}}",
+      "nested": "Handed to another route",
+      "usedBy_one": "Used by {{count}} route",
+      "usedBy_other": "Used by {{count}} routes",
+      "credentials_one": "{{count}} credential",
+      "credentials_other": "{{count}} credentials",
+      "partial": "Some credentials off",
+      "noProvider": "No such provider",
+      "available": "Available",
+      "legendFirst": "Tried first, in the provider's color",
+      "legendBackup": "Only after those before fail, or resting",
+      "legendOff": "Off",
+      "ms": "{{value}} ms",
+      "speed": "Output speed",
+      "empty": "Providers are connected. Create a route that names a model, and the upstream models it goes to are drawn here.",
+      "emptyProviders": "No providers yet. Connect one first, then create a route that points a name at its models.",
+      "served": "Who served it",
+      "servedNote": "By requests in the last {{count}} days.",
+      "neverAsked": "Nothing has asked for this route yet.",
+      "and": ", "
+    }
   },
   "models": {
     "description": "weir knows the common models of every provider preset. Your own prices win over the synced catalogs, which win over the built-in prices. Rates are USD per million.",

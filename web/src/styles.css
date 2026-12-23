@@ -8,40 +8,16 @@
 
 @source "./";
 
-/* The colors of weir's charts, the only ones of its own. */
+/* The color of traffic that got through, the only one of its own: the rest are
+   @luminyra/console's. */
 @layer theme {
   :root,
   .light,
   .dark {
     --flow: var(--lm-ok);
-
-    /* Chart series, in a fixed order that passed the data-viz palette
-       checks in both schemes, against the sheet's cards (adjacent pairs:
-       CVD ΔE ≥ 8.1, normal vision ≥ 16.4, every slot ≥ 3:1): river, ochre,
-       blue, plum, moss and violet, drawn from the cover. "Other" is gray.
-       Failures are the red of what is broken, never a series. Quiet marks
-       (cost bars) are a strong line's. */
-    --chart-1: light-dark(#008a7e, #22a596);
-    --chart-2: light-dark(#c27c12, #cf8f2e);
-    --chart-3: light-dark(#3d73c9, #5b8fe0);
-    --chart-4: light-dark(#a8558f, #c375ab);
-    --chart-5: light-dark(#5e8f22, #7fae3e);
-    --chart-6: light-dark(#7a62c4, #9583e0);
-    --chart-other: light-dark(#838da5, #7c8bb0);
-    --chart-quiet: light-dark(#8391b4, #566a9b);
-    --chart-grid: var(--lm-sheet-line);
   }
 }
 
 @theme inline {
   --color-flow: var(--flow);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
-  --color-chart-6: var(--chart-6);
-  --color-chart-other: var(--chart-other);
-  --color-chart-quiet: var(--chart-quiet);
-  --color-chart-grid: var(--chart-grid);
 }

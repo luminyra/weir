@@ -7,12 +7,12 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ModelMark, ProviderMark } from "@/components/brand";
-import { color } from "@/components/charts/colors";
+import { color } from "@luminyra/console/lib/chart-colors";
 import { Columns } from "@/components/charts/columns";
-import { Donut, type Slice } from "@/components/charts/donut";
+import { Donut, type Slice } from "@luminyra/console/charts/donut";
 import { Heatmap } from "@/components/charts/heatmap";
 import { chartHeight } from "@/components/charts/height";
-import { type Row, TimeChart } from "@/components/charts/time-chart";
+import { type Row, TimeChart } from "@luminyra/console/charts/time-chart";
 import type { UsageRow } from "@/lib/api";
 import { count, money, percent } from "@/lib/format";
 import { binLabel, cacheShare, durationBins, failures, heat, histogram, top } from "@/lib/insights";

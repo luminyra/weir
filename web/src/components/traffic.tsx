@@ -2,18 +2,18 @@ import { Skeleton } from "@luminyra/console/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
-import { Sparkline } from "@/components/charts/sparkline";
+import { Sparkline } from "@luminyra/console/charts/sparkline";
 import { count, dayAfter, days, money, percent, utcDay } from "@/lib/format";
 import { usageQuery } from "@/lib/queries";
 import { fromOf } from "@/lib/range";
 
 // The days a detail page's traffic covers.
-const span = 14;
+export const trafficDays = 14;
 
 // useTraffic reads the last two weeks of usage by provider or by route,
 // per day; every detail page of that kind shares the one summary.
 export function useTraffic(by: "provider" | "route") {
-  const from = fromOf(span);
+  const from = fromOf(trafficDays);
   const to = utcDay(0);
   const q = useQuery(usageQuery({ from, to: dayAfter(to), by, split: "day" }));
   const xs = days(from, to);
@@ -43,9 +43,9 @@ export function Traffic({ by, name }: { by: "provider" | "route"; name: string }
       <div className="flex items-end justify-between gap-3">
         <div className="flex flex-col">
           <span className="text-[2rem] leading-none font-medium tracking-tight font-stretch-semi-condensed tabular-nums">{count(x.requests)}</span>
-          <span className="text-xs text-muted-foreground">{t("traffic.requests", { count: span })}</span>
+          <span className="text-xs text-muted-foreground">{t("traffic.requests", { count: trafficDays })}</span>
         </div>
-        {x.requests > 0 && <Sparkline values={x.daily} stroke="var(--flow)" width={120} height={40} />}
+        {x.requests > 0 && <Sparkline values={x.daily} height={40} className="w-30" />}
       </div>
       <dl className="grid grid-cols-2 gap-3 text-sm">
         <div>
@@ -69,7 +69,7 @@ export function TrafficCell({ requests, errors, daily }: { requests: number; err
     <span className="inline-flex items-center justify-end gap-3">
       {/* The same three slots with no traffic, so the counts line up. */}
       <span className="inline-block w-[72px] max-md:hidden @max-3xl/table:hidden">
-        <Sparkline values={daily} stroke={bad ? "var(--destructive)" : "var(--flow)"} width={72} height={20} />
+        <Sparkline values={daily} color={bad ? "var(--destructive)" : undefined} height={20} />
       </span>
       <span className={requests ? "min-w-12 tabular-nums" : "min-w-12 text-muted-foreground tabular-nums"}>{count(requests)}</span>
       <span className={bad ? "w-10 text-xs font-medium text-destructive tabular-nums" : "w-10 text-xs text-muted-foreground tabular-nums"}>{requests ? percent(errors, requests) : ""}</span>

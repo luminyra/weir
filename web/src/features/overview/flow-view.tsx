@@ -1,227 +1,207 @@
-import { FadeIn } from "@luminyra/console/motion";
+import { EntityIcon } from "@luminyra/console/entity-icon";
+import { Facts } from "@luminyra/console/facts";
+import { FlowGraph, FlowKey, type FlowLink, type FlowNode, type FlowTone } from "@luminyra/console/flow-graph";
 import { Button } from "@luminyra/console/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@luminyra/console/ui/table";
-import { useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { useEffect, useId, useRef, useState } from "react";
+import { ArrowRight, Ellipsis, TriangleAlert } from "lucide-react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { type Flow, type FlowLink, type FlowNode, failing, failingShare, layout, other } from "@/lib/flow";
+import { AppMark } from "@/components/app-mark";
+import { ProviderIcon } from "@/components/provider-icon";
+import { color } from "@luminyra/console/lib/chart-colors";
+import { RouteMark } from "@/components/route-mark";
+import { type Flow, type FlowLink as Band, type FlowNode as Place, failing, failingShare, other } from "@/lib/flow";
 import { count, percent } from "@/lib/format";
-
-const nodeWidth = 8;
-const gap = 16;
-
-// useWidth follows an element's width.
-function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
-  const ref = useRef<T>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([e]) => setWidth(Math.round(e.contentRect.width)));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return [ref, width];
-}
 
 const isFailing = (x: { requests: number; errors: number }) => failingShare(x) >= failing;
 
-// FlowView draws where the range's requests went: from applications
-// through routes to the providers that served them, each band as wide as
-// its traffic. Bands where at least 5% failed, providers that are off and
-// requests no provider served are drawn in the alert color. Below 560
-// pixels, or when asked, it is a table.
-export function FlowView({ flow, view }: { flow: Flow; view: "flow" | "table" }) {
-  const [ref, width] = useWidth<HTMLDivElement>();
-  const narrow = width > 0 && width < 560;
+// FlowView draws where the range's requests went: from applications through
+// routes to the providers that served them, each band as wide as its traffic.
+// A provider's bands wear its color, the one it has in the chart below; bands
+// where at least 5% failed, providers that are off and requests nobody served
+// wear the alert's.
+export function FlowView({ flow, slot, range }: { flow: Flow; slot: Map<string, number>; range: { from: string; to: string } }) {
+  const { t } = useTranslation();
+  const titles = [t("overview.flow.applications"), t("overview.flow.routes"), t("overview.flow.providers")];
+  const places = useMemo(() => new Map(flow.nodes.map((n) => [n.id, n])), [flow]);
+
+  const nodes = useMemo(
+    () =>
+      flow.nodes.map((n): FlowNode => {
+        const failed = isFailing(n);
+        const tone: FlowTone = n.state === "off" || n.state === "unserved" ? "bad" : failed || n.state === "partial" ? "warn" : "ok";
+        const failedText = t("overview.flow.failedOf", { share: percent(n.errors, n.requests) });
+        return {
+          id: n.id,
+          column: n.column,
+          label: n.label,
+          sub: t("overview.flow.requests", { count: n.requests, value: count(n.requests) }),
+          tone,
+          state: n.state === "off" ? t("common.off") : n.state === "unserved" ? t("overview.flow.unservedNote") : n.state === "partial" && !failed ? t("overview.flow.partial") : failed ? failedText : undefined,
+          icon: <PlaceIcon place={n} slot={slot} />,
+          value: percent(n.requests, flow.total),
+        };
+      }),
+    [flow, slot, t],
+  );
+  const links = useMemo(
+    () =>
+      flow.links.map((l): FlowLink => {
+        const at = slot.get(l.target.key);
+        return {
+          from: l.source.id,
+          to: l.target.id,
+          value: l.requests,
+          tone: isFailing(l) || l.target.state === "unserved" || l.target.state === "off" ? "bad" : "ok",
+          color: l.target.column === 2 ? color(at ?? -1) : "var(--chart-other)",
+          tip: (
+            <>
+              <span className="font-medium tabular-nums">{t("overview.flow.requests", { count: l.requests, value: count(l.requests) })}</span>
+              <span className={cn("tabular-nums", isFailing(l) && "text-destructive")}>{t("overview.flow.failedOf", { share: percent(l.errors, l.requests) })}</span>
+            </>
+          ),
+        };
+      }),
+    [flow, slot, t],
+  );
+
   return (
-    <div ref={ref} className="min-h-40">
-      {width > 0 && (view === "table" || narrow ? <FlowTable flow={flow} /> : <FlowChart flow={flow} width={width} />)}
+    <FlowGraph
+      label={t("overview.flow.summary", { requests: count(flow.total), apps: flow.nodes.filter((n) => n.column === 0).length, routes: flow.nodes.filter((n) => n.column === 1).length, providers: flow.nodes.filter((n) => n.column === 2).length })}
+      columns={titles.map((title) => ({ title }))}
+      nodes={nodes}
+      links={links}
+      search={t("overview.flow.search")}
+      filters={[{ id: "broken", label: t("overview.flow.problems"), icon: <TriangleAlert />, test: (n) => n.tone === "bad" || n.tone === "warn" }]}
+      table={(kept) => <FlowTable slot={slot} links={flow.links.filter((l) => kept.has(l.source.id) && kept.has(l.target.id))} />}
+      detail={(n) => {
+        const p = places.get(n.id);
+        return p && <Detail place={p} range={range} total={flow.total} />;
+      }}
+      legend={
+        <>
+          <FlowKey color="var(--chart-1)" width={5}>
+            {t("overview.flow.legendWidth")}
+          </FlowKey>
+          <FlowKey color="var(--destructive)" dashed>
+            {t("overview.flow.broken")}
+          </FlowKey>
+        </>
+      }
+    />
+  );
+}
+
+function PlaceIcon({ place: n, slot }: { place: Place; slot: Map<string, number> }) {
+  if (n.key === other) return <EntityIcon kind="route" mark={<Ellipsis />} />;
+  if (n.state === "unserved") return <EntityIcon kind="provider" mark={<TriangleAlert className="text-destructive" />} />;
+  if (n.column === 0) return n.key ? <AppMark app={{ id: n.key, name: n.label }} size="sm" className="rounded-md" /> : <EntityIcon kind="application" />;
+  if (n.column === 1) return <RouteMark name={n.key} />;
+  return <ProviderIcon provider={n.key} color={color(slot.get(n.key) ?? -1)} />;
+}
+
+// Detail is a node's traffic and the way on to it.
+function Detail({ place: n, range, total }: { place: Place; range: { from: string; to: string }; total: number }) {
+  const { t } = useTranslation();
+  const go = "justify-between";
+  return (
+    <>
+      <Facts
+        align="end"
+        items={[
+          [t("common.requests"), <span className="tabular-nums">{count(n.requests)}</span>],
+          [t("overview.flow.ofAll"), <span className="tabular-nums">{percent(n.requests, total)}</span>],
+          [t("overview.flow.failedShare"), <span className={cn("tabular-nums", isFailing(n) && "font-medium text-destructive")}>{percent(n.errors, n.requests)}</span>],
+          n.state === "off" && [t("overview.flow.state"), <span className="text-destructive">{t("common.off")}</span>],
+        ]}
+      />
+      {n.state === "unserved" ? (
+        <Button size="sm" variant="outline" className={go} nativeButton={false} render={<Link to="/usage" search={{ ...range, view: "requests" }} />}>
+          {t("overview.flow.seeRequests")}
+          <ArrowRight />
+        </Button>
+      ) : n.key === other ? null : n.column === 0 ? (
+        <Button size="sm" variant="outline" className={go} nativeButton={false} render={<Link to="/usage" search={{ ...range, application: n.key, by: "route" }} />}>
+          {t("overview.flow.seeUsage")}
+          <ArrowRight />
+        </Button>
+      ) : (
+        n.key && (
+          <Button size="sm" variant="outline" className={go} nativeButton={false} render={n.column === 1 ? <Link to="/routes/$name" params={{ name: n.key }} /> : <Link to="/providers/$name" params={{ name: n.key }} />}>
+            {t(n.column === 1 ? "overview.flow.openRoute" : "overview.fix.provider")}
+            <ArrowRight />
+          </Button>
+        )
+      )}
+    </>
+  );
+}
+
+// few is how many bands a section of the table shows at first.
+const few = 6;
+
+// FlowTable is the flow as rows, for narrow screens and for who prefers them:
+// each band with its traffic and the share that failed.
+function FlowTable({ links, slot }: { links: Band[]; slot: Map<string, number> }) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-4 py-4">
+      <Bands title={t("overview.flow.appsToRoutes")} links={links.filter((l) => l.source.column === 0)} slot={slot} />
+      <Bands title={t("overview.flow.routesToProviders")} links={links.filter((l) => l.source.column === 1)} slot={slot} />
     </div>
   );
 }
 
-function FlowChart({ flow, width }: { flow: Flow; width: number }) {
-  const { t } = useTranslation();
-  const navigate = useNavigate();
-  const titleId = useId();
-  const [active, setActive] = useState<string | null>(null);
-  const [tip, setTip] = useState<{ x: number; y: number; link: FlowLink } | null>(null);
-  const most = Math.max(...[0, 1, 2].map((c) => flow.nodes.filter((n) => n.column === c).length));
-  const height = Math.min(420, Math.max(240, most * 44));
-  const top = 28;
-  const f = layout(flow, height, gap);
-  const label = width >= 960 ? 180 : 140;
-  const xs = [label, Math.round((width - nodeWidth) / 2), width - label - nodeWidth];
-  const touches = (l: FlowLink) => active !== null && (l.source.id === active || l.target.id === active);
-  const open = (n: FlowNode) => {
-    if (n.key === other || n.state === "unserved") return;
-    if (n.column === 0) void navigate({ to: "/applications" });
-    else if (n.column === 1) void navigate({ to: "/routes/$name", params: { name: n.key } });
-    else void navigate({ to: "/providers/$name", params: { name: n.key } });
-  };
-  const headings = [t("overview.flow.applications"), t("overview.flow.routes"), t("overview.flow.providers")];
-  const apps = f.nodes.filter((n) => n.column === 0).length;
-  const routes = f.nodes.filter((n) => n.column === 1).length;
-  const providers = f.nodes.filter((n) => n.column === 2).length;
-
-  return (
-    <FadeIn className="relative">
-      <svg width={width} height={height + top} role="group" aria-labelledby={titleId} className="block overflow-visible">
-        <title id={titleId}>{t("overview.flow.summary", { requests: count(f.total), apps, routes, providers })}</title>
-        {headings.map((h, c) => (
-          <text key={h} x={c === 0 ? xs[0] + nodeWidth : c === 1 ? xs[1] + nodeWidth / 2 : xs[2]} y={12} textAnchor={c === 0 ? "end" : c === 1 ? "middle" : "start"} className="fill-muted-foreground text-xs">
-            {h}
-          </text>
-        ))}
-        <g transform={`translate(0 ${top})`}>
-          <g fill="none">
-            {f.links.map((l) => {
-              const x0 = xs[l.source.column] + nodeWidth;
-              const x1 = xs[l.target.column];
-              const mid = (x0 + x1) / 2;
-              const bad = isFailing(l) || l.target.state === "unserved" || l.target.state === "off";
-              const lit = touches(l);
-              return (
-                <path
-                  key={l.id}
-                  d={`M${x0},${l.sy}C${mid},${l.sy} ${mid},${l.ty} ${x1},${l.ty}`}
-                  stroke={bad ? "var(--destructive)" : "var(--flow)"}
-                  strokeWidth={l.width}
-                  className="transition-opacity duration-150"
-                  opacity={active === null ? (bad ? 0.5 : 0.28) : lit ? (bad ? 0.75 : 0.55) : 0.08}
-                  onPointerMove={(e) => {
-                    const box = (e.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect();
-                    setTip({ x: e.clientX - box.left, y: e.clientY - box.top, link: l });
-                  }}
-                  onPointerLeave={() => setTip(null)}
-                />
-              );
-            })}
-          </g>
-          {f.nodes.map((n) => {
-            const x = xs[n.column];
-            const off = n.state === "off" || n.state === "unserved";
-            const anchor = n.column === 0 ? "end" : "start";
-            const tx = n.column === 0 ? x - 8 : x + nodeWidth + 8;
-            const linkable = n.key !== other && n.state !== "unserved";
-            return (
-              <g
-                key={n.id}
-                tabIndex={0}
-                role={linkable ? "link" : "img"}
-                aria-label={t("overview.flow.node", { name: n.label, requests: count(n.requests), failed: percent(n.errors, n.requests) }) + (off ? `, ${n.state === "off" ? t("common.off") : t("overview.flow.unserved")}` : "")}
-                className={cn("outline-none", linkable && "cursor-pointer")}
-                onPointerEnter={() => setActive(n.id)}
-                onPointerLeave={() => setActive(null)}
-                onFocus={() => setActive(n.id)}
-                onBlur={() => setActive(null)}
-                onClick={() => open(n)}
-                onKeyDown={(e) => e.key === "Enter" && open(n)}
-              >
-                <rect
-                  x={x}
-                  y={n.y}
-                  width={nodeWidth}
-                  height={n.height}
-                  rx={2}
-                  className={cn(off ? "fill-destructive" : n.state === "partial" ? "fill-warning" : "fill-foreground", active === n.id && "stroke-ring stroke-2")}
-                />
-                <text x={tx} y={n.y + n.height / 2} dy="0.35em" textAnchor={anchor} className={cn("[paint-order:stroke] fill-foreground stroke-card text-[13px] [stroke-linejoin:round]", n.column === 1 ? "stroke-[7px]" : "stroke-[4px]")}>
-                  <tspan className={cn(n.key === other && "fill-muted-foreground", active === n.id && "font-semibold")}>{truncate(n.label, n.column === 1 ? (width >= 960 ? 18 : 14) : width >= 960 ? 22 : 16)}</tspan>
-                  <tspan dx={6} className="fill-muted-foreground text-xs tabular-nums">
-                    {count(n.requests)}
-                  </tspan>
-                  {n.state === "off" && (
-                    <tspan dx={6} className="fill-destructive text-xs font-medium">
-                      {t("common.off")}
-                    </tspan>
-                  )}
-                </text>
-              </g>
-            );
-          })}
-        </g>
-      </svg>
-      {tip && (
-        <div className="pointer-events-none absolute z-10 min-w-48 rounded-lg border bg-popover px-3 py-2 text-xs shadow-md" style={{ left: Math.min(tip.x + 12, width - 220), top: tip.y + 12 }}>
-          <p className="font-medium">
-            {tip.link.source.label} → {tip.link.target.label}
-          </p>
-          <p className="mt-1 flex justify-between gap-4 text-muted-foreground">
-            <span>{t("common.requests")}</span>
-            <span className="text-foreground tabular-nums">{count(tip.link.requests)}</span>
-          </p>
-          <p className="flex justify-between gap-4 text-muted-foreground">
-            <span>{t("overview.flow.failedShare")}</span>
-            <span className={cn("tabular-nums", isFailing(tip.link) ? "text-destructive" : "text-foreground")}>{percent(tip.link.errors, tip.link.requests)}</span>
-          </p>
-        </div>
-      )}
-    </FadeIn>
-  );
-}
-
-// shown lists a table's bands busiest first: the eight busiest and any
-// that fail, or all of them.
-function shown(links: FlowLink[], all: boolean): FlowLink[] {
-  const sorted = [...links].sort((a, b) => b.requests - a.requests);
-  if (all) return sorted;
-  return sorted.filter((l, i) => i < 8 || isFailing(l) || l.target.state === "off");
-}
-
-function truncate(s: string, n: number): string {
-  return s.length > n ? `${s.slice(0, n - 1)}…` : s;
-}
-
-// FlowTable is the flow as rows, for narrow screens and screen readers:
-// each band with its traffic and the share that failed.
-function FlowTable({ flow }: { flow: Flow }) {
+function Bands({ title, links, slot }: { title: string; links: Band[]; slot: Map<string, number> }) {
   const { t } = useTranslation();
   const [all, setAll] = useState(false);
-  const sections: [string, FlowLink[]][] = [
-    [t("overview.flow.appsToRoutes"), flow.links.filter((l) => l.source.column === 0)],
-    [t("overview.flow.routesToProviders"), flow.links.filter((l) => l.source.column === 1)],
-  ];
+  // Those that fail come first: they are what the table is searched for.
+  const sorted = [...links].sort((a, b) => Number(isFailing(b)) - Number(isFailing(a)) || b.requests - a.requests);
   return (
-    <div className="flex flex-col gap-5">
-      {sections.map(([title, links]) => (
-        <section key={title} aria-label={title}>
-          <h3 className="mb-1 text-xs font-medium text-muted-foreground">{title}</h3>
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="pl-0">{t("overview.flow.band")}</TableHead>
-                <TableHead className="text-right">{t("common.requests")}</TableHead>
-                <TableHead className="pr-0 text-right">{t("overview.flow.failedShare")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {shown(links, all).map((l) => (
-                  <TableRow key={l.id}>
-                    <TableCell className="w-full max-w-0 pl-0">
-                      <span className="block truncate">{l.source.label}</span>
-                      <span className={cn("block truncate text-muted-foreground", (l.target.state === "off" || l.target.state === "unserved") && "text-destructive")}>
-                        <span className="sr-only">{t("overview.flow.to")} </span>
-                        {l.target.label}
-                        {l.target.state === "off" && ` (${t("common.off")})`}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-right">{count(l.requests)}</TableCell>
-                    <TableCell className={cn("pr-0 text-right", isFailing(l) && "font-medium text-destructive")}>{percent(l.errors, l.requests)}</TableCell>
-                  </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </section>
-      ))}
-      {!all && sections.some(([, links]) => shown(links, false).length < links.length) && (
-        <Button variant="outline" size="sm" className="self-start" onClick={() => setAll(true)}>
-          {t("overview.flow.showAll", { count: flow.links.length })}
+    <section aria-label={title}>
+      <h3 className="mb-1 px-4 text-xs font-medium text-muted-foreground sm:px-5">{title}</h3>
+      <Table>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead className="pl-4 sm:pl-5">{t("overview.flow.band")}</TableHead>
+            <TableHead className="text-right">{t("common.requests")}</TableHead>
+            <TableHead className="pr-4 text-right sm:pr-5">{t("overview.flow.failedShare")}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {(all ? sorted : sorted.slice(0, few)).map((l) => (
+            <TableRow key={l.id}>
+              <TableCell className="w-full max-w-0 pl-4 sm:pl-5">
+                <span className="flex min-w-0 items-center gap-2 max-sm:flex-col max-sm:items-start max-sm:gap-1">
+                  <span className="flex max-w-full min-w-0 items-center gap-2">
+                    <PlaceIcon place={l.source} slot={slot} />
+                    <span className="truncate">{l.source.label}</span>
+                  </span>
+                  <ArrowRight className="size-4 shrink-0 text-muted-foreground max-sm:hidden" aria-hidden="true" />
+                  <span className="sr-only">{t("overview.flow.to")} </span>
+                  <span className={cn("flex max-w-full min-w-0 items-center gap-2 text-muted-foreground max-sm:pl-4", (l.target.state === "off" || l.target.state === "unserved") && "text-destructive")}>
+                    <PlaceIcon place={l.target} slot={slot} />
+                    <span className="truncate">
+                      {l.target.label}
+                      {l.target.state === "off" && ` (${t("common.off")})`}
+                    </span>
+                  </span>
+                </span>
+              </TableCell>
+              <TableCell className="text-right">{count(l.requests)}</TableCell>
+              <TableCell className={cn("pr-4 text-right sm:pr-5", isFailing(l) && "font-medium text-destructive")}>{percent(l.errors, l.requests)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      {!all && links.length > few && (
+        <Button size="sm" variant="ghost" className="mt-1 ml-1.5 text-link sm:ml-2.5" onClick={() => setAll(true)}>
+          {t("overview.flow.showAll", { count: links.length })}
         </Button>
       )}
-    </div>
+    </section>
   );
 }

@@ -3,9 +3,9 @@ import { Section } from "@luminyra/console/section";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
-import { color } from "@/components/charts/colors";
+import { color } from "@luminyra/console/lib/chart-colors";
 import { chartHeight } from "@/components/charts/height";
-import { type Row, TimeChart } from "@/components/charts/time-chart";
+import { type Row, TimeChart } from "@luminyra/console/charts/time-chart";
 import { CacheTrend, CostShare } from "@/features/insights/panels";
 import { compactMoney, count, dayAfter, days, millis, shortDay, utcDay } from "@/lib/format";
 import { usageQuery } from "@/lib/queries";

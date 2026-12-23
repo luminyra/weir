@@ -37,11 +37,21 @@ const providers: Provider[] = [
   { id: "p-anthropic", name: "anthropic", preset: "anthropic", resolved_endpoints: { messages: "https://api.anthropic.example/v1" }, credentials: [{ id: "c-a1", label: "main", weight: 3, max_concurrency: 16, spend_cap: { amount: "200", window: "month" }, spent: "148.20" }, { id: "c-a2", label: "spare", disabled: true, disabled_by: "auto", disabled_reason: "401 invalid x-api-key: the credential was refused three times in a row" }], proxy_id: "px-1", models: ["claude-sonnet-5-6", "claude-haiku-5-5"] },
   { id: "p-openai", name: "openai", preset: "openai", resolved_endpoints: { responses: "https://api.openai.example/v1", chat: "https://api.openai.example/v1" }, credentials: [{ id: "c-o1", label: "team", balance: { amount: "50", currency: "USD", low: "10", since: at(10) } }], models: ["gpt-5.4-mini", "text-embedding-3-large"] },
   { id: "p-zhipu", name: "zhipu", preset: "zhipu", resolved_endpoints: { chat: "https://open.bigmodel.example/api/paas/v4" }, credentials: [{ id: "c-z1", label: "coding-plan" }], models: ["glm-5"] },
-  { id: "p-local", name: "llama-in-the-cellar", resolved_endpoints: { chat: "http://10.0.4.12:8000/v1" }, credentials: [{ id: "c-l1", label: "none" }], disabled: true, disabled_by: "admin", disabled_reason: "Moving to the new rack until Friday" },
+  { id: "p-local", name: "llama-in-the-cellar", resolved_endpoints: { chat: "http://10.0.4.12:8000/v1" }, credentials: [{ id: "c-l1", label: "none" }], disabled: true, disabled_by: "admin", disabled_reason: "周五前搬到新机柜" },
+  { id: "p-bedrock", name: "bedrock-eu", preset: "bedrock", resolved_endpoints: { messages: "https://bedrock.eu.example/v1" }, credentials: [{ id: "c-b1", label: "eu-central-1", weight: 1 }, { id: "c-b2", label: "eu-west-3", weight: 1 }], models: ["anthropic.claude-sonnet-5-6", "anthropic.claude-opus-5-6"] },
+  { id: "p-deepseek", name: "deepseek", preset: "deepseek", resolved_endpoints: { chat: "https://api.deepseek.example/v1" }, credentials: [{ id: "c-d1", label: "team" }], models: ["deepseek-v4", "deepseek-r3"] },
+  { id: "p-moonshot", name: "moonshot", preset: "moonshot", resolved_endpoints: { chat: "https://api.moonshot.example/v1" }, credentials: [{ id: "c-m1", label: "main" }], models: ["kimi-k3"] },
 ];
-const targets = { sonnet: [["anthropic", "claude-sonnet-5-6", 1], ["zhipu", "glm-5", 2]], "gpt-mini": [["openai", "gpt-5.4-mini", 1]], embeddings: [["openai", "text-embedding-3-large", 1]], glm: [["zhipu", "glm-5", 1]], "cellar-llama": [["llama-in-the-cellar", "llama-4-scout", 1]] } as const;
-const routes: Route[] = Object.entries(targets).map(([name, ts], i) => ({ id: `r-${i}`, name, description: i ? "" : "The writing assistant's model, with glm behind it", kind: name === "embeddings" ? "embedding" : "chat", strategy: i ? "weighted" : "priority", stickiness: "session", queue_limit: i ? 0 : 20, queue_wait_ms: 5000, targets: ts.map(([provider, model, priority]) => ({ provider, model, priority, weight: 1 })) }));
-const statusOf = (name: string): TargetStatus[] => (targets[name as keyof typeof targets] ?? []).map(([provider, model, priority], i) => ({ provider, model, credential: i ? "coding-plan" : "main", priority, weight: 1, available: i === 0, ...(i ? { unavailable_reason: "rate_limit_cooldown", cooling_until: at(0, -0.05) } : {}), ttft_ms: 640 + i * 300, tokens_per_second: 71 - i * 20, samples: 180 }));
+const targets = { sonnet: [["anthropic", "claude-sonnet-5-6", 30], ["bedrock-eu", "anthropic.claude-sonnet-5-6", 20], ["zhipu", "glm-5", 10]], "gpt-mini": [["openai", "gpt-5.4-mini", 1]], embeddings: [["openai", "text-embedding-3-large", 1]], glm: [["zhipu", "glm-5", 1]], "cellar-llama": [["llama-in-the-cellar", "llama-4-scout", 1]], opus: [["bedrock-eu", "anthropic.claude-opus-5-6", 1], ["anthropic", "claude-opus-5-6", 1]], reasoner: [["deepseek", "deepseek-r3", 20], ["moonshot", "kimi-k3", 10]], draft: [["deepseek", "deepseek-v4", 1], ["openai", "gpt-5.4-mini", 1]] } as const;
+const shares: Record<string, number[]> = { opus: [3, 1], draft: [70, 30] };
+const routes: Route[] = Object.entries(targets).map(([name, ts], i) => ({ id: `r-${i}`, name, description: i ? "" : "The writing assistant's model, with glm behind it", kind: name === "embeddings" ? "embedding" : "chat", strategy: name === "sonnet" || name === "reasoner" ? "priority" : "weighted", stickiness: "session", queue_limit: i ? 0 : 20, queue_wait_ms: 5000, targets: ts.map(([provider, model, priority], k) => ({ provider, model, priority, weight: shares[name]?.[k] ?? 1 })) }));
+const statusOf = (name: string): TargetStatus[] =>
+  (targets[name as keyof typeof targets] ?? []).flatMap(([provider, model, priority], i) => {
+    const p = providers.find((x) => x.name === provider)!;
+    if (p.disabled) return [];
+    const resting = provider === "zhipu";
+    return p.credentials!.filter((c) => !c.disabled).map((c) => ({ provider, model, credential: c.label, priority, weight: 1, available: !resting, ...(resting ? { unavailable_reason: "rate_limit_cooldown", cooling_until: at(0, -0.05) } : {}), ttft_ms: 640 + i * 300, tokens_per_second: 71 - i * 20, samples: 180 }));
+  });
 const budgets: Budget[] = [
   { subject: "application:app-reader", name: "Reading room", limits: [{ window: "month", max: "400", spent: "371.42", reserved: "1.20" }, { window: "day", max: "30", spent: "8.10" }] },
   { subject: "member:m-tomas", name: "Tomás Ortega", limits: [{ window: "month", max: "50", spent: "50.31" }] },
@@ -52,7 +62,7 @@ const quotas: Quota[] = [
   { provider: "openai", provider_id: "p-openai", credential: "team", credential_id: "c-o1", balance: 31.4, currency: "USD", estimated: true, low_balance: 10, read_at: at(0, 0.1) },
   { provider: "anthropic", provider_id: "p-anthropic", credential: "main", credential_id: "c-a1", error: "the vendor answered 503 Service Unavailable" },
 ];
-const status: Status = { routes: routes.length, problems: ["route cellar-llama: no target is on: provider llama-in-the-cellar is off"], budgets: true, mcp: true };
+const status: Status = { routes: routes.length, problems: ["route cellar-llama: target llama-in-the-cellar/llama-4-scout names no usable provider"], budgets: true, mcp: true };
 const proxies: Proxy[] = [
   { id: "px-1", name: "frankfurt", url: "http://proxy-fra.example.com:3128", username: "weir", has_password: true, state: "up", check: { at: at(0, 0.02), ok: true, latency_ms: 84, ip: "203.0.113.40", country: "DE" }, providers: ["anthropic"], created_at: at(100), updated_at: at(3) },
   { id: "px-2", name: "osaka", url: "socks5://proxy-osa.example.com:1080", has_password: false, state: "down", down_since: at(0, 5), failures: 9, check: { at: at(0, 0.02), ok: false, error: "connect: connection refused" }, providers: [], created_at: at(90), updated_at: at(5) },
@@ -66,7 +76,7 @@ const servers: MCPServer[] = [{ id: "mcp-1", name: "catalogue", description: "Lo
 const calls: MCPCall[] = [["search_books", "ok", 412], ["reserve_copy", "tool_error", 1310], ["search_books", "timeout", 30_000]].map(([tool, outcome, ms], i) => ({ id: `call-${i}`, created_at: at(i * 0.2, 1), application_id: "app-reader", member_id: "m-tomas", server: "catalogue", tool: String(tool), outcome: outcome as MCPCall["outcome"], request_bytes: 220, result_bytes: i === 2 ? 0 : 5820, duration_ms: Number(ms) }));
 const alerts: Alert[] = [{ id: "al-1", name: "On call", url: "https://hooks.example.com/weir", format: "slack", events: ["credential.disabled", "budget.exhausted"], enabled: true }, { id: "al-2", name: "Archive", url: "https://archive.example.com/weir", format: "standard", enabled: false, has_secret: true }];
 const audit: AuditEntry[] = [
-  { id: "a-1", created_at: at(0.2), actor_member_id: "m-lin", action: "update", resource: "provider", resource_id: "llama-in-the-cellar", detail: { disabled: true, disabled_reason: "Moving to the new rack until Friday" } },
+  { id: "a-1", created_at: at(0.2), actor_member_id: "m-lin", action: "update", resource: "provider", resource_id: "llama-in-the-cellar", detail: { disabled: true, disabled_reason: "周五前搬到新机柜" } },
   { id: "a-2", created_at: at(1.3), actor_key_id: "k-01kd4x7m", action: "create", resource: "key", resource_id: "k-01kd4x8n", detail: { name: "Claude Code, Tomás", rpm: 60 } },
   { id: "a-3", created_at: at(2), actor_member_id: "m-lin", action: "delete", resource: "route", resource_id: "old-draft" },
 ];
@@ -79,6 +89,13 @@ const traffic = [
   { application: "app-search", route: "embeddings", provider: "openai", credential: "team", model: "text-embedding-3-large", member: "m-aki", project: "prj-lakeside", weight: 61, fail: 0.001, cost: 0.0002, ms: 260 },
   { application: apps[0].id, route: "glm", provider: "zhipu", credential: "coding-plan", model: "glm-5", member: "m-lin", project: "", weight: 9, fail: 0.015, cost: 0.004, ms: 2900 },
   { application: "app-night", route: "cellar-llama", provider: "", credential: "", model: "", member: "m-ines", project: "", weight: 5, fail: 1, cost: 0, ms: 0 },
+  { application: "app-reader", route: "sonnet", provider: "bedrock-eu", credential: "eu-central-1", model: "anthropic.claude-sonnet-5-6", member: "m-tomas", project: "prj-catalogue", weight: 23, fail: 0.01, cost: 0.023, ms: 4600 },
+  { application: "app-reader", route: "opus", provider: "bedrock-eu", credential: "eu-west-3", model: "anthropic.claude-opus-5-6", member: "m-aki", project: "prj-catalogue", weight: 14, fail: 0.01, cost: 0.094, ms: 9800 },
+  { application: apps[0].id, route: "opus", provider: "anthropic", credential: "main", model: "claude-opus-5-6", member: "m-lin", project: "", weight: 6, fail: 0.02, cost: 0.09, ms: 9100 },
+  { application: apps[0].id, route: "reasoner", provider: "deepseek", credential: "team", model: "deepseek-r3", member: "m-aki", project: "", weight: 27, fail: 0.02, cost: 0.006, ms: 12000 },
+  { application: "app-search", route: "reasoner", provider: "moonshot", credential: "main", model: "kimi-k3", member: "m-aki", project: "prj-lakeside", weight: 8, fail: 0.09, cost: 0.008, ms: 8700 },
+  { application: apps[0].id, route: "draft", provider: "deepseek", credential: "team", model: "deepseek-v4", member: "m-lin", project: "prj-catalogue", weight: 31, fail: 0.006, cost: 0.0011, ms: 2100 },
+  { application: apps[0].id, route: "draft", provider: "openai", credential: "team", model: "gpt-5.4-mini", member: "m-lin", project: "prj-catalogue", weight: 13, fail: 0.004, cost: 0.002, ms: 1500 },
 ];
 type Line = (typeof traffic)[number];
 const names: Record<string, (id: string) => string | undefined> = { application: (id) => apps.find((a) => a.id === id)?.name, member: (id) => members.find((m) => m.id === id)?.name, project: (id) => projects.find((p) => p.id === id)?.name };
@@ -90,13 +107,13 @@ function usage(q: URLSearchParams): Summary {
   const by = q.get("by") ?? "model";
   const split = q.get("split") ?? "";
   const rows = new Map<string, UsageRow & { ms: number }>();
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 190; i++) {
     const day = date(i);
     if (day < from || day >= to) continue;
     traffic.forEach((l, k) => {
       if (["member", "application", "project"].some((d) => q.has(d) && q.get(d) !== l[d as keyof Line])) return;
       const week = new Date(day).getUTCDay() % 6 === 0 ? 0.35 : 1;
-      const n = Math.round(l.weight * week * (0.75 + ((i * 7 + k * 5) % 11) / 20) * (i === 0 ? 0.4 : 1) * (i === 13 && k === 0 ? 3.4 : 1));
+      const n = Math.round(l.weight * (1.12 - i / 420) * week * (0.75 + ((i * 7 + k * 5) % 11) / 20) * (i === 0 ? 0.4 : 1) * (i === 13 && k === 0 ? 3.4 : 1));
       const group = dimension(l, day, by);
       const part = split && dimension(l, day, split);
       const id = `${group}\n${part}`;

@@ -1,6 +1,6 @@
 import { localeOf } from "@luminyra/console/lib/format";
 
-export { formatIn, relative, time, when } from "@luminyra/console/lib/format";
+export { formatIn, relative, shortDay, time, when } from "@luminyra/console/lib/format";
 
 // amount writes a plain number, such as a balance.
 export function amount(n: number, digits?: number): string {
@@ -75,13 +75,6 @@ export function days(from: string, to: string): string[] {
     d.setUTCDate(d.getUTCDate() + 1);
   }
   return out;
-}
-
-// shortDay writes a UTC day as "Dec 3", or in full for a tooltip.
-export function shortDay(day: string, full = false): string {
-  const d = new Date(day + "T00:00:00Z");
-  if (Number.isNaN(d.getTime())) return day;
-  return d.toLocaleDateString(localeOf(), full ? { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" } : { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
 // Days in a date picker are calendar dates without a zone: they go

@@ -12,12 +12,13 @@ import { useWindowName } from "@/features/budgets/limits";
 import type { Quota } from "@/lib/api";
 import { money, percent, relative } from "@/lib/format";
 import { budgetsQuery, providersQuery, quotasQuery, statusQuery } from "@/lib/queries";
+import { readProblem, readRefusal } from "@/lib/problems";
 
 // A budget is nearly spent at this share, and an allowance at the next.
 const tightBudget = 0.7;
 const lowQuota = 0.8;
 // As many rows show before the rest is asked for.
-const first = 6;
+const first = 4;
 
 interface Item {
   key: string;
@@ -25,6 +26,8 @@ interface Item {
   tone: "warn" | "bad";
   title: string;
   note: ReactNode;
+  // raw is the service's or the vendor's own words, kept folded under the note.
+  raw?: string;
   action?: ReactNode;
 }
 
@@ -48,10 +51,27 @@ export function Pending() {
       </Link>
     );
   const items: Item[] = [
-    ...(status.data?.problems ?? []).map((p): Item => {
-      // "route x: what is wrong": the subject, then why.
-      const [what, ...why] = p.split(": ");
-      return { key: p, icon: <TriangleAlert />, tone: "bad", title: why.length ? what : t("overview.problem"), note: why.length ? why.join(": ") : p };
+    ...(status.data?.problems ?? []).map((raw): Item => {
+      const { known, name = "", target } = readProblem(raw);
+      const at = { key: raw, icon: <TriangleAlert />, tone: "bad" as const, raw };
+      if (!known) return { ...at, title: t("overview.problem"), note: t("overview.problems.unknown") };
+      return {
+        ...at,
+        title: t(known === "policy" ? "overview.problems.ofPolicy" : known === "provider" || known === "proxy" ? "overview.problems.ofProvider" : "overview.problems.ofRoute", { name }),
+        note: t(`overview.problems.${known}`, { target }),
+        action:
+          known === "policy" ? (
+            <Link to="/safety" className={moreLink}>
+              {t("overview.fix.policy")}
+            </Link>
+          ) : known === "provider" || known === "proxy" ? (
+            provider(name)
+          ) : (
+            <Link to="/routes/$name" params={{ name }} className={moreLink}>
+              {t("overview.fix.route")}
+            </Link>
+          ),
+      };
     }),
     ...(providers.data ?? []).flatMap((p) => {
       const off = (id: string, title: string, reason?: string, by?: string): Item => ({
@@ -59,7 +79,8 @@ export function Pending() {
         icon: <Power />,
         tone: "bad",
         title,
-        note: [by && t(by === "auto" ? "overview.offByWeir" : "overview.offByAdmin"), reason].filter(Boolean).join(t("overview.because")) || t("common.off"),
+        // What weir met is in the vendor's words; what an admin wrote is theirs.
+        ...(by === "auto" ? { note: t(`overview.refusals.${readRefusal(reason)}`), raw: reason } : { note: [by && t("overview.offByAdmin"), reason].filter(Boolean).join(t("overview.because")) || t("common.off") }),
         action: provider(p.name),
       });
       return [
@@ -90,9 +111,9 @@ export function Pending() {
   ].sort((a, b) => Number(b.tone === "bad") - Number(a.tone === "bad"));
 
   // quota is what is wrong with an allowance, if anything is.
-  function quota(q: Quota): Pick<Item, "tone" | "title" | "note"> | undefined {
+  function quota(q: Quota): Pick<Item, "tone" | "title" | "note" | "raw"> | undefined {
     const name = [q.provider, q.credential].filter(Boolean).join(" / ");
-    if (q.error) return { tone: "warn", title: t("overview.quotaUnread", { name }), note: q.error };
+    if (q.error) return { tone: "warn", title: t("overview.quotaUnread", { name }), note: t("overview.quotaUnreadNote"), raw: q.error };
     const fullest = (q.windows ?? []).filter((w) => w.limit > 0).sort((a, b) => b.used / b.limit - a.used / a.limit)[0];
     const resets = fullest?.resets_at ? t("overview.quotaResets", { when: relative(fullest.resets_at) }) : "";
     if (q.exhausted) return { tone: "bad", title: t("overview.quotaSpent", { name }), note: [fullest?.name, resets].filter(Boolean).join(" · ") || t("overview.quotaSpentNote") };
@@ -127,9 +148,10 @@ export function Pending() {
           {q.error?.message}
         </Todo>
       ))}
-      {shown.map(({ key, note, ...rest }) => (
+      {shown.map(({ key, note, raw, ...rest }) => (
         <Todo key={key} {...rest}>
-          <span className="line-clamp-2 [overflow-wrap:anywhere]">{note}</span>
+          <span className="[overflow-wrap:anywhere]">{note}</span>
+          {raw && <Raw text={raw} />}
         </Todo>
       ))}
       {items.length > shown.length && (
@@ -146,5 +168,19 @@ export function Pending() {
         </ListItem>
       )}
     </Todos>
+  );
+}
+
+// Raw is the original words behind a note, shown when asked for.
+function Raw({ text }: { text: string }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="mt-0.5 block">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="rounded-sm underline underline-offset-2 outline-ring hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2">
+        {t(open ? "overview.hideRaw" : "overview.showRaw")}
+      </button>
+      {open && <code className="mt-1 block rounded-md bg-muted px-2 py-1.5 font-mono text-xs [overflow-wrap:anywhere] text-foreground">{text}</code>}
+    </span>
   );
 }

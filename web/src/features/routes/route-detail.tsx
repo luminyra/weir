@@ -1,3 +1,4 @@
+import { BarList } from "@luminyra/console/charts/bar-list";
 import { ConfirmDialog } from "@luminyra/console/confirm-dialog";
 import { ErrorAlert } from "@luminyra/console/error-alert";
 import { DetailError, DetailHeader, DetailHeaderSkeleton } from "@luminyra/console/detail-header";
@@ -16,23 +17,26 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { ModelMark } from "@/components/brand";
+import { ModelMark, ProviderMark } from "@/components/brand";
 import { PolicyName } from "@/components/policy-select";
 import { RewriteEditor } from "@/components/rewrite-editor";
-import { Traffic } from "@/components/traffic";
+import { Traffic, trafficDays } from "@/components/traffic";
 import { api, enc, type Route } from "@/lib/api";
-import { relative } from "@/lib/format";
-import { routeQuery, routeStatusQuery } from "@/lib/queries";
+import { count, dayAfter, relative, utcDay } from "@/lib/format";
+import { routeQuery, routeStatusQuery, usageQuery } from "@/lib/queries";
+import { fromOf } from "@/lib/range";
 import { useReason } from "@/lib/reasons";
 import { rules, type RuleDraft, toDraft, validateRules } from "@/lib/rewrite";
+import { aims } from "@/lib/tiers";
 
 import { isSearchMode, isStickiness, isStrategy, RouteEditor } from "./route-editor";
+import { RouteFlow, turnText } from "./route-flow";
 
 const page = getRouteApi("/admin/routes/$name");
 
-// RouteDetail shows one route: its settings and targets on the left, and
-// how it is doing on the right: its last two weeks of traffic and the
-// state of each provider model it can send a request to now.
+// RouteDetail shows one route: its settings, the way a request takes through
+// its targets down to the credentials as they stand now, who served it lately
+// and how fast each target is.
 export function RouteDetail() {
   const { t } = useTranslation();
   const reason = useReason();
@@ -42,9 +46,6 @@ export function RouteDetail() {
   const route = useQuery(routeQuery(name));
   const status = useQuery({ ...routeStatusQuery(name), select: (s) => s.status });
   const r = route.data;
-  const targets = r?.targets ?? [];
-  const showPriority = targets.some((x) => x.priority);
-  const showWeight = targets.some((x) => x.weight);
   const live = status.data ?? [];
   const resting = live.filter((s) => !s.available).length;
 
@@ -93,60 +94,20 @@ export function RouteDetail() {
       />}
       {!r && route.error && <DetailError name={name} error={route.error} />}
       {r && (
-        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,1fr)_22rem]">
-          <div className="flex min-w-0 flex-col gap-5">
-            <Section flush title={t("routes.targets")} description={t("routes.targetsNote")}>
-                <Table>
-                  <TableHeader className="max-sm:hidden">
-                    <TableRow className="hover:bg-transparent">
-                      <TableHead className="h-11 pl-5 text-xs font-medium text-muted-foreground">{t("routes.target")}</TableHead>
-                      {showPriority && <TableHead className="h-11 text-right text-xs font-medium text-muted-foreground">{t("routes.priority")}</TableHead>}
-                      {showWeight && <TableHead className="h-11 pr-5 text-right text-xs font-medium text-muted-foreground">{t("routes.weight")}</TableHead>}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {targets.map((x, i) => (
-                      <TableRow key={i}>
-                        <TableCell className="py-3 pl-5 max-sm:pr-4 max-sm:pl-4">
-                          {x.route ? (
-                            <span className="inline-flex items-center gap-2">
-                              <RouteIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                              <Link to="/routes/$name" params={{ name: x.route }} className="text-link hover:underline">
-                                {t("routes.toRoute", { name: x.route })}
-                              </Link>
-                            </span>
-                          ) : (
-                            <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                              <ModelMark model={x.model} provider={x.provider} size="sm" />
-                              <Link to="/providers/$name" params={{ name: x.provider ?? "" }} className="text-muted-foreground hover:text-foreground hover:underline">
-                                {x.provider}
-                              </Link>
-                              <span className="text-muted-foreground"> / </span>
-                              <span className="font-medium">{x.model}</span>
-                            </span>
-                          )}
-                          {(showPriority || showWeight) && (
-                            <span className="mt-1 flex gap-3 pl-6 text-xs text-muted-foreground tabular-nums sm:hidden">
-                              {showPriority && <span>{t("routes.priority")} {x.priority ?? 0}</span>}
-                              {showWeight && <span>{t("routes.weight")} {x.weight ?? "—"}</span>}
-                            </span>
-                          )}
-                        </TableCell>
-                        {showPriority && <TableCell className="py-3 text-right max-sm:hidden tabular-nums">{x.priority ?? 0}</TableCell>}
-                        {showWeight && <TableCell className="py-3 pr-5 text-right max-sm:hidden tabular-nums">{x.weight ?? "—"}</TableCell>}
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-            </Section>
-          </div>
-          <aside className="order-first flex flex-col gap-5 lg:sticky lg:top-20 lg:order-none" aria-label={t("routes.liveStatus")}>
+        <div className="flex flex-col gap-5">
+          <Section
+            flush
+            title={t("routes.flow.title")}
+            description={isStrategy(r.strategy || "priority") ? t(`routes.flow.notes.${(r.strategy || "priority") as "priority"}`) : undefined}
+          >
+            <RouteFlow routes={[r]} live={live} toolbar={false} table={() => <Targets route={r} />} />
+          </Section>
+          <div className="grid items-start gap-5 lg:grid-cols-2">
+            <Served name={r.name} />
             <Section title={t("routes.liveStatus")}
         action={<Button size="icon-sm" variant="ghost" aria-label={t("common.refresh")} disabled={status.isFetching} onClick={() => void status.refetch()}>
                     <RefreshCw className={status.isFetching ? "animate-spin" : undefined} />
                   </Button>}>
-                <Traffic by="route" name={r.name} />
-                <Separator />
                 <div className="flex items-baseline justify-between gap-2">
                   <h3 className="text-sm font-medium">{t("routes.providerModels")}</h3>
                   {status.data && <span className={resting ? "text-xs text-warning" : "text-xs text-muted-foreground"}>{resting ? t("routes.restingCount", { count: resting }) : t("routes.allAvailable")}</span>}
@@ -178,7 +139,7 @@ export function RouteDetail() {
                             {s.tokens_per_second ? <span>{t("routes.tpsValue", { value: s.tokens_per_second.toFixed(0) })}</span> : null}
                             {(s.unavailable_reason || s.cooling_until) && (
                               <span className="whitespace-nowrap">
-                                {[s.unavailable_reason && reason(s.unavailable_reason), s.cooling_until && t("routes.until", { when: relative(s.cooling_until) })].filter(Boolean).join(" · ")}
+                                {[s.unavailable_reason && reason(s.unavailable_reason), s.cooling_until && t("routes.until", { when: relative(s.cooling_until) })].filter(Boolean).join(t("routes.flow.and"))}
                               </span>
                             )}
                             {s.rate_limited && <span>{t("routes.rateLimited")}</span>}
@@ -189,10 +150,93 @@ export function RouteDetail() {
                   </ul>
                 )}
               </Section>
-          </aside>
+          </div>
         </div>
       )}
     </>
+  );
+}
+
+// Targets is the flow as rows: the targets in the order they are tried.
+function Targets({ route }: { route: Route }) {
+  const { t } = useTranslation();
+  const list = aims(route);
+  const showPriority = route.targets.some((x) => x.priority);
+  const showWeight = route.targets.some((x) => x.weight);
+  return (
+    <Table>
+      <TableHeader className="max-sm:hidden">
+        <TableRow className="hover:bg-transparent">
+          <TableHead className="h-11 pl-5 text-xs font-medium text-muted-foreground">{t("routes.target")}</TableHead>
+          {showPriority && <TableHead className="h-11 text-right text-xs font-medium text-muted-foreground">{t("routes.priority")}</TableHead>}
+          {showWeight && <TableHead className="h-11 pr-5 text-right text-xs font-medium text-muted-foreground">{t("routes.weight")}</TableHead>}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {list.map(({ target: x, ...aim }, i) => (
+          <TableRow key={i}>
+            <TableCell className="py-3 pl-5 max-sm:pr-4 max-sm:pl-4">
+              {x.route ? (
+                <span className="inline-flex items-center gap-2">
+                  <RouteIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <Link to="/routes/$name" params={{ name: x.route }} className="text-link hover:underline">
+                    {t("routes.toRoute", { name: x.route })}
+                  </Link>
+                </span>
+              ) : (
+                <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <ModelMark model={x.model} provider={x.provider} size="sm" />
+                  <Link to="/providers/$name" params={{ name: x.provider ?? "" }} className="text-muted-foreground hover:text-foreground hover:underline">
+                    {x.provider}
+                  </Link>
+                  <span className="text-muted-foreground"> / </span>
+                  <span className="font-medium">{x.model}</span>
+                </span>
+              )}
+              <span className="mt-1 flex flex-wrap gap-x-3 pl-6 text-xs text-muted-foreground tabular-nums">
+                <span>{turnText(t, { target: x, ...aim })}</span>
+                {showPriority && <span className="sm:hidden">{t("routes.priority")} {x.priority ?? 0}</span>}
+                {showWeight && <span className="sm:hidden">{t("routes.weight")} {x.weight ?? "—"}</span>}
+              </span>
+            </TableCell>
+            {showPriority && <TableCell className="py-3 text-right max-sm:hidden tabular-nums">{x.priority ?? 0}</TableCell>}
+            {showWeight && <TableCell className="py-3 pr-5 text-right max-sm:hidden tabular-nums">{x.weight ?? "—"}</TableCell>}
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+// Served is who took the route's requests in the last two weeks, which the
+// turns and shares above only plan.
+function Served({ name }: { name: string }) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const [from, to] = [fromOf(trafficDays), utcDay(0)];
+  const q = useQuery(usageQuery({ from, to: dayAfter(to), by: "route", split: "provider" }));
+  const rows = (q.data?.rows ?? []).filter((r) => r.group === name).sort((a, b) => b.requests - a.requests);
+  return (
+    <Section title={t("routes.flow.served")} description={t("routes.flow.servedNote", { count: trafficDays })}>
+      <Traffic by="route" name={name} />
+      <Separator />
+      <ErrorAlert error={q.error} />
+      {q.isPending ? (
+        <Skeleton className="h-24 w-full" />
+      ) : rows.length === 0 ? (
+        !q.error && <p className="text-sm text-muted-foreground">{t("routes.flow.neverAsked")}</p>
+      ) : (
+        <BarList
+          label={t("routes.flow.served")}
+          format={(v) => count(v)}
+          total={rows.reduce((n, r) => n + r.requests, 0)}
+          items={rows.map((r) => {
+            const label = r.split || t("overview.flow.unserved");
+            return { key: r.split ?? "", name: label, label, icon: <ProviderMark provider={r.split} size="xs" tile />, value: r.requests, ...(r.split ? { onOpen: () => void navigate({ to: "/providers/$name", params: { name: r.split! } }) } : {}) };
+          })}
+        />
+      )}
+    </Section>
   );
 }
 
