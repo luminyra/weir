@@ -16,7 +16,7 @@ import { type Browser, type BrowserContextOptions, chromium, type Page } from "p
 import { build, preview, type PreviewServer } from "vite";
 
 const axe = await readFile(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
-const pages = ["", "usage", "usage?by=member", "usage?view=trends", "usage?view=requests", "providers", "providers/anthropic", "providers/llama-in-the-cellar", "accounts", "proxies", "routes", "routes/sonnet", "models", "models?tab=yours", "models/claude-sonnet-5-6", "members", "keys", "applications", "applications/app-reader", "budgets", "capacity", "safety", "mcp", "alerts", "audit", "me", "nowhere"];
+const pages = ["", "usage", "usage?by=member", "usage?view=trends", "usage?view=requests", "providers", "providers/anthropic", "providers/bedrock-eu", "providers/llama-in-the-cellar", "accounts", "proxies", "routes", "routes/sonnet", "models", "models?tab=yours", "models/claude-sonnet-5-6", "members", "keys", "applications", "applications/app-reader", "budgets", "capacity", "safety", "mcp", "alerts", "audit", "me", "nowhere"];
 const looks = [
   { locale: "en-US", colorScheme: "light", viewport: { width: 1440, height: 900 } },
   { locale: "zh-CN", colorScheme: "light", viewport: { width: 1024, height: 768 } },

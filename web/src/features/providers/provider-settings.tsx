@@ -155,9 +155,9 @@ export function ProviderSettings({ provider, path, preset, initialTab = "connect
                 </Block>
               </div>
               <Block title={t("providers.endpoints")} hint={preset ? t("providers.endpointsPresetHint", { preset: preset.name }) : t("providers.endpointsHint")}>
-                {preset && Object.keys(preset.endpoints).length > 0 && (
+                {preset && Object.keys(preset.endpoints ?? {}).length > 0 && (
                   <ul className="mb-1 flex flex-col gap-1 text-xs text-muted-foreground">
-                    {Object.entries(preset.endpoints).map(([k, u]) => (
+                    {Object.entries(preset.endpoints ?? {}).map(([k, u]) => (
                       <li key={k}>
                         <span className="font-mono">{k}</span> · <span className="font-mono">{u}</span>
                         {!d.endpoints.some((e) => e.key === k) && (

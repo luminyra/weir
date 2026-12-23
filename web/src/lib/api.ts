@@ -348,7 +348,8 @@ export interface Preset {
   name: string;
   auth?: string;
   platform?: string;
-  endpoints: Record<string, string>;
+  // endpoints is missing where the address is the operator's to give.
+  endpoints?: Record<string, string>;
   options?: string[];
   quota?: string;
   web_search?: Record<string, string>;
