@@ -37,6 +37,8 @@ A server with a path, such as `https://example.com/gw/`, prefixes the API's path
 cors_origins = ["https://console.example.com"]
 ```
 
+`look_domain`, optional, is the domain above ward and the consoles of a deployment, such as `example.com`, and the same in all of them and in ward's configuration. What is picked in one console, the language, the theme color and the light or dark scheme, and the language or the scheme picked on ward's login page, are then [those of all](https://github.com/luminyra/theme/tree/main/console#one-look-in-all-of-a-deployments-consoles). Without it each console keeps its own.
+
 ## Signing in at ward
 
 The console asks weir (`GET /weir/v1/auth/methods`) how it signs members in. When weir runs with ward, whoever opens the console without a session goes straight to ward's login page, the one place where members sign in; whether accounts may be signed up for there is the ward app's setting. The console's own sign-in page, with a password or a key, stays at `#/sign-in`, and shows after a sign-in at ward failed. The console signs in at ward as an OpenID Connect public client: the authorization code flow with PKCE (`S256`), `state` and `nonce`, the endpoints discovered from `<issuer>/.well-known/openid-configuration` (`src/lib/ward.ts` sets it up; the flow is `lib/ward` and `lib/oidc` of `@luminyra/console`). The tokens stay in the tab's sessionStorage, the access token is renewed a minute before it expires, and signing out goes through ward's logout. The app in ward (weir's `ward.console_app`) needs:
@@ -53,7 +55,7 @@ docker build -t weir-console .
 docker run -p 8081:80 -e WEIR_SERVER=https://weir.example.com -e WEIR_WARD=https://auth.example.com weir-console
 ```
 
-The image writes `config.json` from `WEIR_SERVER` at start and serves the console with the headers below; `WEIR_WARD` is the origin of the ward that signs members in, and is left out without one. On another host, set them yourself:
+The image writes `config.json` from `WEIR_SERVER` and the optional `LOOK_DOMAIN` at start and serves the console with the headers below; `WEIR_WARD` is the origin of the ward that signs members in, and is left out without one. On another host, set them yourself:
 
 - `Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' https://weir.example.com https://auth.example.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, with weir's and ward's origins in `connect-src`;
 - `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`;
