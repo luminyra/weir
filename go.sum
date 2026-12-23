@@ -118,8 +118,8 @@ github.com/luminyra/trans/rpc v0.8.0 h1:hCnrAl9Cbt/pp+cmMW9pU+9K7At89TTBavjB3N/x
 github.com/luminyra/trans/rpc v0.8.0/go.mod h1:BwbcgVitxUsLaztTtiTDXJtGk5EdF/c4NnH4ZGRNsRI=
 github.com/luminyra/trans/sse v0.3.1 h1:PpPPvnmBT8p3874O/H4OFplDxLDo4Oqbm2UXL4z2AK4=
 github.com/luminyra/trans/sse v0.3.1/go.mod h1:IQQBFwSmUteuf+BwFIvBDNqSixcO4XF8f+KOMKZs0kg=
-github.com/luminyra/veto v0.4.0 h1:ar0RQn9336QHI+H/NAgiJ+LXpyG7iSQiE0i46YNvu4M=
-github.com/luminyra/veto v0.4.0/go.mod h1:UxgxH91I5RA71iS5gjl9pBDPM7uspnmg0RaMX8IUkqk=
+github.com/luminyra/veto v0.4.1-0.20261223173957-de404e9efe86 h1:px0nBUtpJDOxK1a9NMYTq9KTrMz2lp3+DbS+UwgiUjg=
+github.com/luminyra/veto v0.4.1-0.20261223173957-de404e9efe86/go.mod h1:UxgxH91I5RA71iS5gjl9pBDPM7uspnmg0RaMX8IUkqk=
 github.com/luminyra/ward/api v0.7.0 h1:MYVOkVaRbxneIwrySrpHOZy0xPv1djEkH9UdpMa+k7Y=
 github.com/luminyra/ward/api v0.7.0/go.mod h1:2sUXIJDz306NR7761LKZrsqomhh0jKhhaNddaE94rsQ=
 github.com/luminyra/ward/event v0.3.0 h1:FYMzpdBKiSVwGEhSIXMFXfxSQSQsN+hy3iuuyPrdPGw=

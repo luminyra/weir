@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - An application can be linked to an app of the ward that `ward.issuer` names when that is an `http` URL under `.localhost`, such as `http://auth.localhost:8080`, as on a platform that runs on one machine. weir took such an issuer in its configuration but refused it in the link.
+- `http` to an IPv6 address whose zone ends in `.localhost`, such as `[2001:db8::1%25x.localhost]`, is no longer taken for this machine, in the configuration either.
 - The console takes over a language and a scheme from its address only when they come with the answer to its own sign-in.
 - What the console says about a sign-in at ward that failed is in the language of the page.
 
