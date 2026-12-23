@@ -8,6 +8,8 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/veto"
+
 	"github.com/luminyra/weir/internal/domain"
 )
 
@@ -46,7 +48,7 @@ func (a Application) Validate() error {
 	}
 	if a.WardIssuer != "" {
 		u, err := url.Parse(a.WardIssuer)
-		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"))) {
+		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || veto.HTTPS(veto.Loopback, veto.Localhost)(a.WardIssuer) != nil {
 			return domain.Invalid("ward_issuer", "expected an HTTPS issuer or HTTP on loopback")
 		}
 	}
