@@ -3,14 +3,9 @@ import { useCallback, useMemo } from "react";
 import { cn } from "cn";
 
 import { useSession } from "@/context/session";
+import { brandImages } from "@/lib/brand-images";
 import { providersQuery } from "@/lib/queries";
 import { brandOfModel, brandOfPreset, dimInDark, monochrome } from "@/lib/brands";
-
-// The vendors' marks, from LobeHub's icon set (scripts/brands.sh). Vite
-// emits each as a file, or a data: URL when small; the CSP's img-src
-// allows both. An <img> keeps their gradients' ids apart.
-const marks = import.meta.glob<string>("../assets/brands/*.svg", { eager: true, query: "?url", import: "default" });
-const url = (brand: string) => marks[`../assets/brands/${brand}.svg`];
 
 const sizes = { xs: "size-3.5", sm: "size-4", md: "size-5", lg: "size-7", xl: "size-16" } as const;
 const tiles = { xs: "size-5 rounded-md", sm: "size-6 rounded-md", md: "size-8 rounded-lg", lg: "size-11 rounded-xl", xl: "size-24 rounded-2xl" } as const;
@@ -22,7 +17,7 @@ export type BrandSize = keyof typeof sizes;
 // the dark scheme (inverted, and turned back to their hue where they
 // have a colored part). tile sets it on a rounded tile.
 export function BrandMark({ brand, name, size = "sm", tile, className }: { brand?: string; name?: string; size?: BrandSize; tile?: boolean; className?: string }) {
-  const src = brand ? url(brand) : undefined;
+  const src = brand ? brandImages[brand] : undefined;
   const mark = src ? (
     <img src={src} alt="" aria-hidden="true" draggable={false} className={cn("shrink-0 select-none", sizes[size], monochrome.has(brand!) && "dark:invert dark:hue-rotate-180", !tile && dimInDark.has(brand!) && "dark:rounded-[30%] dark:bg-white/85 dark:p-px", !tile && className)} />
   ) : (

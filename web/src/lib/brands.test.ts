@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
 import { test } from "node:test";
 
+import { brandImages } from "./brand-images.ts";
 import { brandOfModel, brandOfPreset, monochrome } from "./brands.ts";
 
 test("brandOfModel", () => {
@@ -44,7 +44,7 @@ test("brandOfPreset", () => {
 });
 
 test("every brand has a mark", () => {
-  const files = new Set(readdirSync(new URL("../assets/brands", import.meta.url)).map((f) => f.replace(/\.svg$/, "")));
+  const files = new Set(Object.keys(brandImages));
   const presets = ["anthropic", "claude-oauth", "openai", "codex", "chatgpt-plan", "gemini", "deepseek", "moonshot", "zhipu", "bailian", "volcengine", "minimax", "tokenhub", "qianfan", "spark", "siliconflow", "openrouter", "xai", "mistral", "groq", "ollama", "voyage", "jina", "cohere", "vertex", "bedrock", "azure-openai"];
   for (const p of presets) assert.ok(files.has(brandOfPreset(p)!), p);
   for (const b of monochrome) assert.ok(files.has(b), b);
