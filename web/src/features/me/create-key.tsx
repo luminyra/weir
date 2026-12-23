@@ -13,7 +13,7 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { Advanced } from "@/components/advanced";
-import { DatePicker } from "@/components/date-picker";
+import { DatePicker } from "@luminyra/console/date-picker";
 import { TagInput } from "@/components/tag-input";
 import { useSession } from "@/context/session";
 import { api, type KeyOptions, type Me } from "@/lib/api";
@@ -96,7 +96,7 @@ export function CreateKey({ onCreated }: { onCreated: (secret: string) => void }
       </FormField>
       <Advanced invalid={!!(errors.rpm || errors.tpm)} summary={t("me.advancedSummary")}>
         <FormField control={form.control} name="expires" label={t("keys.expiresAt")}>
-          {(field) => <DatePicker id={field.id} value={field.value} onChange={field.onChange} from={toDay(new Date())} clearable placeholder={t("keys.neverExpires")} />}
+          {(field) => <DatePicker {...field} min={toDay(new Date())} clearable placeholder={t("keys.neverExpires")} />}
         </FormField>
         <div className="grid gap-4 sm:grid-cols-2">
           {(admin || rpm > 0) && (

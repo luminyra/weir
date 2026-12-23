@@ -25,8 +25,8 @@ export function KVEditor({ rows, onChange, keyLabel, valueLabel, keyPlaceholder,
         const errorId = error ? `${r.id}-error` : undefined;
         return (
           <div key={r.id ?? i} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_2.5rem] gap-2">
-            <Input aria-label={keyLabel} value={r.key} placeholder={keyPlaceholder} spellCheck={false} autoComplete="off" className="font-mono text-[13px]" onChange={(e) => set(i, { key: e.target.value })} />
-            <Input aria-label={valueLabel} aria-invalid={!!error} aria-describedby={errorId} value={r.value} placeholder={valuePlaceholder} spellCheck={false} autoComplete="off" inputMode={numeric ? "decimal" : undefined} className="font-mono text-[13px]" onChange={(e) => set(i, { value: e.target.value })} />
+            <Input aria-label={keyLabel} value={r.key} placeholder={keyPlaceholder} spellCheck={false} autoComplete="off" className="font-mono" onChange={(e) => set(i, { key: e.target.value })} />
+            <Input aria-label={valueLabel} aria-invalid={!!error} aria-describedby={errorId} value={r.value} placeholder={valuePlaceholder} spellCheck={false} autoComplete="off" inputMode={numeric ? "decimal" : undefined} className="font-mono" onChange={(e) => set(i, { value: e.target.value })} />
             <Button type="button" variant="ghost" size="icon" aria-label={t("common.remove")} onClick={() => onChange(rows.filter((_, j) => j !== i))}>
               <X />
             </Button>

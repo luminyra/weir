@@ -19,7 +19,7 @@ import { Labelled, ModelMark, ProviderMark } from "@/components/brand";
 import { color } from "@/components/charts/colors";
 import { chartHeight } from "@/components/charts/height";
 import { type Row, type Series, TimeChart } from "@/components/charts/time-chart";
-import { DateRangePicker } from "@/components/date-picker";
+import { DateRangePicker } from "@luminyra/console/date-picker";
 import { api, type Summary, type UsageRow } from "@/lib/api";
 import { csv, download } from "@/lib/csv";
 import { compactMoney, count, dayAfter, days, millis, money, percent, utcDay, shortDay } from "@/lib/format";
@@ -205,8 +205,8 @@ export function UsageView({ path, groups, filter, onFilter, drill, names, views 
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end gap-3">
         <Field className="w-auto">
-          <FieldLabel>{t("usage.range")}</FieldLabel>
-          <DateRangePicker label={t("usage.range")} from={from} to={to} last={utcDay(0)} onChange={(f, l) => onFilter({ ...filter, from: f, to: l })} />
+          <FieldLabel htmlFor="usage-range">{t("usage.range")}</FieldLabel>
+          <DateRangePicker id="usage-range" className="w-68" from={from} to={to} max={utcDay(0)} onChange={(f, l) => onFilter({ ...filter, from: f, to: l })} />
         </Field>
         {view === "breakdown" && (
           <Field className="w-44">

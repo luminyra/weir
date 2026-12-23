@@ -131,7 +131,7 @@ function BedrockKey({ id, value, onChange }: { id?: string; value: string; onCha
         <Input id={id} value={value} type="password" autoComplete="off" onChange={(e) => onChange(e.target.value)} />
       ) : (
         <div className="grid gap-2">
-          <Input id={id} aria-label={t("credential.accessKeyId")} value={keyId} placeholder={t("credential.accessKeyIdPlaceholder")} autoComplete="off" spellCheck={false} className="font-mono text-[13px]" onChange={(e) => join(e.target.value, secret, session)} />
+          <Input id={id} aria-label={t("credential.accessKeyId")} value={keyId} placeholder={t("credential.accessKeyIdPlaceholder")} autoComplete="off" spellCheck={false} className="font-mono" onChange={(e) => join(e.target.value, secret, session)} />
           <Input aria-label={t("credential.secretAccessKey")} value={secret} placeholder={t("credential.secretAccessKey")} type="password" autoComplete="off" onChange={(e) => join(keyId, e.target.value, session)} />
           <Input aria-label={t("credential.sessionTokenLabel")} value={session} placeholder={t("credential.sessionToken")} type="password" autoComplete="off" onChange={(e) => join(keyId, secret, e.target.value)} />
         </div>

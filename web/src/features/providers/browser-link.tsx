@@ -87,7 +87,7 @@ export function BrowserLink({ path, claude }: { path: string; claude: boolean })
         {(field) => <Input {...field} />}
       </FormField>
       <FormField control={form.control} name="callback" label={t("providers.callbackURL")} description={claude ? t("providers.claudeCallback") : t("providers.callbackHint")}>
-        {(field) => <Input {...field} autoComplete="off" spellCheck={false} placeholder="http://localhost:…/callback?code=…" className="font-mono text-[13px]" />}
+        {(field) => <Input {...field} autoComplete="off" spellCheck={false} placeholder="http://localhost:…/callback?code=…" className="font-mono" />}
       </FormField>
     </FormDialog>
   );

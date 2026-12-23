@@ -37,7 +37,7 @@ export function ProxyPicker({ id, value, onChange, invalid }: { id?: string; val
   return (
     <div className="flex flex-col gap-2">
       <SelectDropdown id={id} items={items} value={mode} onChange={setMode} />
-      {mode === own && <Input value={value.url} aria-invalid={invalid} placeholder="http://127.0.0.1:7890" spellCheck={false} autoComplete="off" className="font-mono text-[13px]" onChange={(e) => onChange({ id: "", url: e.target.value })} />}
+      {mode === own && <Input value={value.url} aria-invalid={invalid} placeholder="http://127.0.0.1:7890" spellCheck={false} autoComplete="off" className="font-mono" onChange={(e) => onChange({ id: "", url: e.target.value })} />}
       {(proxies.data?.length ?? 0) === 0 && !proxies.isPending && (
         <p className="text-xs text-muted-foreground">
           {t("proxies.noneYet")}{" "}

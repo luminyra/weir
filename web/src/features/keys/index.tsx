@@ -28,7 +28,7 @@ import { z } from "zod";
 
 import { Advanced } from "@/components/advanced";
 import { TitleCell } from "@/components/cells";
-import { DatePicker } from "@/components/date-picker";
+import { DatePicker } from "@luminyra/console/date-picker";
 import { InlineNumber } from "@/components/inline-number";
 import { SecretDialog } from "@/components/secret-dialog";
 import { TagInput } from "@/components/tag-input";
@@ -280,7 +280,7 @@ function CreateKey({ member, apps, onCreated, autoOpen, onOpened }: { member: st
             {(field) => <SelectDropdown id={field.id} value={field.value} onChange={field.onChange} items={[{ value: "", label: t("common.none") }, ...(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))]} />}
           </FormField>
           <FormField control={form.control} name="expires" label={t("keys.expiresAt")}>
-            {(field) => <DatePicker id={field.id} value={field.value} onChange={field.onChange} from={toDay(new Date())} clearable placeholder={t("keys.neverExpires")} />}
+            {(field) => <DatePicker {...field} min={toDay(new Date())} clearable placeholder={t("keys.neverExpires")} />}
           </FormField>
         </div>
         <FormField control={form.control} name="allowed" label={t("keys.allowedModels")} description={t("keys.allowedHint")}>
@@ -406,7 +406,7 @@ function EditKey({ k, own, appName, onClose }: { k: Key | null; own: boolean; ap
           {(field) => <SelectDropdown id={field.id} value={field.value} onChange={field.onChange} items={[{ value: "", label: t("common.none") }, ...(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))]} />}
         </FormField>
         <FormField control={form.control} name="expires" label={t("keys.expiresAt")}>
-          {(field) => <DatePicker id={field.id} value={field.value} onChange={field.onChange} from={toDay(new Date())} clearable placeholder={t("keys.neverExpires")} />}
+          {(field) => <DatePicker {...field} min={toDay(new Date())} clearable placeholder={t("keys.neverExpires")} />}
         </FormField>
       </div>
       <div className="grid gap-4 sm:grid-cols-3">

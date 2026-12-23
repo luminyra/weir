@@ -200,14 +200,14 @@ function ServerEditor({ form, server, onClose }: { form: Form; server: MCPServer
     >
       <div className="grid gap-4 sm:grid-cols-2">
         <FormField control={form.control} name="name" label={t("common.name")} description={t("mcp.nameHint")}>
-          {(field) => <Input {...field} placeholder="docs" spellCheck={false} autoComplete="off" className="font-mono text-[13px]" />}
+          {(field) => <Input {...field} placeholder="docs" spellCheck={false} autoComplete="off" className="font-mono" />}
         </FormField>
         <FormField control={form.control} name="description" label={t("common.description")}>
           {(field) => <Input {...field} />}
         </FormField>
       </div>
       <FormField control={form.control} name="url" label={t("mcp.url")} description={t("mcp.urlHint")}>
-        {(field) => <Input {...field} type="url" placeholder="https://mcp.example.com/mcp" spellCheck={false} autoComplete="off" className="font-mono text-[13px]" />}
+        {(field) => <Input {...field} type="url" placeholder="https://mcp.example.com/mcp" spellCheck={false} autoComplete="off" className="font-mono" />}
       </FormField>
       <FieldSet className="gap-3">
         {old && (

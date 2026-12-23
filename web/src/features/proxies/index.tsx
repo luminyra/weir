@@ -260,7 +260,7 @@ function ProxyEditor({ proxy, onClose }: { proxy: Proxy | "new" | null; onClose:
         {(field) => <Input {...field} placeholder="tokyo-1" autoComplete="off" />}
       </FormField>
       <FormField control={form.control} name="url" label={t("proxies.address")} description={t("proxies.addressHint")}>
-        {(field) => <Input {...field} placeholder="socks5://10.0.0.8:1080" spellCheck={false} autoComplete="off" className="font-mono text-[13px]" />}
+        {(field) => <Input {...field} placeholder="socks5://10.0.0.8:1080" spellCheck={false} autoComplete="off" className="font-mono" />}
       </FormField>
       <div className="grid gap-4 sm:grid-cols-2">
         <FormField control={form.control} name="username" label={t("proxies.username")}>

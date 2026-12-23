@@ -248,7 +248,7 @@ function EndpointRows({ rows, onChange }: { rows: KV[]; onChange: (rows: KV[]) =
       {rows.map((r, i) => (
         <div key={r.id ?? i} className="grid grid-cols-[9rem_minmax(0,1fr)_2.5rem] gap-2">
           <SelectDropdown aria-label={t("providers.api")} value={r.key} onChange={(key) => set(i, { key })} items={dialects.map((x) => ({ value: x, label: x }))} />
-          <Input aria-label={t("providers.baseURL")} value={r.value} placeholder="https://example.com/v1" type="url" spellCheck={false} className="font-mono text-[13px]" onChange={(e) => set(i, { value: e.target.value })} />
+          <Input aria-label={t("providers.baseURL")} value={r.value} placeholder="https://example.com/v1" type="url" spellCheck={false} className="font-mono" onChange={(e) => set(i, { value: e.target.value })} />
           <Button type="button" variant="ghost" size="icon" aria-label={t("common.remove")} onClick={() => onChange(rows.filter((_, j) => j !== i))}>
             <X />
           </Button>
@@ -281,7 +281,7 @@ function QuotaEditor({ value: q, errors, preset, onChange }: { value: QuotaDraft
       {reading && (
         <>
           <Block title={t("quota.url")} hint={q.kind === "json" ? t("quota.urlRequired") : t("quota.urlHint")}>
-            <Input value={q.url} placeholder="https://relay.example.com/v1/usage" type="url" spellCheck={false} className="font-mono text-[13px]" onChange={(e) => set({ url: e.target.value })} />
+            <Input value={q.url} placeholder="https://relay.example.com/v1/usage" type="url" spellCheck={false} className="font-mono" onChange={(e) => set({ url: e.target.value })} />
           </Block>
           {q.kind === "json" && (
             <>
@@ -290,7 +290,7 @@ function QuotaEditor({ value: q, errors, preset, onChange }: { value: QuotaDraft
               </Block>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Block title={t("quota.balance")} hint={t("quota.pathHint")}>
-                  <Input value={q.balance} placeholder="data.balance" spellCheck={false} className="font-mono text-[13px]" onChange={(e) => set({ balance: e.target.value })} />
+                  <Input value={q.balance} placeholder="data.balance" spellCheck={false} className="font-mono" onChange={(e) => set({ balance: e.target.value })} />
                 </Block>
                 <Block title={t("quota.currency")}>
                   <Input value={q.currency} placeholder="USD" onChange={(e) => set({ currency: e.target.value })} />
@@ -302,9 +302,9 @@ function QuotaEditor({ value: q, errors, preset, onChange }: { value: QuotaDraft
                     <div key={w.id} className="grid gap-2 rounded-xl border p-3 sm:grid-cols-[6rem_7rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_2.5rem]">
                       <Input aria-label={t("quota.windowName")} value={w.name} placeholder="5h" onChange={(e) => setWindow(i, { name: e.target.value })} />
                       <SelectDropdown aria-label={t("quota.reads")} value={w.by} onChange={(by) => setWindow(i, { by: by as WindowDraft["by"] })} items={[{ value: "used", label: t("quota.used") }, { value: "remaining", label: t("quota.remaining") }]} />
-                      <Input aria-label={t("quota.path")} value={w.path} placeholder="usage.used" spellCheck={false} className="font-mono text-[13px]" onChange={(e) => setWindow(i, { path: e.target.value })} />
-                      <Input aria-label={t("quota.limit")} value={w.limit} placeholder="usage.limit" spellCheck={false} className="font-mono text-[13px]" onChange={(e) => setWindow(i, { limit: e.target.value })} />
-                      <Input aria-label={t("quota.reset")} value={w.reset} placeholder={t("quota.resetPlaceholder")} spellCheck={false} className="font-mono text-[13px]" onChange={(e) => setWindow(i, { reset: e.target.value })} />
+                      <Input aria-label={t("quota.path")} value={w.path} placeholder="usage.used" spellCheck={false} className="font-mono" onChange={(e) => setWindow(i, { path: e.target.value })} />
+                      <Input aria-label={t("quota.limit")} value={w.limit} placeholder="usage.limit" spellCheck={false} className="font-mono" onChange={(e) => setWindow(i, { limit: e.target.value })} />
+                      <Input aria-label={t("quota.reset")} value={w.reset} placeholder={t("quota.resetPlaceholder")} spellCheck={false} className="font-mono" onChange={(e) => setWindow(i, { reset: e.target.value })} />
                       <Button type="button" variant="ghost" size="icon" aria-label={t("common.remove")} onClick={() => set({ windows: q.windows.filter((_, j) => j !== i) })}>
                         <X />
                       </Button>
