@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-23
+
+Released as `v0.31.0`. The schema is unchanged. Only the console changes; deploy it again.
+
 ### Changed
 
 - The console has a new look, the one Luminyra's consoles share: white cards on a cool page, in light and dark, with blue for what is pressed, selected or linked. Its shell, tables, forms and dialogs come from `@luminyra/console`. The language and the scheme can also be picked on the sign-in page, and go to ward's and back.
