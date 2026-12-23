@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Dates and times follow the console's language when it is changed, without a reload; some stayed in English.
+- Screen readers get names for the date pickers and the lists of choices.
 
 ## [0.29.0] - 2026-12-23
 

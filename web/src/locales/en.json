@@ -1,5 +1,6 @@
 {
   "common": {
+    "showOptions": "Show options",
     "add": "Add",
     "application": "Application",
     "areYouSure": "Are you sure?",

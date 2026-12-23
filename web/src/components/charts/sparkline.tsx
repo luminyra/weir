@@ -12,7 +12,7 @@ export function Sparkline({ values, stroke = "var(--chart-1)", width = 96, heigh
   const data = values.map((v, i) => ({ x: i, v }));
   return (
     <span className="inline-block align-middle" aria-hidden="true">
-      <LineChart width={width} height={height} data={data} margin={{ top: 2, right: 2, bottom: 2, left: 2 }}>
+      <LineChart accessibilityLayer={false} width={width} height={height} data={data} margin={{ top: 2, right: 2, bottom: 2, left: 2 }}>
         <YAxis hide domain={[0, "dataMax"]} />
         <Line dataKey="v" type="monotone" stroke={stroke} strokeWidth={1.5} dot={false} isAnimationActive={false} />
       </LineChart>

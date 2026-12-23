@@ -1,5 +1,6 @@
 {
   "common": {
+    "showOptions": "显示选项",
     "add": "添加",
     "application": "应用",
     "areYouSure": "确认操作？",
