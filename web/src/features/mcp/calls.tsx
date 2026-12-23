@@ -1,16 +1,15 @@
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { columns } from "@luminyra/console/lib/table";
+import { Section } from "@luminyra/console/section";
+import { SelectDropdown } from "@luminyra/console/select-dropdown";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Clip, Hint, When } from "@luminyra/console/when";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { ErrorAlert } from "@/components/error-alert";
-import { Section } from "@/components/section";
-import { SelectDropdown } from "@/components/select-dropdown";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Clip, Hint, When } from "@/components/when";
 import { api, type MCPCall, mcpOutcomes, type MCPServer, type Page } from "@/lib/api";
 import { count, millis } from "@/lib/format";
 import { appsQuery, membersQuery } from "@/lib/queries";
@@ -92,8 +91,8 @@ export function CallLog({ servers }: { servers: MCPServer[] }) {
         </div>
       }
     >
-      <ErrorAlert error={log.error} className="mx-6" />
       <DataTable
+        error={log.error}
         key={`${server}-${outcome}`}
         columns={cols}
         rowId={(c) => c.id}

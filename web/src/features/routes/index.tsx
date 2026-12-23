@@ -1,19 +1,18 @@
+import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { columns } from "@luminyra/console/lib/table";
+import { PageHeader } from "@luminyra/console/page-header";
+import { Button } from "@luminyra/console/ui/button";
+import { Card } from "@luminyra/console/ui/card";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { DataTableColumnHeader } from "@/components/data-table/column-header";
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { ErrorAlert } from "@/components/error-alert";
-import { PageHeader } from "@/components/page-header";
+import { Labelled, ModelMark } from "@/components/brand";
 import { TrafficCell, useTraffic } from "@/components/traffic";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import type { Route, Target } from "@/lib/api";
 import { routesQuery } from "@/lib/queries";
-import { Labelled, ModelMark } from "@/components/brand";
 
 import { RouteEditor } from "./route-editor";
 
@@ -74,9 +73,8 @@ export function Routes() {
           />
         }
       />
-      <ErrorAlert error={list.error} className="mb-4" />
       <Card className="py-0">
-        <DataTable columns={cols} rowId={(r) => r.id} data={list.data} loading={list.isPending} search={t("common.search")} empty={t("routes.empty")} sorting={[{ id: "name", desc: false }]} />
+        <DataTable error={list.error} columns={cols} rowId={(r) => r.id} data={list.data} loading={list.isPending} search={t("common.search")} empty={t("routes.empty")} sorting={[{ id: "name", desc: false }]} />
       </Card>
     </>
   );

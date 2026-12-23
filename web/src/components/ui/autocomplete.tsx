@@ -1,7 +1,7 @@
 import { Autocomplete as AutocompletePrimitive } from "@base-ui/react/autocomplete"
 import { cn } from "cn"
 
-import { Input } from "@/components/ui/input"
+import { Input } from "@luminyra/console/ui/input"
 
 // Autocomplete is a text input that suggests values as you type and keeps
 // any other text as typed: Base UI's Autocomplete, styled as shadcn's

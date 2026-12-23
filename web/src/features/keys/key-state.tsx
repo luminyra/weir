@@ -1,6 +1,6 @@
+import { Badge } from "@luminyra/console/ui/badge";
 import { useTranslation } from "react-i18next";
 
-import { Badge } from "@/components/ui/badge";
 import type { Key } from "@/lib/api";
 import { relative } from "@/lib/format";
 

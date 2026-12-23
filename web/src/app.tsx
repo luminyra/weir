@@ -1,18 +1,18 @@
+import { Booting, Leaving } from "@luminyra/console/booting";
+import { ErrorAlert } from "@luminyra/console/error-alert";
+import { outlivesSession } from "@luminyra/console/lib/cache";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { ErrorAlert } from "@/components/error-alert";
-import { NoAccess } from "@/features/auth/no-access";
-import { Skeleton } from "@/components/ui/skeleton";
 import { forgetToken, saveToken, savedToken, type Session, SessionContext } from "@/context/session";
 import type { Credentials } from "@/features/auth/login";
+import { NoAccess } from "@/features/auth/no-access";
 import { api, cookieSession, ApiError, config as loadConfig, me as signIn, setToken as setApiToken, signInMethods, wardSession } from "@/lib/api";
-import { outlivesSession } from "@/lib/cache";
 import { qk } from "@/lib/query-keys";
-import { callback, finish, signIn as signInAtWard, signOutURL } from "@/lib/ward";
+import { callback, ward } from "@/lib/ward";
 import { router } from "@/router";
 
 // The sign-in page is its own chunk, with the form library it needs; a
@@ -57,7 +57,7 @@ export function App() {
     queryKey: qk.wardCallback(),
     queryFn: async () => {
       forgetToken();
-      await finish(returned!);
+      await ward.finish(returned!);
       saveToken(wardSession, false);
       return true;
     },
@@ -104,7 +104,7 @@ export function App() {
     },
   });
 
-  const wardLogin = useMutation({ mutationKey: ["me", "ward"], gcTime: 0, meta: { inline: true }, mutationFn: () => signInAtWard(methods.data!.ward!) });
+  const wardLogin = useMutation({ mutationKey: ["me", "ward"], gcTime: 0, meta: { inline: true }, mutationFn: () => ward.signIn(methods.data!.ward!) });
 
   // halted keeps the console from going to ward by itself.
   const [halted, setHalted] = useState(wanted);
@@ -157,7 +157,7 @@ export function App() {
     } else if (token === wardSession) {
       // Signing out goes through ward, or its sign-on would let the
       // browser straight back in.
-      elsewhere = await signOutURL();
+      elsewhere = await ward.signOutURL();
     }
     forgetToken();
     setApiToken("");
@@ -175,7 +175,7 @@ export function App() {
   if (config.isPending || back.isLoading || (token === "" && savedToken() === wardSession)) return <Booting />;
   if (config.isError) return <ErrorAlert error={config.error} className="mx-auto mt-24 max-w-md" />;
   if (token === wardSession && me.error instanceof ApiError && me.error.status === 403) return <NoAccess message={me.error.message} onSignOut={() => void signOut()} />;
-  if (leaving || (token === "" && methods.isPending)) return <div className="min-h-svh bg-sidebar" role="status" aria-label={t("common.loading")} />;
+  if (leaving || (token === "" && methods.isPending)) return <Leaving label={t("common.loading")} />;
   const failed = (e: Error) => (rejected(e) ? t("login.rejected") : e instanceof ApiError && e.status === 429 ? t("login.throttled") : e === back.error ? t("login.wardFailed", { reason: e.message }) : e.message);
   if (token === "" || me.isError) {
     return (
@@ -208,32 +208,5 @@ export function App() {
     <SessionContext value={session}>
       <RouterProvider router={router} context={{ session, queryClient }} />
     </SessionContext>
-  );
-}
-
-// Booting stands in for the shell while the configuration and a saved
-// token are checked.
-function Booting() {
-  const { t } = useTranslation();
-  return (
-    <div className="grid min-h-svh bg-sidebar max-md:grid-rows-[4rem_1fr] md:grid-cols-[18rem_1fr]" role="status" aria-label={t("common.loading")}>
-      <div className="hidden flex-col gap-4 px-7 py-5 md:flex">
-        <Skeleton className="mb-4 h-7 w-24 bg-on-field/15" />
-        {Array.from({ length: 8 }, (_, i) => (
-          <Skeleton key={i} className="h-5 w-36 bg-on-field/15" />
-        ))}
-      </div>
-      <div className="bg-background max-md:row-start-2 md:torn">
-        <div className="mx-auto w-full max-w-[82rem] p-4 sm:p-6 lg:px-12 lg:pt-20">
-        <Skeleton className="h-64 rounded-3xl bg-ticket" />
-        <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {Array.from({ length: 4 }, (_, i) => (
-            <Skeleton key={i} className="h-24" />
-          ))}
-        </div>
-        <Skeleton className="mt-4 h-56" />
-        </div>
-      </div>
-    </div>
   );
 }

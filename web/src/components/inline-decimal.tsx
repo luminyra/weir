@@ -1,8 +1,7 @@
+import { useResetOn } from "@luminyra/console/lib/use-reset-on";
+import { Input } from "@luminyra/console/ui/input";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
-
-import { Input } from "@/components/ui/input";
-import { useResetOn } from "@/hooks/use-reset-on";
 
 // InlineDecimal edits a decimal kept as text, such as a price rate, in a
 // table cell, as InlineNumber edits a whole number: plain text until

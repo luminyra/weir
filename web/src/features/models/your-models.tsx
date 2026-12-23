@@ -1,21 +1,21 @@
+import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { ErrorAlert } from "@luminyra/console/error-alert";
+import { columns } from "@luminyra/console/lib/table";
+import { RowMenu } from "@luminyra/console/row-menu";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Card, CardHeader, CardTitle } from "@luminyra/console/ui/card";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { DataTableColumnHeader } from "@/components/data-table/column-header";
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { ErrorAlert } from "@/components/error-alert";
-import { RowMenu } from "@/components/row-menu";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardHeader, CardTitle } from "@/components/ui/card";
-import { api, enc, type Model } from "@/lib/api";
-import { modelsQuery } from "@/lib/queries";
-import { perMillion, tokens } from "@/lib/presets";
-import { qk } from "@/lib/query-keys";
 import { Labelled, ModelMark } from "@/components/brand";
+import { api, enc, type Model } from "@/lib/api";
+import { perMillion, tokens } from "@/lib/presets";
+import { modelsQuery } from "@/lib/queries";
+import { qk } from "@/lib/query-keys";
 
 import { rateOf } from "./model-editor";
 

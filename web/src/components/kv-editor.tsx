@@ -1,8 +1,8 @@
+import { Button } from "@luminyra/console/ui/button";
+import { Input } from "@luminyra/console/ui/input";
 import { Plus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { type KV, row } from "@/lib/kv";
 
 // KVEditor edits a list of name-value pairs as rows: headers, options,

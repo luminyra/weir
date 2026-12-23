@@ -1,12 +1,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { FormDialog } from "@luminyra/console/form-dialog";
+import { FormField } from "@luminyra/console/form-field";
+import { useResetOn } from "@luminyra/console/lib/use-reset-on";
+import { Input } from "@luminyra/console/ui/input";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
-import { FormDialog } from "@/components/form-dialog";
-import { FormField } from "@/components/form-field";
-import { Input } from "@/components/ui/input";
-import { useResetOn } from "@/hooks/use-reset-on";
 import { required } from "@/lib/schemas";
 
 const schema = z.object({ name: required });

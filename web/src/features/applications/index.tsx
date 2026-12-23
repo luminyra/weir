@@ -1,24 +1,24 @@
+import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { columns } from "@luminyra/console/lib/table";
+import { PageHeader } from "@luminyra/console/page-header";
+import { RowMenu } from "@luminyra/console/row-menu";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Card, CardAction, CardHeader, CardTitle } from "@luminyra/console/ui/card";
+import { When } from "@luminyra/console/when";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Plus, Power, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import { AppMark } from "@/components/app-mark";
-import { DataTableColumnHeader } from "@/components/data-table/column-header";
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { ErrorAlert } from "@/components/error-alert";
-import { AppEditor } from "./app-editor";
-import { ProjectEditor } from "./project-editor";
-import { PageHeader } from "@/components/page-header";
-import { When } from "@/components/when";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardHeader, CardTitle } from "@/components/ui/card";
-import { RowMenu } from "@/components/row-menu";
 import { type Application, api, enc, type Project } from "@/lib/api";
 import { appsQuery, projectsQuery, providersQuery } from "@/lib/queries";
+
+import { AppEditor } from "./app-editor";
+import { ProjectEditor } from "./project-editor";
 
 // The application keys belong to unless they name another; it cannot be
 // turned off or deleted.
@@ -92,8 +92,7 @@ function Apps() {
         </CardAction>
       </CardHeader>
       <div className="border-t">
-        <ErrorAlert error={apps.error} className="m-4 w-auto" />
-        <DataTable columns={cols} rowId={(a) => a.id} data={apps.data} loading={apps.isPending} sorting={[{ id: "name", desc: false }]} />
+        <DataTable columns={cols} rowId={(a) => a.id} error={apps.error} data={apps.data} loading={apps.isPending} sorting={[{ id: "name", desc: false }]} />
       </div>
       <AppEditor editing={editing} onClose={() => setEditing(null)} />
     </Card>
@@ -134,8 +133,7 @@ function Projects() {
         </CardAction>
       </CardHeader>
       <div className="border-t">
-        <ErrorAlert error={projects.error} className="m-4 w-auto" />
-        <DataTable columns={cols} rowId={(p) => p.id} data={projects.data} loading={projects.isPending} empty={t("applications.noProjects")} sorting={[{ id: "name", desc: false }]} />
+        <DataTable columns={cols} rowId={(p) => p.id} error={projects.error} data={projects.data} loading={projects.isPending} empty={t("applications.noProjects")} sorting={[{ id: "name", desc: false }]} />
       </div>
       <ProjectEditor editing={editing} onClose={() => setEditing(null)} />
     </Card>

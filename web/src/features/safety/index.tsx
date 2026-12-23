@@ -1,4 +1,23 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { ErrorAlert } from "@luminyra/console/error-alert";
+import { FormDialog } from "@luminyra/console/form-dialog";
+import { FormField } from "@luminyra/console/form-field";
+import { columns } from "@luminyra/console/lib/table";
+import { PageHeader } from "@luminyra/console/page-header";
+import { RowMenu } from "@luminyra/console/row-menu";
+import { SelectDropdown } from "@luminyra/console/select-dropdown";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Card } from "@luminyra/console/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@luminyra/console/ui/dialog";
+import { FieldDescription, FieldLegend, FieldSet } from "@luminyra/console/ui/field";
+import { Input } from "@luminyra/console/ui/input";
+import { Label } from "@luminyra/console/ui/label";
+import { Spinner } from "@luminyra/console/ui/spinner";
+import { Switch } from "@luminyra/console/ui/switch";
+import { Textarea } from "@luminyra/console/ui/textarea";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import i18next from "i18next";
 import { FlaskConical, Plus, Trash2, X } from "lucide-react";
@@ -7,25 +26,6 @@ import { type Control, useFieldArray, useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
-import { DataTableColumnHeader } from "@/components/data-table/column-header";
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { ErrorAlert } from "@/components/error-alert";
-import { FormDialog } from "@/components/form-dialog";
-import { FormField } from "@/components/form-field";
-import { PageHeader } from "@/components/page-header";
-import { SelectDropdown } from "@/components/select-dropdown";
-import { RowMenu } from "@/components/row-menu";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { FieldDescription, FieldLegend, FieldSet } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Spinner } from "@/components/ui/spinner";
-import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { api, enc, type SafetyFinding, type SafetyPolicy } from "@/lib/api";
 import { actions, detectors, lines, strictest } from "@/lib/policy";
 import { policiesQuery } from "@/lib/queries";
@@ -114,9 +114,8 @@ export function Safety() {
           </Button>
         }
       />
-      <ErrorAlert error={list.error} className="mb-4" />
       <Card className="py-0">
-        <DataTable columns={cols} rowId={(p) => p.id} data={list.data} loading={list.isPending} empty={t("safety.empty")} />
+        <DataTable error={list.error} columns={cols} rowId={(p) => p.id} data={list.data} loading={list.isPending} empty={t("safety.empty")} />
       </Card>
       <PolicyEditor form={form} policy={editing} onClose={() => setEditing(null)} />
       <TryPolicy key={trying?.id} policy={trying} onClose={() => setTrying(null)} />

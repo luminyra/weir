@@ -1,4 +1,18 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { ComboboxDropdown } from "@luminyra/console/combobox-dropdown";
+import { ConfirmDialog } from "@luminyra/console/confirm-dialog";
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { FormDialog } from "@luminyra/console/form-dialog";
+import { FormField } from "@luminyra/console/form-field";
+import { columns } from "@luminyra/console/lib/table";
+import { PageHeader } from "@luminyra/console/page-header";
+import { RowMenu } from "@luminyra/console/row-menu";
+import { Figure, Figures } from "@luminyra/console/section";
+import { SelectDropdown } from "@luminyra/console/select-dropdown";
+import { Button } from "@luminyra/console/ui/button";
+import { Card } from "@luminyra/console/ui/card";
+import { FieldLegend, FieldSet } from "@luminyra/console/ui/field";
+import { Input } from "@luminyra/console/ui/input";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Gauge, PiggyBank, Plus, Trash2, TriangleAlert, X, Boxes, FolderKanban, KeyRound, type LucideIcon, UserRound } from "lucide-react";
 import { useState } from "react";
@@ -7,22 +21,6 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { TitleCell } from "@/components/cells";
-
-import { ComboboxDropdown } from "@/components/combobox-dropdown";
-import { ConfirmDialog } from "@/components/confirm-dialog";
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { ErrorAlert } from "@/components/error-alert";
-import { FormDialog } from "@/components/form-dialog";
-import { FormField } from "@/components/form-field";
-import { PageHeader } from "@/components/page-header";
-import { SelectDropdown } from "@/components/select-dropdown";
-import { Figure, Figures } from "@/components/section";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { FieldLegend, FieldSet } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { RowMenu } from "@/components/row-menu";
 import { api, type Budget, enc } from "@/lib/api";
 import { runAll } from "@/lib/bulk";
 import { csv, download } from "@/lib/csv";
@@ -108,7 +106,6 @@ export function Budgets() {
           </Button>
         }
       />
-      <ErrorAlert error={list.error} className="mb-4" />
       {(list.data?.length ?? 0) > 0 && (
         <Figures columns={3} className="mb-6">
           <Figure icon={PiggyBank} label={t("nav.pages.budgets")} value={list.data?.length ?? 0} sub={t("budgets.limitCount", { count: limits.length })} />
@@ -117,7 +114,7 @@ export function Budgets() {
         </Figures>
       )}
       <Card className="py-0">
-        <DataTable columns={cols} rowId={(b) => b.subject} data={list.data} loading={list.isPending} search={t("common.search")} empty={t("budgets.empty")} toolbar={<Button size="sm" variant="quiet" className="ml-auto" onClick={exportCSV}><Download />{t("common.export")}</Button>} bulk={(items, clear) => (
+        <DataTable error={list.error} columns={cols} rowId={(b) => b.subject} data={list.data} loading={list.isPending} search={t("common.search")} empty={t("budgets.empty")} toolbar={<Button size="sm" variant="quiet" className="ml-auto" onClick={exportCSV}><Download />{t("common.export")}</Button>} bulk={(items, clear) => (
           <Button size="sm" variant="destructive" onClick={() => { setDeleting(items); clear(); }}>
             <Trash2 />
             {t("common.delete")}

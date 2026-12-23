@@ -1,9 +1,9 @@
+import { SelectDropdown } from "@luminyra/console/select-dropdown";
+import { Input } from "@luminyra/console/ui/input";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
-import { SelectDropdown } from "@/components/select-dropdown";
-import { Input } from "@/components/ui/input";
 import { proxiesQuery } from "@/lib/queries";
 
 // ProxyChoice is how a provider reaches its upstream: through the

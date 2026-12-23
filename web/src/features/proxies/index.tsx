@@ -1,4 +1,19 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { FormDialog } from "@luminyra/console/form-dialog";
+import { FormField } from "@luminyra/console/form-field";
+import { columns } from "@luminyra/console/lib/table";
+import { PageHeader } from "@luminyra/console/page-header";
+import { RowMenu } from "@luminyra/console/row-menu";
+import { Figure, Figures } from "@luminyra/console/section";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Card } from "@luminyra/console/ui/card";
+import { Input } from "@luminyra/console/ui/input";
+import { Spinner } from "@luminyra/console/ui/spinner";
+import { Textarea } from "@luminyra/console/ui/textarea";
+import { Hint } from "@luminyra/console/when";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Activity, Network, Plus, Server, Timer, Trash2 } from "lucide-react";
@@ -8,22 +23,6 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { StatusPill, type Tone } from "@/components/cells";
-import { DataTableColumnHeader } from "@/components/data-table/column-header";
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { ErrorAlert } from "@/components/error-alert";
-import { FormDialog } from "@/components/form-dialog";
-import { FormField } from "@/components/form-field";
-import { PageHeader } from "@/components/page-header";
-import { Figure, Figures } from "@/components/section";
-import { RowMenu } from "@/components/row-menu";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
-import { Hint } from "@/components/when";
 import { api, enc, type Proxy, type ProxyCheck } from "@/lib/api";
 import { relative, time } from "@/lib/format";
 import { proxiesQuery } from "@/lib/queries";
@@ -113,7 +112,6 @@ export function Proxies() {
           </Button>
         }
       />
-      <ErrorAlert error={list.error} className="mb-4" />
       <Figures className="mb-6">
         <Figure label={t("proxies.count")} icon={Network} value={all.length} sub={t("proxies.inUse", { count: all.filter((p) => p.providers.length).length })} loading={list.isPending} />
         <Figure label={t("proxies.reachable")} icon={Activity} value={tested.length ? `${up.length} / ${tested.length}` : "—"} sub={down.length ? t("proxies.downCount", { count: down.length }) : t("proxies.ofTested")} tone={down.length ? "alert" : undefined} loading={list.isPending} />
@@ -121,7 +119,7 @@ export function Proxies() {
         <Figure label={t("proxies.providersBehind")} icon={Server} value={all.reduce((n, p) => n + p.providers.length, 0)} sub={t("proxies.providersSub")} loading={list.isPending} />
       </Figures>
       <Card className="py-0">
-        <DataTable columns={cols} rowId={(p) => p.id} data={list.data} loading={list.isPending} search={t("common.search")} empty={t("proxies.empty")} sorting={[{ id: "name", desc: false }]} />
+        <DataTable error={list.error} columns={cols} rowId={(p) => p.id} data={list.data} loading={list.isPending} search={t("common.search")} empty={t("proxies.empty")} sorting={[{ id: "name", desc: false }]} />
       </Card>
       <ProxyEditor proxy={editing} onClose={() => setEditing(null)} />
     </>

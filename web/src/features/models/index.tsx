@@ -1,11 +1,11 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { PageHeader } from "@luminyra/console/page-header";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@luminyra/console/ui/tabs";
 import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
-import { PageHeader } from "@/components/page-header";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Model } from "@/lib/api";
 
 import { CatalogSync } from "./catalog-sync";

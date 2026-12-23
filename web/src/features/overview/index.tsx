@@ -1,24 +1,29 @@
+import { DocumentTitle } from "@luminyra/console/console";
+import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { EmptyState } from "@luminyra/console/empty-state";
+import { ErrorAlert } from "@luminyra/console/error-alert";
+import { columns } from "@luminyra/console/lib/table";
+import { FigureValue, Section } from "@luminyra/console/section";
+import { Segmented } from "@luminyra/console/segmented";
+import { Alert, AlertDescription, AlertTitle } from "@luminyra/console/ui/alert";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Skeleton } from "@luminyra/console/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { Activity, CircleAlert, CircleCheck, CircleDollarSign, type LucideIcon, Timer, TriangleAlert, Waypoints } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Sparkline } from "@/components/charts/sparkline";
+import { ProviderMark } from "@/components/brand";
 import { color } from "@/components/charts/colors";
+import { chartHeight } from "@/components/charts/height";
+import { Sparkline } from "@/components/charts/sparkline";
 import { type Row, TimeChart } from "@/components/charts/time-chart";
-import { DataTableColumnHeader } from "@/components/data-table/column-header";
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { ErrorAlert } from "@/components/error-alert";
-import { RangeSelect } from "@/components/layout/top-bar";
-import { chartHeight, FigureValue, Section } from "@/components/section";
-import { Segmented } from "@/components/segmented";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
+import { RangeSelect } from "@/components/range-select";
 import { Meter, MeterLabel } from "@/components/ui/meter";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useWindowName } from "@/features/budgets/limits";
+import { Activity as ActivityPanel, CacheTrend, CostShare } from "@/features/insights/panels";
 import { api, type Quota, type UsageRow } from "@/lib/api";
 import { buildFlow, type NodeState } from "@/lib/flow";
 import { compactMoney, count, dayAfter, days, millis, money, percent, relative, shortDay, utcDay } from "@/lib/format";
@@ -26,10 +31,6 @@ import { appsQuery, budgetsQuery, providersQuery, usageQuery, statusQuery } from
 import { qk } from "@/lib/query-keys";
 import { fallback, fromOf } from "@/lib/range";
 import { byGroup } from "@/lib/series";
-import { ProviderMark } from "@/components/brand";
-import { EmptyState } from "@/components/empty-state";
-
-import { Activity as ActivityPanel, CacheTrend, CostShare } from "@/features/insights/panels";
 
 import { FlowView } from "./flow-view";
 import { GettingStarted } from "./getting-started";
@@ -171,7 +172,7 @@ export function Overview() {
   ];
   return (
     <>
-      <title>{`${t("nav.pages.overview")} · weir`}</title>
+      <DocumentTitle>{t("nav.pages.overview")}</DocumentTitle>
       <section className="ticket mb-6 grid overflow-hidden rounded-3xl bg-ticket [--notch:12px] [--art:17rem] [--stub:calc(100%-var(--art))] max-lg:mask-none lg:grid-cols-[1fr_var(--art)] xl:[--art:24rem]">
         <div className="flex min-w-0 flex-col p-5 sm:p-8 xl:p-10">
           <div className="flex flex-wrap items-start justify-between gap-4">

@@ -1,7 +1,7 @@
+import { SelectDropdown } from "@luminyra/console/select-dropdown";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
-import { SelectDropdown } from "@/components/select-dropdown";
 import { policiesQuery } from "@/lib/queries";
 
 // PolicySelect picks a content policy by ID, or none.

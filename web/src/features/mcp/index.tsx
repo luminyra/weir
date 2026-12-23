@@ -1,4 +1,21 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { CopyButton } from "@luminyra/console/copy-button";
+import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { FormDialog } from "@luminyra/console/form-dialog";
+import { FormField } from "@luminyra/console/form-field";
+import { columns } from "@luminyra/console/lib/table";
+import { PageHeader } from "@luminyra/console/page-header";
+import { RowMenu } from "@luminyra/console/row-menu";
+import { Segmented } from "@luminyra/console/segmented";
+import { Alert, AlertDescription } from "@luminyra/console/ui/alert";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Card } from "@luminyra/console/ui/card";
+import { FieldLegend, FieldSet } from "@luminyra/console/ui/field";
+import { Input } from "@luminyra/console/ui/input";
+import { Label } from "@luminyra/console/ui/label";
+import { Switch } from "@luminyra/console/ui/switch";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import i18next from "i18next";
 import { PlugZap, Plus, Trash2, TriangleAlert, Wrench } from "lucide-react";
@@ -8,25 +25,7 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { Advanced } from "@/components/advanced";
-import { CopyButton } from "@/components/copy-button";
-import { DataTableColumnHeader } from "@/components/data-table/column-header";
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { ErrorAlert } from "@/components/error-alert";
-import { FormDialog } from "@/components/form-dialog";
-import { FormField } from "@/components/form-field";
 import { KVEditor } from "@/components/kv-editor";
-import { PageHeader } from "@/components/page-header";
-import { Segmented } from "@/components/segmented";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { RowMenu } from "@/components/row-menu";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { FieldLegend, FieldSet } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { ServerAccess } from "@/features/mcp/access";
 import { CallLog } from "@/features/mcp/calls";
 import { api, enc, type MCPServer, mcpEndpoint } from "@/lib/api";
@@ -122,9 +121,8 @@ export function MCP() {
           <CopyButton value={mcpEndpoint()} />
         </p>
       )}
-      <ErrorAlert error={list.error} className="mb-4" />
       <Card className="py-0">
-        <DataTable columns={cols} rowId={(s) => s.id} data={list.data} loading={list.isPending} empty={t("mcp.empty")} />
+        <DataTable error={list.error} columns={cols} rowId={(s) => s.id} data={list.data} loading={list.isPending} empty={t("mcp.empty")} />
       </Card>
       <CallLog servers={list.data ?? []} />
       <ServerEditor form={form} server={editing} onClose={() => setEditing(null)} />

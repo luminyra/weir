@@ -1,14 +1,14 @@
+import { EmptyState } from "@luminyra/console/empty-state";
+import { ease } from "@luminyra/console/motion";
+import { type ChartConfig, ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@luminyra/console/ui/chart";
+import { Skeleton } from "@luminyra/console/ui/skeleton";
 import { ChartNoAxesColumn } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, XAxis, YAxis } from "recharts";
 
-import { ease } from "@/components/motion";
-import { type ChartConfig, ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
-import { Skeleton } from "@/components/ui/skeleton";
 import { shortDay } from "@/lib/format";
-import { EmptyState } from "@/components/empty-state";
 
 // The console's charts: shadcn's chart container over Recharts, drawn with
 // the theme's tokens and revealed left to right by Motion (Recharts' own

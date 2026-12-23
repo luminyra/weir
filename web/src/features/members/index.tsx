@@ -1,4 +1,20 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { ConfirmDialog } from "@luminyra/console/confirm-dialog";
+import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { FormDialog } from "@luminyra/console/form-dialog";
+import { FormField } from "@luminyra/console/form-field";
+import { columns } from "@luminyra/console/lib/table";
+import { useResetOn } from "@luminyra/console/lib/use-reset-on";
+import { MemberAvatar } from "@luminyra/console/member-avatar";
+import { PageHeader } from "@luminyra/console/page-header";
+import { SelectDropdown } from "@luminyra/console/select-dropdown";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Card } from "@luminyra/console/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@luminyra/console/ui/dropdown-menu";
+import { Input } from "@luminyra/console/ui/input";
+import { Clip, When } from "@luminyra/console/when";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Ban, ChartColumn, Download, Ellipsis, Pencil, KeyRound, List, LockKeyhole, Plus, Power, Shield, Trash2, User } from "lucide-react";
@@ -7,30 +23,13 @@ import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
-import { ConfirmDialog } from "@/components/confirm-dialog";
-import { DataTableColumnHeader } from "@/components/data-table/column-header";
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { ErrorAlert } from "@/components/error-alert";
 import { Advanced } from "@/components/advanced";
-import { FormDialog } from "@/components/form-dialog";
-import { runAll } from "@/lib/bulk";
-import { toDay } from "@/lib/format";
-import { csv, download } from "@/lib/csv";
-import { FormField } from "@/components/form-field";
 import { InlineNumber } from "@/components/inline-number";
-import { PageHeader } from "@/components/page-header";
-import { SelectDropdown } from "@/components/select-dropdown";
-import { Clip, When } from "@/components/when";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
-import { MemberAvatar } from "@/components/member-avatar";
 import { useSession } from "@/context/session";
-import { useResetOn } from "@/hooks/use-reset-on";
 import { api, enc, type Member } from "@/lib/api";
+import { runAll } from "@/lib/bulk";
+import { csv, download } from "@/lib/csv";
+import { toDay } from "@/lib/format";
 import { membersQuery } from "@/lib/queries";
 import { required, whole } from "@/lib/schemas";
 
@@ -137,9 +136,8 @@ export function Members() {
   return (
     <>
       <PageHeader title={t("nav.pages.members")} description={ward ? t("members.wardDescription") : t("members.description")} actions={ward ? undefined : <AddMember />} />
-      <ErrorAlert error={list.error} className="mb-4" />
       <Card className="py-0">
-        <DataTable columns={cols} rowId={(m) => m.id} data={list.data} loading={list.isPending} search={t("common.search")} sorting={[{ id: "name", desc: false }]} toolbar={<Button size="sm" variant="quiet" className="ml-auto" onClick={exportCSV}><Download />{t("common.export")}</Button>} selectable={(m) => m.id !== me.member.id} bulk={(items, clear) => (
+        <DataTable error={list.error} columns={cols} rowId={(m) => m.id} data={list.data} loading={list.isPending} search={t("common.search")} sorting={[{ id: "name", desc: false }]} toolbar={<Button size="sm" variant="quiet" className="ml-auto" onClick={exportCSV}><Download />{t("common.export")}</Button>} selectable={(m) => m.id !== me.member.id} bulk={(items, clear) => (
           <>
             <Button size="sm" variant="outline" disabled={bulk.isPending} onClick={() => bulk.mutate({ items, body: { disabled: true } }, { onSuccess: clear })}>
               <Ban />

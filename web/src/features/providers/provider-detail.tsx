@@ -1,3 +1,11 @@
+import { ConfirmDialog } from "@luminyra/console/confirm-dialog";
+import { ErrorAlert } from "@luminyra/console/error-alert";
+import { IdTicket, IdTicketSkeleton } from "@luminyra/console/id-ticket";
+import { Alert, AlertDescription, AlertTitle } from "@luminyra/console/ui/alert";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@luminyra/console/ui/card";
+import { Spinner } from "@luminyra/console/ui/spinner";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { Ban, Link2, Power, Trash2, Unplug } from "lucide-react";
@@ -5,21 +13,13 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { PresetMark } from "@/components/brand";
-import { ConfirmDialog } from "@/components/confirm-dialog";
-import { ErrorAlert } from "@/components/error-alert";
-import { IdTicket, IdTicketSkeleton } from "@/components/id-ticket";
 import { Traffic } from "@/components/traffic";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Spinner } from "@/components/ui/spinner";
 import { api, enc, type Provider, type Quota } from "@/lib/api";
 import { presetsQuery, proxiesQuery } from "@/lib/queries";
 
 import { Credentials } from "./credentials";
-import { ProviderModels } from "./models";
 import { ProviderState } from "./index";
+import { ProviderModels } from "./models";
 import { ProviderSettings } from "./provider-settings";
 import { Quotas } from "./quotas";
 import { signsIn } from "./sign-in";

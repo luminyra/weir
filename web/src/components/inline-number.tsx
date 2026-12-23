@@ -1,8 +1,7 @@
+import { useResetOn } from "@luminyra/console/lib/use-reset-on";
+import { Input } from "@luminyra/console/ui/input";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
-
-import { Input } from "@/components/ui/input";
-import { useResetOn } from "@/hooks/use-reset-on";
 
 // InlineNumber edits a whole number in a table cell. It reads as plain
 // text until pointed at or focused; Enter or leaving the field saves it,

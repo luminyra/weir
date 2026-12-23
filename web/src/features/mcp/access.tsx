@@ -1,17 +1,17 @@
+import { ComboboxDropdown } from "@luminyra/console/combobox-dropdown";
+import { ErrorAlert } from "@luminyra/console/error-alert";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@luminyra/console/ui/dialog";
+import { Spinner } from "@luminyra/console/ui/spinner";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@luminyra/console/ui/tabs";
+import { When } from "@luminyra/console/when";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ComboboxDropdown } from "@/components/combobox-dropdown";
-import { ErrorAlert } from "@/components/error-alert";
 import { TagInput } from "@/components/tag-input";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Spinner } from "@/components/ui/spinner";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { When } from "@/components/when";
 import { api, enc, type MCPGrant, type MCPServer, type MCPTool, type MCPTools } from "@/lib/api";
 import { splitList } from "@/lib/kv";
 import { appsQuery } from "@/lib/queries";

@@ -1,4 +1,11 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { FormDialog } from "@luminyra/console/form-dialog";
+import { FormField } from "@luminyra/console/form-field";
+import { useResetOn } from "@luminyra/console/lib/use-reset-on";
+import { SelectDropdown } from "@luminyra/console/select-dropdown";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Input } from "@luminyra/console/ui/input";
 import { useMutation } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { type Control, type FieldValues, type Path, useForm, useWatch } from "react-hook-form";
@@ -6,14 +13,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { z } from "zod";
 
-import { FormDialog } from "@/components/form-dialog";
-import { FormField } from "@/components/form-field";
-import { SelectDropdown } from "@/components/select-dropdown";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Meter, MeterLabel } from "@/components/ui/meter";
-import { useResetOn } from "@/hooks/use-reset-on";
 import { api, type Credential, enc, type SpendCap } from "@/lib/api";
 import { amount, duration } from "@/lib/credential";
 import { money, when } from "@/lib/format";

@@ -1,13 +1,13 @@
+import { Button } from "@luminyra/console/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@luminyra/console/ui/table";
 import { useNavigate } from "@tanstack/react-router";
+import { cn } from "cn";
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { cn } from "cn";
 
-import { Button } from "@/components/ui/button";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { count, percent } from "@/lib/format";
 import { type Flow, type FlowLink, type FlowNode, failing, failingShare, layout, other } from "@/lib/flow";
+import { count, percent } from "@/lib/format";
 
 const nodeWidth = 8;
 const gap = 16;

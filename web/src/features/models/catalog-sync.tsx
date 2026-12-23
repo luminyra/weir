@@ -1,13 +1,13 @@
+import { Button } from "@luminyra/console/ui/button";
+import { Spinner } from "@luminyra/console/ui/spinner";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
-import { qk } from "@/lib/query-keys";
 import { relative } from "@/lib/format";
+import { qk } from "@/lib/query-keys";
 
 interface Source {
   source: string;

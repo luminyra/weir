@@ -1,30 +1,29 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { FormDialog } from "@luminyra/console/form-dialog";
+import { FormField } from "@luminyra/console/form-field";
+import { columns } from "@luminyra/console/lib/table";
+import { PageHeader } from "@luminyra/console/page-header";
+import { RowMenu } from "@luminyra/console/row-menu";
+import { SelectDropdown } from "@luminyra/console/select-dropdown";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Card } from "@luminyra/console/ui/card";
+import { Checkbox } from "@luminyra/console/ui/checkbox";
+import { Field, FieldLabel, FieldLegend, FieldSet } from "@luminyra/console/ui/field";
+import { Input } from "@luminyra/console/ui/input";
+import { Label } from "@luminyra/console/ui/label";
+import { Spinner } from "@luminyra/console/ui/spinner";
+import { Switch } from "@luminyra/console/ui/switch";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { cn } from "cn";
 import { Plus, Send, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
-import { cn } from "cn";
 import { z } from "zod";
 
-import { DataTableColumnHeader } from "@/components/data-table/column-header";
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { ErrorAlert } from "@/components/error-alert";
-import { FormDialog } from "@/components/form-dialog";
-import { FormField } from "@/components/form-field";
-import { PageHeader } from "@/components/page-header";
-import { SelectDropdown } from "@/components/select-dropdown";
-import { RowMenu } from "@/components/row-menu";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Field, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Spinner } from "@/components/ui/spinner";
-import { Switch } from "@/components/ui/switch";
 import { type Alert, api, enc } from "@/lib/api";
 import { alertsQuery } from "@/lib/queries";
 import { required } from "@/lib/schemas";
@@ -73,9 +72,8 @@ export function Alerts() {
           </Button>
         }
       />
-      <ErrorAlert error={list.error} className="mb-4" />
       <Card className="py-0">
-        <DataTable columns={cols} rowId={(a) => a.id} data={list.data} loading={list.isPending} empty={t("alerts.empty")} />
+        <DataTable error={list.error} columns={cols} rowId={(a) => a.id} data={list.data} loading={list.isPending} empty={t("alerts.empty")} />
       </Card>
       <AlertEditor form={form} alert={editing} onClose={() => setEditing(null)} />
     </>

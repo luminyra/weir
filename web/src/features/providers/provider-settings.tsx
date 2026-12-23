@@ -1,27 +1,27 @@
+import { ErrorAlert } from "@luminyra/console/error-alert";
+import { Segmented } from "@luminyra/console/segmented";
+import { SelectDropdown } from "@luminyra/console/select-dropdown";
+import { Button } from "@luminyra/console/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@luminyra/console/ui/dialog";
+import { Input } from "@luminyra/console/ui/input";
+import { Spinner } from "@luminyra/console/ui/spinner";
+import { Switch } from "@luminyra/console/ui/switch";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { cn } from "cn";
 import { FlaskConical, Pencil, Plus, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { cn } from "cn";
 
-import { ErrorAlert } from "@/components/error-alert";
 import { KVEditor } from "@/components/kv-editor";
 import { ProxyPicker, proxyBody, type ProxyChoice } from "@/components/proxy-picker";
 import { RewriteEditor } from "@/components/rewrite-editor";
-import { Segmented } from "@/components/segmented";
-import { SelectDropdown } from "@/components/select-dropdown";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
-import { Switch } from "@/components/ui/switch";
 import { api, type Preset, type Provider } from "@/lib/api";
 import { fromRows, type KV, row, toRows } from "@/lib/kv";
+import { presetsQuery } from "@/lib/queries";
 import { blankWindow, fromQuotaDraft, type QuotaDraft, type QuotaErrors, quotaKinds, toQuotaDraft, validateQuota, type WindowDraft } from "@/lib/quota";
 import { dialects, rules, toDraft, type RuleDraft, validateRules } from "@/lib/rewrite";
-import { presetsQuery } from "@/lib/queries";
 import { proxy as proxySchema } from "@/lib/schemas";
 
 import { signsIn } from "./sign-in";

@@ -1,4 +1,17 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { AccentPicker } from "@luminyra/console/accent-picker";
+import { ErrorAlert } from "@luminyra/console/error-alert";
+import { FormDialog } from "@luminyra/console/form-dialog";
+import { FormField } from "@luminyra/console/form-field";
+import { MemberAvatar } from "@luminyra/console/member-avatar";
+import { Section } from "@luminyra/console/section";
+import { Segmented } from "@luminyra/console/segmented";
+import { useTheme } from "@luminyra/console/theme-provider";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { FieldGroup } from "@luminyra/console/ui/field";
+import { Input } from "@luminyra/console/ui/input";
+import { Spinner } from "@luminyra/console/ui/spinner";
 import { useMutation } from "@tanstack/react-query";
 import { Camera, KeyRound, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
@@ -7,22 +20,9 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { z } from "zod";
 
-import { ErrorAlert } from "@/components/error-alert";
-import { FormDialog } from "@/components/form-dialog";
-import { FormField } from "@/components/form-field";
-import { MemberAvatar } from "@/components/member-avatar";
-import { Section } from "@/components/section";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { FieldGroup } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
 import { useSession } from "@/context/session";
-import { useTheme } from "@/context/theme-provider";
-import { AccentPicker } from "@/components/accent-picker";
-import { Segmented } from "@/components/segmented";
 import { api, type Member } from "@/lib/api";
-import { AvatarError, readAvatar } from "@/lib/avatar";
+import { AvatarError, readAvatar } from "@/lib/picture";
 import { required } from "@/lib/schemas";
 
 // Profile is the signed-in member's own card: their picture, name and

@@ -1,3 +1,10 @@
+import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { columns } from "@luminyra/console/lib/table";
+import { PageHeader } from "@luminyra/console/page-header";
+import { Figure, Figures, Section } from "@luminyra/console/section";
+import { Segmented } from "@luminyra/console/segmented";
+import { Button } from "@luminyra/console/ui/button";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Ban, CircleDollarSign, Gauge, KeyRound, RefreshCw, Wallet } from "lucide-react";
@@ -6,20 +13,12 @@ import { useTranslation } from "react-i18next";
 
 import { PresetMark } from "@/components/brand";
 import { MeterCell, StatusPill, TitleCell, TrendCell } from "@/components/cells";
-import { DataTableColumnHeader } from "@/components/data-table/column-header";
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { ErrorAlert } from "@/components/error-alert";
-import { PageHeader } from "@/components/page-header";
-import { Figure, Figures, Section } from "@/components/section";
-import { Segmented } from "@/components/segmented";
-import { Button } from "@/components/ui/button";
 import { useWindowName } from "@/features/budgets/limits";
 import { signsIn } from "@/features/providers/sign-in";
 import { api, type Credential, enc, type Provider, type Quota, type QuotaWindow } from "@/lib/api";
 import { amount, count, dayAfter, days, money, relative, utcDay } from "@/lib/format";
-import { qk } from "@/lib/query-keys";
 import { providersQuery, usageQuery } from "@/lib/queries";
+import { qk } from "@/lib/query-keys";
 import { fromOf } from "@/lib/range";
 
 // An Account is one credential of one provider: an API key, a relay's
@@ -145,7 +144,6 @@ export function Accounts() {
   return (
     <>
       <PageHeader title={t("nav.pages.accounts")} description={t("accounts.description")} actions={<Button variant="outline" disabled={quotas.isFetching} onClick={() => void Promise.allSettled([...new Set((quotas.data ?? []).map((q) => q.provider).filter(Boolean))].map((name) => api.post(`/weir/v1/admin/providers/${enc(name!)}/quota/refresh`))).then(() => quotas.refetch())}><RefreshCw className={quotas.isFetching ? "animate-spin" : undefined} />{t("accounts.readNow")}</Button>} />
-      <ErrorAlert error={providers.error ?? quotas.error ?? usage.error} className="mb-4" />
       <Figures className="mb-6">
         <Figure icon={KeyRound} loading={providers.isPending} label={t("accounts.count")} value={count(total)} sub={t("accounts.subscriptions", { count: subs })} />
         <Figure icon={Gauge} loading={quotas.isPending} label={t("accounts.running")} value={count(tight)} tone={tight > 0 ? "alert" : undefined} sub={t("accounts.runningNote")} />
@@ -163,7 +161,7 @@ export function Accounts() {
           </div>
         }
       >
-        <DataTable columns={cols} rowId={(a) => a.id} data={shown} loading={providers.isPending} search={t("common.search")} empty={t("accounts.empty")} />
+        <DataTable error={providers.error ?? quotas.error ?? usage.error} columns={cols} rowId={(a) => a.id} data={shown} loading={providers.isPending} search={t("common.search")} empty={t("accounts.empty")} />
       </Section>
     </>
   );

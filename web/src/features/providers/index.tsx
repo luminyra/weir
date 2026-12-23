@@ -1,4 +1,16 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { ComboboxDropdown } from "@luminyra/console/combobox-dropdown";
+import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { FormDialog } from "@luminyra/console/form-dialog";
+import { FormField } from "@luminyra/console/form-field";
+import { columns } from "@luminyra/console/lib/table";
+import { PageHeader } from "@luminyra/console/page-header";
+import { SelectDropdown } from "@luminyra/console/select-dropdown";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Card } from "@luminyra/console/ui/card";
+import { Input } from "@luminyra/console/ui/input";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { Ban, Plus, Power } from "lucide-react";
@@ -7,29 +19,16 @@ import { useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
-import { ComboboxDropdown } from "@/components/combobox-dropdown";
+import { Advanced } from "@/components/advanced";
+import { Labelled, PresetMark } from "@/components/brand";
 import { CredentialInput } from "@/components/credential-input";
-import { DataTableColumnHeader } from "@/components/data-table/column-header";
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { ErrorAlert } from "@/components/error-alert";
-import { FormDialog } from "@/components/form-dialog";
-import { FormField } from "@/components/form-field";
-import { PageHeader } from "@/components/page-header";
 import { ProxyPicker } from "@/components/proxy-picker";
 import { TrafficCell, useTraffic } from "@/components/traffic";
-import { SelectDropdown } from "@/components/select-dropdown";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { api, enc, type Provider } from "@/lib/api";
 import { runAll } from "@/lib/bulk";
 import { presetsQuery, providersQuery } from "@/lib/queries";
 import { dialects as allDialects } from "@/lib/rewrite";
 import { proxy, required } from "@/lib/schemas";
-import { Advanced } from "@/components/advanced";
-import { Labelled, PresetMark } from "@/components/brand";
 
 import { signsIn } from "./sign-in";
 
@@ -86,9 +85,8 @@ export function Providers() {
   return (
     <>
       <PageHeader title={t("nav.pages.providers")} description={t("providers.description")} actions={<CreateProvider autoOpen={create === 1} onOpened={() => void navigate({ search: {}, replace: true })} />} />
-      <ErrorAlert error={list.error} className="mb-4" />
       <Card className="py-0">
-        <DataTable columns={cols} rowId={(p) => p.id} data={list.data} loading={list.isPending} search={t("common.search")} empty={t("providers.empty")} sorting={[{ id: "name", desc: false }]} bulk={(items, clear) => (
+        <DataTable error={list.error} columns={cols} rowId={(p) => p.id} data={list.data} loading={list.isPending} search={t("common.search")} empty={t("providers.empty")} sorting={[{ id: "name", desc: false }]} bulk={(items, clear) => (
           <>
             <Button size="sm" variant="outline" disabled={bulk.isPending} onClick={() => bulk.mutate({ items, disabled: true }, { onSuccess: clear })}>
               <Ban />

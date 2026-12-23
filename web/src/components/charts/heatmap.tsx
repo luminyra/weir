@@ -1,10 +1,10 @@
+import { EmptyState } from "@luminyra/console/empty-state";
+import { ease } from "@luminyra/console/motion";
+import { cn } from "cn";
 import { motion, useReducedMotion } from "motion/react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { cn } from "cn";
 
-import { ease } from "@/components/motion";
-import { EmptyState } from "@/components/empty-state";
 import { count } from "@/lib/format";
 
 // Heatmap shows requests by weekday and hour as a grid of cells, one

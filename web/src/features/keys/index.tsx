@@ -1,46 +1,44 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { ComboboxDropdown } from "@luminyra/console/combobox-dropdown";
+import { ConfirmDialog } from "@luminyra/console/confirm-dialog";
+import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { FormDialog } from "@luminyra/console/form-dialog";
+import { FormField } from "@luminyra/console/form-field";
+import { columns } from "@luminyra/console/lib/table";
+import { useResetOn } from "@luminyra/console/lib/use-reset-on";
+import { PageHeader } from "@luminyra/console/page-header";
+import { RowMenu } from "@luminyra/console/row-menu";
+import { SelectDropdown } from "@luminyra/console/select-dropdown";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Card } from "@luminyra/console/ui/card";
+import { Input } from "@luminyra/console/ui/input";
+import { Label } from "@luminyra/console/ui/label";
+import { Switch } from "@luminyra/console/ui/switch";
+import { Clip } from "@luminyra/console/when";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
+import { cn } from "cn";
 import { ArrowRightLeft, Ban, CircleCheck, CircleSlash, Download, Plus, KeyRound, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
-import { TitleCell } from "@/components/cells";
-import { cn } from "cn";
-
-import { ComboboxDropdown } from "@/components/combobox-dropdown";
-import { ConfirmDialog } from "@/components/confirm-dialog";
-import { DataTableColumnHeader } from "@/components/data-table/column-header";
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { DatePicker } from "@/components/date-picker";
-import { ErrorAlert } from "@/components/error-alert";
 import { Advanced } from "@/components/advanced";
-import { TagInput } from "@/components/tag-input";
-import { FormDialog } from "@/components/form-dialog";
-import { FormField } from "@/components/form-field";
+import { TitleCell } from "@/components/cells";
+import { DatePicker } from "@/components/date-picker";
 import { InlineNumber } from "@/components/inline-number";
-import { PageHeader } from "@/components/page-header";
 import { SecretDialog } from "@/components/secret-dialog";
-import { SelectDropdown } from "@/components/select-dropdown";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
+import { TagInput } from "@/components/tag-input";
 import { useSession } from "@/context/session";
-import { useResetOn } from "@/hooks/use-reset-on";
 import { type Application, api, enc, type Key } from "@/lib/api";
 import { runAll } from "@/lib/bulk";
 import { csv, download } from "@/lib/csv";
 import { relative, toDay } from "@/lib/format";
 import { appsQuery, keysQuery, membersQuery, projectsQuery, routesQuery } from "@/lib/queries";
 import { list, required, whole } from "@/lib/schemas";
-import { Clip } from "@/components/when";
-import { RowMenu } from "@/components/row-menu";
 
 import { KeyState } from "./key-state";
 
@@ -154,9 +152,8 @@ export function Keys() {
           </>
         }
       />
-      <ErrorAlert error={keys.error} className="mb-4" />
       <Card className="py-0">
-        <DataTable key={member} columns={cols} rowId={(k) => k.id} data={keys.data} loading={keys.isPending} search={t("common.search")} empty={t("keys.empty")}  toolbar={<Button size="sm" variant="quiet" className="ml-auto" onClick={exportCSV}><Download />{t("common.export")}</Button>} selectable={(k) => !k.revoked_at && k.id !== me.key?.id} bulk={(items, clear) => (
+        <DataTable error={keys.error} key={member} columns={cols} rowId={(k) => k.id} data={keys.data} loading={keys.isPending} search={t("common.search")} empty={t("keys.empty")}  toolbar={<Button size="sm" variant="quiet" className="ml-auto" onClick={exportCSV}><Download />{t("common.export")}</Button>} selectable={(k) => !k.revoked_at && k.id !== me.key?.id} bulk={(items, clear) => (
           <>
             <Button size="sm" variant="outline" onClick={() => setMoving(items)}>
               <ArrowRightLeft />

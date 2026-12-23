@@ -1,4 +1,8 @@
+import { Section } from "@luminyra/console/section";
+import { Segmented } from "@luminyra/console/segmented";
+import { Skeleton } from "@luminyra/console/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ModelMark, ProviderMark } from "@/components/brand";
@@ -6,16 +10,13 @@ import { color } from "@/components/charts/colors";
 import { Columns } from "@/components/charts/columns";
 import { Donut, type Slice } from "@/components/charts/donut";
 import { Heatmap } from "@/components/charts/heatmap";
+import { chartHeight } from "@/components/charts/height";
 import { type Row, TimeChart } from "@/components/charts/time-chart";
-import { Segmented } from "@/components/segmented";
-import { chartHeight, Section } from "@/components/section";
-import { Skeleton } from "@/components/ui/skeleton";
 import type { UsageRow } from "@/lib/api";
 import { count, money, percent } from "@/lib/format";
 import { binLabel, cacheShare, durationBins, failures, heat, histogram, top } from "@/lib/insights";
 import { usageQuery, usageSampleQuery } from "@/lib/queries";
 import { useReason } from "@/lib/reasons";
-import { useState } from "react";
 
 // The insight panels each fit one card of a two-column grid: a fixed
 // chart height (chartHeight for series over days, 200 otherwise), so cards

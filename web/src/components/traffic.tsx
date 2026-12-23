@@ -1,8 +1,8 @@
+import { Skeleton } from "@luminyra/console/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { Sparkline } from "@/components/charts/sparkline";
-import { Skeleton } from "@/components/ui/skeleton";
 import { count, dayAfter, days, money, percent, utcDay } from "@/lib/format";
 import { usageQuery } from "@/lib/queries";
 import { fromOf } from "@/lib/range";

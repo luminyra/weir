@@ -1,5 +1,6 @@
-import { serverURL } from "./server";
-import { bearer, SessionOver, type WardProvider } from "./ward";
+import { serverURL } from "@luminyra/console/lib/server";
+
+import { SessionOver, ward, type WardProvider } from "./ward";
 
 // The console is deployed apart from weir. config.json, beside
 // index.html, names the weir it talks to; without it, or without a
@@ -36,7 +37,7 @@ async function authorization(): Promise<string> {
   if (token === cookieSession) return "";
   if (token !== wardSession) return token;
   try {
-    return await bearer();
+    return await ward.bearer();
   } catch (e) {
     throw e instanceof SessionOver ? new ApiError(401, e.message) : e;
   }

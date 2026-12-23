@@ -1,11 +1,11 @@
+import { CopyButton } from "@luminyra/console/copy-button";
+import { Segmented } from "@luminyra/console/segmented";
+import { Button } from "@luminyra/console/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@luminyra/console/ui/dialog";
 import { TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { CopyButton } from "@/components/copy-button";
-import { Segmented } from "@/components/segmented";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useSession } from "@/context/session";
 
 type Client = "claude" | "openai" | "curl";

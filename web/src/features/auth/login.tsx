@@ -1,19 +1,18 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { ErrorAlert } from "@luminyra/console/error-alert";
+import { FormField } from "@luminyra/console/form-field";
+import { passButton, passError, passForm, passInput, passOther, PassPage } from "@luminyra/console/pass-page";
+import { Button } from "@luminyra/console/ui/button";
+import { Field, FieldGroup, FieldLabel } from "@luminyra/console/ui/field";
+import { Input } from "@luminyra/console/ui/input";
+import { Skeleton } from "@luminyra/console/ui/skeleton";
+import { Spinner } from "@luminyra/console/ui/spinner";
+import { Switch } from "@luminyra/console/ui/switch";
 import { KeyRound, LockKeyhole, LogIn } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
-
-import { ErrorAlert } from "@/components/error-alert";
-import { FormField } from "@/components/form-field";
-import { passButton, passError, passForm, passHint, passInput, passOther, PassPage } from "@/components/pass-page";
-import { Button } from "@/components/ui/button";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
-import { Switch } from "@/components/ui/switch";
 
 const schema = z.object({
   token: z.string().trim(),
@@ -43,11 +42,7 @@ export function Login({ ward, loading, passwordAvailable, error, pending, wardPe
   const keyMode = mode === "key";
   const form = useForm({ resolver: zodResolver(schema.refine((v) => keyMode ? !!v.token : !!v.name && !!v.password, { path: [keyMode ? "token" : "password"], message: t("login.required") })), defaultValues: { token: "", name: "", password: "", remember: false } });
   return (
-    <PassPage title={t("login.title")}>
-      <div>
-        <h1 className="text-title md:text-[2.75rem] md:leading-tight">{t("login.title")}</h1>
-        <p className={`mt-2 ${passHint}`}>{t(mode === "ward" ? "login.wardHint" : keyMode ? "login.description" : "login.accountHint")}</p>
-      </div>
+    <PassPage title={t("login.title")} hint={t(mode === "ward" ? "login.wardHint" : keyMode ? "login.description" : "login.accountHint")} pitch={t("login.pitch")}>
       <form noValidate className={passForm} onSubmit={form.handleSubmit(onSubmit)}>
         {loading ? (
           <Skeleton className="h-13 w-full rounded-xl bg-white/20" />

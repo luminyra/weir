@@ -1,9 +1,8 @@
+import { EmptyState } from "@luminyra/console/empty-state";
+import { type ChartConfig, ChartContainer } from "@luminyra/console/ui/chart";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Cell, Pie, PieChart } from "recharts";
-
-import { EmptyState } from "@/components/empty-state";
-import { type ChartConfig, ChartContainer } from "@/components/ui/chart";
 
 export interface Slice {
   key: string;

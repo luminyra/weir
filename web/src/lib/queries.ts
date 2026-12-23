@@ -1,7 +1,7 @@
+import { tintAt, tintOf } from "@luminyra/console/lib/avatar";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import { type Alert, type Application, api, type Budget, enc, type Key, listAll, type MCPServer, type Member, type Model, type Preset, type PresetModel, type Project, type Provider, type Proxy, type Route, type SafetyPolicy, type Status, type Summary, type TargetStatus, type UsageRecord } from "@/lib/api";
-import { tintAt, tintOf } from "@/lib/avatar";
 import { qk } from "@/lib/query-keys";
 
 // The lists several pages share, read whole and cached under one key each

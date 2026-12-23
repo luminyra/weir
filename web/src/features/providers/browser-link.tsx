@@ -1,4 +1,10 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { ErrorAlert } from "@luminyra/console/error-alert";
+import { FormDialog } from "@luminyra/console/form-dialog";
+import { FormField } from "@luminyra/console/form-field";
+import { Button } from "@luminyra/console/ui/button";
+import { Input } from "@luminyra/console/ui/input";
+import { Spinner } from "@luminyra/console/ui/spinner";
 import { useMutation } from "@tanstack/react-query";
 import { ExternalLink, Link2 } from "lucide-react";
 import { useState } from "react";
@@ -6,12 +12,6 @@ import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
-import { ErrorAlert } from "@/components/error-alert";
-import { FormDialog } from "@/components/form-dialog";
-import { FormField } from "@/components/form-field";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
 import { required } from "@/lib/schemas";
 

@@ -1,6 +1,18 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Link } from "@tanstack/react-router";
+import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { FormDialog } from "@luminyra/console/form-dialog";
+import { FormField } from "@luminyra/console/form-field";
+import { columns } from "@luminyra/console/lib/table";
+import { SelectDropdown } from "@luminyra/console/select-dropdown";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Card } from "@luminyra/console/ui/card";
+import { FieldDescription } from "@luminyra/console/ui/field";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@luminyra/console/ui/input-group";
+import { Hint } from "@luminyra/console/when";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Pencil, Plus, Search } from "lucide-react";
 import { useState } from "react";
 import { useForm, type UseFormReturn } from "react-hook-form";
@@ -8,25 +20,12 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { z } from "zod";
 
-import { DataTableColumnHeader } from "@/components/data-table/column-header";
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { ErrorAlert } from "@/components/error-alert";
-import { FormDialog } from "@/components/form-dialog";
-import { FormField } from "@/components/form-field";
-import { SelectDropdown } from "@/components/select-dropdown";
-import { Hint } from "@/components/when";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { FieldDescription } from "@/components/ui/field";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { BrandMark, Labelled, PresetMark } from "@/components/brand";
 import { api, type Model, type PresetModel, type Provider, type Route } from "@/lib/api";
+import { brandOfModel, brandOfPreset } from "@/lib/brands";
 import { perMillion, rate, tokens } from "@/lib/presets";
 import { presetModelsQuery, providersQuery } from "@/lib/queries";
 import { required } from "@/lib/schemas";
-import { BrandMark, Labelled, PresetMark } from "@/components/brand";
-import { brandOfModel, brandOfPreset } from "@/lib/brands";
 
 // A price from the preset is the usual case and stays plain text; any
 // other source is marked, your own most strongly.
@@ -159,9 +158,9 @@ export function KnownModels({ onOverride }: { onOverride: (m: Model) => void }) 
   ]);
   return (
     <>
-      <ErrorAlert error={known.error ?? providers.error} className="mb-4" />
       <Card className="py-0">
         <DataTable
+          error={known.error ?? providers.error}
           key={`${preset}/${q}`}
           columns={cols}
           rowId={(m) => `${m.preset}/${m.model}`}

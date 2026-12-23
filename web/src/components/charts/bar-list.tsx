@@ -1,9 +1,8 @@
+import { EmptyState } from "@luminyra/console/empty-state";
+import { ease } from "@luminyra/console/motion";
 import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-
-import { ease } from "@/components/motion";
-import { EmptyState } from "@/components/empty-state";
 
 export interface Share {
   key: string;

@@ -1,13 +1,13 @@
+import { Segmented } from "@luminyra/console/segmented";
+import { Button } from "@luminyra/console/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@luminyra/console/ui/dropdown-menu";
+import { cn } from "cn";
 import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import { type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { cn } from "cn";
 
 import { KVEditor } from "@/components/kv-editor";
-import { Segmented } from "@/components/segmented";
 import { TagInput } from "@/components/tag-input";
-import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { type Action, actions, blankRule, dialects, type RuleDraft, type RuleErrors, templates } from "@/lib/rewrite";
 
 // RewriteEditor edits a route's or a provider's rewrite rules as cards:

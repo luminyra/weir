@@ -1,9 +1,8 @@
+import { Segmented } from "@luminyra/console/segmented";
+import { Input } from "@luminyra/console/ui/input";
 import { FileUp } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-
-import { Segmented } from "@/components/segmented";
-import { Input } from "@/components/ui/input";
 
 // serviceAccount reads what a Google service account key file says about
 // itself, or undefined when the text is not one.

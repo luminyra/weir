@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 
 import type { ConsoleConfig, Me } from "@/lib/api";
-import { forgetWard, type WardProvider } from "@/lib/ward";
+import { ward, type WardProvider } from "@/lib/ward";
 
 // Session is who signed in to which weir; admin keys see the whole
 // console, any other key its own account.
@@ -42,5 +42,5 @@ export function saveToken(token: string, remember: boolean) {
 export function forgetToken() {
   sessionStorage.removeItem(storageKey);
   localStorage.removeItem(storageKey);
-  forgetWard();
+  ward.forget();
 }

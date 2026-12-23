@@ -1,3 +1,13 @@
+import { ComboboxDropdown } from "@luminyra/console/combobox-dropdown";
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { EmptyState } from "@luminyra/console/empty-state";
+import { ErrorAlert } from "@luminyra/console/error-alert";
+import { columns } from "@luminyra/console/lib/table";
+import { PageHeader } from "@luminyra/console/page-header";
+import { Figure, Figures, Section } from "@luminyra/console/section";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Hint, When } from "@luminyra/console/when";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Activity, Clock, KeyRound, RefreshCw, Shuffle, Route as RouteIcon } from "lucide-react";
@@ -5,22 +15,12 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { BarList, type Share } from "@/components/charts/bar-list";
-import { ComboboxDropdown } from "@/components/combobox-dropdown";
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { ErrorAlert } from "@/components/error-alert";
-import { PageHeader } from "@/components/page-header";
-import { Figure, Figures, Section } from "@/components/section";
-import { Hint, When } from "@/components/when";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Meter, MeterLabel } from "@/components/ui/meter";
 import { api, type CredentialCapacity, type TargetStatus, type UsageRecord } from "@/lib/api";
 import { percent, relative, time, when } from "@/lib/format";
 import { routeStatusQuery, routesQuery } from "@/lib/queries";
 import { qk } from "@/lib/query-keys";
 import { useReason } from "@/lib/reasons";
-import { EmptyState } from "@/components/empty-state";
 
 // Capacity refreshes this often while open.
 const refresh = 15_000;

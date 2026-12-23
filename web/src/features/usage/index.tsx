@@ -1,25 +1,25 @@
+import { DataTable } from "@luminyra/console/data-table/data-table";
+import { columns } from "@luminyra/console/lib/table";
+import { PageHeader } from "@luminyra/console/page-header";
+import { Section } from "@luminyra/console/section";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Input } from "@luminyra/console/ui/input";
+import { Clip, When } from "@luminyra/console/when";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "@/components/data-table/data-table";
-import { columns } from "@/components/data-table/features";
-import { ErrorAlert } from "@/components/error-alert";
-import { PageHeader } from "@/components/page-header";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Section } from "@/components/section";
-import { Input } from "@/components/ui/input";
-import { Clip, When } from "@/components/when";
+import { RangeSelect } from "@/components/range-select";
+import { ModelMark } from "@/components/brand";
 import { groupings, UsageView } from "@/features/usage/usage-view";
 import { api, type Page, type UsageRecord } from "@/lib/api";
 import { count, millis, money } from "@/lib/format";
 import { appsQuery, membersQuery, projectsQuery } from "@/lib/queries";
 import { qk } from "@/lib/query-keys";
 import { useReason } from "@/lib/reasons";
-import { ModelMark } from "@/components/brand";
 
 const route = getRouteApi("/admin/usage");
 
@@ -32,7 +32,7 @@ export function Usage() {
   const projects = useQuery(projectsQuery);
   return (
     <>
-      <PageHeader title={t("nav.pages.usage")} description={t("usage.description")} />
+      <PageHeader title={t("nav.pages.usage")} description={t("usage.description")} actions={<RangeSelect />} />
       <UsageView
         path="/weir/v1/admin/usage"
         groups={groupings}
@@ -111,8 +111,8 @@ function RecentRequests({ member, application }: { member?: string; application?
         </div>
       }
     >
-      <ErrorAlert error={log.error} className="mx-6" />
       <DataTable
+        error={log.error}
         key={session}
         columns={recordColumns}
         rowId={(r) => r.id}

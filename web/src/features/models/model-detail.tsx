@@ -1,4 +1,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { IdTicket } from "@luminyra/console/id-ticket";
+import { Figure, Figures, Section } from "@luminyra/console/section";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { Activity, CircleDollarSign, Pencil, Route as RouteIcon, Timer } from "lucide-react";
@@ -6,11 +10,8 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
+import { chartHeight } from "@/components/charts/height";
 import { type Row, TimeChart } from "@/components/charts/time-chart";
-import { IdTicket } from "@/components/id-ticket";
-import { chartHeight, Figure, Figures, Section } from "@/components/section";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { api, enc, type Model, type Price } from "@/lib/api";
 
 interface CatalogModel {

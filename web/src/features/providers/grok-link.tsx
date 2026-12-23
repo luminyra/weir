@@ -1,13 +1,13 @@
+import { ErrorAlert } from "@luminyra/console/error-alert";
+import { Button } from "@luminyra/console/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@luminyra/console/ui/dialog";
+import { Input } from "@luminyra/console/ui/input";
+import { Spinner } from "@luminyra/console/ui/spinner";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Link2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ErrorAlert } from "@/components/error-alert";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
 
 type Device = { authorization_url: string; user_code: string; expires_in: number; interval: number };

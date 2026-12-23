@@ -1,3 +1,15 @@
+import { ConfirmDialog } from "@luminyra/console/confirm-dialog";
+import { ErrorAlert } from "@luminyra/console/error-alert";
+import { IdTicket, IdTicketSkeleton } from "@luminyra/console/id-ticket";
+import { Section } from "@luminyra/console/section";
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@luminyra/console/ui/card";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@luminyra/console/ui/dialog";
+import { Separator } from "@luminyra/console/ui/separator";
+import { Skeleton } from "@luminyra/console/ui/skeleton";
+import { Spinner } from "@luminyra/console/ui/spinner";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@luminyra/console/ui/table";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { Pencil, RefreshCw, Route as RouteIcon, Trash2, Wand2 } from "lucide-react";
@@ -5,27 +17,15 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { ConfirmDialog } from "@/components/confirm-dialog";
-import { ErrorAlert } from "@/components/error-alert";
-import { IdTicket, IdTicketSkeleton } from "@/components/id-ticket";
+import { ModelMark } from "@/components/brand";
 import { PolicyName } from "@/components/policy-select";
 import { RewriteEditor } from "@/components/rewrite-editor";
-import { Section } from "@/components/section";
 import { Traffic } from "@/components/traffic";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Separator } from "@/components/ui/separator";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, enc, type Route } from "@/lib/api";
 import { relative } from "@/lib/format";
 import { routeQuery, routeStatusQuery } from "@/lib/queries";
 import { useReason } from "@/lib/reasons";
 import { rules, type RuleDraft, toDraft, validateRules } from "@/lib/rewrite";
-import { ModelMark } from "@/components/brand";
 
 import { isSearchMode, isStickiness, isStrategy, RouteEditor } from "./route-editor";
 

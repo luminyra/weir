@@ -1,11 +1,11 @@
+import { Button } from "@luminyra/console/ui/button";
 import { useQuery } from "@tanstack/react-query";
 import { Link, linkOptions } from "@tanstack/react-router";
+import { cn } from "cn";
 import { ArrowRight, Check, X } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { cn } from "cn";
 
-import { Button } from "@/components/ui/button";
 import { keysQuery, membersQuery, providersQuery, routesQuery } from "@/lib/queries";
 
 const dismissedKey = "weir.started";

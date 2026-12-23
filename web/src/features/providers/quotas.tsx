@@ -1,13 +1,13 @@
+import { Badge } from "@luminyra/console/ui/badge";
+import { Button } from "@luminyra/console/ui/button";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@luminyra/console/ui/card";
+import { Spinner } from "@luminyra/console/ui/spinner";
+import { When } from "@luminyra/console/when";
 import { useMutation } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { When } from "@/components/when";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Meter, MeterLabel } from "@/components/ui/meter";
-import { Spinner } from "@/components/ui/spinner";
 import { api, type Quota } from "@/lib/api";
 import { amount, relative } from "@/lib/format";
 
