@@ -66,7 +66,7 @@ export function SecretDialog({ value, onClose }: { value: string | null; onClose
             />
           </div>
           <div className="relative">
-            <pre className="overflow-x-auto rounded-lg bg-[#101828] p-4 pt-12 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap break-all text-[#e4e7ec]">{snippet(client, base, key)}</pre>
+            <pre className="overflow-x-auto rounded-lg border bg-muted p-4 pt-12 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap break-all">{snippet(client, base, key)}</pre>
             <div className="absolute top-2.5 right-2.5">
               <CopyButton value={snippet(client, base, key)} />
             </div>

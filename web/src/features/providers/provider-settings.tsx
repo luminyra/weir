@@ -139,7 +139,7 @@ export function ProviderSettings({ provider, path, preset, initialTab = "connect
         />
         <div className="-mx-6 overflow-y-auto px-6 py-1">
           {tab === "connection" && (
-            <div className="flex flex-col gap-6">
+            <div className="flex flex-col gap-5">
               <div className="grid gap-4 sm:grid-cols-2">
                 <Block title={t("common.name")} hint={t("providers.renameHint")}>
                   <Input value={d.name} aria-invalid={!!nameError} onChange={(e) => set({ name: e.target.value })} />
@@ -200,7 +200,7 @@ export function ProviderSettings({ provider, path, preset, initialTab = "connect
           )}
           {tab === "quota" && <QuotaEditor value={d.quota} errors={quotaErrors} preset={preset} onChange={(quota) => set({ quota })} />}
           {tab === "search" && (
-            <div className="flex flex-col gap-6">
+            <div className="flex flex-col gap-5">
               <Block title={t("providers.searchMode")} hint={preset?.web_search ? t("providers.searchPreset", { adapter: Object.values(preset.web_search).join(", ") }) : t("providers.searchNoPreset")}>
                 <div className="grid gap-2 sm:grid-cols-4">
                   {(["", "native", "off", "reject"] as const).map((m) => (
@@ -270,7 +270,7 @@ function QuotaEditor({ value: q, errors, preset, onChange }: { value: QuotaDraft
   const setWindow = (i: number, patch: Partial<WindowDraft>) => set({ windows: q.windows.map((w, j) => (j === i ? { ...w, ...patch } : w)) });
   const reading = q.kind !== "" && q.kind !== "off";
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-5">
       <Block title={t("quota.reader")} hint={t("quota.readerHint")}>
         <SelectDropdown
           value={q.kind}

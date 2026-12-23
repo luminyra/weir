@@ -3,9 +3,9 @@ import { DataTable } from "@luminyra/console/data-table/data-table";
 import { columns } from "@luminyra/console/lib/table";
 import { PageHeader } from "@luminyra/console/page-header";
 import { RowMenu } from "@luminyra/console/row-menu";
+import { Section } from "@luminyra/console/section";
 import { Badge } from "@luminyra/console/ui/badge";
 import { Button } from "@luminyra/console/ui/button";
-import { Card, CardAction, CardHeader, CardTitle } from "@luminyra/console/ui/card";
 import { When } from "@luminyra/console/when";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -31,7 +31,7 @@ export function Applications() {
   return (
     <>
       <PageHeader title={t("nav.pages.applications")} description={t("applications.description")} />
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-5">
         <Apps />
         <Projects />
       </div>
@@ -81,21 +81,14 @@ function Apps() {
     }),
   ]);
   return (
-    <Card className="pb-0">
-      <CardHeader>
-        <CardTitle>{t("applications.apps")}</CardTitle>
-        <CardAction>
-          <Button size="sm" onClick={() => edit("new")}>
+    <Section flush title={t("applications.apps")}
+        action={<Button size="sm" onClick={() => edit("new")}>
             <Plus />
             {t("applications.add")}
-          </Button>
-        </CardAction>
-      </CardHeader>
-      <div className="border-t">
-        <DataTable columns={cols} rowId={(a) => a.id} error={apps.error} data={apps.data} loading={apps.isPending} sorting={[{ id: "name", desc: false }]} />
-      </div>
+          </Button>}>
+      <DataTable columns={cols} rowId={(a) => a.id} error={apps.error} data={apps.data} loading={apps.isPending} sorting={[{ id: "name", desc: false }]} />
       <AppEditor editing={editing} onClose={() => setEditing(null)} />
-    </Card>
+    </Section>
   );
 }
 
@@ -122,20 +115,13 @@ function Projects() {
     }),
   ]);
   return (
-    <Card className="pb-0">
-      <CardHeader>
-        <CardTitle>{t("applications.projects")}</CardTitle>
-        <CardAction>
-          <Button size="sm" onClick={() => setEditing("new")}>
+    <Section flush title={t("applications.projects")}
+        action={<Button size="sm" onClick={() => setEditing("new")}>
             <Plus />
             {t("applications.addProject")}
-          </Button>
-        </CardAction>
-      </CardHeader>
-      <div className="border-t">
-        <DataTable columns={cols} rowId={(p) => p.id} error={projects.error} data={projects.data} loading={projects.isPending} empty={t("applications.noProjects")} sorting={[{ id: "name", desc: false }]} />
-      </div>
+          </Button>}>
+      <DataTable columns={cols} rowId={(p) => p.id} error={projects.error} data={projects.data} loading={projects.isPending} empty={t("applications.noProjects")} sorting={[{ id: "name", desc: false }]} />
       <ProjectEditor editing={editing} onClose={() => setEditing(null)} />
-    </Card>
+    </Section>
   );
 }

@@ -3,9 +3,10 @@ import { DataTable } from "@luminyra/console/data-table/data-table";
 import { ErrorAlert } from "@luminyra/console/error-alert";
 import { columns } from "@luminyra/console/lib/table";
 import { RowMenu } from "@luminyra/console/row-menu";
+import { Section } from "@luminyra/console/section";
 import { Badge } from "@luminyra/console/ui/badge";
 import { Button } from "@luminyra/console/ui/button";
-import { Card, CardHeader, CardTitle } from "@luminyra/console/ui/card";
+import { Card } from "@luminyra/console/ui/card";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Plus, Trash2 } from "lucide-react";
@@ -68,7 +69,7 @@ export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
   const unpricedCols = ucol.columns([
     ucol.accessor("route", { header: t("common.route"), cell: ({ getValue }) => <span>{getValue()}</span> }),
     ucol.display({ id: "target", header: t("routes.providerModel"), cell: ({ row: { original: u } }) => <Labelled mark={<ModelMark model={u.model} provider={u.provider} size="xs" />}>{`${u.provider}/${u.model}`}</Labelled> }),
-    ucol.display({ id: "effect", cell: ({ row: { original: u } }) => (u.fallback ? <Badge variant="warning">{t("models.fallbackPrice")}</Badge> : <Badge variant="destructive">{t("models.refusedUnderBudgets")}</Badge>) }),
+    ucol.display({ id: "effect", header: t("common.state"), cell: ({ row: { original: u } }) => (u.fallback ? <Badge variant="warning">{t("models.fallbackPrice")}</Badge> : <Badge variant="destructive">{t("models.refusedUnderBudgets")}</Badge>) }),
     ucol.display({
       id: "actions",
       meta: { align: "right" },
@@ -84,14 +85,9 @@ export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
     <div className="flex flex-col gap-4">
       <ErrorAlert error={models.error ?? unpriced.error} />
       {(unpriced.data?.length ?? 0) > 0 && (
-        <Card className="pb-0">
-          <CardHeader>
-            <CardTitle>{t("models.unpricedTitle")}</CardTitle>
-          </CardHeader>
-          <div className="border-t">
+        <Section flush title={t("models.unpricedTitle")}>
             <DataTable columns={unpricedCols} rowId={(u) => `${u.route}/${u.provider}/${u.model}`} data={unpriced.data} />
-          </div>
-        </Card>
+          </Section>
       )}
       <Card className="py-0">
         <DataTable columns={cols} rowId={(m) => m.name} data={models.data} loading={models.isPending} search={t("common.search")} empty={t("models.noneOfYours")} sorting={[{ id: "name", desc: false }]}

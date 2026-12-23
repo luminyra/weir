@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ErrorAlert } from "@luminyra/console/error-alert";
 import { FormField } from "@luminyra/console/form-field";
-import { passButton, passError, passForm, passInput, passOther, PassPage } from "@luminyra/console/pass-page";
+import { entryButton, entryInput, entryOther, EntryPage } from "@luminyra/console/entry-page";
 import { Button } from "@luminyra/console/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@luminyra/console/ui/field";
 import { Input } from "@luminyra/console/ui/input";
@@ -42,8 +42,8 @@ export function Login({ ward, loading, passwordAvailable, error, pending, wardPe
   const keyMode = mode === "key";
   const form = useForm({ resolver: zodResolver(schema.refine((v) => keyMode ? !!v.token : !!v.name && !!v.password, { path: [keyMode ? "token" : "password"], message: t("login.required") })), defaultValues: { token: "", name: "", password: "", remember: false } });
   return (
-    <PassPage title={t("login.title")} hint={t(mode === "ward" ? "login.wardHint" : keyMode ? "login.description" : "login.accountHint")} pitch={t("login.pitch")}>
-      <form noValidate className={passForm} onSubmit={form.handleSubmit(onSubmit)}>
+    <EntryPage title={t("login.title")} hint={t(mode === "ward" ? "login.wardHint" : keyMode ? "login.description" : "login.accountHint")} pitch={t("login.pitch")}>
+      <form noValidate className="w-full" onSubmit={form.handleSubmit(onSubmit)}>
         {loading ? (
           <Skeleton className="h-13 w-full rounded-xl bg-white/20" />
         ) : (
@@ -51,16 +51,16 @@ export function Login({ ward, loading, passwordAvailable, error, pending, wardPe
             {mode === "password" && (
               <>
                 <FormField control={form.control} name="name" label={t("login.name")}>
-                  {(field) => <Input {...field} className={passInput} autoComplete="username" autoFocus />}
+                  {(field) => <Input {...field} className={entryInput} autoComplete="username" autoFocus />}
                 </FormField>
                 <FormField control={form.control} name="password" label={t("login.password")}>
-                  {(field) => <Input {...field} className={passInput} type="password" autoComplete="current-password" />}
+                  {(field) => <Input {...field} className={entryInput} type="password" autoComplete="current-password" />}
                 </FormField>
               </>
             )}
             {keyMode && (
               <FormField control={form.control} name="token" label={t("login.token")}>
-                {(field) => <Input {...field} className={passInput} type="password" autoComplete="current-password" autoFocus placeholder="weir_…" />}
+                {(field) => <Input {...field} className={entryInput} type="password" autoComplete="current-password" autoFocus placeholder="weir_…" />}
               </FormField>
             )}
             {mode !== "ward" && (
@@ -73,14 +73,14 @@ export function Login({ ward, loading, passwordAvailable, error, pending, wardPe
                 )}
               </FormField>
             )}
-            <ErrorAlert error={error} className={passError} />
+            <ErrorAlert error={error} />
             {mode === "ward" ? (
-              <Button className={passButton} type="button" autoFocus disabled={wardPending} onClick={onWard}>
+              <Button className={entryButton} type="button" autoFocus disabled={wardPending} onClick={onWard}>
                 {wardPending ? <Spinner data-icon="inline-start" /> : <LogIn data-icon="inline-start" />}
                 {t("login.withWard")}
               </Button>
             ) : (
-              <Button className={passButton} type="submit" disabled={pending}>
+              <Button className={entryButton} type="submit" disabled={pending}>
                 {pending ? <Spinner data-icon="inline-start" /> : <LogIn data-icon="inline-start" />}
                 {t("login.submit")}
               </Button>
@@ -90,7 +90,7 @@ export function Login({ ward, loading, passwordAvailable, error, pending, wardPe
               .map((m) => {
                 const { icon: Icon, label } = ways[m];
                 return (
-                  <Button key={m} variant="outline" className={passOther} type="button" disabled={pending || wardPending} onClick={() => { form.reset(); setPicked(m); }}>
+                  <Button key={m} variant="outline" className={entryOther} type="button" disabled={pending || wardPending} onClick={() => { form.reset(); setPicked(m); }}>
                     <Icon data-icon="inline-start" />
                     {t(label)}
                   </Button>
@@ -99,6 +99,6 @@ export function Login({ ward, loading, passwordAvailable, error, pending, wardPe
           </FieldGroup>
         )}
       </form>
-    </PassPage>
+    </EntryPage>
   );
 }

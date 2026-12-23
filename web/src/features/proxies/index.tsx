@@ -112,7 +112,7 @@ export function Proxies() {
           </Button>
         }
       />
-      <Figures className="mb-6">
+      <Figures className="mb-5">
         <Figure label={t("proxies.count")} icon={Network} value={all.length} sub={t("proxies.inUse", { count: all.filter((p) => p.providers.length).length })} loading={list.isPending} />
         <Figure label={t("proxies.reachable")} icon={Activity} value={tested.length ? `${up.length} / ${tested.length}` : "—"} sub={down.length ? t("proxies.downCount", { count: down.length }) : t("proxies.ofTested")} tone={down.length ? "alert" : undefined} loading={list.isPending} />
         <Figure label={t("proxies.latency")} icon={Timer} value={latencies.length ? `${Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length)} ms` : "—"} sub={t("proxies.average")} loading={list.isPending} />

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { UsageRow } from "./api.ts";
-import { pivot } from "./series.ts";
+import { pivot, unusual } from "./series.ts";
 
 const row = (day: string, split: string, requests: number): UsageRow => ({
   group: day, split, requests, errors: 0, input_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, output_tokens: 0,
@@ -18,4 +18,10 @@ test("pivot keeps the busiest values and folds the rest into other", () => {
     { x: "d2", s0: 2, s1: 0, other: 1 },
     { x: "d3", s0: 0, s1: 0, other: 0 },
   ]);
+});
+
+test("unusual is a day far over the others, once there are enough", () => {
+  assert.equal(unusual([1, 1, 1, 1, 1, 9]), Infinity);
+  const high = unusual([1, 1, 1, 1, 1, 1, 1, 1, 0, 9]);
+  assert.ok(high > 1 && high < 9);
 });

@@ -14,6 +14,8 @@ import { useTranslation } from "react-i18next";
 
 import { RangeSelect } from "@/components/range-select";
 import { ModelMark } from "@/components/brand";
+import { Activity, Failures, Latency } from "@/features/insights/panels";
+import { Trends } from "@/features/usage/trends";
 import { groupings, UsageView } from "@/features/usage/usage-view";
 import { api, type Page, type UsageRecord } from "@/lib/api";
 import { count, millis, money } from "@/lib/format";
@@ -22,7 +24,10 @@ import { qk } from "@/lib/query-keys";
 import { useReason } from "@/lib/reasons";
 
 const route = getRouteApi("/admin/usage");
+const recent = "/weir/v1/admin/usage/recent";
 
+// Usage is the usage log summed up: by one dimension, day by day, and as the
+// latest requests in it.
 export function Usage() {
   const { t } = useTranslation();
   const filter = route.useSearch();
@@ -38,11 +43,22 @@ export function Usage() {
         groups={groupings}
         filter={filter}
         drill
-        recent="/weir/v1/admin/usage/recent"
+        views={{
+          trends: (p) => <Trends {...p} />,
+          requests: ({ scope }) => (
+            <>
+              <div className="paired grid gap-5 lg:grid-cols-2">
+                <Latency path={recent} scope={scope} />
+                <Failures path={recent} scope={scope} />
+              </div>
+              <Activity path={recent} scope={scope} />
+              <RecentRequests member={scope.member} application={scope.application} />
+            </>
+          ),
+        }}
         names={(kind, id) => (kind === "member" ? members.data : kind === "application" ? apps.data : projects.data)?.find((x) => x.id === id)?.name}
         onFilter={(search) => navigate({ search, replace: true })}
       />
-      <RecentRequests member={filter.member} application={filter.application} />
     </>
   );
 }
@@ -54,7 +70,7 @@ function RecentRequests({ member, application }: { member?: string; application?
   const [session, setSession] = useState("");
   const log = useInfiniteQuery({
     queryKey: qk.usageRecent(session, member ?? "", application ?? ""),
-    queryFn: ({ pageParam }) => api.get<Page & { requests?: UsageRecord[] }>("/weir/v1/admin/usage/recent", { session, member, application, limit: 50, after: pageParam }),
+    queryFn: ({ pageParam }) => api.get<Page & { requests?: UsageRecord[] }>(recent, { session, member, application, limit: 50, after: pageParam }),
     initialPageParam: "",
     getNextPageParam: (page) => page.next || undefined,
   });
@@ -99,7 +115,6 @@ function RecentRequests({ member, application }: { member?: string; application?
   return (
     <Section
       flush
-      className="mt-6"
       title={t("usage.recent")}
       action={
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">

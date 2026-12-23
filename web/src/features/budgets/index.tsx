@@ -107,7 +107,7 @@ export function Budgets() {
         }
       />
       {(list.data?.length ?? 0) > 0 && (
-        <Figures columns={3} className="mb-6">
+        <Figures columns={3} className="mb-5">
           <Figure icon={PiggyBank} label={t("nav.pages.budgets")} value={list.data?.length ?? 0} sub={t("budgets.limitCount", { count: limits.length })} />
           <Figure icon={TriangleAlert} label={t("budgets.near")} value={near} tone={near > 0 ? "alert" : undefined} sub={t("budgets.nearNote")} />
           <Figure icon={Gauge} label={t("budgets.fullest")} value={fullest ? percent(fullest.used, fullest.max) : "—"} sub={fullest ? `${fullest.name}, ${windowName(fullest.window)}` : undefined} />

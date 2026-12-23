@@ -1,9 +1,8 @@
 import { EmptyState } from "@luminyra/console/empty-state";
-import { ease } from "@luminyra/console/motion";
+import { FadeIn } from "@luminyra/console/motion";
 import { type ChartConfig, ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@luminyra/console/ui/chart";
 import { Skeleton } from "@luminyra/console/ui/skeleton";
 import { ChartNoAxesColumn } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, XAxis, YAxis } from "recharts";
@@ -11,8 +10,8 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, X
 import { shortDay } from "@/lib/format";
 
 // The console's charts: shadcn's chart container over Recharts, drawn with
-// the theme's tokens and revealed left to right by Motion (Recharts' own
-// animation stays off, so it never leaves a chart half drawn). Series take
+// the theme's tokens (Recharts' own animation stays off, so it never leaves
+// a chart half drawn). Series take
 // the palette's slots in a fixed order (see colors.ts).
 // Marks are thin, the grid and axes recede, and every chart has a tooltip,
 // a legend for two or more series and a table on its page.
@@ -67,9 +66,8 @@ export function TimeChart({
   legend?: boolean;
 }) {
   const { t } = useTranslation();
-  const still = useReducedMotion() ?? false;
   const id = useId().replace(/:/g, "");
-  if (loading && data.length === 0) return <Skeleton className="w-full" style={{ height }} />;
+  if (loading) return <Skeleton className="w-full" style={{ height }} />;
   if (series.length === 0 || data.every((r) => series.every((s) => !Number(r[s.key])))) {
     return (
       <EmptyState icon={ChartNoAxesColumn} className="p-0" style={{ height }}>
@@ -81,7 +79,7 @@ export function TimeChart({
   const order = series.map((s) => s.key);
   const config: ChartConfig = Object.fromEntries(series.map((s) => [s.key, { label: s.label, color: s.color }]));
   // Room on the right for the last day's label, which centers on its bar.
-  const margin = { top: 4, right: 20, bottom: 0, left: 0 };
+  const margin = { top: 4, right: 28, bottom: 0, left: 0 };
   const top = Math.max(0, ...data.flatMap((d) => series.map((x) => Number(d[x.key] ?? 0))));
   const axisFormat = unit === "ms" && top >= 1000 ? (v: number) => `${Number((v / 1000).toFixed(1))} s` : format;
   const chrome = [
@@ -103,7 +101,7 @@ export function TimeChart({
       : []),
   ];
   return (
-    <motion.div initial={still ? false : { opacity: 0, clipPath: "inset(0 100% 0 0)" }} animate={{ opacity: 1, clipPath: "inset(0 0% 0 0)" }} transition={{ duration: 0.6, ease }}>
+    <FadeIn>
       <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
         {kind === "bar" ? (
           <BarChart data={data} margin={margin} barCategoryGap="18%" syncId={syncId} accessibilityLayer>
@@ -158,7 +156,7 @@ export function TimeChart({
           </AreaChart>
         )}
       </ChartContainer>
-    </motion.div>
+    </FadeIn>
   );
 }
 

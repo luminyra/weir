@@ -1,10 +1,9 @@
 import { ConfirmDialog } from "@luminyra/console/confirm-dialog";
 import { ErrorAlert } from "@luminyra/console/error-alert";
-import { IdTicket, IdTicketSkeleton } from "@luminyra/console/id-ticket";
+import { DetailError, DetailHeader, DetailHeaderSkeleton } from "@luminyra/console/detail-header";
 import { Section } from "@luminyra/console/section";
 import { Badge } from "@luminyra/console/ui/badge";
 import { Button } from "@luminyra/console/ui/button";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@luminyra/console/ui/card";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@luminyra/console/ui/dialog";
 import { Separator } from "@luminyra/console/ui/separator";
 import { Skeleton } from "@luminyra/console/ui/skeleton";
@@ -51,8 +50,8 @@ export function RouteDetail() {
 
   return (
     <>
-      {route.isPending && <IdTicketSkeleton />}
-      {r && <IdTicket
+      {route.isPending && <DetailHeaderSkeleton name={name} />}
+      {r && <DetailHeader
         name={name}
         icon={RouteIcon}
         description={r.description}
@@ -92,23 +91,23 @@ export function RouteDetail() {
             </>
         }
       />}
-      <ErrorAlert error={route.error ?? status.error} className="mb-4" />
+      {!r && route.error && <DetailError name={name} error={route.error} />}
       {r && (
-        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,1fr)_22rem]">
-          <div className="flex min-w-0 flex-col gap-6">
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,1fr)_22rem]">
+          <div className="flex min-w-0 flex-col gap-5">
             <Section flush title={t("routes.targets")} description={t("routes.targetsNote")}>
                 <Table>
                   <TableHeader className="max-sm:hidden">
-                    <TableRow className="border-y hover:bg-transparent">
-                      <TableHead className="h-11 pl-6 text-xs font-medium text-muted-foreground">{t("routes.target")}</TableHead>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="h-11 pl-5 text-xs font-medium text-muted-foreground">{t("routes.target")}</TableHead>
                       {showPriority && <TableHead className="h-11 text-right text-xs font-medium text-muted-foreground">{t("routes.priority")}</TableHead>}
-                      {showWeight && <TableHead className="h-11 pr-6 text-right text-xs font-medium text-muted-foreground">{t("routes.weight")}</TableHead>}
+                      {showWeight && <TableHead className="h-11 pr-5 text-right text-xs font-medium text-muted-foreground">{t("routes.weight")}</TableHead>}
                     </TableRow>
                   </TableHeader>
-                  <TableBody className="max-sm:border-t">
+                  <TableBody>
                     {targets.map((x, i) => (
                       <TableRow key={i}>
-                        <TableCell className="py-3 pl-6 max-sm:pr-4 max-sm:pl-4">
+                        <TableCell className="py-3 pl-5 max-sm:pr-4 max-sm:pl-4">
                           {x.route ? (
                             <span className="inline-flex items-center gap-2">
                               <RouteIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -134,31 +133,27 @@ export function RouteDetail() {
                           )}
                         </TableCell>
                         {showPriority && <TableCell className="py-3 text-right max-sm:hidden tabular-nums">{x.priority ?? 0}</TableCell>}
-                        {showWeight && <TableCell className="py-3 pr-6 text-right max-sm:hidden tabular-nums">{x.weight ?? "—"}</TableCell>}
+                        {showWeight && <TableCell className="py-3 pr-5 text-right max-sm:hidden tabular-nums">{x.weight ?? "—"}</TableCell>}
                       </TableRow>
                     ))}
                   </TableBody>
                 </Table>
             </Section>
           </div>
-          <aside className="order-first flex flex-col gap-6 lg:sticky lg:top-20 lg:order-none" aria-label={t("routes.liveStatus")}>
-            <Card size="sm">
-              <CardHeader>
-                <CardTitle>{t("routes.liveStatus")}</CardTitle>
-                <CardAction>
-                  <Button size="icon-sm" variant="ghost" aria-label={t("common.refresh")} disabled={status.isFetching} onClick={() => void status.refetch()}>
+          <aside className="order-first flex flex-col gap-5 lg:sticky lg:top-20 lg:order-none" aria-label={t("routes.liveStatus")}>
+            <Section title={t("routes.liveStatus")}
+        action={<Button size="icon-sm" variant="ghost" aria-label={t("common.refresh")} disabled={status.isFetching} onClick={() => void status.refetch()}>
                     <RefreshCw className={status.isFetching ? "animate-spin" : undefined} />
-                  </Button>
-                </CardAction>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-5">
+                  </Button>}>
                 <Traffic by="route" name={r.name} />
                 <Separator />
                 <div className="flex items-baseline justify-between gap-2">
                   <h3 className="text-sm font-medium">{t("routes.providerModels")}</h3>
                   {status.data && <span className={resting ? "text-xs text-warning" : "text-xs text-muted-foreground"}>{resting ? t("routes.restingCount", { count: resting }) : t("routes.allAvailable")}</span>}
                 </div>
-                {status.isPending ? (
+                {status.error ? (
+                  <ErrorAlert error={status.error} />
+                ) : status.isPending ? (
                   <Skeleton className="h-24 w-full" />
                 ) : live.length === 0 ? (
                   <p className="text-sm text-muted-foreground">{t("capacity.noTargets")}</p>
@@ -193,8 +188,7 @@ export function RouteDetail() {
                     ))}
                   </ul>
                 )}
-              </CardContent>
-            </Card>
+              </Section>
           </aside>
         </div>
       )}

@@ -162,18 +162,18 @@ export function Capacity() {
           </Button>
         }
       />
-      <ErrorAlert error={capacity.error ?? routes.error ?? targets.error ?? activity.error} className="mb-4" />
-      <Figures className="mb-6">
+      <ErrorAlert error={capacity.error ?? routes.error ?? targets.error ?? activity.error} className="mb-5" />
+      <Figures className="mb-5">
         <Figure icon={Activity} loading={capacity.isPending} label={t("capacity.inFlight")} value={limit ? `${inFlight} / ${limit}` : "—"} sub={limit ? t("capacity.ofCapped", { share: percent(inFlight, limit) }) : t("capacity.noCapped")} />
         <Figure icon={KeyRound} loading={capacity.isPending} label={t("capacity.fullCredentials")} value={tracked.length ? `${full} / ${tracked.length}` : "—"} tone={full > 0 ? "alert" : undefined} sub={t("capacity.fullSub")} />
         <Figure icon={Shuffle} loading={activity.isPending} label={t("capacity.routingEvents")} value={events.length} sub={t("capacity.pastHour")} />
         <Figure icon={Clock} label={t("capacity.asOf")} value={capacity.data?.as_of ? when(capacity.data.as_of) : "—"} sub={t("capacity.refreshes")} />
       </Figures>
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-5">
         <Section flush title={t("capacity.upstreamCapacity")} description={t("capacity.upstreamNote")}>
           <DataTable columns={capacityColumns} rowId={(c) => c.credential_id ?? c.provider_id} data={capacity.data?.credentials} loading={capacity.isPending} empty={t("capacity.noLimits")} />
         </Section>
-        <div className="grid gap-6 lg:grid-cols-12">
+        <div className="grid gap-5 lg:grid-cols-12">
           <Section
             flush={!!route}
             className="lg:col-span-7"

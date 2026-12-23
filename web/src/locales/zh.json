@@ -120,11 +120,7 @@
   },
   "overview": {
     "unrouted": "未路由",
-    "moreModels_other": "其余 {{count}} 个模型",
-    "failed_other": "共 {{value}} 次",
     "medianDuration": "耗时中位数",
-    "medianDurationNote": "近 7 天成功请求",
-    "attention": "需要处理",
     "offByWeir": "由 weir 自动停用",
     "offByAdmin": "由管理员停用",
     "requestsPerDay": "每日请求",
@@ -133,18 +129,13 @@
     "noRequests": "还没有请求。",
     "costPerDay": "每日费用",
     "noPriced": "还没有计费请求。",
-    "costByModel": "各模型费用",
     "duration": "耗时",
     "ttftMedian": "首 token 中位数",
     "durationMedian": "耗时中位数",
     "durationP95": "耗时 P95",
     "noSuccessful": "还没有成功的请求。",
     "busiestRoutes": "最忙的路由",
-    "budgetsAndAllowances": "预算与额度",
-    "allRoom": "所有预算和额度都还充足。",
-    "readFailed": "读取失败",
     "range": "{{from}}至{{to}}，按 UTC 日期统计。",
-    "attention_other": "{{count}} 项需要处理",
     "onDay": "{{day}} {{value}}",
     "todayName": "今天",
     "failedFigure": "失败率",
@@ -156,7 +147,6 @@
     "costNoteHigh": "最后一天和费用高于平常的日子已标出。",
     "unusual": "高于平常",
     "durationNote": "仅统计成功请求。P95 单独一张图，以免压平中位数。",
-    "budgetsNote": "已用超过 70% 的预算和超过 80% 的额度。",
     "flow": {
       "title": "请求的去向",
       "note": "从应用经路由到实际处理请求的供应商。带宽代表请求数。",
@@ -180,7 +170,39 @@
       "to": "去向",
       "showAll_other": "显示全部 {{count}} 条"
     },
-    "durationP95Note": "最慢的 5% 成功请求耗时超过此值。"
+    "durationP95Note": "最慢的 5% 成功请求耗时超过此值。",
+    "todo": "待处理",
+    "todoNone": "没有待处理的事：供应商都已启用，预算和额度都还充足。",
+    "showAll_other": "显示全部 {{count}} 项",
+    "problem": "配置有问题",
+    "because": "：",
+    "isOff": "{{name}} 已停用",
+    "budgetUsed": "{{name}} 的预算已用 {{share}}",
+    "budgetNote": "{{window}}，{{used}} / {{max}}",
+    "quotaUsed": "{{name}} 的额度已用 {{share}}",
+    "quotaSpent": "{{name}} 的额度已用尽",
+    "quotaSpentNote": "供应商暂时不再接受使用它的请求。",
+    "quotaUnread": "{{name}} 的额度读取失败",
+    "quotaResets": "{{when}}重置",
+    "unread": "读取失败：{{name}}",
+    "retry": "重试",
+    "retryOf": "重试：{{name}}",
+    "reading": "还在读取：{{names}}",
+    "and": "、",
+    "allUsage": "按路由看用量",
+    "gateway": "网关",
+    "gatewayHint": "weir 当前用来提供服务的配置。",
+    "credentials": "凭据",
+    "live": "查看容量",
+    "onOf": "{{total}} 个，{{on}} 个启用",
+    "source": {
+      "status": "服务状态",
+      "quotas": "供应商额度"
+    },
+    "fix": {
+      "provider": "查看供应商",
+      "budget": "查看预算"
+    }
   },
   "usage": {
     "images": "图片",
@@ -228,7 +250,12 @@
     "failedShare": "占请求的 {{share}}",
     "clearFilter": "清除筛选",
     "costSub": "每次请求 {{per}}",
-    "findings_other": "策略命中 {{count}} 处"
+    "findings_other": "策略命中 {{count}} 处",
+    "views": {
+      "breakdown": "明细",
+      "trends": "趋势",
+      "requests": "最近请求"
+    }
   },
   "reasons": {
     "route_queue": "等待上游容量",
@@ -467,7 +494,8 @@
     "estimated": "估算",
     "plan": "套餐 {{plan}}",
     "lowMark": "低于 {{value}}",
-    "restsUntil": "暂停至 {{when}}"
+    "restsUntil": "暂停至 {{when}}",
+    "readFailed": "读取失败"
   },
   "proxies": {
     "description": "服务商可选用的上游代理。在这里修改一个代理，所有使用它的服务商会在下次重载时改走新地址。密码加密存储在数据库中，保存后不再显示。每个代理会在后台定时检测，连续两次失败即判定断开，使用它的供应商暂停接收请求；检测成功一次即自动恢复。",

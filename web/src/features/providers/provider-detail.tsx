@@ -1,10 +1,9 @@
 import { ConfirmDialog } from "@luminyra/console/confirm-dialog";
-import { ErrorAlert } from "@luminyra/console/error-alert";
-import { IdTicket, IdTicketSkeleton } from "@luminyra/console/id-ticket";
+import { DetailError, DetailHeader, DetailHeaderSkeleton } from "@luminyra/console/detail-header";
 import { Alert, AlertDescription, AlertTitle } from "@luminyra/console/ui/alert";
+import { Section } from "@luminyra/console/section";
 import { Badge } from "@luminyra/console/ui/badge";
 import { Button } from "@luminyra/console/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@luminyra/console/ui/card";
 import { Spinner } from "@luminyra/console/ui/spinner";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
@@ -48,10 +47,10 @@ export function ProviderDetail() {
   const search = p && webSearch(p, presets.data?.find((x) => x.id === p.preset)?.web_search);
   return (
     <>
-      {provider.isPending && <IdTicketSkeleton />}
-      {p && <IdTicket
+      {provider.isPending && <DetailHeaderSkeleton name={name} />}
+      {p && <DetailHeader
         name={name}
-        mark={<PresetMark preset={p.preset} size="xl" />}
+        mark={<PresetMark preset={p.preset} size="lg" />}
         status={<ProviderState p={p} />}
         description={p.preset ? t("providers.fromPreset", { preset: p.preset }) : t("providers.custom")}
         label={t("providers.endpoints")}
@@ -107,10 +106,10 @@ export function ProviderDetail() {
             </>
         }
       />}
-      <ErrorAlert error={provider.error} className="mb-4" />
+      {!p && provider.error && <DetailError name={name} error={provider.error} />}
       {p && (
-        <div className="grid items-start gap-6 2xl:grid-cols-[minmax(0,1fr)_22rem]">
-          <div className="flex min-w-0 flex-col gap-6">
+        <div className="grid items-start gap-5 2xl:grid-cols-[minmax(0,1fr)_22rem]">
+          <div className="flex min-w-0 flex-col gap-5">
             {p.disabled && (
               <Alert variant="destructive">
                 <Ban />
@@ -137,15 +136,10 @@ export function ProviderDetail() {
             <ProviderModels provider={p} path={path} />
             {!signsIn(p.preset) && <TestPanel rerun={rerun} path={path} preset={p.preset} credentials={p.credentials ?? []} auto={justAdded === 1 && (p.credentials?.length ?? 0) > 0} onAuto={() => void navigate({ to: ".", search: {}, replace: true })} />}
           </div>
-          <aside className="order-first grid items-start gap-6 md:grid-cols-2 md:max-2xl:[&>:only-child]:col-span-2 2xl:sticky 2xl:top-20 2xl:order-none 2xl:flex 2xl:flex-col" aria-label={t("providers.liveStatus")}>
-            <Card size="sm">
-              <CardHeader>
-                <CardTitle>{t("providers.liveStatus")}</CardTitle>
-              </CardHeader>
-              <CardContent>
+          <aside className="order-first grid items-start gap-5 md:grid-cols-2 md:max-2xl:[&>:only-child]:col-span-2 2xl:sticky 2xl:top-20 2xl:order-none 2xl:flex 2xl:flex-col" aria-label={t("providers.liveStatus")}>
+            <Section title={t("providers.liveStatus")}>
                 <Traffic by="provider" name={p.name} />
-              </CardContent>
-            </Card>
+              </Section>
             {p.preset === "codex" && (
               <Alert>
                 <Link2 />

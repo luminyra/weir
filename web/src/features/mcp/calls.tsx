@@ -78,7 +78,7 @@ export function CallLog({ servers }: { servers: MCPServer[] }) {
   return (
     <Section
       flush
-      className="mt-6"
+      className="mt-5"
       title={t("mcp.calls")}
       action={
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">

@@ -120,13 +120,7 @@
   },
   "overview": {
     "unrouted": "Unrouted",
-    "moreModels_one": "{{count}} more model",
-    "moreModels_other": "{{count}} more models",
-    "failed_one": "{{value}} request",
-    "failed_other": "{{value}} requests",
     "medianDuration": "Median duration",
-    "medianDurationNote": "last 7 days, successful",
-    "attention": "Needs attention",
     "offByWeir": "turned off by weir",
     "offByAdmin": "turned off by an admin",
     "requestsPerDay": "Requests per day",
@@ -135,19 +129,13 @@
     "noRequests": "No requests yet.",
     "costPerDay": "Cost per day",
     "noPriced": "No priced requests yet.",
-    "costByModel": "Cost by model",
     "duration": "Duration",
     "ttftMedian": "First token, median",
     "durationMedian": "Duration, median",
     "durationP95": "Duration, 95th percentile",
     "noSuccessful": "No successful requests yet.",
     "busiestRoutes": "Busiest routes",
-    "budgetsAndAllowances": "Budgets and allowances",
-    "allRoom": "Every budget and allowance has room.",
-    "readFailed": "Read failed",
     "range": "{{from}} to {{to}}, in UTC days.",
-    "attention_one": "{{count}} thing needs attention",
-    "attention_other": "{{count}} things need attention",
     "onDay": "{{value}} {{day}}",
     "todayName": "today",
     "failedFigure": "Failed",
@@ -159,7 +147,6 @@
     "costNoteHigh": "The last day is marked, and days that cost more than usual.",
     "unusual": "More than usual",
     "durationNote": "Successful requests. The 95th percentile has its own scale so it does not flatten the medians.",
-    "budgetsNote": "Budgets past 70% and allowances past 80%.",
     "flow": {
       "title": "Where requests went",
       "note": "From applications through routes to the providers that served them. Band width is the number of requests.",
@@ -184,7 +171,40 @@
       "showAll_one": "Show the {{count}} band",
       "showAll_other": "Show all {{count}} bands"
     },
-    "durationP95Note": "The slowest 5% of successful requests take longer than this."
+    "durationP95Note": "The slowest 5% of successful requests take longer than this.",
+    "todo": "To do",
+    "todoNone": "Nothing needs doing: every provider is on, and every budget and allowance has room.",
+    "showAll_one": "Show all {{count}}",
+    "showAll_other": "Show all {{count}}",
+    "problem": "Problem in the configuration",
+    "because": ": ",
+    "isOff": "{{name}} is off",
+    "budgetUsed": "Budget of {{name}}: {{share}} spent",
+    "budgetNote": "{{used}} of {{max}}, {{window}}",
+    "quotaUsed": "{{name}}: {{share}} of the allowance used",
+    "quotaSpent": "{{name}}: allowance spent",
+    "quotaSpentNote": "The vendor takes no more requests on it for now.",
+    "quotaUnread": "{{name}}: allowance not read",
+    "quotaResets": "resets {{when}}",
+    "unread": "Could not read: {{name}}",
+    "retry": "Try again",
+    "retryOf": "Try again: {{name}}",
+    "reading": "Still reading: {{names}}",
+    "and": ", ",
+    "allUsage": "Usage by route",
+    "gateway": "Gateway",
+    "gatewayHint": "What weir serves with right now.",
+    "credentials": "Credentials",
+    "live": "Capacity",
+    "onOf": "{{on}} of {{total}} on",
+    "source": {
+      "status": "service status",
+      "quotas": "provider allowances"
+    },
+    "fix": {
+      "provider": "See provider",
+      "budget": "See budgets"
+    }
   },
   "usage": {
     "images": "Images",
@@ -234,7 +254,12 @@
     "clearFilter": "Clear filter",
     "costSub": "{{per}} per request",
     "findings_one": "{{count}} policy match",
-    "findings_other": "{{count}} policy matches"
+    "findings_other": "{{count}} policy matches",
+    "views": {
+      "breakdown": "Breakdown",
+      "trends": "Trends",
+      "requests": "Latest requests"
+    }
   },
   "reasons": {
     "route_queue": "Waited for upstream capacity",
@@ -474,7 +499,8 @@
     "estimated": "Estimated",
     "plan": "Plan {{plan}}",
     "lowMark": "under {{value}}",
-    "restsUntil": "Resting until {{when}}"
+    "restsUntil": "Resting until {{when}}",
+    "readFailed": "Read failed"
   },
   "proxies": {
     "description": "Upstream proxies that providers choose from. Change one here and every provider that uses it goes through the new address on the next reload. Passwords are sealed in the database and never shown again. Each proxy is checked in the background. Two failed checks in a row mark it down and its providers stop taking requests; one successful check brings them back.",

@@ -8,10 +8,11 @@ import { type Option, SelectDropdown } from "@luminyra/console/select-dropdown";
 import { Button } from "@luminyra/console/ui/button";
 import { Card } from "@luminyra/console/ui/card";
 import { Field, FieldLabel } from "@luminyra/console/ui/field";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@luminyra/console/ui/tabs";
 import { Hint } from "@luminyra/console/when";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, CircleDollarSign, Coins, Download, TriangleAlert, X } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Labelled, ModelMark, ProviderMark } from "@/components/brand";
@@ -19,7 +20,6 @@ import { color } from "@/components/charts/colors";
 import { chartHeight } from "@/components/charts/height";
 import { type Row, type Series, TimeChart } from "@/components/charts/time-chart";
 import { DateRangePicker } from "@/components/date-picker";
-import { Failures, Latency } from "@/features/insights/panels";
 import { api, type Summary, type UsageRow } from "@/lib/api";
 import { csv, download } from "@/lib/csv";
 import { compactMoney, count, dayAfter, days, millis, money, percent, utcDay, shortDay } from "@/lib/format";
@@ -50,6 +50,14 @@ export interface UsageFilter {
   member?: string;
   application?: string;
   project?: string;
+  // view is the tab, where there are tabs; none is the breakdown.
+  view?: "trends" | "requests";
+}
+
+// Views are the tabs beside the breakdown, for who may see them.
+export interface Views {
+  trends: (p: { from: string; to: string; scope: Record<string, string> }) => ReactNode;
+  requests: (p: { scope: Record<string, string> }) => ReactNode;
 }
 
 // The groupings whose rows open that one's usage.
@@ -59,8 +67,8 @@ const isDrill = (g: string): g is Drill => (drillable as readonly string[]).incl
 
 // UsageView summarizes usage over a range, by one dimension, with charts
 // of it per day. The account page reuses it with the member's own path.
-// The filter lives in the page's URL.
-export function UsageView({ path, groups, filter, onFilter, drill, names, recent }: { path: string; groups: Grouping[]; filter: UsageFilter; onFilter: (f: UsageFilter) => void; drill?: boolean; names?: (kind: Drill, id: string) => string | undefined; recent?: string }) {
+// The filter lives in the page's URL, and so does the tab where views adds some.
+export function UsageView({ path, groups, filter, onFilter, drill, names, views }: { path: string; groups: Grouping[]; filter: UsageFilter; onFilter: (f: UsageFilter) => void; drill?: boolean; names?: (kind: Drill, id: string) => string | undefined; views?: Views }) {
   const { t } = useTranslation();
   const from = filter.from ?? utcDay(29);
   const to = filter.to ?? utcDay(0);
@@ -73,6 +81,7 @@ export function UsageView({ path, groups, filter, onFilter, drill, names, recent
   const by = isDrill(by0) && scope[by0] ? "model" : by0;
   const range = { from, to: dayAfter(to), ...scope };
   const split = by !== "day";
+  const view = views ? (filter.view ?? "breakdown") : "breakdown";
   const summary = useQuery({ queryKey: qk.usage(path, { ...range, by }), queryFn: () => api.get<Summary>(path, { ...range, by }) });
   const daily = useQuery({ queryKey: qk.usage(path, { ...range, by: "day", split: split ? by : "" }), queryFn: () => api.get<Summary>(path, { ...range, by: "day", split: split ? by : undefined }) });
   const rows = summary.data?.rows ?? [];
@@ -159,17 +168,52 @@ export function UsageView({ path, groups, filter, onFilter, drill, names, recent
     );
   const groupItems: Option[] = groups.filter((g) => !scope[g]).map((g) => ({ value: g, label: t(`usage.by.${g}`) }));
 
+  const breakdown = (
+    <>
+      <Section
+        title={split ? t("usage.perDayBy", { by: byLabel.toLocaleLowerCase() }) : t("usage.perDay")}
+        action={
+<Segmented label={t("usage.measureLabel")} value={measure} onChange={setMeasure} items={(Object.keys(measures) as Measure[]).map((k) => ({ value: k, label: t(`usage.measure.${k}`) }))} />
+        }
+      >
+        <TimeChart data={stack.data} series={stack.series} kind="bar" loading={daily.isPending} format={m.format} height={chartHeight} empty={t("usage.noRequests")} />
+      </Section>
+      <Section title={t("usage.tokensPerDay")}>
+        <TimeChart
+          data={[...tokenDays.values()]}
+          kind="area"
+          stacked
+          loading={daily.isPending}
+          series={[
+            { key: "input", label: t("usage.input"), color: color(0) },
+            { key: "cacheRead", label: t("usage.cacheRead"), color: color(1) },
+            { key: "cacheWrite", label: t("usage.cacheWrite"), color: color(2) },
+            { key: "output", label: t("usage.output"), color: color(3) },
+          ]}
+          format={(v) => count(v)}
+          height={chartHeight}
+          empty={t("usage.noTokens")}
+        />
+      </Section>
+      <Card className="py-0">
+        <DataTable key={by} columns={tableColumns} data={rows} rowId={(r) => r.group} loading={summary.isPending} search={t("common.search")} sorting={[{ id: "requests", desc: true }]} toolbar={<Button size="sm" variant="quiet" className="ml-auto" onClick={exportCSV}><Download />{t("common.export")}</Button>} empty={t("usage.noRequests")} />
+      </Card>
+    </>
+  );
+
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end gap-3">
         <Field className="w-auto">
           <FieldLabel>{t("usage.range")}</FieldLabel>
           <DateRangePicker label={t("usage.range")} from={from} to={to} last={utcDay(0)} onChange={(f, l) => onFilter({ ...filter, from: f, to: l })} />
         </Field>
-        <Field className="w-44">
-          <FieldLabel htmlFor="usage-by">{t("usage.groupBy")}</FieldLabel>
-          <SelectDropdown id="usage-by" items={groupItems} value={by} onChange={(v) => onFilter({ ...filter, by: v })} />
-        </Field>
+        {view === "breakdown" && (
+          <Field className="w-44">
+            <FieldLabel htmlFor="usage-by">{t("usage.groupBy")}</FieldLabel>
+            <SelectDropdown id="usage-by" items={groupItems} value={by} onChange={(v) => onFilter({ ...filter, by: v })} />
+          </Field>
+        )}
         {Object.keys(scope).length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             {(Object.keys(scope) as Drill[]).map((d) => (
@@ -206,40 +250,20 @@ export function UsageView({ path, groups, filter, onFilter, drill, names, recent
         />
         <Figure icon={TriangleAlert} loading={summary.isPending} label={t("usage.failed")} value={count(errors)} tone={errors / Math.max(1, summary.data?.total_requests ?? 0) >= 0.05 ? "alert" : undefined} sub={t("usage.failedShare", { share: percent(errors, summary.data?.total_requests ?? 0) })} />
       </Figures>
-      <Section
-        title={split ? t("usage.perDayBy", { by: byLabel.toLocaleLowerCase() }) : t("usage.perDay")}
-        action={
-<Segmented label={t("usage.measureLabel")} value={measure} onChange={setMeasure} items={(Object.keys(measures) as Measure[]).map((k) => ({ value: k, label: t(`usage.measure.${k}`) }))} />
-        }
-      >
-        <TimeChart data={stack.data} series={stack.series} kind="bar" loading={daily.isPending} format={m.format} height={chartHeight} empty={t("usage.noRequests")} />
-      </Section>
-      <Section title={t("usage.tokensPerDay")}>
-        <TimeChart
-          data={[...tokenDays.values()]}
-          kind="area"
-          stacked
-          loading={daily.isPending}
-          series={[
-            { key: "input", label: t("usage.input"), color: color(0) },
-            { key: "cacheRead", label: t("usage.cacheRead"), color: color(1) },
-            { key: "cacheWrite", label: t("usage.cacheWrite"), color: color(2) },
-            { key: "output", label: t("usage.output"), color: color(3) },
-          ]}
-          format={(v) => count(v)}
-          height={chartHeight}
-          empty={t("usage.noTokens")}
-        />
-      </Section>
-      {recent && (
-        <div className="paired grid gap-6 lg:grid-cols-2">
-          <Latency path={recent} scope={sampleScope} />
-          <Failures path={recent} scope={sampleScope} />
-        </div>
+      {views ? (
+        <Tabs value={view} onValueChange={(v) => onFilter({ ...filter, view: v === "breakdown" ? undefined : (v as UsageFilter["view"]) })}>
+          <TabsList>
+            <TabsTrigger value="breakdown">{t("usage.views.breakdown")}</TabsTrigger>
+            <TabsTrigger value="trends">{t("usage.views.trends")}</TabsTrigger>
+            <TabsTrigger value="requests">{t("usage.views.requests")}</TabsTrigger>
+          </TabsList>
+          <TabsContent value="breakdown" className="mt-3 flex flex-col gap-5">{breakdown}</TabsContent>
+          <TabsContent value="trends" className="mt-3 flex flex-col gap-5">{views.trends({ from, to, scope })}</TabsContent>
+          <TabsContent value="requests" className="mt-3 flex flex-col gap-5">{views.requests({ scope: sampleScope })}</TabsContent>
+        </Tabs>
+      ) : (
+        breakdown
       )}
-      <Card className="py-0">
-        <DataTable key={by} columns={tableColumns} data={rows} rowId={(r) => r.group} loading={summary.isPending} search={t("common.search")} sorting={[{ id: "requests", desc: true }]} toolbar={<Button size="sm" variant="quiet" className="ml-auto" onClick={exportCSV}><Download />{t("common.export")}</Button>} empty={t("usage.noRequests")} />
-      </Card>
     </div>
   );
 }

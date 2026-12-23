@@ -1,0 +1,258 @@
+/*
+ * Builds the console and opens it on the made-up data of look/, under the
+ * policy it is served with: every page in both languages and schemes, at three
+ * widths, through axe; its other states; what the overview says while a block
+ * of it is slow or cannot be read; and a walk by the keyboard.
+ *
+ *   pnpm exec playwright install chromium && pnpm test:browser
+ */
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, describe, test } from "node:test";
+import { type Browser, type BrowserContextOptions, chromium, type Page } from "playwright";
+import { build, preview, type PreviewServer } from "vite";
+
+const axe = await readFile(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
+const pages = ["", "usage", "usage?by=member", "usage?view=trends", "usage?view=requests", "providers", "providers/anthropic", "providers/llama-in-the-cellar", "accounts", "proxies", "routes", "routes/sonnet", "models", "models?tab=yours", "models/claude-sonnet-5-6", "members", "keys", "applications", "applications/app-reader", "budgets", "capacity", "safety", "mcp", "alerts", "audit", "me", "nowhere"];
+const looks = [
+  { locale: "en-US", colorScheme: "light", viewport: { width: 1440, height: 900 } },
+  { locale: "zh-CN", colorScheme: "light", viewport: { width: 1024, height: 768 } },
+  { locale: "zh-CN", colorScheme: "dark", viewport: { width: 390, height: 844 } },
+  { locale: "en-US", colorScheme: "dark", viewport: { width: 1440, height: 900 } },
+] satisfies BrowserContextOptions[];
+
+let browser: Browser;
+let server: PreviewServer;
+let base: string;
+let dist: string;
+before(async () => {
+  const configFile = path.join(import.meta.dirname, "../look/vite.config.ts");
+  dist = await mkdtemp(path.join(tmpdir(), "weir-look-"));
+  const options = { configFile, logLevel: "error", build: { outDir: dist, emptyOutDir: true, reportCompressedSize: false } } as const;
+  await build(options);
+  [browser, server] = await Promise.all([chromium.launch(), preview({ ...options, preview: { port: 0 } })]);
+  base = `http://127.0.0.1:${(server.httpServer.address() as { port: number }).port}`;
+});
+after(async () => {
+  await browser.close();
+  await server.close();
+  await rm(dist, { recursive: true });
+});
+
+// open is a new browser at a page of the console, signed in with a key, or at
+// ward where ward says so, with what went wrong.
+async function open(address: string, look: BrowserContextOptions = {}, state = "") {
+  const context = await browser.newContext({ locale: "en-US", reducedMotion: "reduce", ...look });
+  if (state) await context.addCookies([{ name: "look", value: state, url: base }]);
+  const page = await context.newPage();
+  const problems: string[] = [];
+  page.on("console", (m) => m.type() === "error" && !/status of [45]/.test(m.text()) && problems.push(m.text()));
+  page.on("pageerror", (e) => problems.push(e.message));
+  if (address !== "sign-in")
+    await page.addInitScript((atWard) => {
+      sessionStorage.setItem("weir.token", atWard ? "@ward" : "look");
+      if (atWard) sessionStorage.setItem("weir.ward", JSON.stringify({ access_token: "look", id_token: "a.b.c", expires_at: Date.now() + 8e7, issuer: location.origin, client_id: "look" }));
+    }, state === "denied" || state === "member");
+  await page.goto(`${base}/#/${address}`);
+  // The heading of the page itself: what stands in for it while it loads is a status.
+  await page.locator(state === "slow" ? "[data-slot=sidebar-wrapper] h1" : "h1:not([role=status] *)").first().waitFor({ state: "attached" });
+  return { page, problems, close: () => context.close() };
+}
+
+async function audit(page: Page): Promise<string[]> {
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity));
+  // Through the debugger, as the page's policy lets no other script in.
+  await page.evaluate(axe);
+  return page.evaluate(async () => {
+    // @ts-expect-error axe is a global of the script above.
+    const { violations } = await axe.run(document, {
+      runOnly: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa", "best-practice"],
+      // Without a skip link, axe takes a page below the fold of the sidebar,
+      // whose address is in the hash, for one.
+      rules: { "target-size": { enabled: false }, "skip-link": { enabled: false }, region: { enabled: !document.querySelector("[role=menu],[role=listbox],[data-sonner-toast]") } },
+    });
+    return violations.flatMap((v: { id: string; nodes: { target: string[]; failureSummary: string }[] }) => v.nodes.map((n) => `${v.id} ${n.target}: ${n.failureSummary.split("\n")[1]}`));
+  });
+}
+
+async function sound({ page, problems }: { page: Page; problems: string[] }) {
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing runs off the side");
+  assert.equal(await page.locator("h1").count(), 1, "one h1");
+  assert.deepEqual(await audit(page), []);
+  assert.deepEqual(problems, []);
+}
+
+describe("every page", { concurrency: 2 }, () => {
+  for (const look of looks) {
+    describe(`${look.locale} ${look.colorScheme} ${look.viewport.width}`, { concurrency: 3 }, () => {
+      for (const address of [...pages, "sign-in"]) {
+        test(`/${address}`, async () => {
+          const opened = await open(address, look);
+          await opened.page.waitForLoadState("networkidle");
+          await sound(opened);
+          await opened.close();
+        });
+      }
+      for (const state of ["empty", "error", "slow", "partial", "member", "denied"]) {
+        test(`when the API is ${state}`, async () => {
+          for (const address of state === "denied" || state === "partial" ? [""] : state === "member" ? ["me"] : ["", "usage", "usage?view=trends", "usage?view=requests", "providers/anthropic", "routes/sonnet"]) {
+            const opened = await open(address, look, state);
+            if (state === "partial") await opened.page.getByText("sonnet").first().waitFor();
+            else if (state !== "slow") await opened.page.waitForLoadState("networkidle");
+            await sound(opened);
+            await opened.close();
+          }
+        });
+      }
+    });
+  }
+});
+
+const todos = (page: Page) => page.getByRole("region", { name: "To do" });
+
+describe("what the overview says", { concurrency: 3 }, () => {
+  test("its figures are those of the usage page, and what needs doing leads to where it is done", async () => {
+    const { page, close } = await open("");
+    await todos(page).getByRole("button", { name: "Show all 7" }).click();
+    assert.deepEqual(await todos(page).locator("li p.font-medium").allInnerTexts(), ["route cellar-llama", "anthropic / spare is off", "llama-in-the-cellar is off", "Budget of Tomás Ortega: 101% spent", "Budget of Reading room: 93% spent", "zhipu / coding-plan: 88% of the allowance used", "anthropic / main: allowance not read"]);
+    assert.deepEqual(await todos(page).getByRole("link").evaluateAll((links) => links.map((a) => a.getAttribute("href"))), ["/#/providers/anthropic", "/#/providers/llama-in-the-cellar", "/#/budgets", "/#/budgets", "/#/providers/zhipu", "/#/providers/anthropic"]);
+    const figures = await page.locator("dl").first().innerText();
+    await page.getByRole("link", { name: "Usage by route" }).click();
+    await page.getByRole("tab", { name: "Breakdown" }).waitFor();
+    const requests = await page.getByText(/^[\d,]{4,}$/).first().innerText();
+    assert.ok(figures.includes(requests), `${requests} is in ${figures}`);
+    await close();
+  });
+
+  test("a block that is slow or cannot be read leaves the others standing", async () => {
+    const { page, close } = await open("", {}, "partial");
+    await page.getByText("Still reading: provider allowances").waitFor();
+    await todos(page).getByText("llama-in-the-cellar is off", { exact: true }).waitFor();
+    await page.getByRole("group", { name: /requests from/ }).waitFor();
+    await page.getByRole("region", { name: "Busiest routes" }).getByText("the database did not answer").waitFor();
+    assert.match(await page.locator("dl").first().innerText(), /Requests/);
+    await close();
+  });
+
+  test("what cannot be read can be asked for again", async () => {
+    const { page, close } = await open("", {}, "error");
+    for (const name of ["service status", "Providers", "Budgets", "provider allowances"]) await todos(page).getByRole("button", { name: `Try again: ${name}` }).waitFor();
+    assert.equal(await page.getByText("Nothing needs doing").count(), 0);
+    await close();
+  });
+
+  test("a gateway with nothing to do says so", async () => {
+    const { page, close } = await open("", {}, "empty");
+    await page.getByText("Nothing needs doing").waitFor();
+    await page.getByRole("region", { name: "Get started with weir" }).waitFor();
+    await close();
+  });
+});
+
+test("the charts that left the overview are on the usage page", async () => {
+  const { page, close } = await open("usage?view=trends");
+  for (const name of ["Requests per day", "Cost per day", "Duration", "Duration, 95th percentile", "Cost breakdown", "Cache hit rate"]) await page.getByRole("region", { name, exact: true }).waitFor();
+  await page.getByRole("tab", { name: "Latest requests" }).click();
+  await page.waitForURL(/view=requests/);
+  for (const name of ["Latency distribution", "Why requests failed", "When requests come", "Recent requests"]) await page.getByRole("region", { name, exact: true }).waitFor();
+  await close();
+});
+
+test("a member's own page has no tabs and asks nothing of the admin API", async () => {
+  const context = await browser.newContext({ locale: "en-US" });
+  await context.addCookies([{ name: "look", value: "member", url: base }]);
+  const page = await context.newPage();
+  const asked: string[] = [];
+  page.on("request", (r) => r.url().includes("/v1/admin/") && asked.push(r.url()));
+  await page.addInitScript(() => sessionStorage.setItem("weir.token", "look"));
+  await page.goto(`${base}/#/me`);
+  await page.getByRole("heading", { name: "Your usage" }).waitFor();
+  await page.waitForLoadState("networkidle");
+  assert.deepEqual(asked, []);
+  assert.equal(await page.getByRole("tab").count(), 0);
+  await context.close();
+});
+
+describe("by the keyboard", { concurrency: 3 }, () => {
+  test("a link in the busiest routes keeps the focus when new figures arrive", async () => {
+    const { page, close } = await open("");
+    const table = page.getByRole("region", { name: "Busiest routes" });
+    const link = table.getByRole("link", { name: "sonnet", exact: true });
+    await link.focus();
+    await page.waitForLoadState("networkidle");
+    await page.route(/usage\?.*split=day/, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { rows: { group: string; requests: number }[] };
+      for (const row of body.rows) row.requests += 1000;
+      await route.fulfill({ response, json: body });
+    });
+    const before = await table.getByRole("row", { name: /sonnet/ }).textContent();
+    // The figures are old after ten seconds, and read again on coming back.
+    await page.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() + 60_000;
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForFunction((old) => ![...document.querySelectorAll("tr")].some((r) => r.textContent === old), before);
+    assert.ok(await link.evaluate((e) => e === document.activeElement));
+    await close();
+  });
+
+  test("every control of the overview is reached in turn, and shows that it has the focus", async () => {
+    const { page, close } = await open("");
+    await page.getByRole("link", { name: "See budgets" }).first().waitFor();
+    await page.getByRole("link", { name: /^sonnet/ }).first().waitFor();
+    const reached: string[] = [];
+    for (let i = 0; i < 90; i++) {
+      await page.keyboard.press("Tab");
+      const at = await page.evaluate(() => {
+        const e = document.activeElement as HTMLElement;
+        if (!e || e === document.body) return null;
+        const s = getComputedStyle(e);
+        const seen = (s.outlineStyle !== "none" && s.outlineWidth !== "0px") || s.boxShadow.replace(/rgba\(0, 0, 0, 0\)[^,]*,?/g, "").trim() !== "" || !!e.closest("[class*=focus-within],[class*=has-]") || !!e.querySelector("rect.stroke-ring");
+        return { name: (e.getAttribute("aria-label") ?? e.textContent ?? "").trim() || e.tagName, seen };
+      });
+      if (!at) break;
+      assert.ok(at.seen, `${at.name} shows the focus`);
+      reached.push(at.name);
+    }
+    for (const name of ["Overview", "Usage", "See provider", "See budgets", "Show all 7", "Flow", "Usage by route", "Capacity"]) assert.ok(reached.includes(name), `${name} is reached, of ${reached}`);
+    await close();
+  });
+
+  test("the tabs of the usage page go by the arrows", async () => {
+    const { page, close } = await open("usage");
+    await page.getByRole("tab", { name: "Breakdown" }).focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await page.waitForURL(/view=trends/);
+    assert.equal(await page.getByRole("tab", { name: "Trends" }).getAttribute("aria-selected"), "true");
+    await close();
+  });
+
+  test("a dialog opens, is sound, and gives the focus back", async () => {
+    const { page, close } = await open("providers/anthropic");
+    const button = page.getByRole("button", { name: "Delete" });
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("alertdialog").waitFor();
+    assert.deepEqual(await audit(page), []);
+    await page.keyboard.press("Escape");
+    await page.getByRole("alertdialog").waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.textContent?.includes("Delete"));
+    await close();
+  });
+
+  test("the search opens, picks and closes", async () => {
+    const { page, close } = await open("");
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByRole("dialog").getByRole("combobox").fill("Budgets");
+    await page.getByRole("option", { name: /Budgets/ }).first().waitFor();
+    await page.keyboard.press("Enter");
+    await page.waitForURL(/budgets$/);
+    await close();
+  });
+});

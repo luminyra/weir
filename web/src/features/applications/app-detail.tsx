@@ -1,5 +1,4 @@
-import { ErrorAlert } from "@luminyra/console/error-alert";
-import { IdTicket, IdTicketSkeleton } from "@luminyra/console/id-ticket";
+import { DetailError, DetailHeader, DetailHeaderSkeleton } from "@luminyra/console/detail-header";
 import { initials } from "@luminyra/console/lib/avatar";
 import { RowMenu } from "@luminyra/console/row-menu";
 import { Figure, Figures, Section } from "@luminyra/console/section";
@@ -46,8 +45,8 @@ export function AppDetail() {
   const toggle = useMutation({ mutationFn: (disabled: boolean) => api.patch(`/weir/v1/admin/apps/${enc(id)}`, { disabled }) });
   const a = apps.data?.find((x) => x.id === id);
   const tint = useAppTint(id);
-  if (apps.isPending) return <IdTicketSkeleton />;
-  if (!a) return <ErrorAlert error={t("applications.notFound")} />;
+  if (apps.isPending) return <DetailHeaderSkeleton />;
+  if (!a) return <DetailError name={t("common.application")} error={apps.error ?? t("applications.notFound")} />;
 
   const providerNames = new Map((providers.data ?? []).map((p) => [p.id, p.name]));
   const grantedProviders = (a.allowed_providers ?? ["*"]).includes("*") ? [t("applications.all")] : (a.allowed_providers ?? []).map((p) => providerNames.get(p) ?? p);
@@ -60,9 +59,9 @@ export function AppDetail() {
 
   return (
     <>
-      <IdTicket
+      <DetailHeader
         name={a.name}
-        mark={<span className="text-5xl font-semibold">{initials(a.name)}</span>}
+        mark={initials(a.name)}
         tint={tint}
         status={a.disabled && <Badge variant="destructive">{t("members.disabled")}</Badge>}
         description={!a.disabled && t("applications.detailNote", { count: own.length })}
@@ -103,12 +102,12 @@ export function AppDetail() {
           </>
         }
       />
-      <Figures columns={3} className="mb-6">
+      <Figures columns={3} className="mb-5">
         <Figure icon={Activity} loading={daily.isPending} label={t("common.requests")} value={count(total)} sub={t("range.last", { count: span })} />
         <Figure icon={CircleDollarSign} loading={daily.isPending} label={t("common.cost")} value={money(daily.data?.total_cost ?? "0")} />
         <Figure icon={TriangleAlert} loading={daily.isPending} label={t("traffic.failed")} value={percent(errors, total)} tone={total > 0 && errors / total >= 0.05 ? "alert" : undefined} />
       </Figures>
-      <div className="grid gap-6 lg:grid-cols-12">
+      <div className="grid gap-5 lg:grid-cols-12">
         <Section className="lg:col-span-7" title={t("overview.requestsPerDay")}>
           <TimeChart data={series} loading={daily.isPending} kind="bar" series={[{ key: "requests", label: t("common.requests"), color: "var(--flow)" }]} format={(v) => count(v)} height={chartHeight} empty={t("overview.noRequests")} />
         </Section>
@@ -117,11 +116,11 @@ export function AppDetail() {
         </Section>
         <Section className="lg:col-span-12" flush title={t("nav.pages.keys")} action={<Button size="sm" variant="outline" nativeButton={false} render={<Link to="/keys" search={{ create: 1 }} />}><KeyRound />{t("keys.create")}</Button>}>
           {own.length === 0 ? (
-            <p className="px-6 pb-6 text-sm text-muted-foreground">{t("applications.noKeys")}</p>
+            <p className="px-4 py-4 text-sm sm:px-5 text-muted-foreground">{t("applications.noKeys")}</p>
           ) : (
-            <ul className="divide-y border-t">
+            <ul className="divide-y">
               {own.map((k) => (
-                <li key={k.id} className="flex items-center justify-between gap-3 px-6 py-3 text-sm">
+                <li key={k.id} className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5 text-sm">
                   <span className="flex items-center gap-2">
                     <span className="font-medium">{k.name || k.id}</span>
                     {k.disabled && <Badge variant="destructive">{t("keys.disabled")}</Badge>}

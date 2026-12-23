@@ -46,3 +46,14 @@ export function byGroup(rows: UsageRow[]): Map<string, UsageRow[]> {
   for (const r of rows) out.set(r.group, [...(out.get(r.group) ?? []), r]);
   return out;
 }
+
+// unusual is the cost above which a day costs unusually much: two standard
+// deviations over the mean of the days that cost anything. Under seven of
+// them there is no telling.
+export function unusual(values: number[]): number {
+  const priced = values.filter((v) => v > 0);
+  if (priced.length < 7) return Infinity;
+  const mean = priced.reduce((a, b) => a + b, 0) / priced.length;
+  const sd = Math.sqrt(priced.reduce((a, b) => a + (b - mean) ** 2, 0) / priced.length);
+  return mean + 2 * sd;
+}

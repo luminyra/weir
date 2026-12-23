@@ -1,7 +1,7 @@
 import { tintAt, tintOf } from "@luminyra/console/lib/avatar";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
-import { type Alert, type Application, api, type Budget, enc, type Key, listAll, type MCPServer, type Member, type Model, type Preset, type PresetModel, type Project, type Provider, type Proxy, type Route, type SafetyPolicy, type Status, type Summary, type TargetStatus, type UsageRecord } from "@/lib/api";
+import { type Alert, type Application, api, type Budget, enc, type Key, listAll, type MCPServer, type Member, type Model, type Preset, type PresetModel, type Project, type Provider, type Proxy, type Quota, type Route, type SafetyPolicy, type Status, type Summary, type TargetStatus, type UsageRecord } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
 // The lists several pages share, read whole and cached under one key each
@@ -71,6 +71,13 @@ export function useAppTint(id: string): string {
 export const mcpServersQuery = queryOptions({
   queryKey: qk.mcpServers(),
   queryFn: () => listAll<MCPServer>("/weir/v1/admin/mcp-servers", "servers"),
+});
+
+// quotasQuery is what the providers' accounts have left, which weir asks them
+// for and may take a while over.
+export const quotasQuery = queryOptions({
+  queryKey: qk.quota(),
+  queryFn: () => api.get<{ quotas?: Quota[] }>("/weir/v1/admin/quota").then((r) => r.quotas ?? []),
 });
 
 export const statusQuery = queryOptions({

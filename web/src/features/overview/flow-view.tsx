@@ -1,8 +1,8 @@
+import { FadeIn } from "@luminyra/console/motion";
 import { Button } from "@luminyra/console/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@luminyra/console/ui/table";
 import { useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
-import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -11,7 +11,6 @@ import { count, percent } from "@/lib/format";
 
 const nodeWidth = 8;
 const gap = 16;
-const ease = [0.22, 1, 0.36, 1] as const;
 
 // useWidth follows an element's width.
 function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
@@ -32,11 +31,11 @@ const isFailing = (x: { requests: number; errors: number }) => failingShare(x) >
 // FlowView draws where the range's requests went: from applications
 // through routes to the providers that served them, each band as wide as
 // its traffic. Bands where at least 5% failed, providers that are off and
-// requests no provider served are drawn in the alert color. Below 640
+// requests no provider served are drawn in the alert color. Below 560
 // pixels, or when asked, it is a table.
 export function FlowView({ flow, view }: { flow: Flow; view: "flow" | "table" }) {
   const [ref, width] = useWidth<HTMLDivElement>();
-  const narrow = width > 0 && width < 640;
+  const narrow = width > 0 && width < 560;
   return (
     <div ref={ref} className="min-h-40">
       {width > 0 && (view === "table" || narrow ? <FlowTable flow={flow} /> : <FlowChart flow={flow} width={width} />)}
@@ -47,7 +46,6 @@ export function FlowView({ flow, view }: { flow: Flow; view: "flow" | "table" })
 function FlowChart({ flow, width }: { flow: Flow; width: number }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const still = useReducedMotion() ?? false;
   const titleId = useId();
   const [active, setActive] = useState<string | null>(null);
   const [tip, setTip] = useState<{ x: number; y: number; link: FlowLink } | null>(null);
@@ -70,7 +68,7 @@ function FlowChart({ flow, width }: { flow: Flow; width: number }) {
   const providers = f.nodes.filter((n) => n.column === 2).length;
 
   return (
-    <div className="relative">
+    <FadeIn className="relative">
       <svg width={width} height={height + top} role="group" aria-labelledby={titleId} className="block overflow-visible">
         <title id={titleId}>{t("overview.flow.summary", { requests: count(f.total), apps, routes, providers })}</title>
         {headings.map((h, c) => (
@@ -80,21 +78,20 @@ function FlowChart({ flow, width }: { flow: Flow; width: number }) {
         ))}
         <g transform={`translate(0 ${top})`}>
           <g fill="none">
-            {f.links.map((l, i) => {
+            {f.links.map((l) => {
               const x0 = xs[l.source.column] + nodeWidth;
               const x1 = xs[l.target.column];
               const mid = (x0 + x1) / 2;
               const bad = isFailing(l) || l.target.state === "unserved" || l.target.state === "off";
               const lit = touches(l);
               return (
-                <motion.path
+                <path
                   key={l.id}
                   d={`M${x0},${l.sy}C${mid},${l.sy} ${mid},${l.ty} ${x1},${l.ty}`}
                   stroke={bad ? "var(--destructive)" : "var(--flow)"}
                   strokeWidth={l.width}
-                  initial={still ? false : { pathLength: 0, opacity: 0 }}
-                  animate={{ pathLength: 1, opacity: active === null ? (bad ? 0.5 : 0.28) : lit ? (bad ? 0.75 : 0.55) : 0.08 }}
-                  transition={{ pathLength: { duration: 0.7, ease, delay: l.source.column * 0.35 + i * 0.01 }, opacity: { duration: active === null && !tip ? 0.6 : 0.15 } }}
+                  className="transition-opacity duration-150"
+                  opacity={active === null ? (bad ? 0.5 : 0.28) : lit ? (bad ? 0.75 : 0.55) : 0.08}
                   onPointerMove={(e) => {
                     const box = (e.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect();
                     setTip({ x: e.clientX - box.left, y: e.clientY - box.top, link: l });
@@ -124,17 +121,13 @@ function FlowChart({ flow, width }: { flow: Flow; width: number }) {
                 onClick={() => open(n)}
                 onKeyDown={(e) => e.key === "Enter" && open(n)}
               >
-                <motion.rect
+                <rect
                   x={x}
                   y={n.y}
                   width={nodeWidth}
                   height={n.height}
                   rx={2}
                   className={cn(off ? "fill-destructive" : n.state === "partial" ? "fill-warning" : "fill-foreground", active === n.id && "stroke-ring stroke-2")}
-                  initial={still ? false : { scaleY: 0 }}
-                  animate={{ scaleY: 1 }}
-                  transition={{ duration: 0.4, ease, delay: n.column * 0.35 }}
-                  style={{ transformOrigin: `${x}px ${n.y + n.height / 2}px` }}
                 />
                 <text x={tx} y={n.y + n.height / 2} dy="0.35em" textAnchor={anchor} className={cn("[paint-order:stroke] fill-foreground stroke-card text-[13px] [stroke-linejoin:round]", n.column === 1 ? "stroke-[7px]" : "stroke-[4px]")}>
                   <tspan className={cn(n.key === other && "fill-muted-foreground", active === n.id && "font-semibold")}>{truncate(n.label, n.column === 1 ? (width >= 960 ? 18 : 14) : width >= 960 ? 22 : 16)}</tspan>
@@ -153,7 +146,7 @@ function FlowChart({ flow, width }: { flow: Flow; width: number }) {
         </g>
       </svg>
       {tip && (
-        <div className="pointer-events-none absolute z-10 min-w-48 rounded-md border bg-popover px-3 py-2 text-xs shadow-md" style={{ left: Math.min(tip.x + 12, width - 220), top: tip.y + 12 }}>
+        <div className="pointer-events-none absolute z-10 min-w-48 rounded-lg border bg-popover px-3 py-2 text-xs shadow-md" style={{ left: Math.min(tip.x + 12, width - 220), top: tip.y + 12 }}>
           <p className="font-medium">
             {tip.link.source.label} → {tip.link.target.label}
           </p>
@@ -167,7 +160,7 @@ function FlowChart({ flow, width }: { flow: Flow; width: number }) {
           </p>
         </div>
       )}
-    </div>
+    </FadeIn>
   );
 }
 
@@ -193,7 +186,7 @@ function FlowTable({ flow }: { flow: Flow }) {
     [t("overview.flow.routesToProviders"), flow.links.filter((l) => l.source.column === 1)],
   ];
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-5">
       {sections.map(([title, links]) => (
         <section key={title} aria-label={title}>
           <h3 className="mb-1 text-xs font-medium text-muted-foreground">{title}</h3>

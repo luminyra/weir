@@ -1,6 +1,5 @@
 import { EmptyState } from "@luminyra/console/empty-state";
-import { ease } from "@luminyra/console/motion";
-import { motion } from "motion/react";
+import { FadeIn } from "@luminyra/console/motion";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -25,8 +24,9 @@ export function BarList({ items, format, empty }: { items: Share[]; format: (v: 
     );
   }
   return (
+    <FadeIn>
     <ul className="flex flex-col gap-3">
-      {items.map((i, n) => (
+      {items.map((i) => (
         <li key={i.key} className="flex flex-col gap-1.5">
           <div className="flex items-baseline justify-between gap-3 text-sm">
             <span className="flex min-w-0 items-center gap-2">
@@ -39,10 +39,11 @@ export function BarList({ items, format, empty }: { items: Share[]; format: (v: 
             </span>
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-            <motion.div className="h-full rounded-full bg-(--bar)" style={{ "--bar": i.color ?? "var(--chart-quiet)" } as React.CSSProperties} initial={{ width: 0 }} animate={{ width: `${(i.value / max) * 100}%` }} transition={{ duration: 0.5, ease, delay: n * 0.03 }} />
+            <div className="h-full w-(--share) rounded-full bg-(--bar)" style={{ "--bar": i.color ?? "var(--chart-quiet)", "--share": `${(i.value / max) * 100}%` } as React.CSSProperties} />
           </div>
         </li>
       ))}
     </ul>
+    </FadeIn>
   );
 }

@@ -1,6 +1,6 @@
+import { Section } from "@luminyra/console/section";
 import { Badge } from "@luminyra/console/ui/badge";
 import { Button } from "@luminyra/console/ui/button";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@luminyra/console/ui/card";
 import { Spinner } from "@luminyra/console/ui/spinner";
 import { When } from "@luminyra/console/when";
 import { useMutation } from "@tanstack/react-query";
@@ -18,17 +18,11 @@ export function Quotas({ name, path, quotas }: { name: string; path: string; quo
   // Reading again changes no list but this provider's quotas.
   const refresh = useMutation({ meta: { invalidates: [["provider-quota", name]] }, mutationFn: () => api.post(`${path}/quota/refresh`) });
   return (
-    <Card size="sm">
-      <CardHeader>
-        <CardTitle>{t("providers.quotas")}</CardTitle>
-        <CardAction>
-          <Button size="sm" variant="ghost" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
+    <Section title={t("providers.quotas")}
+        action={<Button size="sm" variant="ghost" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
             {refresh.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
             {t("providers.readNow")}
-          </Button>
-        </CardAction>
-      </CardHeader>
-      <CardContent>
+          </Button>}>
         <ul className="flex flex-col gap-4">
           {quotas.map((q) => (
             <li key={q.credential_id ?? q.credential} className="flex flex-col gap-2">
@@ -37,7 +31,7 @@ export function Quotas({ name, path, quotas }: { name: string; path: string; quo
                   <span className="truncate font-medium">{q.credential}</span>
                   {q.plan && <Badge variant="outline">{t("providers.plan", { plan: q.plan })}</Badge>}
                 </span>
-                {q.error ? <Badge variant="destructive">{t("overview.readFailed")}</Badge> : q.exhausted ? <Badge variant="destructive">{t("common.spent")}</Badge> : <Badge variant="success">{t("providers.available")}</Badge>}
+                {q.error ? <Badge variant="destructive">{t("providers.readFailed")}</Badge> : q.exhausted ? <Badge variant="destructive">{t("common.spent")}</Badge> : <Badge variant="success">{t("providers.available")}</Badge>}
               </div>
               {q.error && <p className="line-clamp-3 text-xs break-words text-destructive">{q.error}</p>}
               {(q.windows ?? []).map((w) => (
@@ -66,7 +60,6 @@ export function Quotas({ name, path, quotas }: { name: string; path: string; quo
             </li>
           ))}
         </ul>
-      </CardContent>
-    </Card>
+      </Section>
   );
 }

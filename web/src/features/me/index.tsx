@@ -1,7 +1,7 @@
 import { ConfirmDialog } from "@luminyra/console/confirm-dialog";
 import { DataTable } from "@luminyra/console/data-table/data-table";
 import { ErrorAlert } from "@luminyra/console/error-alert";
-import { IdTicket } from "@luminyra/console/id-ticket";
+import { DetailHeader } from "@luminyra/console/detail-header";
 import { columns } from "@luminyra/console/lib/table";
 import { MemberAvatar } from "@luminyra/console/member-avatar";
 import { Section } from "@luminyra/console/section";
@@ -77,10 +77,10 @@ export function Me() {
   ]);
   return (
     <>
-      <IdTicket
+      <DetailHeader
         name={me.member.name}
         title={t("nav.pages.me")}
-        mark={<MemberAvatar name={me.member.name} src={me.member.avatar} size="lg" />}
+        avatar={<MemberAvatar name={me.member.name} src={me.member.avatar} className="size-12 text-lg" />}
         status={t("nav.pages.me")}
         label={t("profile.title")}
         facts={[
@@ -90,12 +90,12 @@ export function Me() {
           ...(me.key ? [[t("common.key"), me.key.name || <span key="key" className="font-mono text-xs">{me.key.id}</span>] as [string, ReactNode]] : []),
         ]}
       />
-      <ErrorAlert error={keys.error ?? budgets.error} className="mb-4" />
+      <ErrorAlert error={keys.error ?? budgets.error} className="mb-5" />
       <Profile />
-      <div className="h-6" />
+      <div className="h-5" />
       <Appearance />
-      <div className="h-6" />
-      <div className={(budgets.data?.length ?? 0) > 0 ? "grid gap-6 lg:grid-cols-12" : "grid"}>
+      <div className="h-5" />
+      <div className={(budgets.data?.length ?? 0) > 0 ? "grid gap-5 lg:grid-cols-12" : "grid"}>
         <Section flush className="lg:col-span-7" title={t("me.keys")} description={me.key ? t("me.keySession") : undefined} action={me.key ? undefined : <CreateKey onCreated={setSecret} />}>
           <DataTable columns={cols} rowId={(k) => k.id} data={keys.data} loading={keys.isPending} />
         </Section>
@@ -105,7 +105,7 @@ export function Me() {
           </Section>
         )}
       </div>
-      <div className="mt-8">
+      <div className="mt-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-4 px-1">
           <h2 className="text-xl font-semibold">{t("me.usage")}</h2>
           <RangeSelect />

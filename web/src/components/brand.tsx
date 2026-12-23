@@ -31,7 +31,7 @@ export function BrandMark({ brand, name, size = "sm", tile, className }: { brand
     </span>
   );
   if (!tile) return mark;
-  return <span className={cn("grid shrink-0 place-items-center bg-card shadow-soft ring-1 ring-border", src && dimInDark.has(brand!) && "dark:bg-white/90", "transition-transform duration-300 ease-out", tiles[size], className)}>{mark}</span>;
+  return <span className={cn("grid shrink-0 place-items-center bg-card ring-1 ring-border", src && dimInDark.has(brand!) && "dark:bg-white/90", tiles[size], className)}>{mark}</span>;
 }
 
 // PresetMark is the mark of a provider preset.

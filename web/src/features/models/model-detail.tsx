@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { IdTicket } from "@luminyra/console/id-ticket";
+import { DetailHeader } from "@luminyra/console/detail-header";
 import { Figure, Figures, Section } from "@luminyra/console/section";
 import { Badge } from "@luminyra/console/ui/badge";
 import { Button } from "@luminyra/console/ui/button";
@@ -71,9 +71,9 @@ export function ModelDetail() {
   const priced = !!used.data?.price?.rates && Object.keys(used.data.price.rates).length > 0;
   return (
     <>
-      <IdTicket
+      <DetailHeader
         name={name}
-        mark={<ModelMark model={name} size="xl" />}
+        mark={<ModelMark model={name} size="lg" />}
         description={used.isPending ? undefined : [used.data?.info?.name && used.data.info.name !== name ? used.data.info.name : "", mine ? t("models.ownPrice") : first ? t("models.fromPresets", { presets: builtIn.map((m) => m.preset).join(", ") }) : priced ? t("models.fromCatalog") : t("models.noPrice")].filter(Boolean).join(" · ")}
         actions={
           <Button variant={priced ? "outline" : "default"} onClick={edit}>
@@ -94,12 +94,12 @@ export function ModelDetail() {
           </>
         }
       />
-      <Figures columns={3} className="mb-6">
+      <Figures columns={3} className="mb-5">
         <Figure icon={Activity} loading={usage.isPending} label={t("common.requests")} value={count(requests)} sub={t("range.last", { count: span })} />
         <Figure icon={CircleDollarSign} loading={usage.isPending} label={t("common.cost")} value={money(cost)} />
         <Figure icon={Timer} loading={usage.isPending} label={t("overview.medianDuration")} value={p50 ? millis(p50) : "—"} />
       </Figures>
-      <div className="grid gap-6 lg:grid-cols-12">
+      <div className="grid gap-5 lg:grid-cols-12">
         <Section className="lg:col-span-12" title={t("overview.requestsPerDay")}>
           <TimeChart data={series} loading={usage.isPending} kind="bar" series={[{ key: "requests", label: t("common.requests"), color: "var(--flow)" }]} format={(v) => count(v)} height={chartHeight} empty={t("overview.noRequests")} />
         </Section>

@@ -62,7 +62,7 @@ const usageSearch = rangeSearch.extend({
 const usageRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "/usage",
-  validateSearch: usageSearch,
+  validateSearch: usageSearch.extend({ view: z.enum(["trends", "requests"]).optional().catch(undefined) }),
   component: lazyRouteComponent(() => import("@/features/usage"), "Usage"),
 });
 

@@ -182,7 +182,7 @@ export function Appearance() {
   ];
   return (
     <Section title={t("nav.appearance")} description={t("accent.description")}>
-      <div className="flex flex-col gap-6 md:flex-row md:items-end md:gap-12">
+      <div className="flex flex-col gap-5 md:flex-row md:items-end md:gap-12">
         <div className="flex flex-col gap-2">
           <span className="text-sm font-medium">{t("accent.scheme")}</span>
           <Segmented items={schemes} value={theme} label={t("accent.scheme")} onChange={(v) => setTheme(v)} />

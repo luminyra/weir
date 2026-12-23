@@ -17,8 +17,7 @@ import { useWindowName } from "@/features/budgets/limits";
 import { signsIn } from "@/features/providers/sign-in";
 import { api, type Credential, enc, type Provider, type Quota, type QuotaWindow } from "@/lib/api";
 import { amount, count, dayAfter, days, money, relative, utcDay } from "@/lib/format";
-import { providersQuery, usageQuery } from "@/lib/queries";
-import { qk } from "@/lib/query-keys";
+import { providersQuery, quotasQuery, usageQuery } from "@/lib/queries";
 import { fromOf } from "@/lib/range";
 
 // An Account is one credential of one provider: an API key, a relay's
@@ -54,7 +53,7 @@ export function Accounts() {
   const [span, setSpan] = useState<"7" | "30">("7");
   const [kind, setKind] = useState<"all" | "subscription" | "key">("all");
   const providers = useQuery(providersQuery);
-  const quotas = useQuery({ queryKey: qk.quota(), queryFn: () => api.get<{ quotas: Quota[] }>("/weir/v1/admin/quota").then((r) => r.quotas ?? []) });
+  const quotas = useQuery(quotasQuery);
   const from = fromOf(Number(span));
   const to = utcDay(0);
   const usage = useQuery(usageQuery({ from, to: dayAfter(to), by: "credential", split: "day" }));
@@ -144,7 +143,7 @@ export function Accounts() {
   return (
     <>
       <PageHeader title={t("nav.pages.accounts")} description={t("accounts.description")} actions={<Button variant="outline" disabled={quotas.isFetching} onClick={() => void Promise.allSettled([...new Set((quotas.data ?? []).map((q) => q.provider).filter(Boolean))].map((name) => api.post(`/weir/v1/admin/providers/${enc(name!)}/quota/refresh`))).then(() => quotas.refetch())}><RefreshCw className={quotas.isFetching ? "animate-spin" : undefined} />{t("accounts.readNow")}</Button>} />
-      <Figures className="mb-6">
+      <Figures className="mb-5">
         <Figure icon={KeyRound} loading={providers.isPending} label={t("accounts.count")} value={count(total)} sub={t("accounts.subscriptions", { count: subs })} />
         <Figure icon={Gauge} loading={quotas.isPending} label={t("accounts.running")} value={count(tight)} tone={tight > 0 ? "alert" : undefined} sub={t("accounts.runningNote")} />
         <Figure icon={CircleDollarSign} loading={usage.isPending} label={t("common.cost")} value={money(spend)} sub={t("accounts.inDays", { count: Number(span) })} />

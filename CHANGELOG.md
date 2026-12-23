@@ -8,7 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- The console's shell, tables, forms, dialogs and tickets come from `@luminyra/console`, the package Luminyra's consoles share, in place of its own copies. Pages, fields and permissions are the same.
+- The console has a new look, the one Luminyra's consoles share: white cards on a cool page, in light and dark, with blue for what is pressed, selected or linked. Its shell, tables, forms and dialogs come from `@luminyra/console`. The language and the scheme can also be picked on the sign-in page, and go to ward's and back.
+- The overview is shorter: requests, cost, failure rate and median duration in one line, now over the whole range; what needs doing, from problems of the service, providers and credentials that are off, and budgets and allowances running out, each with a link to where it is done; where the requests went; and the busiest routes. Each block is read by itself, so a slow or failed one, such as the providers' allowances, says so in its place and holds up none of the others.
+- The usage page has three tabs. **Breakdown** has usage by member, model and the rest, per day and as a table; **Trends** has the charts per day that were on the overview, now for a member, an application or a project too: requests and failures, cost, durations, cost by provider or model, and the cache; **Latest requests** has the distribution of durations, why requests failed, when they come, and the log.
+- Charts appear at once rather than drawing themselves in, and the quiet bars are darker in the light scheme.
 
 ### Fixed
 
@@ -16,6 +19,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In the user menu, the arrow keys reach the theme colors.
 - A detail page has its heading while it loads.
 - A quick second click on the button of a dialog or a form no longer sends it twice.
+- A chart of the usage page that could not be read says why, instead of that there were no requests, and one that is loading no longer says so either.
+- A provider, a route or an application that cannot be read has its heading and the reason.
+- `pnpm dev` serves the console again: it failed on the shared package's dependencies.
 
 ## [0.30.0] - 2026-12-23
 

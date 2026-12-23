@@ -2,23 +2,17 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@luminyra/theme";
-@import "@luminyra/theme/ticket.css";
+@import "@luminyra/theme/console.css";
 @import "@luminyra/console/styles.css";
 @import "@fontsource-variable/ibm-plex-sans/wdth.css";
 
 @source "./";
 
-/* weir's own colors, beside the shared ones: its blue, and a palette for its
-   charts. */
+/* The colors of weir's charts, the only ones of its own. */
 @layer theme {
   :root,
   .light,
   .dark {
-    --lm-brand: light-dark(#2b63f0, #3a6cf4);
-    --lm-brand-hover: light-dark(#1f54de, #2b63f0);
-    --lm-brand-ink: light-dark(#1f54de, #9dbcff);
-    --console-pass: light-dark(#2b63f0, #14214a);
-
     --flow: var(--lm-ok);
 
     /* Chart series, in a fixed order that passed the data-viz palette
@@ -33,12 +27,9 @@
     --chart-4: light-dark(#a8558f, #c375ab);
     --chart-5: light-dark(#5e8f22, #7fae3e);
     --chart-6: light-dark(#7a62c4, #9583e0);
-    --chart-other: light-dark(#8c96ad, #7c8bb0);
-    --chart-quiet: light-dark(#a9b7d3, #566a9b);
+    --chart-other: light-dark(#838da5, #7c8bb0);
+    --chart-quiet: light-dark(#8391b4, #566a9b);
     --chart-grid: var(--lm-sheet-line);
-  }
-  [data-swatch="blue"] {
-    --accent-fill: light-dark(#2b63f0, #3a6cf4);
   }
 }
 
