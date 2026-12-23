@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Dates and times follow the console's language when it is changed, without a reload; some stayed in English.
+
 ## [0.29.0] - 2026-12-23
 
 Released as `v0.29.0`.

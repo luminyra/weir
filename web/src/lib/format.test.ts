@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { compactMoney, count, dayAfter, days, fromDay, millis, money, percent, toDay, utcDay } from "./format.ts";
+import { compactMoney, count, dayAfter, days, formatIn, fromDay, millis, money, percent, relative, time, toDay, utcDay, when } from "./format.ts";
 
 test("money shows dollars, with more digits below one", () => {
   assert.equal(money("12.5"), "$12.50");
@@ -44,4 +44,16 @@ test("days lists every UTC day of a range", () => {
 test("picker days round-trip through local dates", () => {
   assert.equal(toDay(fromDay("2026-12-31")), "2026-12-31");
   assert.equal(fromDay("2026-01-05").getDate(), 5);
+});
+
+test("dates follow the console's language and keep the browser's region", () => {
+  const now = new Date("2026-03-20T12:00:00");
+  formatIn("zh", "en-US");
+  assert.match(when("2026-03-01T09:30:00", now), /3月1日/);
+  assert.match(relative("2026-03-20T11:58:00", now.getTime()), /分钟/);
+  assert.match(time("2026-03-01T09:30:00"), /^2026\/3\/1/);
+  formatIn("en", "en-GB");
+  assert.match(when("2026-03-01T09:30:00", now), /1 Mar/);
+  formatIn("en", "en-US");
+  assert.match(when("2026-03-01T09:30:00", now), /Mar 1/);
 });
