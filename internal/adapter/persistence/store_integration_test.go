@@ -249,7 +249,7 @@ func TestProvidersSealed(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sealed, headers string
-	if err := db.Pool().QueryRowContext(ctx, "SELECT token, headers FROM mcp_servers").Scan(&sealed, &headers); err != nil || strings.Contains(sealed+headers, "old") || strings.Contains(headers, "X-Team") {
+	if err := db.Pool().QueryRowContext(ctx, "SELECT token, headers FROM mcp_servers").Scan(&sealed, &headers); err != nil || strings.Contains(sealed, "t-old") || strings.Contains(headers, "h-old") || strings.Contains(headers, "X-Team") {
 		t.Errorf("MCP secrets stored as %q %q %v", sealed, headers, err)
 	}
 	next := make([]byte, 32)
