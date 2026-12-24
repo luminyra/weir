@@ -1,9 +1,9 @@
 package gateway
 
 import (
+	"bufio"
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -34,9 +34,9 @@ func halfway(breaks bool) func(http.ResponseWriter, *http.Request, []byte) {
 	}
 }
 
-// leave sends a request and goes away after the first bytes of the answer,
-// or after wait when there are none.
-func (e *env) leave(path, body string, wait time.Duration) {
+// leave sends a request and goes away once the answer has shown the text
+// until, or after wait when it does not.
+func (e *env) leave(path, body, until string, wait time.Duration) {
 	e.t.Helper()
 	ctx, cancel := context.WithCancel(e.t.Context())
 	defer cancel()
@@ -44,7 +44,8 @@ func (e *env) leave(path, body string, wait time.Duration) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, e.srv.URL+path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+e.key)
 	if resp, err := http.DefaultClient.Do(req); err == nil {
-		_, _ = io.ReadFull(resp.Body, make([]byte, 100))
+		for lines := bufio.NewScanner(resp.Body); lines.Scan() && !strings.Contains(lines.Text(), until); {
+		}
 		cancel()
 		_ = resp.Body.Close()
 	}
@@ -91,7 +92,11 @@ func TestInterruptedStreamsAreCharged(t *testing.T) {
 			e := openAIEnv(t, halfway(tt.breaks), func(o *Options) { o.Budget = tracker })
 			subject := spend.Subject(spend.SubjectKey, e.keyRec.ID)
 			e.setBudget(spend.Budget{Subject: subject, Limits: []spend.Limit{{Window: "month", Max: toll.Dollar}}})
-			e.leave(tt.path, tt.body, 5*time.Second)
+			if tt.breaks { // this client stays to the end
+				e.post(tt.path, tt.body)
+			} else {
+				e.leave(tt.path, tt.body, "word", 5*time.Second)
+			}
 			rec := e.recorded(1)
 			if rec.OutputTokens != 100 || rec.InputTokens == 0 || rec.CostStatus != usage.CostEstimated || rec.ErrorKind != tt.kind {
 				t.Fatalf("record %+v", rec)
@@ -123,7 +128,7 @@ func TestExactUsageWins(t *testing.T) {
 			`data: {"id":"c1","model":"up-model","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":70}}`)
 		<-r.Context().Done()
 	})
-	e.leave("/v1/chat/completions", fmt.Sprintf(chatStream, "chat"), 5*time.Second)
+	e.leave("/v1/chat/completions", fmt.Sprintf(chatStream, "chat"), `"completion_tokens"`, 5*time.Second)
 	if rec := e.recorded(1); rec.CostStatus != usage.CostExact || rec.OutputTokens != 70 || rec.InputTokens != 10 {
 		t.Errorf("usage before the client left %+v", rec)
 	}
@@ -140,7 +145,7 @@ func TestEstimatesWithoutUsage(t *testing.T) {
 		t.Errorf("no usage %+v", rec)
 	}
 	e = openAIEnv(t, func(_ http.ResponseWriter, r *http.Request, _ []byte) { <-r.Context().Done() })
-	e.leave("/v1/chat/completions", fmt.Sprintf(chatBody, "chat"), 200*time.Millisecond)
+	e.leave("/v1/chat/completions", fmt.Sprintf(chatBody, "chat"), "word", 200*time.Millisecond)
 	if rec := e.recorded(1); rec.CostStatus != usage.CostEstimated || rec.OutputTokens != 0 || rec.Cost == 0 || rec.Status != 499 {
 		t.Errorf("left before the answer %+v", rec)
 	}
