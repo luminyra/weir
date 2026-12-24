@@ -27,6 +27,11 @@ type Call struct {
 	Record  *usage.Record
 	Caller  *Principal
 	Budgets []budget.Budget
+	// Stored, when set, is called once the record is stored, or with why
+	// it could not be.
+	Stored func(error)
+	// ledger keeps the record of a call that Open opened.
+	ledger Ledger
 	// holds are the budget holds of the call, held in total: the first
 	// covers the first target, the others what a dearer one costs more.
 	holds []*budget.Hold
@@ -107,6 +112,7 @@ func (c *Call) Finish(ctx context.Context, now time.Time, sink Recorder, onSpend
 		case r.CostStatus == "":
 			r.CostStatus = usage.CostExact
 		}
+		c.record(ctx, sink)
 		if c.Reserved() {
 			bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
@@ -123,9 +129,6 @@ func (c *Call) Finish(ctx context.Context, now time.Time, sink Recorder, onSpend
 			if c.err == nil && r.Cost > 0 && onSpend != nil {
 				Background(ctx, 5*time.Second, func(ctx context.Context) { onSpend(ctx, c.Budgets) })
 			}
-		}
-		if sink != nil {
-			sink.Record(*r)
 		}
 	})
 	return c.event, c.err

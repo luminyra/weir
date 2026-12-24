@@ -21,6 +21,7 @@ type memorySink struct {
 	mu       sync.Mutex
 	batches  [][]Usage
 	touched  []string
+	closed   []string // the requests CloseUsage wrote
 	fail     int // fail this many inserts
 	touchErr error
 	refuse   map[string]string // the SQLSTATE a request ID is refused with
@@ -44,6 +45,13 @@ func (s *memorySink) InsertUsage(_ context.Context, records []Usage) error {
 		}
 	}
 	s.batches = append(s.batches, append([]Usage(nil), records...))
+	return nil
+}
+
+func (s *memorySink) CloseUsage(_ context.Context, record Usage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = append(s.closed, record.RequestID)
 	return nil
 }
 
@@ -225,6 +233,9 @@ func TestRefusedRecordStates(t *testing.T) {
 		left := w.write(t.Context(), []Usage{usageOf("a"), usageOf("a"), bad, usageOf("a")})
 		if len(left) != want.left || s.count() != want.wrote || w.dropped.Load() != int64(want.dropped) {
 			t.Errorf("%s: left %d, wrote %d, dropped %d", state, len(left), s.count(), w.dropped.Load())
+		}
+		if (len(s.closed) == 1) != (state == "23505") {
+			t.Errorf("%s: closed %v", state, s.closed)
 		}
 	}
 	// The database goes away while a refused batch is split.

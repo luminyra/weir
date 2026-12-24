@@ -71,6 +71,9 @@ type Options struct {
 	// Wire reaches the providers; it is required.
 	Wire     inference.Wire
 	Recorder Recorder
+	// Ledger stores the usage of applications that charge for it before
+	// their answers end.
+	Ledger   inference.Ledger
 	Disabler Disabler
 	// SaveQuota records, for every instance, the plan quota a linked
 	// credential's answers carry in their headers; nil keeps it here.

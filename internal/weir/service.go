@@ -96,7 +96,7 @@ func registerService(c *ioc.Container) {
 		}
 		g := cfg.Gateway
 		opts := gateway.Options{
-			Keys: st, Wire: wire, Recorder: c.Need[*persistence.UsageWriter](), Metrics: metrics,
+			Keys: st, Wire: wire, Recorder: c.Need[*persistence.UsageWriter](), Ledger: c.Need[*persistence.UsageLedger](), Metrics: metrics,
 			TracerProvider: ins.TracerProvider(), Logger: logger, Version: c.Need[Options]().Version,
 			MaxBodyBytes: g.MaxBodyBytes, MaxAttempts: g.MaxAttempts, DefaultMaxTokens: g.DefaultMaxTokens, MaxOutputTokens: g.MaxOutputTokens,
 			StreamIdleTimeout: g.StreamIdleTimeout, DefaultRPM: g.DefaultRPM, DefaultTPM: g.DefaultTPM, AutoCache: g.AutoCache, OverloadCooldown: g.OverloadCooldown, RateLimitCooldown: g.RateLimitCooldown,
@@ -180,6 +180,7 @@ func registerService(c *ioc.Container) {
 		// Before the servers, so that it stops after them and writes what
 		// they recorded while they drained.
 		lifecycle.Add(srv.Worker("usage", c.Need[*persistence.UsageWriter]().Run))
+		lifecycle.Add(srv.Worker("usage-ledger", c.Need[*persistence.UsageLedger]().Run))
 		if a.mcp != nil {
 			lifecycle.Add(srv.Worker("mcp-calls", c.Need[*persistence.CallWriter]().Run))
 		}

@@ -367,6 +367,13 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 			g.o.Logger.WarnContext(ctx, "request cannot be rewritten for a target", slog.String("target", cand.TargetID()), slog.Any("error", err))
 			continue
 		}
+		if err := x.call.Open(ctx, g.o.Ledger); err != nil {
+			release()
+			g.o.Logger.ErrorContext(ctx, "cannot store that a request is under way", slog.String("request_id", rec.RequestID), slog.Any("error", err))
+			rec.ErrorKind = inference.Unstored
+			rec.Status = g.fail(x.w, x.dialect, translate.KindOverloaded, http.StatusServiceUnavailable, unstored, time.Second)
+			return nil, errAnswered
+		}
 		s.ctx, s.at = g.startAttempt(attemptCtx, x.opName, cand, n, x.stream)
 		rewrote(s.at.span, rw)
 		if x.onAttempt != nil {

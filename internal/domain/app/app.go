@@ -26,11 +26,14 @@ type Application struct {
 	// SafetyPolicy is the content policy of the application's requests,
 	// by ID; nil for none.
 	SafetyPolicy *uuid.UUID `json:"safety_policy,omitempty"`
-	WardIssuer   string     `json:"ward_issuer,omitempty"`
-	WardAppID    string     `json:"ward_app_id,omitempty"`
-	Revision     int64      `json:"revision"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
+	// DurableUsage stores the usage of a request before the client gets
+	// the end of its answer, for an application that charges for it.
+	DurableUsage bool      `json:"durable_usage"`
+	WardIssuer   string    `json:"ward_issuer,omitempty"`
+	WardAppID    string    `json:"ward_app_id,omitempty"`
+	Revision     int64     `json:"revision"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 func (a Application) Validate() error {

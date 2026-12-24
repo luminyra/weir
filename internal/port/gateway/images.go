@@ -70,6 +70,8 @@ func (g *Gateway) image(edit bool) http.HandlerFunc {
 		defer end()
 		ctx, rec, d := r.Context(), call.Record, errorDialect
 		var metricRoute *routing.Route
+		w, cut := g.hold(w, d, call)
+		defer cut()
 		defer func() { g.finish(ctx, call, metricRoute) }()
 
 		var up *upload
