@@ -13,6 +13,7 @@ import (
 
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
+	"github.com/luminyra/weir/internal/domain/usage"
 	"github.com/luminyra/weir/internal/port/gateway/translate/websearch"
 )
 
@@ -487,7 +488,29 @@ func TestWebSearchLoopFailureIsCharged(t *testing.T) {
 			if rec.InputTokens != 100000 || rec.OutputTokens != 2000 || rec.WebSearchCalls != 1 || rec.Cost != turn || rec.ErrorKind == "" {
 				t.Errorf("record %+v", rec)
 			}
+			// What a broken call used is not known; a refused one used nothing.
+			want := usage.CostExact
+			if name == "garbled" || name == "lost" {
+				want = usage.CostEstimated
+			}
+			if rec.CostStatus != want {
+				t.Errorf("cost status %s, want %s", rec.CostStatus, want)
+			}
 		})
+	}
+
+	// A provider that counts nothing leaves the answer's tokens to weir.
+	silent := newFake(t, func(w http.ResponseWriter, _ *http.Request, body []byte) {
+		if !strings.Contains(string(body), `"role":"tool"`) {
+			writeBody(w, 200, strings.Replace(kimiCall, `,"usage":{"prompt_tokens":100000,"completion_tokens":2000}`, "", 1))
+			return
+		}
+		writeBody(w, 200, `{"id":"k2","model":"kimi","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"`+strings.Repeat("word ", 80)+`"}}]}`)
+	})
+	quiet := searchEnv(t, newProvider("kimi", "moonshot", map[string]string{"openai": silent.srv.URL + "/v1"}), "")
+	quiet.post("/v1/chat/completions", searchChat)
+	if rec := quiet.rec.last(t); rec.CostStatus != usage.CostEstimated || rec.OutputTokens != 100 || rec.InputTokens == 0 || rec.WebSearchCalls != 1 {
+		t.Errorf("no usage %+v", rec)
 	}
 
 	// Another target answers after the loop broke: both are charged.

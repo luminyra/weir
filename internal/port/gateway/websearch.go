@@ -344,7 +344,7 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 
 // loop completes the tool calls of Kimi's builtin search, or runs the
 // searches a model asks for, until the model answers.
-func (sr *searchRelay) loop(w http.ResponseWriter, a *lane.Attempt, s *attemptState) error {
+func (sr *searchRelay) loop(w http.ResponseWriter, a *lane.Attempt, s *attemptState) (failed error) {
 	data, err := s.readResponse(a.Response.Body)
 	if err != nil {
 		return err
@@ -360,8 +360,13 @@ func (sr *searchRelay) loop(w http.ResponseWriter, a *lane.Attempt, s *attemptSt
 	var ans *websearch.Answer
 	// The provider bills every call of the loop, also when a later fails.
 	defer func() {
-		s.usage = sess.Usage()
-		s.estimated = s.estimated || ans == nil && s.usage != (translate.Usage{})
+		u := sess.Usage()
+		if s.estimated {
+			u.Input, u.Output = max(u.Input, s.usage.Input), max(u.Output, s.usage.Output)
+		} else {
+			s.estimated = failed != nil && ans == nil && u != (translate.Usage{})
+		}
+		s.usage = u
 	}()
 	headers := a.Response.Header
 	for {

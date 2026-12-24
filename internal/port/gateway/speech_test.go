@@ -19,6 +19,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/upstream"
+	"github.com/luminyra/weir/internal/domain/usage"
 	"github.com/luminyra/weir/internal/port/gateway/audio"
 )
 
@@ -562,9 +563,10 @@ func TestTranscriptionUnmeasured(t *testing.T) {
 	up := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) { writeBody(w, 200, `{"text":"x"}`) })
 	e := newEnv(t, []upstream.Provider{newProvider("a", "openai", map[string]string{"openai": up.srv.URL + "/v1"})},
 		[]routing.Route{kindRoute("stt", routing.KindTranscription, target("a", "whisper-1", 0, 0))})
+	e.prices.SetModels([]routing.Model{{Name: "whisper-1", Price: whisperPrice()}})
 	// 9 kB that no container explains count as 16 kbit/s voice: 4.5 s.
 	ct, body := form(bytes.Repeat([]byte("?"), 9000), "model", "stt")
-	if r := e.upload("/v1/audio/transcriptions", ct, body); r.status != 200 || e.rec.last(t).AudioSeconds != 5 {
+	if r := e.upload("/v1/audio/transcriptions", ct, body); r.status != 200 || e.rec.last(t).AudioSeconds != 5 || e.rec.last(t).CostStatus != usage.CostEstimated {
 		t.Errorf("unmeasured: %d %+v", r.status, e.rec.last(t))
 	}
 	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/v1/audio/transcriptions", bytes.NewReader(body))

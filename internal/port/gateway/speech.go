@@ -164,7 +164,7 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 				events := &sseUsage{}
 				err := g.relayRaw(w, a, s, &eventLines{max: maxEventLine, each: events.event})
 				spent = events.usage
-				s.usage, s.audio, s.estimated = spent.tokens(), &spent, err != nil && !spent.reported
+				s.usage, s.audio, s.estimated = spent.tokens(), &spent, !spent.reported && (err != nil || !known && spent.seconds == 0)
 				return err
 			}
 			data, err := s.readResponse(a.Response.Body)
@@ -172,7 +172,7 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 				return err
 			}
 			spent = transcriptionUsage(data)
-			s.usage, s.audio = spent.tokens(), &spent
+			s.usage, s.audio, s.estimated = spent.tokens(), &spent, !spent.reported && !known && spent.seconds == 0
 			copyRawHeaders(w.Header(), a.Response.Header)
 			s.status = a.Response.StatusCode
 			w.WriteHeader(a.Response.StatusCode)

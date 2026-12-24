@@ -124,7 +124,7 @@ func TestUpgradeCostStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
 	first, err := fs.ReadFile(migrations.FS, "0001_init.sql")
 	if err != nil {
 		t.Fatal(err)
