@@ -21,6 +21,8 @@ type Candidate struct {
 	// Window and Output are the model's context window and output limit
 	// in tokens, zero when unknown.
 	Window, Output int
+	// Reasons says that the model is known to reason.
+	Reasons bool
 	// path holds, from the route the client asked for down, the member
 	// of each route that leads to the target: a nested route, then
 	// perhaps another, and last the target itself.

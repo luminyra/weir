@@ -493,12 +493,30 @@ type Usage struct {
 	// Retention is how long usage records are kept: a monthly partition is
 	// dropped once all of it is older. Zero keeps them forever.
 	Retention time.Duration `toml:"retention" env:"RETENTION" usage:"how long usage records are kept, such as 2160h; zero keeps them"`
+	// DurableConnections are the database connections of an instance that
+	// store the usage of applications that charge for it, apart from
+	// those of database.max_open_conns.
+	DurableConnections int `toml:"durable_connections" env:"DURABLE_CONNECTIONS" default:"8" usage:"database connections that store the usage of charging applications"`
+	// LingerTimeout is how long weir reads on for the usage of an answer
+	// whose client left, for an application that charges for its usage;
+	// LingerLimit caps such answers of one application on an instance.
+	LingerTimeout time.Duration `toml:"linger_timeout" env:"LINGER_TIMEOUT" default:"30s" usage:"longest a charging application's answer is read on for its usage after its client left; zero estimates it at once"`
+	LingerLimit   int           `toml:"linger_limit" env:"LINGER_LIMIT" default:"100" usage:"answers read on at once for one charging application on an instance"`
 }
 
-// Validate checks the retention.
+// Validate checks the retention and what charging applications may take.
 func (u Usage) Validate() error {
 	if u.Retention < 0 {
 		return fmt.Errorf("usage.retention: must not be negative, got %s", u.Retention)
+	}
+	if u.LingerTimeout < 0 {
+		return fmt.Errorf("usage.linger_timeout: must not be negative, got %s", u.LingerTimeout)
+	}
+	if u.DurableConnections < 0 {
+		return fmt.Errorf("usage.durable_connections: must not be negative, got %d", u.DurableConnections)
+	}
+	if u.LingerLimit < 0 {
+		return fmt.Errorf("usage.linger_limit: must not be negative, got %d", u.LingerLimit)
 	}
 	return nil
 }

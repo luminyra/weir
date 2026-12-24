@@ -140,11 +140,11 @@ func (r *Router) ApplyCooldowns(cs ...upstream.Cooldown) {
 	}
 }
 
-// UnpricedTarget is a route target whose model has no price of its own.
+// UnpricedTarget is a route target whose model has no full price of its own.
 type UnpricedTarget = routes.UnpricedTarget
 
 // Unpriced lists the targets of the served routes whose models no price
-// source prices, at t.
+// source prices in full, at t.
 func (r *Router) Unpriced(t time.Time) []UnpricedTarget {
 	var out []UnpricedTarget
 	st := r.State()
@@ -157,8 +157,10 @@ func (r *Router) Unpriced(t time.Time) []UnpricedTarget {
 			if !ok {
 				continue
 			}
-			if _, found, fallback := r.o.Prices.Resolve(tg.Model, up.Preset, t); !found || fallback {
-				out = append(out, UnpricedTarget{Route: rt.Name, Provider: up.Name, Model: tg.Model, Fallback: fallback})
+			price, found, fallback := r.o.Prices.Resolve(tg.Model, up.Preset, t)
+			full := WaysOf(rt.Kind).Covered(price, found)
+			if !full || fallback {
+				out = append(out, UnpricedTarget{Route: rt.Name, Provider: up.Name, Model: tg.Model, Fallback: fallback, Partial: found && !full})
 			}
 		}
 	}

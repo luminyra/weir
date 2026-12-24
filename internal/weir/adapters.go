@@ -1,6 +1,7 @@
 package weir
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -91,6 +92,10 @@ type instance string
 // the MCP gateway is off.
 type mcpCatalog struct{ *appmcp.Catalog }
 
+// ledgerDB are the connections of the usage ledger, apart from the others:
+// usage that is slow to store must not take theirs.
+type ledgerDB struct{ *cask.DB }
+
 func registerAdapters(c *ioc.Container) {
 	c.Provide(func(c *ioc.Container) (*telemetry.Instruments, error) {
 		cfg := c.Need[*config.Config]()
@@ -111,6 +116,19 @@ func registerAdapters(c *ioc.Container) {
 			return nil, srv.UsageError(fmt.Errorf("database: %w", err))
 		}
 		return db, nil
+	})
+	c.Provide(func(c *ioc.Container) (ledgerDB, error) {
+		cfg := c.Need[*config.Config]()
+		pool := cfg.Database
+		// One more, for the ledger to renew the requests under way however
+		// many are being stored.
+		pool.MaxOpenConns = cmp.Or(cfg.Usage.DurableConnections, persistence.DefaultLedgerConcurrency) + 1
+		pool.MaxIdleConns = min(pool.MaxIdleConns, pool.MaxOpenConns)
+		db, err := cask.Open("pgx", pool, cask.Config{Dialect: cask.Postgres, Hook: otelcask.Hook(c.Need[*telemetry.Instruments]())})
+		if err != nil {
+			return ledgerDB{}, srv.UsageError(fmt.Errorf("database: %w", err))
+		}
+		return ledgerDB{db}, nil
 	})
 	c.Provide(func(c *ioc.Container) (*persistence.Store, error) {
 		keys, err := c.Need[*config.Config]().Secrets.Keyring()
@@ -163,7 +181,8 @@ func registerAdapters(c *ioc.Container) {
 			Logger: c.Need[*slog.Logger](), TracerProvider: ins.TracerProvider()}), nil
 	})
 	c.Provide(func(c *ioc.Container) (*persistence.UsageLedger, error) {
-		return persistence.NewUsageLedger(c.Need[*persistence.Store](), c.Need[*slog.Logger]()), nil
+		return persistence.NewUsageLedger(persistence.New(c.Need[ledgerDB]().DB, nil), persistence.UsageLedgerConfig{
+			Concurrency: c.Need[*config.Config]().Usage.DurableConnections, Logger: c.Need[*slog.Logger]()}), nil
 	})
 	c.Provide(func(c *ioc.Container) (mcpCatalog, error) {
 		cfg, ins, logger := c.Need[*config.Config]().MCP, c.Need[*telemetry.Instruments](), c.Need[*slog.Logger]()

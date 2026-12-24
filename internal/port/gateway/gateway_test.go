@@ -776,6 +776,11 @@ func TestUnpricedModel(t *testing.T) {
 	if got := e.gw.Unpriced(time.Now()); len(got) != 2 || !got[0].Fallback {
 		t.Errorf("unpriced with fallback = %+v", got)
 	}
+	// A price without an output rate is not a full one.
+	e.prices.SetModels([]routing.Model{{Name: "no-price", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: 1}}}})
+	if got := e.gw.Unpriced(time.Now()); len(got) != 3 || !got[0].Partial || got[0].Fallback || got[2].Partial {
+		t.Errorf("partly priced = %+v", got)
+	}
 }
 
 func TestUncertainDispatchDoesNotReplay(t *testing.T) {

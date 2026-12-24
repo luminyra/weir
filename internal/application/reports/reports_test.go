@@ -4,13 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
-	"strconv"
 	"testing"
 	"time"
 	"uuid"
-
-	"github.com/luminyra/toll"
 
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
@@ -29,9 +25,8 @@ type world struct {
 	query   UsageQuery
 	filter  UsageFilter
 	fail    error
-	// pending are the requests under way, and logged those that ended, in
-	// pages of one; nil logged is one record of the session asked for.
-	pending, logged []usage.Record
+	trace   TraceUsage
+	limit   int
 }
 
 func (w *world) LinkedApplication(_ context.Context, issuer, appID string) (app.Application, error) {
@@ -41,8 +36,9 @@ func (w *world) LinkedApplication(_ context.Context, issuer, appID string) (app.
 	return app.Application{}, domain.ErrNotFound
 }
 
-func (w *world) PendingUsage(context.Context, uuid.UUID, string) ([]usage.Record, error) {
-	return slices.Clone(w.pending), w.fail
+func (w *world) TraceUsage(_ context.Context, _ uuid.UUID, _ string, limit int) (TraceUsage, error) {
+	w.limit = limit
+	return w.trace, w.fail
 }
 
 func (w *world) SummarizeUsage(_ context.Context, q UsageQuery) ([]UsageRow, error) {
@@ -56,15 +52,8 @@ func (w *world) SummarizeUsage(_ context.Context, q UsageQuery) ([]UsageRow, err
 	return w.rows, w.fail
 }
 
-func (w *world) UsagePage(_ context.Context, f UsageFilter, q page.Query) (page.Page[usage.Record], error) {
+func (w *world) UsagePage(_ context.Context, f UsageFilter, _ page.Query) (page.Page[usage.Record], error) {
 	w.filter = f
-	if w.logged != nil {
-		n, _ := strconv.Atoi(q.After)
-		if n >= len(w.logged) {
-			return page.Page[usage.Record]{}, w.fail
-		}
-		return page.Page[usage.Record]{Items: w.logged[n : n+1], Next: strconv.Itoa(n + 1)}, w.fail
-	}
 	return page.Page[usage.Record]{Items: []usage.Record{{Session: f.Session}}}, w.fail
 }
 
@@ -159,39 +148,18 @@ func TestOwnSummary(t *testing.T) {
 
 func TestCosts(t *testing.T) {
 	s, w := newService()
-	now := time.Now()
-	record := func(n int, status usage.CostStatus, cost toll.Amount) usage.Record {
-		return usage.Record{ID: uuid.NewV7(), CreatedAt: now.Add(time.Duration(n) * time.Second), CostStatus: status, Cost: cost, Provider: "secret", CacheWrite5m: 1, CacheWrite1h: 2}
+	w.trace = TraceUsage{Requests: 250, Cost: 7, CostMayBeLow: true, Status: usage.CostEstimated,
+		First: []usage.Record{{ID: uuid.NewV7(), Cost: 5, CostMayBeLow: true, Provider: "secret", CacheWrite5m: 1, CacheWrite1h: 2}, {}}}
+	c, err := s.Costs(t.Context(), w.app.ID, "t")
+	if err != nil || !c.Settled || c.Status != usage.CostEstimated || c.Cost != 7 || !c.CostMayBeLow || c.RequestCount != 250 || w.limit != 100 ||
+		len(c.Requests) != 2 || c.Requests[0].Cost != 5 || !c.Requests[0].CostMayBeLow || c.Requests[0].CacheWrite != 3 {
+		t.Errorf("costs %+v %v", c, err)
 	}
-	exact, estimated, unknown, pending := record(1, usage.CostExact, 5), record(2, usage.CostEstimated, 3), record(3, usage.CostUnknown, 0), record(0, usage.CostPending, 0)
-	ended := pending
-	ended.CostStatus, ended.Cost = usage.CostExact, 7
-	for name, tt := range map[string]struct {
-		pending, logged []usage.Record
-		status          usage.CostStatus
-		settled         bool
-		cost            toll.Amount
-		requests        int
-	}{
-		"exact":           {nil, []usage.Record{exact}, usage.CostExact, true, 5, 1},
-		"estimated":       {nil, []usage.Record{estimated, exact}, usage.CostEstimated, true, 8, 2},
-		"unknown":         {nil, []usage.Record{unknown, estimated, exact}, usage.CostUnknown, false, 8, 3},
-		"under way":       {[]usage.Record{pending}, []usage.Record{unknown, exact}, usage.CostPending, false, 5, 3},
-		"ended meanwhile": {[]usage.Record{pending}, []usage.Record{ended}, usage.CostExact, true, 7, 1},
-	} {
-		w.pending, w.logged = tt.pending, tt.logged
-		c, err := s.Costs(t.Context(), w.app.ID, "t")
-		if err != nil || c.Status != tt.status || c.Settled != tt.settled || c.Cost != tt.cost || len(c.Requests) != tt.requests {
-			t.Errorf("%s: %+v %v", name, c, err)
-		}
-		if *w.filter.Application != w.app.ID || w.filter.TraceID != "t" || c.Requests[0].CacheWrite != 3 {
-			t.Errorf("%s: filter %+v", name, w.filter)
-		}
-		if !slices.IsSortedFunc(c.Requests, func(a, b RequestCost) int { return a.CreatedAt.Compare(b.CreatedAt) }) {
-			t.Errorf("%s: not in order", name)
-		}
+	w.trace.Status = usage.CostPending
+	if c, err := s.Costs(t.Context(), w.app.ID, "t"); err != nil || c.Settled {
+		t.Errorf("under way %+v %v", c, err)
 	}
-	w.pending, w.logged = nil, []usage.Record{}
+	w.trace = TraceUsage{}
 	if _, err := s.Costs(t.Context(), w.app.ID, "t"); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("no record %v", err)
 	}
@@ -201,12 +169,13 @@ func TestCosts(t *testing.T) {
 	}
 }
 
+// An application learns which models it asked for, not the upstreams' names.
 func TestAppSummary(t *testing.T) {
 	s, w := newService()
-	if _, err := s.AppSummary(t.Context(), w.app.ID, SummaryRequest{Split: ByModel}); err != nil || w.query.By != ByDay || w.query.Split != ByModel || *w.query.Application != w.app.ID {
+	if _, err := s.AppSummary(t.Context(), w.app.ID, SummaryRequest{Split: ByModel}); err != nil || w.query.By != ByDay || w.query.Split != ByRoute || *w.query.Application != w.app.ID {
 		t.Errorf("query %+v %v", w.query, err)
 	}
-	for _, req := range []SummaryRequest{{By: ByProvider}, {By: ByCredential}, {By: ByApplication}, {Split: ByProvider}, {By: "nope"}} {
+	for _, req := range []SummaryRequest{{By: ByProvider}, {By: ByCredential}, {By: ByApplication}, {Split: ByProvider}, {By: "nope"}, {By: ByModel, Split: ByRoute}} {
 		if _, err := s.AppSummary(t.Context(), w.app.ID, req); !errors.Is(err, domain.ErrInvalid) {
 			t.Errorf("%+v: %v", req, err)
 		}

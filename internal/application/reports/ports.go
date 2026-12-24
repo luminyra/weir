@@ -4,6 +4,8 @@ import (
 	"context"
 	"uuid"
 
+	"github.com/luminyra/toll"
+
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/app"
@@ -25,9 +27,20 @@ type Repository interface {
 	// LinkedApplication returns the application linked to a ward app, or
 	// domain.ErrNotFound unless there is exactly one.
 	LinkedApplication(ctx context.Context, issuer, appID string) (app.Application, error)
-	// PendingUsage lists the requests of a trace that have not ended, of
-	// an application that stores its usage before its answers end.
-	PendingUsage(ctx context.Context, application uuid.UUID, traceID string) ([]usage.Record, error)
+	// TraceUsage totals the requests of a trace of an application, those
+	// under way included, and lists the first limit of them.
+	TraceUsage(ctx context.Context, application uuid.UUID, traceID string, limit int) (TraceUsage, error)
+}
+
+// TraceUsage is what the requests of one trace used.
+type TraceUsage struct {
+	Requests     int
+	Cost         toll.Amount
+	CostMayBeLow bool
+	// Status is the least certain status of the requests.
+	Status usage.CostStatus
+	// First are the first requests, oldest first.
+	First []usage.Record
 }
 
 // Directory resolves members and projects by ID or name.

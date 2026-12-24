@@ -33,11 +33,13 @@ type TargetStatus struct {
 	MeasuredAt      *time.Time `json:"measured_at,omitzero"`
 }
 
-// UnpricedTarget is a route target whose model has no price of its own.
+// UnpricedTarget is a route target whose model has no full price of its own.
 type UnpricedTarget struct {
 	Route    string `json:"route"`
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
 	// Fallback is true when pricing.fallback prices it.
 	Fallback bool `json:"fallback"`
+	// Partial is true when the price lacks a rate requests are billed by.
+	Partial bool `json:"partial"`
 }

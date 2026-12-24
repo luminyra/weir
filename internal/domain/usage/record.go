@@ -102,11 +102,14 @@ type Record struct {
 	WebSearchCalls int64       `json:"web_search_calls,omitempty"`
 	Cost           toll.Amount `json:"cost"`
 	CostStatus     CostStatus  `json:"cost_status"`
-	Unpriced       bool        `json:"unpriced,omitempty"`
-	TTFTMillis     int         `json:"ttft_ms,omitempty"`
-	DurationMillis int         `json:"duration_ms"`
-	ClientIP       string      `json:"client_ip,omitempty"`
-	UserAgent      string      `json:"user_agent,omitempty"`
+	// CostMayBeLow says that an estimated cost misses reasoning the
+	// provider did unseen, without a count of it.
+	CostMayBeLow   bool   `json:"cost_may_be_low,omitempty"`
+	Unpriced       bool   `json:"unpriced,omitempty"`
+	TTFTMillis     int    `json:"ttft_ms,omitempty"`
+	DurationMillis int    `json:"duration_ms"`
+	ClientIP       string `json:"client_ip,omitempty"`
+	UserAgent      string `json:"user_agent,omitempty"`
 }
 
 // RoutingEvent identifies a candidate the router skipped or marked for retry.

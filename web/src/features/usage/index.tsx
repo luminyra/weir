@@ -67,13 +67,13 @@ export function Usage() {
 // estimate it or cannot tell.
 function Cost({ of: r }: { of: UsageRecord }) {
   const { t } = useTranslation();
-  if (r.unpriced) return <Badge variant="warning">{t("common.unpriced")}</Badge>;
+  if (r.unpriced && r.cost_status !== "estimated") return <Badge variant="warning">{t("common.unpriced")}</Badge>;
   if (r.cost_status === "unknown") return <Badge variant="warning" title={t("usage.costUnknownHint")}>{t("usage.costUnknown")}</Badge>;
   if (r.cost_status !== "estimated") return money(r.cost);
   return (
-    <span className="whitespace-nowrap" title={t("usage.costEstimatedHint")}>
+    <span className="whitespace-nowrap" title={t(r.unpriced ? "usage.costFallbackHint" : r.cost_may_be_low ? "usage.costMayBeLowHint" : "usage.costEstimatedHint")}>
       {money(r.cost)}
-      <span className="block text-xs text-muted-foreground">{t("usage.costEstimated")}</span>
+      <span className="block text-xs text-muted-foreground">{t(r.cost_may_be_low ? "usage.costMayBeLow" : "usage.costEstimated")}</span>
     </span>
   );
 }

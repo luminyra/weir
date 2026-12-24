@@ -73,8 +73,14 @@ type Options struct {
 	Recorder Recorder
 	// Ledger stores the usage of applications that charge for it before
 	// their answers end.
-	Ledger   inference.Ledger
-	Disabler Disabler
+	Ledger inference.Ledger
+	// LingerTimeout is how long weir reads on for the usage of an answer
+	// whose client left, when the application charges for its usage. Zero
+	// ends the answer with its client. LingerLimit caps the answers read
+	// on at once for one application. Zero means 100.
+	LingerTimeout time.Duration
+	LingerLimit   int
+	Disabler      Disabler
 	// SaveQuota records, for every instance, the plan quota a linked
 	// credential's answers carry in their headers; nil keeps it here.
 	SaveQuota func(ctx context.Context, q upstream.Quota) error
@@ -182,6 +188,8 @@ type Gateway struct {
 	queues   routeQueues
 	pacer    CredentialPacer
 	shared   sharedTokens
+	linger   *lingering
+	refused  unpricedLog
 	mcp      *mcpGateway
 
 	limitMu    sync.Mutex
@@ -251,7 +259,7 @@ func New(r *inference.Router, o Options) (*Gateway, error) {
 		o.KeyCacheTTL = 30 * time.Second
 	}
 	g := &Gateway{o: o, router: r, health: r.Health(), limiters: map[string]*list.Element{}, tracer: tracerOf(o.TracerProvider),
-		tokens: newTokenLimits(o.Counters), pacer: o.CredentialPacer}
+		tokens: newTokenLimits(o.Counters), pacer: o.CredentialPacer, linger: newLingering()}
 	if g.pacer == nil {
 		g.pacer = &localPacer{}
 	}

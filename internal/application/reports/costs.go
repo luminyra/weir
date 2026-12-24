@@ -14,15 +14,24 @@ import (
 	"github.com/luminyra/weir/internal/domain/usage"
 )
 
+// maxTraceRequests bounds the requests listed of a trace.
+const maxTraceRequests = 100
+
 // Costs is what the requests of one trace cost their application.
 type Costs struct {
 	TraceID string `json:"trace_id"`
 	// Status is the least certain status of the requests, and Settled
 	// whether Cost can be charged for.
-	Status   usage.CostStatus `json:"status"`
-	Settled  bool             `json:"settled"`
-	Cost     toll.Amount      `json:"cost"`
-	Requests []RequestCost    `json:"requests"`
+	Status  usage.CostStatus `json:"status"`
+	Settled bool             `json:"settled"`
+	Cost    toll.Amount      `json:"cost"`
+	// CostMayBeLow says that an estimate in Cost misses work nobody
+	// counted, such as reasoning.
+	CostMayBeLow bool `json:"cost_may_be_low"`
+	// RequestCount counts the requests of the trace, which the totals are
+	// of; Requests lists the first of them.
+	RequestCount int           `json:"request_count"`
+	Requests     []RequestCost `json:"requests"`
 }
 
 // RequestCost is what an application may know of one of its requests:
@@ -36,6 +45,7 @@ type RequestCost struct {
 	ErrorKind       string           `json:"error_kind"`
 	CostStatus      usage.CostStatus `json:"cost_status"`
 	Cost            toll.Amount      `json:"cost"`
+	CostMayBeLow    bool             `json:"cost_may_be_low"`
 	InputTokens     int64            `json:"input_tokens"`
 	CacheReadTokens int64            `json:"cache_read_tokens"`
 	CacheWrite      int64            `json:"cache_write_tokens"`
@@ -60,48 +70,27 @@ func (s *Service) LinkedApplication(ctx context.Context, issuer, appID string) (
 // Costs returns what the requests of a trace cost an application, those
 // under way included. A trace without any is domain.ErrNotFound.
 func (s *Service) Costs(ctx context.Context, application uuid.UUID, traceID string) (Costs, error) {
-	// A request that ends meanwhile is in both, never in neither.
-	records, err := s.Repo.PendingUsage(ctx, application, traceID)
+	t, err := s.Repo.TraceUsage(ctx, application, traceID, maxTraceRequests)
 	if err != nil {
 		return Costs{}, err
 	}
-	pending := len(records)
-	for q := (page.Query{Limit: page.Max}); ; {
-		p, err := s.Repo.UsagePage(ctx, UsageFilter{Application: &application, TraceID: traceID}, q)
-		if err != nil {
-			return Costs{}, err
-		}
-		records = append(records, p.Items...)
-		if q.After = p.Next; q.After == "" {
-			break
-		}
-	}
-	if len(records) == 0 {
+	if t.Requests == 0 {
 		return Costs{}, domain.ErrNotFound
 	}
-	logged := map[uuid.UUID]bool{}
-	for _, r := range records[pending:] {
-		logged[r.ID] = true
-	}
-	out := Costs{TraceID: traceID, Requests: make([]RequestCost, 0, len(records))}
-	for i, r := range records {
-		if i < pending && logged[r.ID] {
-			continue
-		}
-		out.Status = out.Status.Worse(r.CostStatus)
-		out.Cost += r.Cost
-		out.Requests = append(out.Requests, RequestCost{ID: r.ID, CreatedAt: r.CreatedAt, RequestID: r.RequestID, Route: r.Route,
-			Status: r.Status, ErrorKind: r.ErrorKind, CostStatus: r.CostStatus, Cost: r.Cost,
+	out := Costs{TraceID: traceID, Status: t.Status, Settled: t.Status.Settled(), Cost: t.Cost, CostMayBeLow: t.CostMayBeLow,
+		RequestCount: t.Requests, Requests: make([]RequestCost, len(t.First))}
+	for i, r := range t.First {
+		out.Requests[i] = RequestCost{ID: r.ID, CreatedAt: r.CreatedAt, RequestID: r.RequestID, Route: r.Route,
+			Status: r.Status, ErrorKind: r.ErrorKind, CostStatus: r.CostStatus, Cost: r.Cost, CostMayBeLow: r.CostMayBeLow,
 			InputTokens: r.InputTokens, CacheReadTokens: r.CacheReadTokens, CacheWrite: r.CacheWrite5m + r.CacheWrite1h, OutputTokens: r.OutputTokens,
-			DurationMillis: r.DurationMillis, ProjectID: r.ProjectID, MemberID: r.MemberID, KeyID: r.KeyID, Session: r.Session})
+			DurationMillis: r.DurationMillis, ProjectID: r.ProjectID, MemberID: r.MemberID, KeyID: r.KeyID, Session: r.Session}
 	}
-	slices.SortFunc(out.Requests, func(a, b RequestCost) int { return a.CreatedAt.Compare(b.CreatedAt) })
-	out.Settled = out.Status.Settled()
 	return out, nil
 }
 
 // AppSummary totals the usage of one application, by day unless req says
-// otherwise, by the dimensions that say nothing of its providers.
+// otherwise, by the dimensions that say nothing of its providers: a model
+// is the one the application asked for, not the upstream's.
 func (s *Service) AppSummary(ctx context.Context, application uuid.UUID, req SummaryRequest) (Summary, error) {
 	q := UsageQuery{From: req.From, To: req.To, By: req.By, Split: req.Split, Session: req.Session, Application: &application}
 	if q.By == "" {
@@ -111,6 +100,14 @@ func (s *Service) AppSummary(ctx context.Context, application uuid.UUID, req Sum
 		if !slices.Contains([]GroupBy{"", ByDay, ByModel, ByRoute, ByKey, ByMember, ByProject, BySession}, by) {
 			return Summary{}, domain.Violation("by and split must be day, model, route, key, member, project or session")
 		}
+	}
+	for _, by := range []*GroupBy{&q.By, &q.Split} {
+		if *by == ByModel {
+			*by = ByRoute
+		}
+	}
+	if q.By == q.Split {
+		return Summary{}, domain.Violation("by and split must differ; model and route are the same here")
 	}
 	return s.summarize(ctx, q, "", page.Query{})
 }

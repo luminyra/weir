@@ -644,6 +644,11 @@ func TestProvidersRoutesAndTraffic(t *testing.T) {
 	}
 	h.must(200, h.call(h.admin, "PUT", "/weir/v1/admin/models/m2", `{"price":{"rates":{"input_tokens":"1"}}}`))
 	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/models/unpriced", ""))
+	if ts := list(r.v, "targets"); len(ts) != 1 || ts[0].(map[string]any)["partial"] != true {
+		t.Errorf("without an output price: %s", r.body)
+	}
+	h.must(200, h.call(h.admin, "PUT", "/weir/v1/admin/models/m2", `{"price":{"rates":{"input_tokens":"1","output_tokens":"2"}}}`))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/models/unpriced", ""))
 	if len(list(r.v, "targets")) != 0 {
 		t.Errorf("unpriced after pricing: %s", r.body)
 	}
@@ -679,7 +684,7 @@ func TestProvidersRoutesAndTraffic(t *testing.T) {
 	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/routes/chat", ""))
 
 	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/audit?limit=100", ""))
-	if n := len(list(r.v, "entries")); n != 27 {
+	if n := len(list(r.v, "entries")); n != 28 {
 		t.Errorf("audit has %d entries", n)
 	}
 	if strings.Contains(r.body, "sk-test") || strings.Contains(r.body, "sk-wrong") {

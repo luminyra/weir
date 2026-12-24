@@ -144,6 +144,9 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `usage.buffer`, `batch`, `interval` | `10000`, `500`, `1s` | the asynchronous usage writer |
 | `usage.partitions_ahead` | `2` | monthly usage partitions created in advance |
 | `usage.retention` | `0` | how long usage records are kept, such as `2160h`; a monthly partition is dropped once all of it is older; `0` keeps them |
+| `usage.durable_connections` | `8` | database connections of an instance that store the usage of [applications that charge for it](#charging-your-users), besides those of `database.max_open_conns` and one more that keeps them |
+| `usage.linger_timeout` | `30s` | longest a charging application's answer is read on for its usage after its client left; `0` estimates it at once |
+| `usage.linger_limit` | `100` | answers read on at once for one charging application on an instance; the others are estimated |
 | `pricing.catalog_file` | | JSON array of toll catalog entries; reloads |
 | `pricing.litellm_file` | | a copy of LiteLLM's `model_prices_and_context_window.json`, the last price list; reloads |
 | `pricing.cny_per_usd` | `6.68` | yuan per US dollar that converts the built-in prices of vendors billing in yuan; set it to your books' rate; reloads |
@@ -941,11 +944,13 @@ weir admin apps update editor durable_usage=true
 From the next request on, without a restart:
 
 - weir stores that a request is under way before it calls a provider. When it cannot, it answers 503 and calls none.
-- The end of an answer, which is the whole body or, of a stream, the events from the one that ends it on, waits until the usage is committed. The text of a stream comes as before. Whoever got a whole answer has its usage stored; audio counts as whole when the response ends.
+- The end of an answer, which is the whole body or, of a stream, the events that end it or one of its choices, waits until the usage is committed. The text of a stream comes as before. Whoever got a whole answer has its usage stored; audio counts as whole when the response ends.
 - When the usage cannot be stored within five seconds, a body becomes a 503 and a stream breaks off before its end, both logged as `usage_unavailable`, and weir keeps trying to store it.
 - When weir is killed during a request, any instance logs it as `interrupted`, with an `unknown` cost, within about 75 seconds.
+- When the client leaves early, weir reads the answer to its end, for at most `usage.linger_timeout`, to charge what the provider reports, reasoning that nobody saw included. Only then does it estimate. The request keeps its concurrency slots meanwhile, so leaving frees none sooner than staying, and an application has at most `usage.linger_limit` such answers on an instance; one beyond that is estimated at once.
+- A model without a full price is refused with a 403 (`unpriced`), as nobody could be charged for it: chat takes a price for input and output, and for web searches when the request asks for them. weir logs the model and the provider, `weir admin models unpriced` and the console's models page list them, and `pricing.fallback` counts as a price, with estimated costs. Tokens from a cache without a price of their own are charged as other input, as an estimate.
 
-It costs each request two short transactions, and requests that never reach a provider nothing. Bodies are held in memory until their usage is stored.
+It costs each request two short transactions, on connections of their own: while the database is slow to store usage, the application's requests are refused with a 503 within about two seconds, and other applications go on as before. Bodies are held in memory until their usage is stored.
 
 ### Usage of an application
 
@@ -956,7 +961,9 @@ curl "$weir/weir/v1/app/costs/$trace_id" -H "Authorization: Bearer $token"
 curl "$weir/weir/v1/app/usage?by=day&split=model" -H "Authorization: Bearer $token"
 ```
 
-`/app/costs/{trace_id}` answers with the trace's requests, those under way included with `durable_usage`, their `cost`, its `status` (see [Cost status](#cost-status)) and whether it is `settled`: charge your user once it is, by the request's `id`, which never repeats. Give each request to charge for a `traceparent` of its own.
+`/app/costs/{trace_id}` answers with the trace's requests, those under way included with `durable_usage`, their `cost`, its `status` (see [Cost status](#cost-status)) and whether it is `settled`: charge your user once it is, by the request's `id`, which never repeats. The totals are of all `request_count` requests; `requests` lists the first 100. `cost_may_be_low` marks an estimate that misses what nobody could count. `/app/usage` shows a model under the name the application asked for.
+
+Your backend must make a `traceparent` of its own for each request to charge for, and not pass one on from its users, who could otherwise mix up their bills. Every answer names the trace that weir recorded in `X-Weir-Trace-Id`. A trace may stay `pending` for as long as weir reads on after the client left. One that is `unknown` can still change for a few minutes, when an instance that was cut off comes back to say what a request cost: wait that long before you release what you held for it.
 
 The role reads these two endpoints alone, for the one weir application linked to the ward app of the token (`ward_issuer` and `ward_app_id`), which must be one of `ward.apps`. It gets no prompt or answer, which weir does not keep, nor the provider, its credential or the client's address, and makes no member. With `ward.admin_roles` as well it is an admin, who names the application with `?application=`. Give it to a machine of the app in ward:
 
@@ -1074,7 +1081,7 @@ Before a request goes upstream, weir reserves its most expensive outcome: its es
 
 Every request is logged in `usage_logs`, partitioned by month: application, member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), the application's [end user](#end-users), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, audio tokens, seconds of audio and characters spoken, image tokens and images, web searches, cost and its status, time to first byte, duration and the W3C trace ID. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, a record the database refuses is dropped alone, and shutdown writes what is left.
 
-A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then the built-in models of the provider's own preset, then the synced LiteLLM catalog, then the built-in models of other presets, then `pricing.litellm_file`, trying `model` and then `preset/model`. The built-in prices are checked against each vendor's pricing page, so they win over the synced list for that vendor's models; the synced list fills in the rest. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. `pricing.fallback` prices the models no source prices. A model with neither is refused, with a 403 in the client's API, to keys whose application, key, member or project has budget limits; keys without limits are served and the request is logged with `unpriced` set. `weir admin models unpriced` lists the routed models without a price, and weir logs a warning for each at startup and on every reload.
+A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then the built-in models of the provider's own preset, then the synced LiteLLM catalog, then the built-in models of other presets, then `pricing.litellm_file`, trying `model` and then `preset/model`. The built-in prices are checked against each vendor's pricing page, so they win over the synced list for that vendor's models; the synced list fills in the rest. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. `pricing.fallback` prices the models no source prices. A model with neither is refused, with a 403 in the client's API, to keys whose application, key, member or project has budget limits; keys without limits are served and the request is logged with `unpriced` set. `weir admin models unpriced` lists the routed models without a full price, and weir logs a warning for each at startup and on every reload.
 
 ### Cost status
 
@@ -1083,13 +1090,13 @@ A model's price comes from the database (`weir admin models set NAME -data '{"pr
 | Status | When |
 | --- | --- |
 | `exact` | the price of the usage the provider reported, or of what it bills by; zero for a request that weir refused or a provider answered with an error |
-| `estimated` | the client left or the provider broke off, the provider reported no usage, or `pricing.fallback` priced it |
+| `estimated` | the client left or the provider broke off, the provider reported no usage, or `pricing.fallback` priced it; with `cost_may_be_low` when the model may have reasoned unseen, or nothing of the answer came, so that the request may have cost more |
 | `unknown` | a provider got the request and gave no usable answer, weir stopped during it, or the model has no full price |
 | `pending` | under way; only `/app/costs` shows it, and only with `durable_usage` |
 
 An estimate counts the input like budgets do, and the text, reasoning and tool arguments received at four bytes a token; what the provider did report wins where it is higher, and its usage for the whole answer wins altogether. Budgets are charged the estimate. It knows nothing of reasoning a provider does not send, nor of a cached input it did not report. A client that leaves before the first byte is charged the input.
 
-When a client leaves, weir ends the call to the provider rather than read on: most providers stop generating then, while reading on would pay for an answer nobody gets and keep a concurrency slot. An application that wants exact costs reads its streams to the end.
+When a client leaves, weir ends the call to the provider rather than read on: most providers stop generating then, while reading on would pay for an answer nobody gets and keep a concurrency slot. An application with [`durable_usage`](#charging-your-users) has its answers read on for a while; another that wants exact costs reads its streams to the end.
 
 ### Built-in models
 
