@@ -291,7 +291,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 	}
 	x := &exchange{g: g, w: w, r: r, span: span, call: call, st: st, route: rt, start: start, begin: begin, model: model,
 		dialect: c.dialect, op: upstream.OpGenerate, opName: operation(c.name), stream: stream,
-		cands: cands, strategy: rt.Strategy, seed: stuck.seed, prefer: prefer,
+		cands: cands, strategy: rt.Strategy, seed: stuck.seed, prefer: prefer, input: input,
 		estimate: func(price toll.Price, found bool) toll.Amount {
 			return inference.Estimate(price, found, input, maxTokens, searchEstimate(ask))
 		},
@@ -360,7 +360,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 				return writeRestricted(w, s, c.dialect)
 			}
 			out, usage, err := translate.Response(data, from, c.dialect, named(s.cand))
-			s.usage = usage
+			s.answered(data, from, usage, input, err)
 			if err != nil {
 				s.broke = "upstream_response"
 				if _, reported := translate.UpstreamErrorOf(err); reported {
@@ -386,9 +386,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 		w.WriteHeader(http.StatusOK)
 		s.status = http.StatusOK
 		relay := &streamRelay{src: events, streamWriter: newStreamWriter(w, g.o.StreamIdleTimeout), attempt: a}
-		usage, err := translate.Stream(s.ctx, relay, from, guard.dialect(c.dialect), relay, named(s.cand), info.IncludeUsage)
-		s.usage = usage
-		if err = guard.ended(s, input, err); err != nil {
+		used, err := translate.Stream(s.ctx, relay, from, guard.dialect(c.dialect), relay, named(s.cand), info.IncludeUsage)
+		s.settle(used, input)
+		if err = guard.ended(s, err); err != nil {
 			s.broke = "stream"
 		}
 		return err

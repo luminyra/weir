@@ -278,7 +278,7 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 			return err
 		}
 		out, u, err := translate.Response(data, from, sr.client, sr.clientModel)
-		s.usage = u
+		s.answered(data, from, u, sr.input, err)
 		if err != nil {
 			s.broke = "upstream_response"
 			if _, reported := translate.UpstreamErrorOf(err); reported {
@@ -315,8 +315,8 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 	relay := &streamRelay{src: events, streamWriter: newStreamWriter(w, sr.g.o.StreamIdleTimeout), attempt: a}
 	if !sr.wantReport() {
 		u, err := translate.Stream(s.ctx, relay, from, sr.guard.dialect(sr.client), relay, sr.clientModel, sr.includeUsage)
-		s.usage = u
-		if err = sr.guard.ended(s, sr.input, err); err != nil {
+		s.settle(u, sr.input)
+		if err = sr.guard.ended(s, err); err != nil {
 			s.broke = "stream"
 		}
 		return err
@@ -324,8 +324,8 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 	tee := &websearch.Tee{R: relay}
 	out := &websearch.HoldDone{W: relay}
 	u, err := translate.Stream(s.ctx, tee, from, sr.guard.dialect(sr.client), out, sr.clientModel, sr.includeUsage)
-	s.usage = u
-	if err = sr.guard.ended(s, sr.input, err); err != nil {
+	s.settle(u, sr.input)
+	if err = sr.guard.ended(s, err); err != nil {
 		s.broke = "stream"
 		return err
 	}
@@ -357,9 +357,12 @@ func (sr *searchRelay) loop(w http.ResponseWriter, a *lane.Attempt, s *attemptSt
 	if err != nil {
 		return err
 	}
-	// The provider bills every call of the loop, also when a later fails.
-	defer func() { s.usage = sess.Usage() }()
 	var ans *websearch.Answer
+	// The provider bills every call of the loop, also when a later fails.
+	defer func() {
+		s.usage = sess.Usage()
+		s.estimated = s.estimated || ans == nil && s.usage != (translate.Usage{})
+	}()
 	headers := a.Response.Header
 	for {
 		queries, final, err := sess.Turn(data)
@@ -494,7 +497,7 @@ func (sr *searchRelay) missingEvidence(w http.ResponseWriter, s *attemptState, r
 // error the vendor reported.
 func (sr *searchRelay) deliver(w http.ResponseWriter, s *attemptState, ans *websearch.Answer, rep *websearch.Report, headers http.Header) error {
 	if ans.Response != nil {
-		s.usage = ans.Response.Usage
+		s.settle(translate.TallyOf(ans.Response), sr.input)
 	}
 	if (ans.Err == nil || ans.Err.Code == upstream.SearchMissing) && sr.missingEvidence(w, s, rep) {
 		return nil
@@ -541,7 +544,7 @@ func (sr *searchRelay) deliver(w http.ResponseWriter, s *attemptState, ans *webs
 	sw := newStreamWriter(w, sr.g.o.StreamIdleTimeout)
 	out := &websearch.HoldDone{W: sw}
 	err := translate.Replay(out, ans.Response, sr.guard.dialect(sr.client), sr.clientModel, sr.includeUsage)
-	if err = sr.guard.ended(s, -1, err); err != nil {
+	if err = sr.guard.ended(s, err); err != nil {
 		return err
 	}
 	if s.errorKind == contentBlocked {

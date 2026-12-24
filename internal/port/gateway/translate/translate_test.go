@@ -65,9 +65,9 @@ func TestRequestAndResponse(t *testing.T) {
 	var w bytes.Buffer
 	stream := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"up\",\"content\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":0}}}\n\n" +
 		"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
-	u, err = Stream(context.Background(), strings.NewReader(stream), an, oa, &w, "route", true)
-	if err != nil || u.Output != 2 || !strings.Contains(w.String(), "[DONE]") {
-		t.Errorf("stream %s %+v %v", w.String(), u, err)
+	used, err := Stream(context.Background(), strings.NewReader(stream), an, oa, &w, "route", true)
+	if err != nil || used.Output != 2 || !used.Ended || !strings.Contains(w.String(), "[DONE]") {
+		t.Errorf("stream %s %+v %v", w.String(), used, err)
 	}
 }
 

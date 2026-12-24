@@ -60,6 +60,8 @@ type exchange struct {
 	strategy routing.Strategy
 	seed     string
 	prefer   string
+	// input estimates the input tokens of a request priced by its tokens.
+	input int
 	// estimate is what a request reserves on the budgets at a price.
 	estimate func(price toll.Price, found bool) toll.Amount
 	// body is the request for a target, or an error: errAnswered when the
@@ -123,6 +125,8 @@ type attemptState struct {
 	// failed is a 200 body that reported an error instead of an answer.
 	failed []byte
 	usage  translate.Usage
+	// estimated says that weir counted some of the usage itself.
+	estimated bool
 	// audio is what an audio API's answer used.
 	audio *speechUsage
 	// image is what an image API's answer used.
@@ -511,6 +515,9 @@ func (x *exchange) done(a *lane.Attempt) {
 		return
 	case s.relayed:
 	case a.Kind == lane.Canceled:
+		if a.Response == nil || a.Response.StatusCode/100 == 2 {
+			x.billCanceled(a, s)
+		}
 		s.at.canceled()
 		return
 	case a.Verdict == lane.Retry:
@@ -521,7 +528,11 @@ func (x *exchange) done(a *lane.Attempt) {
 		return
 	}
 	x.answered = &s.cand
-	x.bill(s)
+	if a.Kind == lane.Canceled {
+		x.billCanceled(a, s)
+	} else {
+		x.bill(s)
+	}
 	switch {
 	case a.Written():
 		rec.Status, rec.ErrorKind = s.status, s.errorKind
@@ -559,6 +570,44 @@ func (x *exchange) done(a *lane.Attempt) {
 	g.measure(s.cand, rec, a, s.usage.Output, x.stream)
 }
 
+// settle sets what an answer of a model used, estimated where the provider
+// did not say. An answer that broke off before anything came used nothing
+// weir knows of.
+func (s *attemptState) settle(used translate.Tally, input int) {
+	if !used.Ended && used.Received == 0 && used.Usage == (translate.Usage{}) {
+		return
+	}
+	s.usage, s.estimated = used.Settle(input)
+}
+
+// answered is settle for a whole answer, of which usage was read.
+func (s *attemptState) answered(data []byte, from translate.Dialect, usage translate.Usage, input int, err error) {
+	s.usage = usage
+	if err != nil || usage.TotalInput() > 0 && usage.Output > 0 {
+		return
+	}
+	if r, err := translate.Decode(data, from); err == nil {
+		s.settle(translate.TallyOf(r), input)
+	}
+}
+
+// metered reports whether anything is known of what the attempt used.
+func (s *attemptState) metered() bool {
+	return s.usage != (translate.Usage{}) || s.audio != nil || s.image != nil
+}
+
+// billCanceled bills an attempt whose client left. When it left before
+// anything came, the provider has read the input all the same.
+func (x *exchange) billCanceled(a *lane.Attempt, s *attemptState) {
+	if !s.metered() {
+		if !a.Written() && errors.Is(context.Cause(s.ctx), inference.ErrSlotLost) {
+			return // weir gave the request up, not the client
+		}
+		s.usage.Input, s.estimated = int64(x.input), true
+	}
+	x.bill(s)
+}
+
 // bill adds what an attempt used and cost to the record.
 func (x *exchange) bill(s *attemptState) {
 	rec, u := x.call.Record, s.usage
@@ -579,6 +628,16 @@ func (x *exchange) bill(s *attemptState) {
 	// The credential's price rate scales what the request cost.
 	rec.Cost += inference.Rated(cost, s.cand.Cred)
 	rec.Unpriced = rec.Unpriced || unpriced || s.fallback
+	status := usage.CostExact
+	switch {
+	case x.charge == nil && !s.metered():
+		status = "" // nothing was billed
+	case unpriced, s.estimated && cost == 0 && x.charge != nil:
+		status = usage.CostUnknown
+	case s.estimated, s.fallback:
+		status = usage.CostEstimated
+	}
+	rec.CostStatus = rec.CostStatus.Worse(status)
 }
 
 // request builds the upstream request of an operation for c: its URL, its

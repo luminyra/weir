@@ -163,7 +163,7 @@ func (g *Gateway) image(edit bool) http.HandlerFunc {
 				err := g.relayRaw(w, a, s, lines)
 				lines.end()
 				spent := events.spent(req.inputs)
-				s.usage, s.image = spent.tokens(), &spent
+				s.usage, s.image, s.estimated = spent.tokens(), &spent, err != nil
 				if events.failed {
 					s.errorKind = kindName(translate.KindServer)
 				}

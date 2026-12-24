@@ -91,9 +91,12 @@ func Response(body []byte, from, to Dialect, clientModel string) ([]byte, Usage,
 }
 
 // Stream copies an upstream event stream to w in the client's dialect and
-// returns the usage it reported, also when it fails part way.
-func Stream(ctx context.Context, r io.Reader, from, to Dialect, w io.Writer, clientModel string, includeUsage bool) (Usage, error) {
-	return loom.TranslateStream(ctx, r, from, to, w, loom.Options{Model: clientModel, IncludeUsage: includeUsage})
+// returns what it used, also when it fails part way.
+func Stream(ctx context.Context, r io.Reader, from, to Dialect, w io.Writer, clientModel string, includeUsage bool) (Tally, error) {
+	var t Tally
+	u, err := loom.TranslateStream(ctx, r, tallied{from, &t}, to, w, loom.Options{Model: clientModel, IncludeUsage: includeUsage})
+	t.Usage = u
+	return t, err
 }
 
 // UpstreamError turns an upstream error response into the client's
