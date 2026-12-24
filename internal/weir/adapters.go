@@ -162,6 +162,9 @@ func registerAdapters(c *ioc.Container) {
 		return persistence.NewUsageWriter(c.Need[*persistence.Store](), persistence.UsageWriterConfig{Buffer: cfg.Buffer, Batch: cfg.Batch, Interval: cfg.Interval,
 			Logger: c.Need[*slog.Logger](), TracerProvider: ins.TracerProvider()}), nil
 	})
+	c.Provide(func(c *ioc.Container) (*persistence.UsageLedger, error) {
+		return persistence.NewUsageLedger(c.Need[*persistence.Store](), c.Need[*slog.Logger]()), nil
+	})
 	c.Provide(func(c *ioc.Container) (mcpCatalog, error) {
 		cfg, ins, logger := c.Need[*config.Config]().MCP, c.Need[*telemetry.Instruments](), c.Need[*slog.Logger]()
 		if !cfg.Enabled {

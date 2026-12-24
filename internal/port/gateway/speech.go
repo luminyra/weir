@@ -104,6 +104,8 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 		defer end()
 		ctx, rec, d := r.Context(), call.Record, errorDialect
 		var metricRoute *routing.Route
+		w, cut := g.hold(w, d, call)
+		defer cut()
 		defer func() { g.finish(ctx, call, metricRoute) }()
 
 		up, err := readUpload(w, r, g.o.MaxBodyBytes, 1)
@@ -209,6 +211,8 @@ func (g *Gateway) speech(w http.ResponseWriter, r *http.Request) {
 	defer end()
 	ctx, rec, d := r.Context(), call.Record, errorDialect
 	var metricRoute *routing.Route
+	w, cut := g.hold(w, d, call)
+	defer cut()
 	defer func() { g.finish(ctx, call, metricRoute) }()
 
 	body, status := g.readBody(w, r, d)

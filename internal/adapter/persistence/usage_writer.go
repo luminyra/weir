@@ -17,6 +17,8 @@ import (
 // UsageSink stores records.
 type UsageSink interface {
 	InsertUsage(ctx context.Context, records []Usage) error
+	// CloseUsage writes one in place of what is stored of its request.
+	CloseUsage(ctx context.Context, record Usage) error
 	TouchKeys(ctx context.Context, ids []string, t time.Time) error
 }
 
@@ -176,7 +178,11 @@ func (w *UsageWriter) insert(ctx context.Context, batch []Usage) (done int, writ
 	case !refusesData(err):
 		return 0, nil, err
 	case len(batch) == 1 && sqlState(err) == "23505":
-		// An earlier try stored it, though its answer was lost.
+		// An earlier try stored it, though its answer was lost; or it is
+		// logged as interrupted, since the ledger could not take it.
+		if err := w.sink.CloseUsage(ctx, batch[0]); err != nil {
+			return 0, nil, err
+		}
 		return 1, slices.Clip(batch), nil
 	case len(batch) == 1:
 		w.dropped.Add(1)

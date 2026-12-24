@@ -144,6 +144,8 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 	}
 	call := inference.Begin(p, rec)
 	var metricRoute *routing.Route
+	w, cut := g.hold(w, c.dialect, call)
+	defer cut()
 	defer func() { g.finish(ctx, call, metricRoute) }()
 	if rec.Status, ok = m.enabled(g, w, c.dialect); !ok {
 		return

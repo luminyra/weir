@@ -160,6 +160,8 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 		}
 		call := inference.Begin(p, rec)
 		var metricRoute *routing.Route
+		w, cut := g.hold(w, d, call)
+		defer cut()
 		defer func() { g.finish(ctx, call, metricRoute) }()
 
 		body, status := g.readBody(w, r, d)
