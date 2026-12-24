@@ -1,0 +1,81 @@
+package translate
+
+import (
+	"github.com/luminyra/loom"
+	"github.com/luminyra/trans/sse"
+)
+
+// Tally is what an answer used: the tokens its provider reported, and what
+// it takes to estimate them when the provider did not, or not in full.
+type Tally struct {
+	Usage
+	// Received counts the bytes of text, reasoning and tool arguments the
+	// provider sent.
+	Received int
+	// Ended reports that the provider ended the answer. Until then what it
+	// reported may be of the beginning alone.
+	Ended bool
+}
+
+// TallyOf is the tally of a whole answer.
+func TallyOf(r *Answer) Tally {
+	t := Tally{Usage: r.Usage, Ended: true}
+	for _, p := range r.Parts {
+		t.Received += len(p.Text)
+		if p.ToolCall != nil {
+			t.Received += len(p.ToolCall.Args)
+		}
+	}
+	return t
+}
+
+// Settle returns the tokens to charge, and whether they are estimated: the
+// provider's when it reported them for the whole answer, else four bytes a
+// token of what it sent, for the input tokens given.
+func (t Tally) Settle(input int) (u Usage, estimated bool) {
+	u = t.Usage
+	if t.Ended && u.TotalInput() > 0 && (u.Output > 0 || t.Received == 0) {
+		return u, false
+	}
+	if u.TotalInput() == 0 {
+		u.Input = int64(input)
+	}
+	u.Output = max(u.Output, int64(t.Received+3)/4)
+	return u, true
+}
+
+// tallied is a provider's dialect that counts what its streams carry. It
+// has the dialect's name, so that loom still passes events through.
+type tallied struct {
+	loom.Dialect
+	t *Tally
+}
+
+func (d tallied) NewStreamDecoder() loom.StreamDecoder {
+	return tallyDecoder{d.Dialect.NewStreamDecoder(), d.t}
+}
+
+type tallyDecoder struct {
+	loom.StreamDecoder
+	t *Tally
+}
+
+func (d tallyDecoder) count(emit func(loom.Event) error) func(loom.Event) error {
+	return func(e loom.Event) error {
+		switch e.Kind {
+		case loom.EventText, loom.EventThinking, loom.EventArgs:
+			d.t.Received += len(e.Text)
+		case loom.EventStop:
+			d.t.Ended = true
+		}
+		return emit(e)
+	}
+}
+
+func (d tallyDecoder) Decode(e sse.Event, emit func(loom.Event) error) error {
+	return d.StreamDecoder.Decode(e, d.count(emit))
+}
+
+func (d tallyDecoder) Close(emit func(loom.Event) error) error {
+	return d.StreamDecoder.Close(d.count(emit))
+}

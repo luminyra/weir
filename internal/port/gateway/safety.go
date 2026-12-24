@@ -244,10 +244,8 @@ func (a *answerGuard) dialect(d translate.Dialect) translate.Dialect {
 }
 
 // ended records what the guard found in a stream. A stream a policy
-// ended is no failure of the provider's: err becomes nil, and the usage
-// the provider had not reported yet is estimated from the request and
-// the text received; a negative input says that the usage is known.
-func (a *answerGuard) ended(s *attemptState, input int, err error) error {
+// ended is no failure of the provider's: err becomes nil.
+func (a *answerGuard) ended(s *attemptState, err error) error {
 	if a == nil {
 		return err
 	}
@@ -256,13 +254,6 @@ func (a *answerGuard) ended(s *attemptState, input int, err error) error {
 		return err
 	}
 	s.errorKind, s.broke = contentBlocked, ""
-	if input < 0 {
-		return nil
-	}
-	if s.usage.TotalInput() == 0 {
-		s.usage.Input = int64(input)
-	}
-	s.usage.Output = max(s.usage.Output, int64(a.Received+3)/4)
 	return nil
 }
 

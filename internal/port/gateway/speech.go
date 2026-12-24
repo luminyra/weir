@@ -162,8 +162,7 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 				events := &sseUsage{}
 				err := g.relayRaw(w, a, s, &eventLines{max: maxEventLine, each: events.event})
 				spent = events.usage
-				s.usage = spent.tokens()
-				s.audio = &spent
+				s.usage, s.audio, s.estimated = spent.tokens(), &spent, err != nil && !spent.reported
 				return err
 			}
 			data, err := s.readResponse(a.Response.Body)
@@ -283,7 +282,7 @@ func (g *Gateway) speech(w http.ResponseWriter, r *http.Request) {
 			err = g.relayRaw(w, a, s, m)
 			spent.seconds = m.wait(err).Seconds()
 		}
-		s.usage, s.audio = spent.tokens(), &spent
+		s.usage, s.audio, s.estimated = spent.tokens(), &spent, err != nil && !spent.reported
 		return err
 	}
 	x.charge = func(s *attemptState) (toll.Amount, bool) {

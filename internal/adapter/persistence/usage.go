@@ -1,6 +1,7 @@
 package persistence
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -61,6 +62,7 @@ type usageColumns struct {
 	OutputImages      int64                `db:"output_images"`
 	WebSearchCalls    int64                `db:"web_search_calls"`
 	Cost              toll.Amount          `db:"cost"`
+	CostStatus        usage.CostStatus     `db:"cost_status"`
 	Unpriced          bool                 `db:"unpriced"`
 	TTFTMillis        int                  `db:"ttft_ms"`
 	DurationMillis    int                  `db:"duration_ms"`
@@ -88,11 +90,15 @@ func (s *Store) InsertUsage(ctx context.Context, records []Usage) error {
 	}
 	rows := make([]usagePO, len(records))
 	for i, u := range records {
-		u = cleanUsage(u)
-		rows[i] = usagePO{usageColumns: usageColumns(u), Events: cask.JSON[[]usage.RoutingEvent]{V: u.RoutingEvents}, Findings: cask.JSON[[]safety.Finding]{V: u.Safety}}
-		rows[i].CreatedAt = u.CreatedAt.UTC()
+		rows[i] = usageRow(u)
 	}
 	return s.usage.InsertAll(ctx, rows)
+}
+
+func usageRow(u Usage) usagePO {
+	u = cleanUsage(u)
+	u.CreatedAt = u.CreatedAt.UTC()
+	return usagePO{usageColumns: usageColumns(u), Events: cask.JSON[[]usage.RoutingEvent]{V: u.RoutingEvents}, Findings: cask.JSON[[]safety.Finding]{V: u.Safety}}
 }
 
 // maxRoute bounds the model name logged for a request: clients send it, and
@@ -117,6 +123,7 @@ func cleanUsage(u Usage) Usage {
 			*s = cleanText(*s)
 		}
 	}
+	u.CostStatus = cmp.Or(u.CostStatus, usage.CostExact)
 	if u.Safety == nil {
 		u.Safety = []safety.Finding{}
 	}

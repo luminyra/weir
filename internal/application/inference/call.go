@@ -84,20 +84,37 @@ func release(ctx context.Context, holds []*budget.Hold) error {
 	return errors.Join(errs...)
 }
 
+// unanswered reports an error kind of a request that a provider was sent
+// and gave no usable answer to.
+func unanswered(kind string) bool {
+	switch kind {
+	case "uncertain", "upstream_read", "upstream_response", "response_too_large", "stream", "credential_lease_lost":
+		return true
+	}
+	return false
+}
+
 // Finish runs after the upstream body closes. A broken stream or a lost
 // response cannot prove zero cost. Leave an unknown hold for TTL recovery.
 func (c *Call) Finish(ctx context.Context, now time.Time, sink Recorder, onSpend func(context.Context, []budget.Budget)) (string, error) {
 	c.once.Do(func() {
 		r := c.Record
 		r.DurationMillis = int(now.Sub(r.CreatedAt) / time.Millisecond)
+		switch {
+		case r.CostStatus == "" && unanswered(r.ErrorKind), r.ErrorKind == "uncertain":
+			// The provider may charge for what weir could not read.
+			r.CostStatus = usage.CostUnknown
+		case r.CostStatus == "":
+			r.CostStatus = usage.CostExact
+		}
 		if c.Reserved() {
 			bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			switch {
-			case r.Cost > 0 || (r.Status >= 200 && r.Status < 300 && r.ErrorKind == ""):
+			case r.Cost > 0 || r.CostStatus == usage.CostEstimated || (r.Status >= 200 && r.Status < 300 && r.ErrorKind == ""):
 				c.event = "budget settled"
 				c.err = c.settle(bg, r.Cost)
-			case r.ErrorKind == "uncertain" || r.ErrorKind == "canceled" || r.ErrorKind == "upstream_read" || r.ErrorKind == "upstream_response" || r.ErrorKind == "stream" || r.ErrorKind == "credential_lease_lost":
+			case r.CostStatus == usage.CostUnknown && r.ErrorKind != "response_too_large":
 				c.event = "budget pending"
 			default:
 				c.event = "budget released"

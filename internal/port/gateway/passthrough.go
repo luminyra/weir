@@ -200,7 +200,7 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 		stuck := g.sticky(rt, p, r, body, false)
 		x := &exchange{g: g, w: w, r: r, span: span, call: call, st: st, route: rt, start: start, begin: begin, model: model,
 			dialect: d, raw: true, op: api.op, opName: operation(api.name),
-			cands: cands, strategy: rt.Strategy, seed: stuck.seed,
+			cands: cands, strategy: rt.Strategy, seed: stuck.seed, input: input,
 			estimate:     func(price toll.Price, found bool) toll.Amount { return inference.Estimate(price, found, input, 0, 0) },
 			errorDialect: func(inference.Candidate) translate.Dialect { return errorDialect },
 		}
@@ -215,14 +215,13 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 		x.relay = func(w http.ResponseWriter, a *lane.Attempt, s *attemptState) error {
 			data, err := s.readResponse(a.Response.Body)
 			if err != nil {
-
 				return err
 			}
 			u, ok := api.usage(data)
 			if !ok {
 				u = translate.Usage{Input: int64(input)}
 			}
-			s.usage = u
+			s.usage, s.estimated = u, !ok
 			if ct := a.Response.Header.Get("Content-Type"); ct != "" {
 				w.Header().Set("Content-Type", ct)
 			}

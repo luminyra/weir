@@ -138,7 +138,7 @@ func TestSlotLossSettlement(t *testing.T) {
 	}{
 		{"caller_concurrency_unavailable", 503, 0, "budget released"}, // lost before sending
 		{"uncertain", 503, 0, "budget pending"},                       // sent, no answer
-		{"canceled", 499, 0, "budget pending"},                        // stream cut, usage unknown
+		{"canceled", 499, 0, "budget released"},                       // client left before a provider was called
 		{"canceled", 499, 7, "budget settled"},                        // stream cut, usage known
 		{"stream", 200, 0, "budget pending"},                          // a stream that broke off
 		{"credential_lease_lost", 200, 0, "budget pending"},           // credential lease lost mid-stream

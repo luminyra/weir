@@ -2,6 +2,7 @@
 package usage
 
 import (
+	"slices"
 	"time"
 	"uuid"
 
@@ -9,6 +10,37 @@ import (
 
 	"github.com/luminyra/weir/internal/domain/safety"
 )
+
+// CostStatus says how far the cost of a request can be trusted.
+type CostStatus string
+
+// The statuses of a cost.
+const (
+	// CostExact is the price of the usage the provider reported, or of
+	// what it bills by, such as characters. A request that was refused or
+	// that a provider answered with an error cost exactly nothing.
+	CostExact CostStatus = "exact"
+	// CostEstimated is the price of what weir counted itself, since the
+	// answer broke off or the provider reported no usage, or a price of
+	// the fallback. It does not change any more.
+	CostEstimated CostStatus = "estimated"
+	// CostPending is a request that has not ended.
+	CostPending CostStatus = "pending"
+	// CostUnknown is a request that a provider may bill for though weir
+	// cannot tell how much: it got no usable answer, weir stopped during
+	// the request, or the model has no full price.
+	CostUnknown CostStatus = "unknown"
+)
+
+// Worse returns the less certain of two statuses; an empty one says
+// nothing.
+func (s CostStatus) Worse(o CostStatus) CostStatus {
+	order := []CostStatus{"", CostExact, CostEstimated, CostUnknown, CostPending}
+	return order[max(slices.Index(order, s), slices.Index(order, o))]
+}
+
+// Settled reports a cost that can be charged to a customer.
+func (s CostStatus) Settled() bool { return s == CostExact || s == CostEstimated }
 
 // Record is one request's record.
 type Record struct {
@@ -69,6 +101,7 @@ type Record struct {
 	// request, priced at the model's web_search_calls rate.
 	WebSearchCalls int64       `json:"web_search_calls,omitempty"`
 	Cost           toll.Amount `json:"cost"`
+	CostStatus     CostStatus  `json:"cost_status"`
 	Unpriced       bool        `json:"unpriced,omitempty"`
 	TTFTMillis     int         `json:"ttft_ms,omitempty"`
 	DurationMillis int         `json:"duration_ms"`

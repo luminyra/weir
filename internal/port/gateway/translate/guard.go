@@ -19,9 +19,6 @@ type StreamGuard struct {
 	Refusal loom.Error
 	// Blocked reports that a policy ended the answer.
 	Blocked bool
-	// Received counts the bytes of text the provider sent, checked or
-	// not, from which a blocked answer's tokens are estimated.
-	Received int
 }
 
 // Dialect returns d with an encoder that checks what it writes. Text and
@@ -102,7 +99,6 @@ func (e *guardedEncoder) encode(ev loom.Event) error {
 			ev.Search = &search
 		}
 	case loom.EventText, loom.EventThinking:
-		e.s.Received += len(ev.Text)
 		p := e.part(ev.Index)
 		if p.filter == nil {
 			p.kind, p.filter = ev.Kind, g.Filter()
@@ -113,7 +109,6 @@ func (e *guardedEncoder) encode(ev loom.Event) error {
 		}
 		ev.Text = out
 	case loom.EventArgs:
-		e.s.Received += len(ev.Text)
 		p := e.part(ev.Index)
 		if len(p.args)+len(ev.Text) > maxArguments {
 			return errors.New("the arguments of a tool call are too large to check")
