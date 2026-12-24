@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-24
+
+Released as `v0.32.0`.
+
 The schema changes in place (pre-1.0, one `0001_init.sql`). Recreate the database of an instance that ran an earlier version, or stop weir and run this on the database of v0.29.0 to v0.31.0, whose schema is the same; the last statement records the new checksum of `0001_init.sql`, without which weir refuses to start. The columns are added without rewriting the table, to `usage_logs` and with it to every monthly partition; the index is built on each partition, which reads them once and holds nothing yet:
 
 ```sql
