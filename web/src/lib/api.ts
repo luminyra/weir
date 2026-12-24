@@ -230,6 +230,8 @@ export interface Application {
   ward_app_id?: string;
   // safety_policy is the ID of the content policy of its requests.
   safety_policy?: string;
+  // durable_usage stores the usage of a request before its answer ends.
+  durable_usage?: boolean;
   created_at: string;
 }
 
@@ -488,6 +490,8 @@ export interface UsageRecord {
   image_output_tokens?: number;
   output_images?: number;
   cost: string;
+  // cost_status is missing from a weir older than it.
+  cost_status?: "exact" | "estimated" | "unknown";
   ttft_ms?: number;
   duration_ms: number;
   unpriced?: boolean;

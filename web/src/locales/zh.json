@@ -252,6 +252,10 @@
     "hideRaw": "收起原始报错"
   },
   "usage": {
+    "costEstimated": "估算",
+    "costEstimatedHint": "回答中途断开，或供应商没有返回用量。费用由 weir 按发送和收到的内容估算。",
+    "costUnknown": "未知",
+    "costUnknownHint": "供应商可能已经收费，但 weir 没有收到可用的回答，或在请求结束前停止了。",
     "images": "图片",
     "imageCount_other": "{{count}} 张图片",
     "description": "来自用量日志的请求、token 和费用，按 UTC 日期统计。按成员或应用分组后，点击名称可单独查看它的明细。",
@@ -326,6 +330,8 @@
     "not_found": "上游模型或接口找不到",
     "connection": "连接失败",
     "upstream_failure": "上游请求失败",
+    "interrupted": "weir 在请求途中停止",
+    "usage_unavailable": "用量无法保存",
     "upstream_read": "上游响应中断",
     "upstream_response": "上游响应无效",
     "stream": "流式响应中断",
@@ -890,6 +896,9 @@
     "disabledHint": "停用的密钥在重新启用前会被拒绝调用；与吊销不同，停用可以撤销。"
   },
   "applications": {
+    "usage": "用量",
+    "durable": "先保存用量，再结束回答",
+    "durableHint": "适合要向用户收费的应用：用户拿到完整回答时，用量已经保存，weir 随后停止也不会丢。每个请求要多等两次数据库写入；数据库不可用时会拒绝请求。",
     "description": "应用决定其密钥可以使用哪些模型；项目用于按组统计用量和设置预算。",
     "apps": "应用",
     "add": "添加应用",

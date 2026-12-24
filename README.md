@@ -180,6 +180,7 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `ward.apps` | | the ward apps whose access tokens weir takes, the `aud` of the tokens |
 | `ward.console_app` | the first of `ward.apps` | the ward app that the web console signs members in with |
 | `ward.admin_roles` | `[weir.admin]` | ward app roles that make a user a weir admin |
+| `ward.usage_roles` | `[weir.usage.read]` | ward app roles that only read the usage of [their own application](#usage-of-an-application) |
 | `ward.member_roles` | | ward app roles a user needs at all; empty lets every user of `ward.apps` in as a member |
 | `ward.jwks_url` | `<issuer>/.well-known/jwks.json` | where ward's keys are read, such as ward's address inside the cluster when its public URL is not reachable from weir; a plain `http` URL whose host is not a loopback address needs `ward.jwks.allow_http` |
 | `ward.jwks`, `ward.leeway` | as in seal, `30s` | the cache of ward's keys (`ttl`, `min_refresh`, `max_stale`, `allow_http`), and the clock skew allowed |
@@ -929,6 +930,40 @@ New applications start with no grants. Use exact public names or a single `"*"` 
 
 An application may record the ward app it serves: `weir admin apps update editor ward_issuer=https://ward.example ward_app_id=editor`, and clearing both fields unlinks it. weir checks the link with ward before it saves it, over ward's gRPC API with the app's secret key from `ward.secret_keys`: ward must know the app and accept the key. Without `ward.address` weir refuses links. A link grants no model access and does not turn a ward token into an inference key; keys, grants and usage stay weir's, so unlinking changes no key ID or budget.
 
+### Charging your users
+
+An application that charges its users for what their requests cost needs every request accounted for. Usage is normally written about a second after a request, so a weir that is killed loses the last ones. Turn on `durable_usage` for the application to store it first:
+
+```sh
+weir admin apps update editor durable_usage=true
+```
+
+From the next request on, without a restart:
+
+- weir stores that a request is under way before it calls a provider. When it cannot, it answers 503 and calls none.
+- The end of an answer, which is the whole body or, of a stream, the events from the one that ends it on, waits until the usage is committed. The text of a stream comes as before. Whoever got a whole answer has its usage stored; audio counts as whole when the response ends.
+- When the usage cannot be stored within five seconds, a body becomes a 503 and a stream breaks off before its end, both logged as `usage_unavailable`, and weir keeps trying to store it.
+- When weir is killed during a request, any instance logs it as `interrupted`, with an `unknown` cost, within about 75 seconds.
+
+It costs each request two short transactions, and requests that never reach a provider nothing. Bodies are held in memory until their usage is stored.
+
+### Usage of an application
+
+A backend reads what its own application used with a ward access token that has one of `ward.usage_roles`, and needs no admin right:
+
+```sh
+curl "$weir/weir/v1/app/costs/$trace_id" -H "Authorization: Bearer $token"
+curl "$weir/weir/v1/app/usage?by=day&split=model" -H "Authorization: Bearer $token"
+```
+
+`/app/costs/{trace_id}` answers with the trace's requests, those under way included with `durable_usage`, their `cost`, its `status` (see [Cost status](#cost-status)) and whether it is `settled`: charge your user once it is, by the request's `id`, which never repeats. Give each request to charge for a `traceparent` of its own.
+
+The role reads these two endpoints alone, for the one weir application linked to the ward app of the token (`ward_issuer` and `ward_app_id`), which must be one of `ward.apps`. It gets no prompt or answer, which weir does not keep, nor the provider, its credential or the client's address, and makes no member. With `ward.admin_roles` as well it is an admin, who names the application with `?application=`. Give it to a machine of the app in ward:
+
+```sh
+curl "$ward/v1/machines" -H "Authorization: Bearer sk_..." -d '{"kind":"billing","displayName":"Billing","roles":["weir.usage.read"]}'
+```
+
 ### Provider grants
 
 Use `allowed_providers` to restrict all inference keys in an application to specific providers, each with its pool of credentials. The application's model grants and the key's model policy still apply.
@@ -1033,13 +1068,28 @@ There are no spending limits per end user. A [budget](#budgets) keeps the hourly
 
 A team budget belongs to an application (`application:<name or id>`), a key (`key:<id>`), a member (`member:<name or id>`) or a project (`project:<name or id>`) and has limits in US dollars over `day`, `week`, `month` or a rolling duration such as `5h`. A request is charged once per applicable subject, including the application across key rotations.
 
-Before a request goes upstream, weir reserves its most expensive outcome: its estimated input tokens at the input price (the body at four bytes a token, with each image or other base64 blob counted as 1,600 tokens instead of its size), plus the request's `max_tokens` (or `gateway.default_max_tokens`) at the output price. The gateway assigns a unique reservation ID independently of the client correlation ID. It settles observed cost and releases confirmed failures. A lost response or interrupted stream without known cost leaves a pending reservation until the configured hold expires. The gateway avoids replaying a transport failure when dispatch may already have occurred. A failover to a dearer target reserves the difference first, and skips the target when that does not fit. A request that does not fit gets a 429 in the client's API with `Retry-After` when the window will free enough room; a request that could never fit gets none.
+Before a request goes upstream, weir reserves its most expensive outcome: its estimated input tokens at the input price (the body at four bytes a token, with each image or other base64 blob counted as 1,600 tokens instead of its size), plus the request's `max_tokens` (or `gateway.default_max_tokens`) at the output price. The gateway assigns a unique reservation ID independently of the client correlation ID. It settles the cost, an estimated one included, and releases confirmed failures. A lost response whose cost is unknown leaves a pending reservation until the configured hold expires. The gateway avoids replaying a transport failure when dispatch may already have occurred. A failover to a dearer target reserves the difference first, and skips the target when that does not fit. A request that does not fit gets a 429 in the client's API with `Retry-After` when the window will free enough room; a request that could never fit gets none.
 
 ## Usage and prices
 
-Every request is logged in `usage_logs`, partitioned by month: application, member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), the application's [end user](#end-users), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, audio tokens, seconds of audio and characters spoken, image tokens and images, web searches, cost, time to first byte, duration and the W3C trace ID. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, a record the database refuses is dropped alone, and shutdown writes what is left.
+Every request is logged in `usage_logs`, partitioned by month: application, member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), the application's [end user](#end-users), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, audio tokens, seconds of audio and characters spoken, image tokens and images, web searches, cost and its status, time to first byte, duration and the W3C trace ID. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, a record the database refuses is dropped alone, and shutdown writes what is left.
 
 A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then the built-in models of the provider's own preset, then the synced LiteLLM catalog, then the built-in models of other presets, then `pricing.litellm_file`, trying `model` and then `preset/model`. The built-in prices are checked against each vendor's pricing page, so they win over the synced list for that vendor's models; the synced list fills in the rest. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. `pricing.fallback` prices the models no source prices. A model with neither is refused, with a 403 in the client's API, to keys whose application, key, member or project has budget limits; keys without limits are served and the request is logged with `unpriced` set. `weir admin models unpriced` lists the routed models without a price, and weir logs a warning for each at startup and on every reload.
+
+### Cost status
+
+`cost_status` says how far a cost can be trusted. `/admin/usage` totals the estimated part as `estimated_cost` and counts `unknown_requests`.
+
+| Status | When |
+| --- | --- |
+| `exact` | the price of the usage the provider reported, or of what it bills by; zero for a request that weir refused or a provider answered with an error |
+| `estimated` | the client left or the provider broke off, the provider reported no usage, or `pricing.fallback` priced it |
+| `unknown` | a provider got the request and gave no usable answer, weir stopped during it, or the model has no full price |
+| `pending` | under way; only `/app/costs` shows it, and only with `durable_usage` |
+
+An estimate counts the input like budgets do, and the text, reasoning and tool arguments received at four bytes a token; what the provider did report wins where it is higher, and its usage for the whole answer wins altogether. Budgets are charged the estimate. It knows nothing of reasoning a provider does not send, nor of a cached input it did not report. A client that leaves before the first byte is charged the input.
+
+When a client leaves, weir ends the call to the provider rather than read on: most providers stop generating then, while reading on would pay for an answer nobody gets and keep a concurrency slot. An application that wants exact costs reads its streams to the end.
 
 ### Built-in models
 
@@ -1101,6 +1151,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/me/key-options` | GET: what a key the caller makes may have: `models`, the routes the default application grants, and `default_rpm` and `default_tpm`, zero for none |
 | `/me/keys/{id}` DELETE | revokes a key of the caller's and returns it |
 | `/admin/apps`, `/admin/members`, `/admin/projects`, `/admin/keys`, `/admin/providers`, `/admin/routes` | GET, POST; `/{id}` GET, PATCH, DELETE; `{id}` is an ID or a name |
+| `/app/costs/{trace_id}`, `/app/usage` | GET, with a role of `ward.usage_roles`: what the requests of a trace cost the [caller's application](#usage-of-an-application), and its usage by `by` and `split` (day, model, route, key, member, project or session), `from`, `to` and `session`; an admin adds `application` |
 | `/admin/keys` POST | returns the key once, as `key`; `"disabled": true` makes it turned off, `"end_users": true` the application's own (see [End users](#end-users)); a PATCH changes both |
 | `/admin/keys/{id}` PATCH | `{"revoked": true}` revokes; `{"disabled": true \| false}` turns the key off and on again, refused like a revoked key while off but keeping its settings; `{"member": ..., "application": ...}` moves the key to another member or application (ID or name; `""` is the default application), its secret unchanged, and the audit entry keeps where it was; an unknown application is 400. A caller cannot revoke, disable, demote or move their own key |
 | `/admin/providers/{id}/test` POST | `{"model": "...", "dialect": "", "credential": ""}` sends a small request to each endpoint, with the named or the first enabled credential, and reports status, latency and the reply; a model of an `embedding` or `rerank` route is tested with an embedding or a rerank |
@@ -1121,7 +1172,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/alerts`, `/admin/alerts/{id}` | GET, POST `{"name", "url", "format", "secret", "events", "enabled"}`; GET, PATCH, DELETE; `enabled` is false unless set, and a disabled endpoint is sent no alerts |
 | `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error`, whether the endpoint is enabled or not |
 | `/admin/budgets`, `/admin/budgets/{subject}` | GET with spending; PUT `{"limits": [...]}`, DELETE |
-| `/admin/usage` | GET `?by=application\|member\|project\|key\|route\|provider\|credential\|model\|day\|session\|end_user&split=&from=&to=&application=&member=&project=&session=&end_user=`; each row totals requests, errors, input, cache and output tokens, `audio_tokens`, `audio_seconds`, `characters`, `image_tokens`, `output_images`, `web_search_calls` and cost, with the median time to first token (`ttft_p50_ms`) and the median and 95th percentile duration of successful requests (`duration_p50_ms`, `duration_p95_ms`); `split` takes a second dimension and divides each row by it, as `by=day&split=model` for a chart; `end_user`, as `by` or as a filter, needs `application`, and by end user the rows come in pages ordered by ID (see [End users](#end-users)) |
+| `/admin/usage` | GET `?by=application\|member\|project\|key\|route\|provider\|credential\|model\|day\|session\|end_user&split=&from=&to=&application=&member=&project=&session=&end_user=`; each row totals requests, errors, input, cache and output tokens, `audio_tokens`, `audio_seconds`, `characters`, `image_tokens`, `output_images`, `web_search_calls`, cost, `estimated_cost` and `unknown_requests`, with the median time to first token (`ttft_p50_ms`) and the median and 95th percentile duration of successful requests (`duration_p50_ms`, `duration_p95_ms`); `split` takes a second dimension and divides each row by it, as `by=day&split=model` for a chart; `end_user`, as `by` or as a filter, needs `application`, and by end user the rows come in pages ordered by ID (see [End users](#end-users)) |
 | `/admin/usage/recent`, `/admin/audit` | GET `?application=&member=&session=&end_user=&trace_id=` on recent usage; `end_user` needs `application` |
 | `/admin/capacity` | GET: live in-flight counts and limits for capped credentials across all replicas |
 | `/admin/routing/recent` | GET `?route=`: up to 30 retries, skips and failures from the last 500 requests within the past hour |

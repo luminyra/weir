@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+The schema changes: `0002_cost_status.sql` and `0003_usage_pending.sql` add `usage_logs.cost_status`, `applications.durable_usage` and the table `usage_pending`. weir migrates at startup, or `weir migrate` does. The first fills in the status of the requests logged before, which takes a lock on `usage_logs` for as long as it takes to read it. The release before runs on the new schema, so going back needs no change to the database.
+
+### Added
+
+- `durable_usage` of an application, off by default: usage is stored before the client gets the end of an answer, and a request under way when weir is killed is logged as `interrupted` instead of going missing. See [Charging your users](README.md#charging-your-users).
+- `cost_status` of a request, `exact`, `estimated` or `unknown`, in the usage log, the CLI and the console, and `estimated_cost` and `unknown_requests` in usage summaries.
+- The ward role `weir.usage.read` (`ward.usage_roles`) reads the usage of its own application, and the cost of its requests by trace ID, from `/weir/v1/app/usage` and `/weir/v1/app/costs/{trace_id}`, and nothing else.
+
+### Fixed
+
+- A request whose client left, or whose provider broke off, was logged and charged to budgets at no cost, or at that of what the provider had reported by then. It now costs its input and the output received, as an estimate. So does an answer whose provider reports no usage.
+
 ## [0.32.0] - 2026-12-24
 
 Released as `v0.32.0`.
