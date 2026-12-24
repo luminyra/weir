@@ -67,7 +67,7 @@ func (e *env) send(path, body string) (got func() string, end func() (int, strin
 			done <- result{0, err}
 			return
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		var all bytes.Buffer
 		buf := make([]byte, 4096)
 		for {
