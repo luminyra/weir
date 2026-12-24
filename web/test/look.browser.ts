@@ -156,7 +156,7 @@ test("what a request cost is shown however it was priced, with how sure that is"
   const { page, close } = await open("usage?view=requests");
   const text = (await page.locator("table").last().innerText()).replace(/\s+/g, " ");
   assert.match(text, /\$0\.123\d* estimated/, "a request priced by the fallback");
-  assert.match(text, /estimated, may be low/);
+  assert.match(text, /estimated, partly unseen/);
   assert.match(text, /Unpriced/);
   await close();
 });

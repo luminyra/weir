@@ -25,8 +25,8 @@ type Costs struct {
 	Status  usage.CostStatus `json:"status"`
 	Settled bool             `json:"settled"`
 	Cost    toll.Amount      `json:"cost"`
-	// CostMayBeLow says that an estimate in Cost misses work nobody
-	// counted, such as reasoning.
+	// CostMayBeLow says that an estimate in Cost has a part nobody saw,
+	// such as reasoning: left out, or guessed, too low or too high.
 	CostMayBeLow bool `json:"cost_may_be_low"`
 	// RequestCount counts the requests of the trace, which the totals are
 	// of; Requests lists the first of them.

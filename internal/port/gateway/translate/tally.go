@@ -20,42 +20,65 @@ type Tally struct {
 	// Ended reports that the provider ended the answer. Until then what it
 	// reported may be of the beginning alone.
 	Ended bool
-	// Silence is when nothing but reasoning came.
-	Silence Silence
+	// Spoke is when the first word or call of a stream came.
+	Spoke time.Time
+
+	// thought is the part of Received that is reasoning; began is when the
+	// stream's first event came, since when it has been reasoning, and
+	// reasoned how long it did before.
+	thought      int
+	began, since time.Time
+	reasoned     time.Duration
 }
 
-// Silence measures the time in which a stream brings no text and no tool
-// arguments, in stretches of a second or more: shorter ones are the pace of
-// writing.
-type Silence struct {
-	first, last time.Time
-	within      time.Duration
-}
-
-func stretch(from, to time.Time) time.Duration {
-	if d := to.Sub(from); d >= time.Second {
-		return d
+// begin notes the first event of a stream, which is not a word yet.
+func (t *Tally) begin(now time.Time) {
+	if t.began.IsZero() {
+		t.began = now
 	}
-	return 0
 }
 
-func (s *Silence) heard(now time.Time) {
-	if s.first.IsZero() {
-		s.first = now
-	} else {
-		s.within += stretch(s.last, now)
+// reason notes that the provider reasons from now on.
+func (t *Tally) reason(now time.Time) {
+	if t.since.IsZero() {
+		t.since = now
 	}
-	s.last = now
 }
 
-// Between returns how long it was silent from the start of a request to its
-// end.
-func (s Silence) Between(start, end time.Time) time.Duration {
-	if s.first.IsZero() {
-		return stretch(start, end)
+// rest notes that the provider stopped reasoning, at the latest.
+func (t *Tally) rest(now time.Time) {
+	if !t.since.IsZero() {
+		t.reasoned += now.Sub(t.since)
+		t.since = time.Time{}
 	}
-	return stretch(start, s.first) + s.within + stretch(s.last, end)
 }
+
+// speak notes a word, or the start of a call.
+func (t *Tally) speak(now time.Time) {
+	t.rest(now)
+	if t.Spoke.IsZero() {
+		t.Spoke = now
+	}
+}
+
+// Reasoned is how long a stream that broke off at end was seen to reason:
+// between the events that say so or, where the provider's API has none,
+// from its first event to its first word. The time before the first event
+// is the provider's queue as far as weir can tell, and pauses between words
+// are those of writing.
+func (t Tally) Reasoned(end time.Time, tells bool) time.Duration {
+	if !t.Thinking && !tells && !t.began.IsZero() {
+		if !t.Spoke.IsZero() {
+			end = t.Spoke
+		}
+		return end.Sub(t.began)
+	}
+	t.rest(end)
+	return t.reasoned
+}
+
+// Written estimates the tokens of the text and tool arguments received.
+func (t Tally) Written() int64 { return int64(t.Received-t.thought+3) / 4 }
 
 // TallyOf is the tally of a whole answer.
 func TallyOf(r *Answer) Tally {
@@ -109,19 +132,28 @@ type tallyDecoder struct {
 
 func (d tallyDecoder) count(emit func(loom.Event) error) func(loom.Event) error {
 	return func(e loom.Event) error {
+		now := time.Now()
+		d.t.begin(now)
 		switch e.Kind {
 		case loom.EventPartStart:
 			d.t.think(e.Part, "")
+			if e.Part == loom.PartThinking || e.Part == loom.PartRedactedThinking {
+				d.t.reason(now)
+			} else {
+				d.t.speak(now)
+			}
+		case loom.EventPartStop:
+			d.t.rest(now)
 		case loom.EventThinking:
 			d.t.think(loom.PartThinking, e.Text)
-		}
-		switch e.Kind {
-		case loom.EventText, loom.EventArgs:
-			d.t.Silence.heard(time.Now())
+			d.t.reason(now)
+			d.t.thought += len(e.Text)
 			d.t.Received += len(e.Text)
-		case loom.EventThinking:
+		case loom.EventText, loom.EventArgs:
+			d.t.speak(now)
 			d.t.Received += len(e.Text)
 		case loom.EventStop:
+			d.t.rest(now)
 			d.t.Ended = true
 		}
 		return emit(e)

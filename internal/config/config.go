@@ -506,6 +506,11 @@ type Usage struct {
 	LingerLimit   int           `toml:"linger_limit" env:"LINGER_LIMIT" default:"100" usage:"answers read on at once for one charging application on an instance"`
 
 	LingerLimitPerUser int `toml:"linger_limit_per_user" env:"LINGER_LIMIT_PER_USER" default:"5" usage:"of those, answers of one end user, or of one key whose requests name none"`
+	// UnseenTokensPerSecond and UnseenTokenLimit guess what a model reasoned
+	// without showing it, in an answer whose client left and whose usage
+	// stays unknown.
+	UnseenTokensPerSecond int `toml:"unseen_tokens_per_second" env:"UNSEEN_TOKENS_PER_SECOND" default:"100" usage:"speed that reasoning nobody saw is guessed at, for a target whose speed weir has not measured"`
+	UnseenTokenLimit      int `toml:"unseen_token_limit" env:"UNSEEN_TOKEN_LIMIT" default:"10000" usage:"most tokens one estimate adds for reasoning nobody saw; zero adds none"`
 }
 
 // Validate checks the retention and what charging applications may take.
@@ -524,6 +529,12 @@ func (u Usage) Validate() error {
 	}
 	if u.LingerLimitPerUser < 0 {
 		return fmt.Errorf("usage.linger_limit_per_user: must not be negative, got %d", u.LingerLimitPerUser)
+	}
+	if u.UnseenTokensPerSecond < 0 {
+		return fmt.Errorf("usage.unseen_tokens_per_second: must not be negative, got %d", u.UnseenTokensPerSecond)
+	}
+	if u.UnseenTokenLimit < 0 {
+		return fmt.Errorf("usage.unseen_token_limit: must not be negative, got %d", u.UnseenTokenLimit)
 	}
 	return nil
 }

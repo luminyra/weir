@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
+	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/application/routes"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/domain/usage"
@@ -136,35 +139,123 @@ func TestReadingOnLeavesSlotsOfACredential(t *testing.T) {
 	e.ended(6)
 }
 
-// What weir does not read on costs what the model may have written unseen
-// in its time, and no more than the client let it write.
+// reasoners is a catalog whose models all reason.
+type reasoners struct{}
+
+func (reasoners) Lookup(string) (routes.ModelInfo, bool) {
+	return routes.ModelInfo{Reasoning: true}, true
+}
+
+func allReason(o *inference.RouterOptions) { o.Catalog = reasoners{} }
+
+// piece is an event of a fake provider's stream, and how long it waits
+// before it.
+type piece struct {
+	after time.Duration
+	event string
+}
+
+// plays streams pieces and goes silent until its client leaves.
+func plays(pieces []piece) func(http.ResponseWriter, *http.Request, []byte) {
+	return func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_ = http.NewResponseController(w).Flush()
+		for _, p := range pieces {
+			select {
+			case <-time.After(p.after):
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = io.WriteString(w, p.event)
+			_ = http.NewResponseController(w).Flush()
+		}
+		<-r.Context().Done()
+	}
+}
+
+func repeat(n int, after time.Duration, event string) (out []piece) {
+	for range n {
+		out = append(out, piece{after, event})
+	}
+	return out
+}
+
+const (
+	chatOpens   = `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"up-model","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}` + "\n\n"
+	claudeOpens = "event: message_start\n" + `data: {"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"up-model","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":1}}}` + "\n\n"
+	claudeThink = "event: content_block_start\n" + `data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}` + "\n\n"
+	claudeDone  = "event: content_block_stop\n" + `data: {"type":"content_block_stop","index":0}` + "\n\n"
+	respOpens   = "event: response.created\n" + `data: {"type":"response.created","sequence_number":0,"response":{"id":"r","object":"response","created_at":1,"status":"in_progress","model":"up-model","output":[]}}` + "\n\n"
+	respThinks  = "event: response.output_item.added\n" + `data: {"type":"response.output_item.added","sequence_number":1,"output_index":0,"item":{"id":"rs","type":"reasoning","summary":[]}}` + "\n\n"
+)
+
+func claudeThought(bytes int) string {
+	return "event: content_block_delta\n" + fmt.Sprintf(`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":%q}}`, strings.Repeat("w", bytes)) + "\n\n"
+}
+
+// What weir does not read on costs what the model reasoned unseen, by the
+// time it was seen to, and nothing for a request that waited, was told not
+// to reason or was writing.
 func TestUnseenReasoningIsGuessed(t *testing.T) {
-	const ask = `{"model":"chat","stream":%v,%s"messages":[{"role":"user","content":"hi"}]}`
-	const reason, short = `"reasoning_effort":"high",`, `"reasoning_effort":"high","max_tokens":150,`
+	const (
+		openAI, claude, responses, gemini = "/v1/chat/completions", "/v1/messages", "/v1/responses", "/v1beta/models/chat:streamGenerateContent?alt=sse"
+
+		chat   = `{"model":"chat","stream":true,%s"messages":[{"role":"user","content":"hi"}]}`
+		whole  = `{"model":"chat",%s"messages":[{"role":"user","content":"hi"}]}`
+		msgs   = `{"model":"chat","max_tokens":20000,"stream":true,%s"messages":[{"role":"user","content":"hi"}]}`
+		resp   = `{"model":"chat","stream":true,%s"input":"hi"}`
+		google = `{%s"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
+
+		high     = `"reasoning_effort":"high",`
+		thinking = `"thinking":{"type":"enabled","budget_tokens":10000},`
+	)
+	word := fmt.Sprintf(chunk, "word")
+	opens := []piece{{0, chatOpens}}
 	for name, tt := range map[string]struct {
-		durable, stream bool
-		more            string
-		least, most     int64
+		path, body, more string
+		up               string
+		plays            []piece
+		least, most      int64
+		low              bool
 	}{
-		"stream":           {true, true, reason, 220, 500},
-		"whole":            {true, false, reason, 220, 500},
-		"up to its limit":  {true, true, short, 150, 150},
-		"does not reason":  {true, true, "", 1, 1},
-		"another app":      {false, true, reason, 1, 1},
-		"another app's, 2": {false, false, reason, 0, 0},
+		"reasons":               {openAI, chat, high, "", opens, 130, 220, true},
+		"known to reason":       {openAI, chat, "", "", opens, 130, 220, true},
+		"up to its limit":       {openAI, chat, high + `"max_tokens":50,`, "", opens, 50, 50, true},
+		"Responses reasons":     {responses, resp, "", "openai", []piece{{0, respOpens}, {0, respThinks}}, 130, 220, true},
+		"Claude reasons unseen": {claude, msgs, thinking, "anthropic", []piece{{0, claudeOpens}, {0, claudeThink}}, 130, 220, true},
+
+		// What is shown of the reasoning is part of the guess.
+		"Claude shows more": {claude, msgs, thinking, "anthropic", append([]piece{{0, claudeOpens}, {0, claudeThink}}, repeat(10, 50*time.Millisecond, claudeThought(200))...), 500, 501, true},
+		"Claude shows less": {claude, msgs, thinking, "anthropic", append([]piece{{0, claudeOpens}, {0, claudeThink}}, repeat(10, 50*time.Millisecond, claudeThought(20))...), 130, 220, true},
+
+		"effort none":               {openAI, chat, `"reasoning_effort":"none",`, "", opens, 0, 0, false},
+		"effort none, whole":        {openAI, whole, `"reasoning_effort":"none",`, "", nil, 0, 0, false},
+		"OpenRouter's switch":       {openAI, chat, `"reasoning":{"enabled":false},`, "", opens, 0, 0, false},
+		"Zhipu's switch":            {openAI, chat, `"thinking":{"type":"disabled"},`, "", opens, 0, 0, false},
+		"Qwen's switch":             {openAI, chat, `"enable_thinking":false,`, "", opens, 0, 0, false},
+		"vLLM's switch":             {openAI, chat, `"chat_template_kwargs":{"enable_thinking":false},`, "", opens, 0, 0, false},
+		"Responses, effort none":    {responses, resp, `"reasoning":{"effort":"none"},`, "openai", []piece{{0, respOpens}}, 0, 0, false},
+		"Claude, thinking disabled": {claude, msgs, `"thinking":{"type":"disabled"},`, "", opens, 0, 0, false},
+		"Gemini, budget 0":          {gemini, google, `"generationConfig":{"thinkingConfig":{"thinkingBudget":0}},`, "", opens, 0, 0, false},
+		"Gemini, budget_0":          {gemini, google, `"generation_config":{"thinking_config":{"thinking_budget":0}},`, "", opens, 0, 0, false},
+
+		// Waiting for the provider is not reasoning.
+		"queued":           {openAI, chat, high, "", nil, 0, 0, true},
+		"queued, whole":    {openAI, whole, high, "", nil, 0, 0, true},
+		"accepted, queued": {responses, resp, `"reasoning":{"effort":"high"},`, "openai", []piece{{0, respOpens}}, 0, 0, true},
+
+		// Nor are the pauses of writing.
+		"bursts":                        {openAI, chat, high, "", append([]piece{{0, chatOpens}}, repeat(5, 700*time.Millisecond, word)...), 1, 80, true},
+		"stalls":                        {openAI, chat, high, "", []piece{{0, word}}, 1, 1, true},
+		"Claude, after what it thought": {claude, msgs, thinking, "anthropic", []piece{{0, claudeOpens}, {0, claudeThink}, {0, claudeThought(20)}, {0, claudeDone}}, 5, 5, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e := lingerEnv(t, 0, 0, func(w http.ResponseWriter, r *http.Request, body []byte) {
-				if isStream(body) {
-					writeSSE(w, strings.TrimSpace(fmt.Sprintf(chunk, "word")))
-				}
-				<-r.Context().Done()
-			})
-			e.keys.durable = tt.durable
-			e.leave("/v1/chat/completions", fmt.Sprintf(ask, tt.stream, tt.more), "never", 1200*time.Millisecond)
+			e := playing(t, tt.up, tt.plays)
+			e.leave(tt.path, fmt.Sprintf(tt.body, tt.more), "never", 1500*time.Millisecond)
 			rec := e.recorded(1)
-			if rec.OutputTokens < tt.least || rec.OutputTokens > tt.most || rec.CostStatus != usage.CostEstimated || rec.CostMayBeLow != (tt.more != "") {
+			if rec.OutputTokens < tt.least || rec.OutputTokens > tt.most || rec.CostStatus != usage.CostEstimated || rec.CostMayBeLow != tt.low {
 				t.Errorf("record %+v", rec)
 			}
 			if want := toll.Amount(rec.InputTokens*3000 + rec.OutputTokens*15000); rec.Cost != want {
@@ -174,17 +265,81 @@ func TestUnseenReasoningIsGuessed(t *testing.T) {
 	}
 }
 
-// A model that writes at its pace is charged for that alone.
-func TestVisibleTextIsNotGuessed(t *testing.T) {
-	e := lingerEnv(t, 0, 0, func(w http.ResponseWriter, r *http.Request, _ []byte) {
-		for r.Context().Err() == nil {
-			_, _ = io.WriteString(w, strings.TrimSpace(fmt.Sprintf(chunk, "word"))+"\n\n")
-			_ = http.NewResponseController(w).Flush()
-			time.Sleep(100 * time.Millisecond)
-		}
-	})
-	e.leave("/v1/chat/completions", asked("u", true), "never", 1500*time.Millisecond)
-	if rec := e.recorded(1); rec.OutputTokens < 5 || rec.OutputTokens > 20 || !rec.CostMayBeLow {
+// playing is a gateway for a charging application, whose answers are never
+// read on, over a provider of a preset that plays pieces.
+func playing(t *testing.T, preset string, pieces []piece, configure ...func(*Options)) *env {
+	t.Helper()
+	up := newFake(t, plays(pieces))
+	p := newProvider("oa", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})
+	switch preset {
+	case "openai":
+		p = newProvider("oa", preset, map[string]string{"openai": up.srv.URL + "/v1", "responses": up.srv.URL + "/v1"})
+	case "anthropic":
+		p = newProvider("oa", preset, map[string]string{"anthropic": up.srv.URL})
+	}
+	e := newRoutedEnv(t, []upstream.Provider{p}, []routing.Route{newRoute("chat", routing.StrategyPriority, target("oa", "up-model", 0, 0))}, allReason,
+		append([]func(*Options){func(o *Options) {
+			o.Ledger = recorderLedger{o.Recorder}
+			o.UnseenRate, o.UnseenLimit = 100, 10000
+		}}, configure...)...)
+	e.keys.durable = true
+	return e
+}
+
+// Only an application that charges for its usage has reasoning guessed.
+func TestAnotherAppsReasoningIsNotGuessed(t *testing.T) {
+	e := playing(t, "", []piece{{0, chatOpens}})
+	e.keys.durable = false
+	e.leave("/v1/chat/completions", asked("u", true), "never", 1200*time.Millisecond)
+	if rec := e.recorded(1); rec.OutputTokens != 0 {
 		t.Errorf("record %+v", rec)
+	}
+}
+
+// One guess has a limit of its own, whatever limit the model has.
+func TestGuessIsLimited(t *testing.T) {
+	e := playing(t, "", []piece{{0, chatOpens}}, func(o *Options) { o.UnseenLimit = 60 })
+	e.leave("/v1/chat/completions", asked("u", true), "never", 1200*time.Millisecond)
+	if rec := e.recorded(1); rec.OutputTokens != 60 {
+		t.Errorf("record %+v", rec)
+	}
+}
+
+// The guess goes by the speed the target was measured to write at, which
+// counts no reasoning done before its first word.
+func TestGuessGoesByTheMeasuredSpeed(t *testing.T) {
+	const end = `data: {"id":"c1","model":"up-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n" +
+		`data: {"id":"c1","model":"up-model","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":%d,"total_tokens":5030,"completion_tokens_details":{"reasoning_tokens":%d}}}` + "\n\ndata: [DONE]\n\n"
+	for name, hidden := range map[string]int{"nothing hidden": 0, "reasoning hidden": 5000} {
+		t.Run(name, func(t *testing.T) {
+			whole := append([]piece{{0, chatOpens}}, repeat(10, 50*time.Millisecond, fmt.Sprintf(chunk, "word"))...)
+			whole = append(whole, piece{0, fmt.Sprintf(end, 200+hidden, hidden)})
+			var calls atomic.Int32
+			up := newFake(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+				if calls.Add(1) > 1 {
+					plays([]piece{{0, chatOpens}})(w, r, body)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				for _, p := range whole {
+					time.Sleep(p.after)
+					_, _ = io.WriteString(w, p.event)
+					_ = http.NewResponseController(w).Flush()
+				}
+			})
+			e := newRoutedEnv(t, []upstream.Provider{newProvider("oa", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})},
+				[]routing.Route{newRoute("chat", routing.StrategyPriority, target("oa", "up-model", 0, 0))}, allReason,
+				func(o *Options) {
+					o.Ledger, o.UnseenRate, o.UnseenLimit = recorderLedger{o.Recorder}, 1, 10000
+				})
+			e.keys.durable = true
+			e.post("/v1/chat/completions", asked("u", true))
+			e.recorded(1)
+			// It wrote 200 tokens in half a second.
+			e.leave("/v1/chat/completions", asked("u", true), "never", 1200*time.Millisecond)
+			if rec := e.recorded(2); rec.OutputTokens < 300 || rec.OutputTokens > 700 {
+				t.Errorf("record %+v", rec)
+			}
+		})
 	}
 }

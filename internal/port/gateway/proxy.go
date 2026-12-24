@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -77,30 +76,6 @@ func (g *Gateway) fail(w http.ResponseWriter, d translate.Dialect, kind translat
 	status, body := translate.Error(d, kind, status, msg)
 	writeJSON(w, status, body)
 	return status
-}
-
-// asksToReason reports whether a request, of any chat API, asks the model
-// to reason.
-func asksToReason(body []byte) bool {
-	type thinking struct {
-		Type   string `json:"type"`
-		Budget int    `json:"thinkingBudget"`
-		Level  string `json:"thinkingLevel"`
-	}
-	var r struct {
-		Effort    string `json:"reasoning_effort"`
-		Reasoning struct {
-			Effort string `json:"effort"`
-		} `json:"reasoning"`
-		Thinking   thinking `json:"thinking"`
-		Generation struct {
-			Thinking thinking `json:"thinkingConfig"`
-		} `json:"generationConfig"`
-	}
-	_ = json.Unmarshal(body, &r)
-	asks := func(s, no string) bool { return s != "" && s != no }
-	t := r.Generation.Thinking
-	return asks(r.Effort, "none") || asks(r.Reasoning.Effort, "none") || asks(r.Thinking.Type, "disabled") || t.Budget != 0 || t.Level != ""
 }
 
 func writeJSON(w http.ResponseWriter, status int, body []byte) {
@@ -318,7 +293,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 	}
 	x := &exchange{g: g, w: w, r: r, span: span, call: call, st: st, route: rt, start: start, begin: begin, model: model,
 		dialect: c.dialect, op: upstream.OpGenerate, opName: operation(c.name), stream: stream,
-		cands: cands, strategy: rt.Strategy, seed: stuck.seed, prefer: prefer, input: input, maxOutput: info.MaxTokens, reasons: asksToReason(body),
+		cands: cands, strategy: rt.Strategy, seed: stuck.seed, prefer: prefer, input: input, maxOutput: info.MaxTokens, reasoning: asksToReason(body),
 		estimate: func(price toll.Price, found bool) toll.Amount {
 			return inference.Estimate(price, found, input, maxTokens, searchEstimate(ask))
 		},
@@ -432,18 +407,23 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 	}
 }
 
-// measure records how fast c answered a request that succeeded: the time
+// measure records how fast its target answered a request that succeeded: the time
 // from sending it to the first byte the client got, and for a stream the
 // output speed after it.
-func (g *Gateway) measure(c inference.Candidate, rec *usage.Record, a *lane.Attempt, output int64, stream bool) {
+func (g *Gateway) measure(s *attemptState, rec *usage.Record, a *lane.Attempt, stream bool) {
 	if rec.Status != http.StatusOK || rec.ErrorKind != "" || !a.Written() {
 		return
 	}
-	gen := time.Duration(0)
+	gen, output := time.Duration(0), s.usage.Output
 	if stream {
 		gen = a.Ended.Sub(a.FirstByte)
+		if s.usage.Reasoning > 0 && !s.tally.ThinkingShown && !s.tally.Spoke.IsZero() {
+			// Reasoning that is not shown is mostly over at the first
+			// byte: the words alone say how fast the model writes.
+			gen, output = a.Ended.Sub(s.tally.Spoke), output-s.usage.Reasoning
+		}
 	}
-	g.health.Observe(c, g.o.now(), max(a.FirstByte.Sub(a.Sent), 0), output, gen)
+	g.health.Observe(s.cand, g.o.now(), max(a.FirstByte.Sub(a.Sent), 0), output, gen)
 }
 
 // providerRejected is what a member who is no admin reads instead of a
