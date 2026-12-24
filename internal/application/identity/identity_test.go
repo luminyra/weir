@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +124,45 @@ func TestSignInRefused(t *testing.T) {
 	repo.failNext = errors.New("db down")
 	if _, err := s.SignIn(ctx, identity("bob", "weir.user")); err == nil || errors.Is(err, ErrForbidden) {
 		t.Fatalf("db error: %v", err)
+	}
+}
+
+// tokenOf stands in for ward's verifier: every token is of one identity.
+type tokenOf access.Identity
+
+func (t tokenOf) Verify(context.Context, string) (access.Identity, error) {
+	return access.Identity(t), nil
+}
+
+// A role that only reads usage makes no member, and gives nothing else.
+func TestUsageRole(t *testing.T) {
+	const reads, admin, user = "weir.usage.read", "weir.admin", "weir.user"
+	for name, tt := range map[string]struct {
+		roles, members []string
+		member, reads  bool
+	}{
+		"alone":                      {[]string{reads}, nil, false, true},
+		"alone, members need a role": {[]string{reads}, []string{user}, false, true},
+		"with the role of a member":  {[]string{reads, user}, []string{user}, true, true},
+		"with the role of an admin":  {[]string{reads, admin}, nil, true, true},
+		"another role, as a member":  {[]string{"viewer"}, nil, true, false},
+	} {
+		repo := &fakeRepo{}
+		id := identity("bill", tt.roles...)
+		s := &Service{Repository: repo, Tokens: tokenOf(id), AdminRoles: []string{admin}, MemberRoles: tt.members, UsageRoles: []string{reads}}
+		p, err := s.Authenticate(t.Context(), "token")
+		if err != nil || p.ReadsUsage != tt.reads || (len(repo.members) == 1) != tt.member || (p.Member.ID != uuid.UUID{}) != tt.member || p.IsAdmin() != slices.Contains(tt.roles, admin) {
+			t.Errorf("%s: %+v %v, %d members", name, p, err, len(repo.members))
+		}
+	}
+	repo := &fakeRepo{}
+	s := &Service{Repository: repo, Tokens: tokenOf(identity("bill", reads)), UsageRoles: []string{reads}}
+	if _, err := s.SignIn(t.Context(), identity("bill")); err != nil {
+		t.Fatal(err)
+	}
+	repo.members[0].Disabled = true
+	if _, err := s.Authenticate(t.Context(), "token"); !errors.Is(err, ErrForbidden) {
+		t.Errorf("disabled member: %v", err)
 	}
 }
 

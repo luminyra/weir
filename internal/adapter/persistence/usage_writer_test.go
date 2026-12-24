@@ -22,7 +22,7 @@ type memorySink struct {
 	batches  [][]Usage
 	touched  []string
 	closed   []string // the requests CloseUsage wrote
-	fail     int // fail this many inserts
+	fail     int      // fail this many inserts
 	touchErr error
 	refuse   map[string]string // the SQLSTATE a request ID is refused with
 }

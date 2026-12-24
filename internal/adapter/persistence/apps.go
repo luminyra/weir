@@ -47,6 +47,20 @@ func (s *Store) Application(ctx context.Context, ref string) (app.Application, e
 	return row.domain(), mapErr(err)
 }
 
+// LinkedApplication returns the one application linked to a ward app,
+// whose issuer it may write with or without a slash at the end.
+func (s *Store) LinkedApplication(ctx context.Context, issuer, appID string) (app.Application, error) {
+	rows, err := s.db.List[applicationPO](ctx, "SELECT * FROM applications WHERE ward_app_id = @app AND rtrim(ward_issuer, '/') = rtrim(@issuer, '/')",
+		cask.Args{"issuer": issuer, "app": appID})
+	if err != nil {
+		return app.Application{}, err
+	}
+	if len(rows) != 1 || appID == "" {
+		return app.Application{}, domain.ErrNotFound
+	}
+	return rows[0].domain(), nil
+}
+
 func (s *Store) Applications(ctx context.Context, limit int, after string) ([]app.Application, string, error) {
 	p, err := findPage(ctx, s.applications, nil, "name", page.Query{Limit: limit, After: after}, plain(applicationPO.domain))
 	return p.Items, p.Next, err

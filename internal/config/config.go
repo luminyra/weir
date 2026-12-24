@@ -587,6 +587,10 @@ type Ward struct {
 	// MemberRoles, when set, are the roles a user needs to be let in at
 	// all; empty lets every user of Apps in as a member.
 	MemberRoles []string `toml:"member_roles" env:"MEMBER_ROLES" usage:"ward app roles that let a user in; empty lets every user in"`
+	// UsageRoles are the roles that read the usage and the cost of the
+	// requests of the application linked to the token's app, and nothing
+	// else.
+	UsageRoles []string `toml:"usage_roles" env:"USAGE_ROLES" default:"weir.usage.read" usage:"ward app roles that only read the usage of their own application"`
 	// Address is ward's gRPC address, host:port or disc:///ward with
 	// discovery, with which weir checks the ward apps that applications
 	// link to, using SecretKeys.

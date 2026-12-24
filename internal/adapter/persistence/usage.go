@@ -223,6 +223,8 @@ func (s *Store) SummarizeUsage(ctx context.Context, q reports.UsageQuery) ([]rep
 		COALESCE(sum(output_images), 0) AS output_images,
 		COALESCE(sum(web_search_calls), 0) AS web_search_calls,
 		COALESCE(sum(cost), 0) AS cost,
+		COALESCE(sum(cost) FILTER (WHERE cost_status = 'estimated'), 0) AS estimated_cost,
+		count(*) FILTER (WHERE cost_status = 'unknown') AS unknown_requests,
 		COALESCE(percentile_disc(0.5) WITHIN GROUP (ORDER BY ttft_ms) FILTER (WHERE ttft_ms > 0), 0) AS ttft_p50_ms,
 		COALESCE(percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE status < 400), 0) AS duration_p50_ms,
 		COALESCE(percentile_disc(0.95) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE status < 400), 0) AS duration_p95_ms
