@@ -362,3 +362,22 @@ func TestKeyCommands(t *testing.T) {
 		t.Errorf("notified %d", log.notified)
 	}
 }
+
+// Only an admin makes a key an application's own.
+func TestApplicationsOwnKeys(t *testing.T) {
+	ctx := t.Context()
+	alice := access.Member{ID: uuid.NewV7(), Name: "alice", Role: access.RoleMember}
+	s := &keyStore{keys: map[string]access.Key{}, members: []access.Member{alice}}
+	keys := &Keys{Repository: keyRepo{s}, Directory: s, Prefix: "weir", Changes: &changes.Service{Store: &audits{}}}
+	_, k, err := keys.Issue(ctx, adm, Issue{Member: "alice", EndUsers: true})
+	if err != nil || !k.EndUsers {
+		t.Fatalf("issued %+v %v", k, err)
+	}
+	off := false
+	if k, err = keys.Update(ctx, adm, k.ID, Patch{EndUsers: &off}, time.Now()); err != nil || k.EndUsers {
+		t.Errorf("updated %+v %v", k, err)
+	}
+	if _, k, err := keys.IssueOwn(ctx, access.Actor{Member: alice.ID}, alice, "", Issue{EndUsers: true}); err != nil || k.EndUsers {
+		t.Errorf("a member's own %+v %v", k, err)
+	}
+}

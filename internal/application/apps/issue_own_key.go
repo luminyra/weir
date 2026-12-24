@@ -12,7 +12,7 @@ import (
 
 // IssueOwnKey makes a key for Member themselves, acting for the ward
 // organization Organization when it is not empty. The key is never an
-// admin key. A member who is not an admin gets at most the configured
+// admin key nor an application's own. A member who is not an admin gets at most the configured
 // rates, only the default application and, by default and at most, the
 // project that stands for the organization.
 type IssueOwnKey struct {
@@ -26,7 +26,7 @@ type issueOwnKey struct{ c *Keys }
 
 func (h issueOwnKey) Handle(ctx context.Context, in IssueOwnKey) (Issued, error) {
 	c, m, issue := h.c, in.Member, in.Issue
-	issue.Member, issue.Admin = m.ID.String(), false
+	issue.Member, issue.Admin, issue.EndUsers = m.ID.String(), false, false
 	if m.Role != access.RoleAdmin {
 		if issue.RPM < 0 || issue.RPM > c.DefaultRPM {
 			return Issued{}, domain.Invalid("rpm", "must not exceed the configured default")

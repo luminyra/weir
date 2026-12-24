@@ -16,7 +16,7 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 - shared concurrency limits per application, member and key, with the rejecting scope shown in recent requests;
 - opt-in [content safety](#content-safety) policies per application or route that log, mask or block listed words, personal data and secrets in requests and answers, streamed ones included;
 - an opt-in [MCP gateway](#mcp-gateway): one Model Context Protocol endpoint with the tools of the MCP servers granted to an application, their credentials kept in weir, with allow lists, rate limits and a call log;
-- a usage log of every request with tokens, cost and latency, and Prometheus metrics;
+- a usage log of every request with tokens, cost and latency, by the application's own [end users](#end-users) too, and Prometheus metrics;
 - an admin HTTP/JSON API, a command line and a [web console](#web-console), with weir's own members and admin keys or with [ward](https://github.com/luminyra/ward) signing members in.
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/weir/cover-v4.webp" alt="Water spills over a stone weir as a red leaf floats downstream." width="640"></p>
@@ -87,6 +87,7 @@ bin/weir connect claude-code -undo               # puts back what it changed
 | `weir admin bootstrap [-name ops] [-email ...]` | creates the first admin member and an admin key, straight in the database; refuses when an admin exists |
 | `weir admin <resource> <command>` | manages weir over the admin API; `weir admin help` lists the resources |
 | `weir usage [-by model] [-from 2026-12-01] [-session ID] [-all]` | shows spending: your own, or everyone's with an admin key; `-by session` totals each client session, `-session` keeps one; audio tokens, seconds and characters appear when any group has speech, image tokens and images when any has images |
+| `weir usage -end-users [-by day] [-end-user ID]` | shows what your application's [end users](#end-users) used, with the application's own key: by end user in pages (`-limit`, `-after`), day or model; an admin key names the application, `-application editor -by end_user` |
 | `weir me [keys [create [data] \| revoke ID] \| budgets]` | shows who you are, your keys and budgets; with a ward token, makes and revokes your own keys |
 | `weir connect claude-code\|codex [-undo]` | points a coding tool at weir |
 | `weir version` | prints the version |
@@ -997,6 +998,37 @@ weir admin keys update KEY_ID max_concurrency=2
 
 The slot is acquired before a budget hold or upstream attempt and kept through fallback and streaming. Model inference, embeddings, rerank, speech and images use these limits. Token counting uses the existing request-rate limit. Rejections return `429` with `Retry-After`. The request log and console show `application_concurrency`, `member_concurrency` or `key_concurrency`; upstream capacity rejections are recorded as `credential_concurrency`.
 
+### End users
+
+An application that calls weir for its own users names the one each request is for, and reads back what each of them used. It does so with a key of its own, which an admin makes with `end_users=true`:
+
+```sh
+weir admin keys create member=alice application=editor name=backend end_users=true
+
+curl http://localhost:8080/v1/chat/completions -H "Authorization: Bearer $WEIR_KEY" \
+  -H 'Content-Type: application/json' -H 'X-Weir-End-User: 7f3c9e' \
+  -d '{"model":"fast","messages":[{"role":"user","content":"Hello"}]}'
+
+curl -H "Authorization: Bearer $WEIR_KEY" 'http://localhost:8080/weir/v1/me/end-users/usage?from=2026-12-01'
+curl -H "Authorization: Bearer $WEIR_KEY" 'http://localhost:8080/weir/v1/me/end-users/usage?by=day&split=model&end_user=7f3c9e'
+```
+
+weir takes the end user from the first of these that names one:
+
+1. the header `X-Weir-End-User`, on every API. weir keeps it to itself: no provider gets it.
+2. `safety_identifier`, then `user`, in the body or form of OpenAI's APIs (chat, responses, embeddings, decisions, speech, transcriptions, images) and of rerank.
+3. `metadata.user_id` of Anthropic's Messages. Gemini has no such field.
+
+The fields go to the provider exactly as they did before; use the header to keep the ID from it. An ID is 1 to 128 visible ASCII characters without spaces. A header that is not one is refused with 400, while such a field, which was never meant for weir alone, names nobody and the request is served.
+
+**Only an application's own key names end users.** On any other key the header and the fields are ignored, not refused: a member's requests are the member's, and clients such as Claude Code fill `metadata.user_id` by themselves. Members cannot make such a key for themselves. It still belongs to a member and is limited like any other, but it can read what every end user of the application used, so keep it on the application's servers.
+
+**Reading.** `GET /weir/v1/me/end-users/usage` covers every key of the caller's application, never another application, and only requests that name an end user; other keys get 403. `by` is `end_user` (the default), `day` or `model`, `split` is `day` or `model`, `end_user` keeps one, and `from` and `to` are as in `/admin/usage`. By end user, rows are ordered by ID and come in pages, `?limit=` (default 50, at most 500) and `?after=` with the `next` of the page before; `total_cost` and `total_requests` are of the page. Records are written asynchronously, so a request shows about a second after it ends. An admin asks `/admin/usage?application=editor&by=end_user`, or `end_user=` with any other `by`; the application is required, as the IDs mean something only within it. Token counting and MCP tool calls are not in the usage log.
+
+**Privacy.** The ID is the application's own opaque string, which weir neither reads nor resolves. Do not put e-mail addresses, names or phone numbers there: use a random ID or a keyed hash of yours. It is stored in the usage log alone, for as long as `usage.retention` keeps that, and is in no log line, span or metric label.
+
+There are no spending limits per end user. A [budget](#budgets) keeps the hourly spending of each of its subjects for good, which is right for keys and members but would grow without end with the users of an application. An application can hold its users to a limit by the usage it reads here; its own budget holds in any case.
+
 ## Budgets
 
 A team budget belongs to an application (`application:<name or id>`), a key (`key:<id>`), a member (`member:<name or id>`) or a project (`project:<name or id>`) and has limits in US dollars over `day`, `week`, `month` or a rolling duration such as `5h`. A request is charged once per applicable subject, including the application across key rotations.
@@ -1005,7 +1037,7 @@ Before a request goes upstream, weir reserves its most expensive outcome: its es
 
 ## Usage and prices
 
-Every request is logged in `usage_logs`, partitioned by month: application, member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, audio tokens, seconds of audio and characters spoken, image tokens and images, web searches, cost, time to first byte, duration and the W3C trace ID. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, a record the database refuses is dropped alone, and shutdown writes what is left.
+Every request is logged in `usage_logs`, partitioned by month: application, member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), the application's [end user](#end-users), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, audio tokens, seconds of audio and characters spoken, image tokens and images, web searches, cost, time to first byte, duration and the W3C trace ID. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, a record the database refuses is dropped alone, and shutdown writes what is left.
 
 A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then the built-in models of the provider's own preset, then the synced LiteLLM catalog, then the built-in models of other presets, then `pricing.litellm_file`, trying `model` and then `preset/model`. The built-in prices are checked against each vendor's pricing page, so they win over the synced list for that vendor's models; the synced list fills in the rest. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. `pricing.fallback` prices the models no source prices. A model with neither is refused, with a 403 in the client's API, to keys whose application, key, member or project has budget limits; keys without limits are served and the request is logged with `unpriced` set. `weir admin models unpriced` lists the routed models without a price, and weir logs a warning for each at startup and on every reload.
 
@@ -1064,11 +1096,12 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | --- | --- |
 | `/auth/methods` | GET, without a credential: how members sign in besides keys, `password` and `ward` (`issuer` and `client_id`, or null) |
 | `/weir/v1/me`, `/me/keys`, `/me/usage`, `/me/budgets` | GET: the caller's member, keys, usage and budgets; `/me/usage` takes `by`, `from`, `to` and `session` like `/admin/usage`; with a ward token, `/me` shows the ward identity, and keys and usage span every application |
+| `/me/end-users/usage` | GET `?by=end_user\|day\|model&split=&from=&to=&end_user=&limit=&after=`: what the end users of the caller's application used, for the application's own keys (see [End users](#end-users)) |
 | `/me/keys` POST | with a ward token or a console session: `{"name", "application", "project", "allowed", "rpm", "tpm", "expires_at"}` makes a key for the caller, never an admin key, and returns it once |
 | `/me/key-options` | GET: what a key the caller makes may have: `models`, the routes the default application grants, and `default_rpm` and `default_tpm`, zero for none |
 | `/me/keys/{id}` DELETE | revokes a key of the caller's and returns it |
 | `/admin/apps`, `/admin/members`, `/admin/projects`, `/admin/keys`, `/admin/providers`, `/admin/routes` | GET, POST; `/{id}` GET, PATCH, DELETE; `{id}` is an ID or a name |
-| `/admin/keys` POST | returns the key once, as `key`; `"disabled": true` makes it turned off |
+| `/admin/keys` POST | returns the key once, as `key`; `"disabled": true` makes it turned off, `"end_users": true` the application's own (see [End users](#end-users)); a PATCH changes both |
 | `/admin/keys/{id}` PATCH | `{"revoked": true}` revokes; `{"disabled": true \| false}` turns the key off and on again, refused like a revoked key while off but keeping its settings; `{"member": ..., "application": ...}` moves the key to another member or application (ID or name; `""` is the default application), its secret unchanged, and the audit entry keeps where it was; an unknown application is 400. A caller cannot revoke, disable, demote or move their own key |
 | `/admin/providers/{id}/test` POST | `{"model": "...", "dialect": "", "credential": ""}` sends a small request to each endpoint, with the named or the first enabled credential, and reports status, latency and the reply; a model of an `embedding` or `rerank` route is tested with an embedding or a rerank |
 | `/admin/providers/{id}/models/upstream` | GET `?credential=`: the models the provider's upstream lists, `{"models": [{"id"}]}`, sorted, read with the named or the first enabled credential through the provider's proxy; nothing is saved. 400 for an endpoint without a list (Vertex AI, Bedrock), 502 with the upstream's status when it fails |
@@ -1088,8 +1121,8 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/admin/alerts`, `/admin/alerts/{id}` | GET, POST `{"name", "url", "format", "secret", "events", "enabled"}`; GET, PATCH, DELETE; `enabled` is false unless set, and a disabled endpoint is sent no alerts |
 | `/admin/alerts/{id}/test` POST | sends a test alert at once and reports `ok` and `error`, whether the endpoint is enabled or not |
 | `/admin/budgets`, `/admin/budgets/{subject}` | GET with spending; PUT `{"limits": [...]}`, DELETE |
-| `/admin/usage` | GET `?by=application\|member\|project\|key\|route\|provider\|credential\|model\|day\|session&split=&from=&to=&application=&member=&project=&session=`; each row totals requests, errors, input, cache and output tokens, `audio_tokens`, `audio_seconds`, `characters`, `image_tokens`, `output_images`, `web_search_calls` and cost, with the median time to first token (`ttft_p50_ms`) and the median and 95th percentile duration of successful requests (`duration_p50_ms`, `duration_p95_ms`); `split` takes a second dimension and divides each row by it, as `by=day&split=model` for a chart |
-| `/admin/usage/recent`, `/admin/audit` | GET `?application=&member=&session=&trace_id=` on recent usage |
+| `/admin/usage` | GET `?by=application\|member\|project\|key\|route\|provider\|credential\|model\|day\|session\|end_user&split=&from=&to=&application=&member=&project=&session=&end_user=`; each row totals requests, errors, input, cache and output tokens, `audio_tokens`, `audio_seconds`, `characters`, `image_tokens`, `output_images`, `web_search_calls` and cost, with the median time to first token (`ttft_p50_ms`) and the median and 95th percentile duration of successful requests (`duration_p50_ms`, `duration_p95_ms`); `split` takes a second dimension and divides each row by it, as `by=day&split=model` for a chart; `end_user`, as `by` or as a filter, needs `application`, and by end user the rows come in pages ordered by ID (see [End users](#end-users)) |
+| `/admin/usage/recent`, `/admin/audit` | GET `?application=&member=&session=&end_user=&trace_id=` on recent usage; `end_user` needs `application` |
 | `/admin/capacity` | GET: live in-flight counts and limits for capped credentials across all replicas |
 | `/admin/routing/recent` | GET `?route=`: up to 30 retries, skips and failures from the last 500 requests within the past hour |
 | `/admin/catalog` | GET: each catalog source's last sync, model count and error |

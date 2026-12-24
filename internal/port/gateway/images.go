@@ -104,6 +104,14 @@ func (g *Gateway) image(edit bool) http.HandlerFunc {
 			req = jsonImageRequest(fields)
 		}
 		rec.Route, rec.Stream = req.model, req.stream
+		if !g.nameEndUser(w, r, d, call, func() string {
+			if up != nil {
+				return openAIEndUser(up.value)
+			}
+			return fieldsEndUser(fields)
+		}) {
+			return
+		}
 		span := trace.SpanFromContext(ctx)
 		adm, ok := g.admitRoute(ctx, w, r, d, call, span, req.model, api.kind, upstream.DialectOpenAI, api.op, &metricRoute)
 		if !ok {

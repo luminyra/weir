@@ -163,6 +163,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, "the request body is not valid JSON", 0)
 		return
 	}
+	if !g.nameEndUser(w, r, c.dialect, call, func() string { return bodyEndUser(c.name, body) }) {
+		return
+	}
 	ask, body, err := websearch.Detect(body, c.dialect)
 	if err != nil {
 		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, err.Error(), 0)

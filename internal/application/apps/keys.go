@@ -74,10 +74,12 @@ type Issue struct {
 	Application string
 	// Member and Project are the IDs or names of the key's member and
 	// project; Project may be empty.
-	Member         string
-	Project        string
-	Name           string
-	Admin          bool
+	Member  string
+	Project string
+	Name    string
+	Admin   bool
+	// EndUsers makes the application's own key; see [access.Key].
+	EndUsers       bool
 	Allowed        []string
 	RPM            int
 	TPM            int
@@ -105,6 +107,7 @@ type Patch struct {
 	// Project is the ID or name of the key's project; "" clears it.
 	Project        *string
 	Admin          *bool
+	EndUsers       *bool
 	Allowed        *[]string
 	RPM            *int
 	TPM            *int
@@ -233,7 +236,7 @@ func (c *Keys) issue(ctx context.Context, actor access.Actor, in Issue) (Issued,
 			return err
 		}
 		*k = access.Key{ID: record.ID, Hash: record.Hash, ApplicationID: id, Name: in.Name, MemberID: m.ID, ProjectID: project,
-			Admin: in.Admin, Allowed: in.Allowed, DenyAll: in.Allowed != nil && len(in.Allowed) == 0, RPM: in.RPM, TPM: in.TPM, MaxConcurrency: in.MaxConcurrency, ExpiresAt: in.ExpiresAt,
+			Admin: in.Admin, EndUsers: in.EndUsers, Allowed: in.Allowed, DenyAll: in.Allowed != nil && len(in.Allowed) == 0, RPM: in.RPM, TPM: in.TPM, MaxConcurrency: in.MaxConcurrency, ExpiresAt: in.ExpiresAt,
 			Disabled: in.Disabled}
 		return c.validate(ctx, k)
 	})
@@ -283,6 +286,9 @@ func (c *Keys) update(ctx context.Context, actor access.Actor, id string, p Patc
 		}
 		if p.Admin != nil {
 			k.Admin = *p.Admin
+		}
+		if p.EndUsers != nil {
+			k.EndUsers = *p.EndUsers
 		}
 		if p.Inherit {
 			k.Allowed = nil
@@ -356,7 +362,7 @@ func (c *Keys) write(ctx context.Context, actor access.Actor, action, id string,
 // had, so that a move can be traced.
 func keyDetail(revision int64, action string, previous, key access.Key) map[string]any {
 	d := map[string]any{"revision": revision, "member_id": key.MemberID, "application_id": key.ApplicationID, "project_id": key.ProjectID,
-		"name": key.Name, "admin": key.Admin, "revoked": key.RevokedAt != nil, "disabled": key.Disabled,
+		"name": key.Name, "admin": key.Admin, "end_users": key.EndUsers, "revoked": key.RevokedAt != nil, "disabled": key.Disabled,
 		"allowed": key.Allowed, "deny_all": key.DenyAll, "max_concurrency": key.MaxConcurrency}
 	if action != "update" {
 		return d

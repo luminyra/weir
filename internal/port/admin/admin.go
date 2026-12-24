@@ -141,6 +141,7 @@ func New(o Options) *API {
 	self("GET /weir/v1/me/key-options", a.myKeyOptions)
 	self("DELETE /weir/v1/me/keys/{id}", a.revokeMyKey)
 	self("GET /weir/v1/me/usage", a.myUsage)
+	self("GET /weir/v1/me/end-users/usage", a.endUserUsage)
 	self("GET /weir/v1/me/budgets", a.myBudgets)
 
 	for _, method := range []string{"GET", "POST"} {

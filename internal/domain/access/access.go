@@ -120,6 +120,10 @@ type Key struct {
 	ProjectID *uuid.UUID `json:"project_id,omitempty"`
 	// Admin lets the key use the admin API.
 	Admin bool `json:"admin,omitempty"`
+	// EndUsers makes the key the application's own: it may name the end
+	// user each request is for, and read what the application's end users
+	// used. Other keys are a member's, who speaks for nobody else.
+	EndUsers bool `json:"end_users,omitempty"`
 	// Allowed lists the routes the key may use, as names or patterns with
 	// *; empty inherits the application unless DenyAll is set.
 	Allowed []string `json:"allowed,omitempty"`

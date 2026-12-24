@@ -32,6 +32,9 @@ func (w *world) SummarizeUsage(_ context.Context, q UsageQuery) ([]UsageRow, err
 	if q.By == "nope" {
 		return nil, fmt.Errorf("%w %q", ErrBadGroup, q.By)
 	}
+	if q.Limit > 0 && len(w.rows) > q.Limit {
+		return w.rows[:q.Limit], w.fail
+	}
 	return w.rows, w.fail
 }
 
@@ -147,5 +150,66 @@ func TestRecentAuditStatus(t *testing.T) {
 	}
 	if st := s.Status(); st.Routes != 2 || len(st.Problems) != 1 || !st.Budgets {
 		t.Errorf("status %+v", st)
+	}
+}
+
+func TestEndUserSummary(t *testing.T) {
+	s, w := newService()
+	ctx := t.Context()
+	w.rows = []UsageRow{{Group: "a", Split: "m 1", Requests: 1, Cost: 1}, {Group: "b", Requests: 2, Cost: 2}, {Group: "c", Requests: 4, Cost: 4}}
+	sum, err := s.EndUserSummary(ctx, w.app.ID, SummaryRequest{Split: ByModel, Member: "bob", Application: "x", Project: "x", Session: "s", Page: page.Query{Limit: 1}})
+	if err != nil || len(sum.Rows) != 1 || sum.TotalRequests != 1 || sum.TotalCost != 1 || sum.Next == "" {
+		t.Fatalf("first page %+v %v", sum, err)
+	}
+	if q := w.query; *q.Application != w.app.ID || !q.EndUsers || q.By != ByEndUser || q.Limit != 2 || q.Member != nil || q.Project != nil || q.Session != "" {
+		t.Errorf("query %+v", q)
+	}
+	if sum, err = s.EndUserSummary(ctx, w.app.ID, SummaryRequest{Split: ByModel, Page: page.Query{After: sum.Next}}); err != nil || sum.Next != "" || len(sum.Rows) != 3 {
+		t.Errorf("last page %+v %v", sum, err)
+	}
+	if q := w.query; q.After != (EndUserRow{EndUser: "a", Split: "m 1"}) || q.Limit != 51 {
+		t.Errorf("next query %+v", q)
+	}
+	if _, err := s.EndUserSummary(ctx, w.app.ID, SummaryRequest{By: ByDay, Split: ByModel, EndUser: "a", Page: page.Query{Limit: 1}}); err != nil {
+		t.Error(err)
+	}
+	if q := w.query; q.EndUser != "a" || q.Limit != 0 {
+		t.Errorf("by day %+v", q)
+	}
+	for _, req := range []SummaryRequest{
+		{By: ByMember}, {By: ByKey}, {By: ByProvider}, {Split: ByCredential}, {Split: ByEndUser}, {EndUser: "a b"},
+		{Page: page.Query{After: "?"}}, {Page: page.Query{After: "YQ"}}, {Page: page.Query{After: "YSAA"}}, {Page: page.Query{After: "IGE"}},
+	} {
+		if _, err := s.EndUserSummary(ctx, w.app.ID, req); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("%+v: %v", req, err)
+		}
+	}
+}
+
+// End users are an application's: other summaries take them only within
+// one, and a member's not at all.
+func TestEndUsersNeedAnApplication(t *testing.T) {
+	s, w := newService()
+	ctx := t.Context()
+	for _, req := range []SummaryRequest{{By: ByEndUser}, {EndUser: "a"}, {Application: "tool", By: ByDay, Split: ByEndUser}, {Application: "tool", EndUser: "a b"}} {
+		if _, err := s.Summary(ctx, req); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("%+v: %v", req, err)
+		}
+		if req.By != ByDay && req.Application == "" {
+			if _, err := s.OwnSummary(ctx, w.member.ID, w.app.ID, req); !errors.Is(err, domain.ErrInvalid) {
+				t.Errorf("own %+v: %v", req, err)
+			}
+		}
+	}
+	if _, err := s.Summary(ctx, SummaryRequest{Application: "tool", By: ByEndUser, EndUser: "a"}); err != nil || w.query.EndUser != "a" || !w.query.EndUsers {
+		t.Errorf("query %+v %v", w.query, err)
+	}
+	for _, req := range []RecentRequest{{EndUser: "a"}, {Application: "tool", EndUser: "a b"}} {
+		if _, err := s.Recent(ctx, req, page.Query{}); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("recent %+v: %v", req, err)
+		}
+	}
+	if _, err := s.Recent(ctx, RecentRequest{Application: "tool", EndUser: "a"}, page.Query{}); err != nil || w.filter.EndUser != "a" {
+		t.Errorf("filter %+v %v", w.filter, err)
 	}
 }

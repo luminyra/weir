@@ -175,6 +175,9 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 		var model string
 		_ = json.Unmarshal(fields["model"], &model)
 		rec.Route = model
+		if !g.nameEndUser(w, r, d, call, func() string { return fieldsEndUser(fields) }) {
+			return
+		}
 		adm, ok := g.admitRoute(ctx, w, r, d, call, span, model, api.kind, api.endpoint, api.op, &metricRoute)
 		if !ok {
 			return

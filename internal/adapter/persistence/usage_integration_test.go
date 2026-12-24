@@ -5,6 +5,7 @@ package persistence_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"math"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"uuid"
 
 	"github.com/luminyra/cask"
+	"github.com/luminyra/toll"
 
 	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
@@ -92,6 +94,70 @@ func TestUsageSessions(t *testing.T) {
 	traced, err := st.UsagePage(ctx, reports.UsageFilter{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736"}, page.Query{})
 	if err != nil || len(traced.Items) != 1 || traced.Items[0].TraceID != "4bf92f3577b34da6a3ce929d0e0e4736" {
 		t.Errorf("recent of a trace %+v %v", traced.Items, err)
+	}
+}
+
+// The end users of an application come in pages in the order of their
+// IDs, over partitions, and never another application's.
+func TestUsageOfEndUsers(t *testing.T) {
+	ctx := context.Background()
+	db, st := dbtest.Store(t)
+	if _, err := db.Exec(ctx, `CREATE TABLE usage_logs_202501 PARTITION OF usage_logs FOR VALUES FROM ('2025-01-01 00:00:00Z') TO ('2025-02-01 00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	mine, other, now := uuid.NewV7(), uuid.NewV7(), time.Now().UTC()
+	old := time.Date(2025, 1, 10, 0, 0, 0, 0, time.UTC)
+	row := func(app *uuid.UUID, endUser, model string, at time.Time, cost toll.Amount) persistence.Usage {
+		return persistence.Usage{ID: uuid.NewV7(), CreatedAt: at, ApplicationID: app, EndUser: endUser, UpstreamModel: model, Status: 200, Cost: cost}
+	}
+	if err := st.InsertUsage(ctx, []persistence.Usage{
+		row(&mine, "a", "m1", now, 1), row(&mine, "a", "m2", now, 2), row(&mine, "a", "m1", old, 4), row(&mine, "B", "m1", now, 8),
+		row(&mine, "c", "m1", old, 16), row(&mine, "", "m1", now, 32), row(&other, "a", "m1", now, 64),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	all := reports.UsageQuery{Application: &mine, From: old, To: now.Add(time.Hour), By: reports.ByEndUser, EndUsers: true, Limit: 10}
+	read := func(q reports.UsageQuery) (out []string) {
+		t.Helper()
+		rows, err := st.SummarizeUsage(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			out = append(out, fmt.Sprintf("%s/%s=%d", r.Group, r.Split, int64(r.Cost)))
+		}
+		return out
+	}
+	check := func(name string, got []string, want ...string) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", name, got, want)
+		}
+	}
+	check("all", read(all), "B/=8", "a/=7", "c/=16")
+	q := all
+	q.From = now.Add(-time.Hour)
+	check("one month", read(q), "B/=8", "a/=3")
+	q = all
+	q.Limit = 1
+	check("page 1", read(q), "B/=8")
+	q.After = reports.EndUserRow{EndUser: "B"}
+	check("page 2", read(q), "a/=7")
+	q = all
+	q.Split = reports.ByModel
+	check("split", read(q), "B/m1=8", "a/m1=5", "a/m2=2", "c/m1=16")
+	q.After = reports.EndUserRow{EndUser: "a", Split: "m1"}
+	check("split after", read(q), "a/m2=2", "c/m1=16")
+	q = all
+	q.By, q.EndUser = reports.ByModel, "a"
+	check("one by model", read(q), "m1/=5", "m2/=2")
+	q.EndUser = ""
+	check("all by model", read(q), "m1/=29", "m2/=2")
+	q = reports.UsageQuery{From: old, To: now.Add(time.Hour), By: reports.ByModel, Application: &other, EndUser: "a"}
+	check("the other's", read(q), "m1/=64")
+	recent, err := st.UsagePage(ctx, reports.UsageFilter{Application: &mine, EndUser: "a"}, page.Query{})
+	if err != nil || len(recent.Items) != 3 || recent.Items[0].EndUser != "a" {
+		t.Errorf("recent %+v %v", recent.Items, err)
 	}
 }
 

@@ -3,6 +3,9 @@ package admin
 import (
 	"net/http"
 
+	"github.com/luminyra/errs"
+	"github.com/luminyra/trans"
+
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/application/members"
 	"github.com/luminyra/weir/internal/application/reports"
@@ -10,16 +13,20 @@ import (
 
 // --- usage and audit ---
 
-// summaryRequest reads the time range, grouping and filters of a usage
-// summary.
+// summaryRequest reads the time range, grouping, filters and page of a
+// usage summary.
 func (a *API) summaryRequest(r *http.Request) (reports.SummaryRequest, error) {
 	from, to, err := a.timeRange(r)
 	if err != nil {
 		return reports.SummaryRequest{}, err
 	}
+	pg, err := pageQuery(r)
+	if err != nil {
+		return reports.SummaryRequest{}, err
+	}
 	q := r.URL.Query()
 	return reports.SummaryRequest{From: from, To: to, By: reports.GroupBy(q.Get("by")), Split: reports.GroupBy(q.Get("split")), Member: q.Get("member"),
-		Application: q.Get("application"), Project: q.Get("project"), Session: q.Get("session")}, nil
+		Application: q.Get("application"), Project: q.Get("project"), Session: q.Get("session"), EndUser: q.Get("end_user"), Page: pg}, nil
 }
 
 func (a *API) usageSummary(w http.ResponseWriter, r *http.Request, _ *inference.Principal) error {
@@ -40,7 +47,7 @@ func (a *API) recentUsage(w http.ResponseWriter, r *http.Request, _ *inference.P
 		return err
 	}
 	v := r.URL.Query()
-	req := reports.RecentRequest{Member: v.Get("member"), Application: v.Get("application"), Session: v.Get("session"), TraceID: v.Get("trace_id")}
+	req := reports.RecentRequest{Member: v.Get("member"), Application: v.Get("application"), Session: v.Get("session"), EndUser: v.Get("end_user"), TraceID: v.Get("trace_id")}
 	list, err := a.svc.Reports.Recent(r.Context(), req, q)
 	if err != nil {
 		return fail(err)
@@ -109,6 +116,25 @@ func (a *API) myUsage(w http.ResponseWriter, r *http.Request, p *inference.Princ
 		return err
 	}
 	sum, err := a.svc.Reports.OwnSummary(r.Context(), p.Member.ID, p.Key.ApplicationID, req)
+	if err != nil {
+		return fail(err)
+	}
+	return reply(w, http.StatusOK, sum)
+}
+
+// endUserUsage totals what the end users of the caller's application used.
+// Only the application's own keys may ask: a member's key would show the
+// member what others' requests used.
+func (a *API) endUserUsage(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {
+	if !p.Key.EndUsers {
+		return errs.New("not an application's own key", trans.Status(trans.PermissionDenied),
+			errs.Public.Attr("only an application's own key, one with end_users, may read what its end users used"))
+	}
+	req, err := a.summaryRequest(r)
+	if err != nil {
+		return err
+	}
+	sum, err := a.svc.Reports.EndUserSummary(r.Context(), p.Key.ApplicationID, req)
 	if err != nil {
 		return fail(err)
 	}

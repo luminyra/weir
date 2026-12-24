@@ -108,10 +108,14 @@ func (s *Store) UsagePage(ctx context.Context, f reports.UsageFilter, q page.Que
 		MemberID      *uuid.UUID `db:"member_id"`
 		ApplicationID *uuid.UUID `db:"application_id"`
 		Session       *string    `db:"session"`
+		EndUser       *string    `db:"end_user"`
 		TraceID       *string    `db:"trace_id"`
 	}{MemberID: f.Member, ApplicationID: f.Application}
 	if f.Session != "" {
 		filter.Session = &f.Session
+	}
+	if f.EndUser != "" {
+		filter.EndUser = &f.EndUser
 	}
 	if f.TraceID != "" {
 		filter.TraceID = &f.TraceID

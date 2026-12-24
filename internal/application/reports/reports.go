@@ -3,6 +3,7 @@
 package reports
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -41,23 +42,33 @@ type SummaryRequest struct {
 	Application string
 	Project     string
 	Session     string
+	// EndUser is the ID of an end user of Application, in its own terms.
+	EndUser string
+	// Page is the page of a summary by end user, which is the one that
+	// comes in pages.
+	Page page.Query
 }
 
-// Summary is a usage summary with its totals.
+// Summary is a usage summary with its totals, which are of the rows it
+// has. Next, when not empty, fetches the next page of one by end user.
 type Summary struct {
 	From          time.Time   `json:"from"`
 	To            time.Time   `json:"to"`
 	Rows          []UsageRow  `json:"rows"`
 	TotalCost     toll.Amount `json:"total_cost"`
 	TotalRequests int64       `json:"total_requests"`
+	Next          string      `json:"next,omitempty"`
 }
 
 // Summary totals the usage req selects, by member unless it says
 // otherwise.
 func (s *Service) Summary(ctx context.Context, req SummaryRequest) (Summary, error) {
-	q := UsageQuery{From: req.From, To: req.To, By: req.By, Split: req.Split, Session: req.Session}
+	q := UsageQuery{From: req.From, To: req.To, By: req.By, Split: req.Split, Session: req.Session, EndUser: req.EndUser}
 	if q.By == "" {
 		q.By = ByMember
+	}
+	if (q.By == ByEndUser || q.EndUser != "") && req.Application == "" {
+		return Summary{}, domain.Invalid("application", "name the application whose end users you ask for: their IDs are its own")
 	}
 	if req.Member != "" {
 		m, err := s.Directory.Member(ctx, req.Member)
@@ -73,7 +84,23 @@ func (s *Service) Summary(ctx context.Context, req SummaryRequest) (Summary, err
 		}
 		q.Application = &a.ID
 	}
-	return s.summarize(ctx, q, req.Project)
+	return s.summarize(ctx, q, req.Project, req.Page)
+}
+
+// EndUserSummary totals what the end users of an application used, over
+// all of its keys, by end user unless req says otherwise: by day or model
+// as well, of one end user or all. Requests that name none are left out;
+// req's member, application, project and session are ignored.
+func (s *Service) EndUserSummary(ctx context.Context, application uuid.UUID, req SummaryRequest) (Summary, error) {
+	q := UsageQuery{From: req.From, To: req.To, By: req.By, Split: req.Split, Application: &application, EndUsers: true, EndUser: req.EndUser}
+	if q.By == "" {
+		q.By = ByEndUser
+	}
+	// The other dimensions are the operator's: keys, members, providers.
+	if (q.By != ByEndUser && q.By != ByDay && q.By != ByModel) || (q.Split != "" && q.Split != ByDay && q.Split != ByModel) {
+		return Summary{}, domain.Violation("by must be end_user, day or model, and split day or model")
+	}
+	return s.summarize(ctx, q, "", req.Page)
 }
 
 // OwnSummary totals a member's usage of one application, or of all with a
@@ -87,10 +114,31 @@ func (s *Service) OwnSummary(ctx context.Context, member, application uuid.UUID,
 	if q.By == "" {
 		q.By = ByDay
 	}
-	return s.summarize(ctx, q, req.Project)
+	if q.By == ByEndUser || req.EndUser != "" {
+		return Summary{}, domain.Violation("end users are an application's: ask /weir/v1/me/end-users/usage with its own key")
+	}
+	return s.summarize(ctx, q, req.Project, req.Page)
 }
 
-func (s *Service) summarize(ctx context.Context, q UsageQuery, project string) (Summary, error) {
+func (s *Service) summarize(ctx context.Context, q UsageQuery, project string, pg page.Query) (Summary, error) {
+	limit := 0
+	if q.EndUser != "" {
+		if err := domain.ValidateEndUser("end_user", q.EndUser); err != nil {
+			return Summary{}, err
+		}
+	}
+	if q.Split == ByEndUser {
+		return Summary{}, domain.Invalid("split", "cannot be end_user: ask by=end_user and split that")
+	}
+	if q.By == ByEndUser {
+		var err error
+		if q.After, err = parseEndUserCursor(pg.After); err != nil {
+			return Summary{}, err
+		}
+		limit = min(cmp.Or(max(pg.Limit, 0), 50), page.Max)
+		q.Limit = limit + 1 // one more says whether another page follows
+		q.EndUsers = true
+	}
 	if project != "" {
 		p, err := s.Directory.Project(ctx, project)
 		if err != nil {
@@ -100,14 +148,20 @@ func (s *Service) summarize(ctx context.Context, q UsageQuery, project string) (
 	}
 	rows, err := s.Repo.SummarizeUsage(ctx, q)
 	if errors.Is(err, ErrBadGroup) {
-		return Summary{}, domain.Violation("by and split must be member, application, project, key, route, provider, credential, model, day or session")
+		return Summary{}, domain.Violation("by and split must be member, application, project, key, route, provider, credential, model, day, session or, as by alone, end_user")
 	}
 	if err != nil {
 		return Summary{}, err
 	}
+	next := ""
+	if limit > 0 && len(rows) > limit {
+		rows = rows[:limit]
+		last := rows[limit-1]
+		next = EndUserRow{EndUser: last.Group, Split: last.Split}.cursor()
+	}
 	s.name(rows, q.By, func(r *UsageRow) (string, *string) { return r.Group, &r.Name })
 	s.name(rows, q.Split, func(r *UsageRow) (string, *string) { return r.Split, &r.SplitName })
-	out := Summary{From: q.From, To: q.To, Rows: rows}
+	out := Summary{From: q.From, To: q.To, Rows: rows, Next: next}
 	for _, row := range rows {
 		out.TotalCost += row.Cost
 		out.TotalRequests += row.Requests
@@ -136,12 +190,22 @@ type RecentRequest struct {
 	Member      string
 	Application string
 	Session     string
-	TraceID     string
+	// EndUser is the ID of an end user of Application.
+	EndUser string
+	TraceID string
 }
 
 // Recent lists the requests req selects, newest first.
 func (s *Service) Recent(ctx context.Context, req RecentRequest, q page.Query) (page.Page[usage.Record], error) {
-	f := UsageFilter{Session: req.Session, TraceID: req.TraceID}
+	f := UsageFilter{Session: req.Session, EndUser: req.EndUser, TraceID: req.TraceID}
+	if req.EndUser != "" {
+		if req.Application == "" {
+			return page.Page[usage.Record]{}, domain.Invalid("application", "name the application whose end user you ask for: their IDs are its own")
+		}
+		if err := domain.ValidateEndUser("end_user", req.EndUser); err != nil {
+			return page.Page[usage.Record]{}, err
+		}
+	}
 	if req.Member != "" {
 		m, err := s.Directory.Member(ctx, req.Member)
 		if err != nil {

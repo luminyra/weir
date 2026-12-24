@@ -34,6 +34,7 @@ type usageColumns struct {
 	Provider          string               `db:"provider"`
 	Credential        string               `db:"credential"`
 	Session           string               `db:"session"`
+	EndUser           string               `db:"end_user"`
 	TraceID           string               `db:"trace_id"`
 	UpstreamModel     string               `db:"upstream_model"`
 	ClientDialect     string               `db:"client_dialect"`
@@ -102,7 +103,7 @@ const maxRoute = 512
 // stores: a value the driver cannot encode fails the whole batch.
 func cleanUsage(u Usage) Usage {
 	u.Route = u.Route[:min(len(u.Route), maxRoute)]
-	for _, s := range []*string{&u.RequestID, &u.KeyID, &u.Route, &u.Provider, &u.Credential, &u.Session, &u.TraceID,
+	for _, s := range []*string{&u.RequestID, &u.KeyID, &u.Route, &u.Provider, &u.Credential, &u.Session, &u.EndUser, &u.TraceID,
 		&u.UpstreamModel, &u.ClientDialect, &u.UpstreamDialect, &u.ErrorKind, &u.ClientIP, &u.UserAgent} {
 		*s = cleanText(*s)
 	}
@@ -185,9 +186,11 @@ var groupColumns = map[reports.GroupBy]string{
 	reports.ByModel:       "upstream_model",
 	reports.ByDay:         "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')",
 	reports.BySession:     "session",
+	reports.ByEndUser:     "end_user",
 }
 
-// SummarizeUsage totals requests by a dimension, most expensive first.
+// SummarizeUsage totals requests by a dimension, most expensive first; by
+// end user, in the order of their IDs after q.After, at most q.Limit rows.
 func (s *Store) SummarizeUsage(ctx context.Context, q reports.UsageQuery) ([]reports.UsageRow, error) {
 	col, ok := groupColumns[q.By]
 	if !ok {
@@ -234,7 +237,30 @@ func (s *Store) SummarizeUsage(ctx context.Context, q reports.UsageQuery) ([]rep
 		query += " AND session = @session"
 		args["session"] = q.Session
 	}
-	query += " GROUP BY " + group + " ORDER BY cost DESC, requests DESC, " + group
+	if q.EndUsers || q.EndUser != "" {
+		query += " AND end_user <> ''" // what the index of end users holds
+	}
+	if q.EndUser != "" {
+		query += " AND end_user = @end_user"
+		args["end_user"] = q.EndUser
+	}
+	if q.By != reports.ByEndUser {
+		query += " GROUP BY " + group + " ORDER BY cost DESC, requests DESC, " + group
+		return s.db.List[reports.UsageRow](ctx, query, args)
+	}
+	if q.After.EndUser != "" {
+		args["after"] = q.After.EndUser
+		if q.Split == "" {
+			query += " AND end_user > @after"
+		} else {
+			// The first condition starts the index scan at the end user.
+			query += " AND end_user >= @after AND (end_user > @after OR " + split + " > @after_split)"
+			args["after_split"] = q.After.Split
+		}
+	}
+	// In the order of the index, so that a page reads only its end users.
+	query += " GROUP BY " + group + " ORDER BY " + group + " LIMIT @limit"
+	args["limit"] = q.Limit
 	return s.db.List[reports.UsageRow](ctx, query, args)
 }
 

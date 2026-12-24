@@ -120,6 +120,9 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 		model := up.value("model")
 		stream := up.value("stream") == "true"
 		rec.Route, rec.Stream = model, stream
+		if !g.nameEndUser(w, r, d, call, func() string { return openAIEndUser(up.value) }) {
+			return
+		}
 		span := trace.SpanFromContext(ctx)
 		adm, ok := g.admitRoute(ctx, w, r, d, call, span, model, api.kind, upstream.DialectOpenAI, api.op, &metricRoute)
 		if !ok {
@@ -227,6 +230,9 @@ func (g *Gateway) speech(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(fields["stream_format"], &streamFormat)
 	_ = json.Unmarshal(fields["sample_rate"], &sampleRate)
 	rec.Route, rec.Stream = model, streamFormat == "sse"
+	if !g.nameEndUser(w, r, d, call, func() string { return fieldsEndUser(fields) }) {
+		return
+	}
 	span := trace.SpanFromContext(ctx)
 	adm, ok := g.admitRoute(ctx, w, r, d, call, span, model, speechAPI.kind, upstream.DialectOpenAI, speechAPI.op, &metricRoute)
 	if !ok {

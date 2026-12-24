@@ -14,7 +14,8 @@ import (
 // implements it.
 type Repository interface {
 	// SummarizeUsage totals requests by a dimension, most expensive
-	// first; an unknown dimension is [ErrBadGroup].
+	// first, or by end user a page in their order; an unknown dimension
+	// is [ErrBadGroup].
 	SummarizeUsage(ctx context.Context, q UsageQuery) ([]UsageRow, error)
 	UsagePage(ctx context.Context, f UsageFilter, q page.Query) (page.Page[usage.Record], error)
 	AuditPage(ctx context.Context, q page.Query) (page.Page[audit.Entry], error)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"text/tabwriter"
 
 	"github.com/luminyra/toll"
@@ -30,15 +31,17 @@ type usageReport struct {
 	} `json:"rows"`
 	TotalCost     toll.Amount `json:"total_cost"`
 	TotalRequests int64       `json:"total_requests"`
+	Next          string      `json:"next"`
 }
 
-// Usage runs "weir usage": a member's own spending, or everyone's with
-// -all and an admin key.
+// Usage runs "weir usage": a member's own spending, everyone's with -all
+// and an admin key, or that of an application's end users with its own
+// key.
 func Usage(ctx context.Context, args []string, env Env) error {
 	var conn connection
 	fs := newFlags("weir usage", env)
 	conn.flags(fs, env)
-	by := fs.String("by", "", "group by member, application, project, key, route, provider, credential, model, day or session")
+	by := fs.String("by", "", "group by member, application, project, key, route, provider, credential, model, day, session or end_user")
 	from := fs.String("from", "", "start, RFC 3339 or YYYY-MM-DD; default 30 days ago")
 	to := fs.String("to", "", "end, RFC 3339 or YYYY-MM-DD; default now")
 	all := fs.Bool("all", false, "everyone's usage (admin keys)")
@@ -46,6 +49,10 @@ func Usage(ctx context.Context, args []string, env Env) error {
 	application := fs.String("application", "", "one application (admin keys)")
 	project := fs.String("project", "", "one project's usage (admin keys)")
 	session := fs.String("session", "", "one client session's usage")
+	endUsers := fs.Bool("end-users", false, "what your application's end users used, by end user, day or model (the application's own key)")
+	endUser := fs.String("end-user", "", "one end user's usage, of your application or of -application")
+	limit := fs.Int("limit", 0, "end users a page; default 50")
+	after := fs.String("after", "", "the cursor a page of end users printed")
 	asJSON := fs.Bool("json", false, "print JSON, the same as -o json")
 	format := outputFlag(fs, env)
 	if _, err := parse(fs, args); err != nil {
@@ -59,12 +66,18 @@ func Usage(ctx context.Context, args []string, env Env) error {
 		return err
 	}
 	q := url.Values{}
-	for k, v := range map[string]string{"by": *by, "from": *from, "to": *to, "member": *member, "application": *application, "project": *project, "session": *session} {
+	for k, v := range map[string]string{"by": *by, "from": *from, "to": *to, "member": *member, "application": *application, "project": *project, "session": *session, "end_user": *endUser, "after": *after} {
 		if v != "" {
 			q.Set(k, v)
 		}
 	}
+	if *limit > 0 {
+		q.Set("limit", strconv.Itoa(*limit))
+	}
 	path := "/weir/v1/me/usage"
+	if *endUsers || *endUser != "" || *by == "end_user" {
+		path = "/weir/v1/me/end-users/usage"
+	}
 	if *all || *application != "" || *member != "" || *project != "" {
 		path = "/weir/v1/admin/usage"
 	}
@@ -114,5 +127,11 @@ func Usage(ctx context.Context, args []string, env Env) error {
 		_, _ = fmt.Fprintf(tw, "%s\t\n", r.Cost)
 	}
 	_, _ = fmt.Fprintf(tw, "TOTAL\t%d\t%s%s\t\n", rep.TotalRequests, gap, rep.TotalCost)
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if rep.Next != "" {
+		_, _ = fmt.Fprintf(env.Stderr, "More: -after %s\n", rep.Next)
+	}
+	return nil
 }

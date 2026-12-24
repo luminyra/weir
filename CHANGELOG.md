@@ -6,8 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+The schema changes in place (pre-1.0, one `0001_init.sql`). Recreate the database of an instance that ran an earlier version, or stop weir and run this on the database of v0.29.0 to v0.31.0, whose schema is the same; the last statement records the new checksum of `0001_init.sql`, without which weir refuses to start. The columns are added without rewriting the table, to `usage_logs` and with it to every monthly partition; the index is built on each partition, which reads them once and holds nothing yet:
+
+```sql
+ALTER TABLE keys ADD COLUMN end_users BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE usage_logs ADD COLUMN end_user TEXT COLLATE "C" NOT NULL DEFAULT '';
+CREATE INDEX usage_logs_end_user ON usage_logs (application_id, end_user, created_at) WHERE end_user <> '';
+
+UPDATE cask_migrations SET checksum = 'e9b7f595b539c8129e55323141a7bf33d6820a4a9c38fcf0a654dd62267bd9b1' WHERE version = 1;
+```
+
 ### Added
 
+- Usage by an application's own end users. A key made with `end_users: true` is the application's own: it names the end user each request is for, in the header `X-Weir-End-User`, which no provider gets, or in the API's own field (`safety_identifier`, `user`, `metadata.user_id`), which is forwarded as before. `GET /weir/v1/me/end-users/usage` tells the application what they used, by end user, day or model; `/weir/v1/admin/usage` takes `by=end_user` and `end_user=` within an `application`, `/weir/v1/admin/usage/recent` takes `end_user=`, and `weir usage` takes `-end-users` and `-end-user`. On keys without it, which all existing keys are, nothing changes: what they name is ignored.
 - The console's `config.json` takes a `look_domain`, such as `example.com`: the language, the scheme and the theme color picked in one console below it are then those of all, and so are the first two when picked on the login page of a ward with the same `look_domain`. Without it nothing changes. An older console ignores it.
 - The console draws where requests go: the routes page as a flow from the names clients ask for through upstream models to providers, with shares and the order of backups; each route's page down to its credentials as they stand now, and who served it in the last two weeks.
 

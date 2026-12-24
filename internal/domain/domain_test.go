@@ -215,3 +215,16 @@ func TestViolation(t *testing.T) {
 		t.Error("a violation names a field")
 	}
 }
+
+func TestValidateEndUser(t *testing.T) {
+	for _, ok := range []string{"1", "0193f2c4-7a", "org/7:u~!", strings.Repeat("x", domain.MaxEndUser)} {
+		if err := domain.ValidateEndUser("f", ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", " ", "a b", "a\n", "\x7f", "é", "\xff", strings.Repeat("x", domain.MaxEndUser+1)} {
+		if err := domain.ValidateEndUser("f", bad); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}

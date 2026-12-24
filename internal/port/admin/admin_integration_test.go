@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 	"uuid"
 
 	"github.com/luminyra/seal"
+	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
 
 	"github.com/luminyra/weir/internal/adapter/catalog"
@@ -762,6 +764,84 @@ func TestBudgetsAndUsage(t *testing.T) {
 	}
 	h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage/recent", ""))
 	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/usage/recent?member=nobody", ""))
+}
+
+// An application reads what its own end users used, over all of its keys
+// and of no other application.
+func TestEndUserUsage(t *testing.T) {
+	h := newHarness(t)
+	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/members", `{"name":"dave"}`))
+	type owner struct{ app, own, member string }
+	owners := map[string]owner{}
+	var rows []persistence.Usage
+	now := time.Now().UTC()
+	for i, name := range []string{"notes", "maps"} {
+		id := str(h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/apps", `{"name":"`+name+`"}`)).v, "id")
+		r := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/keys", `{"member":"dave","application":"`+name+`","end_users":true}`))
+		if r.v["record"].(map[string]any)["end_users"] != true {
+			t.Errorf("key: %s", r.body)
+		}
+		member := h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/keys", `{"member":"dave","application":"`+name+`"}`))
+		owners[name] = owner{id, str(r.v, "key"), str(member.v, "key")}
+		app := uuid.MustParse(id)
+		for j, endUser := range []string{"u-1", "u-2", "u-2", ""} {
+			// Of members other than the key's: they are the application's.
+			rows = append(rows, persistence.Usage{ID: uuid.NewV7(), CreatedAt: now, MemberID: &h.root.ID, ApplicationID: &app, EndUser: endUser,
+				UpstreamModel: "m" + strconv.Itoa(j), Status: 200, Cost: toll.Amount(1000 * (i*10 + 1))})
+		}
+	}
+	if err := h.st.InsertUsage(t.Context(), rows); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/weir/v1/me/end-users/usage"
+	notes := owners["notes"]
+	r := h.must(200, h.call(notes.own, "GET", path+"?limit=1&application=maps", ""))
+	if rows := list(r.v, "rows"); len(rows) != 1 || str(rows[0], "group") != "u-1" || r.v["total_cost"] != "0.000001" || str(r.v, "next") == "" {
+		t.Errorf("first page: %s", r.body)
+	}
+	r = h.must(200, h.call(notes.own, "GET", path+"?limit=1&after="+str(r.v, "next"), ""))
+	if rows := list(r.v, "rows"); len(rows) != 1 || str(rows[0], "group") != "u-2" || r.v["total_requests"] != float64(2) || r.v["next"] != nil {
+		t.Errorf("second page: %s", r.body)
+	}
+	r = h.must(200, h.call(notes.own, "GET", path+"?by=day&split=model&end_user=u-2", ""))
+	if rows := list(r.v, "rows"); len(rows) != 2 || str(rows[0], "group") != now.Format(time.DateOnly) || r.v["total_requests"] != float64(2) {
+		t.Errorf("one by day: %s", r.body)
+	}
+	if r = h.must(200, h.call(notes.own, "GET", path+"?by=model", "")); r.v["total_requests"] != float64(3) {
+		t.Errorf("by model: %s", r.body)
+	}
+	for _, bad := range []string{"by=member", "split=key", "end_user=a%20b", "after=x", "limit=0", "from=yesterday"} {
+		h.must(400, h.call(notes.own, "GET", path+"?"+bad, ""))
+	}
+	h.must(403, h.call(notes.member, "GET", path, ""))
+	h.must(403, h.call(h.admin, "GET", path, ""))
+	h.must(401, h.call("", "GET", path, ""))
+	h.must(400, h.call(notes.own, "GET", "/weir/v1/me/usage?by=end_user", ""))
+	h.must(403, h.call(notes.own, "GET", "/weir/v1/admin/usage", ""))
+
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage?by=end_user&application=maps", ""))
+	if rows := list(r.v, "rows"); len(rows) != 2 || str(rows[0], "group") != "u-1" || str(rows[1], "group") != "u-2" {
+		t.Errorf("admin by end user: %s", r.body)
+	}
+	if r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage?by=model&application=maps&end_user=u-1", "")); r.v["total_requests"] != float64(1) {
+		t.Errorf("admin of one: %s", r.body)
+	}
+	h.must(400, h.call(h.admin, "GET", "/weir/v1/admin/usage?by=end_user", ""))
+	r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage/recent?application=notes&end_user=u-2", ""))
+	if reqs := list(r.v, "requests"); len(reqs) != 2 || str(reqs[0], "end_user") != "u-2" {
+		t.Errorf("recent: %s", r.body)
+	}
+	h.must(400, h.call(h.admin, "GET", "/weir/v1/admin/usage/recent?end_user=u-2", ""))
+
+	// A key becomes the application's own, and a member's again.
+	id := strings.Split(notes.member, "_")[1]
+	for _, on := range []bool{true, false} {
+		h.must(200, h.call(h.admin, "PATCH", "/weir/v1/admin/keys/"+id, fmt.Sprintf(`{"end_users":%t}`, on)))
+		if r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/keys/"+id, "")); (r.v["end_users"] == true) != on {
+			t.Errorf("end_users %t: %s", on, r.body)
+		}
+		h.must(map[bool]int{true: 200, false: 403}[on], h.call(notes.member, "GET", path, ""))
+	}
 }
 
 func TestAlertEndpoints(t *testing.T) {

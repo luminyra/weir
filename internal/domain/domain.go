@@ -41,6 +41,19 @@ func ValidateName(field, s string) error {
 	return nil
 }
 
+// MaxEndUser is the longest ID of an end user, in bytes.
+const MaxEndUser = 128
+
+// ValidateEndUser checks the ID an application gives one of its end
+// users: 1 to [MaxEndUser] visible ASCII characters, which any header,
+// query and log carries unchanged. weir reads nothing in it.
+func ValidateEndUser(field, s string) error {
+	if s == "" || len(s) > MaxEndUser || strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return Invalid(field, "must be 1 to 128 visible ASCII characters without spaces")
+	}
+	return nil
+}
+
 // Violation returns an error matching [ErrInvalid] whose message is msg
 // alone, for a rule that concerns no single field.
 func Violation(msg string) error { return &RuleError{Msg: msg} }

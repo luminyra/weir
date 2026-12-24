@@ -1,11 +1,16 @@
 package reports
 
 import (
+	"encoding/base64"
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 	"uuid"
 
 	"github.com/luminyra/toll"
+
+	"github.com/luminyra/weir/internal/domain"
 )
 
 // GroupBy is a dimension of a usage summary.
@@ -27,6 +32,9 @@ const (
 	// BySession groups by the client's session; requests without one
 	// form the group "".
 	BySession GroupBy = "session"
+	// ByEndUser groups the requests that name an end user by them, within
+	// one application, in pages ordered by end user.
+	ByEndUser GroupBy = "end_user"
 )
 
 // ErrBadGroup reports an unknown summary dimension.
@@ -45,6 +53,38 @@ type UsageQuery struct {
 	Project *uuid.UUID
 	// Session, when set, keeps only the requests of a client session.
 	Session string
+	// EndUsers keeps only the requests that name an end user, and EndUser
+	// those of one. IDs are an application's own, so both go with
+	// Application.
+	EndUsers bool
+	EndUser  string
+	// Limit and After page a summary by end user: at most Limit rows
+	// after After.
+	Limit int
+	After EndUserRow
+}
+
+// EndUserRow is a place in a summary by end user: a group's end user and
+// its split. Its zero value is the start.
+type EndUserRow struct{ EndUser, Split string }
+
+// cursor is the row as a page's cursor. An end user's ID has no space, so
+// the first one ends it.
+func (r EndUserRow) cursor() string {
+	return base64.RawURLEncoding.EncodeToString([]byte(r.EndUser + " " + r.Split))
+}
+
+// parseEndUserCursor reads a cursor; an empty one is the start.
+func parseEndUserCursor(s string) (EndUserRow, error) {
+	if s == "" {
+		return EndUserRow{}, nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	endUser, split, ok := strings.Cut(string(b), " ")
+	if err != nil || !ok || domain.ValidateEndUser("after", endUser) != nil || !utf8.ValidString(split) || strings.Contains(split, "\x00") {
+		return EndUserRow{}, domain.Invalid("after", "is not a cursor of this list")
+	}
+	return EndUserRow{EndUser: endUser, Split: split}, nil
 }
 
 // UsageRow is one group of a summary.
@@ -90,6 +130,8 @@ type UsageFilter struct {
 	Member *uuid.UUID
 	// Session keeps one client session's records.
 	Session string
+	// EndUser keeps the records of one end user of Application.
+	EndUser string
 	// TraceID keeps the record of one trace.
 	TraceID string
 }

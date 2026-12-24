@@ -92,6 +92,9 @@ CREATE TABLE keys (
 	application_id UUID NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'
 		REFERENCES applications (id) ON DELETE RESTRICT,
 	admin BOOLEAN NOT NULL DEFAULT FALSE,
+	-- end_users makes the key the application's own, which names the end
+	-- user of each request and reads what they used.
+	end_users BOOLEAN NOT NULL DEFAULT FALSE,
 	allowed JSONB NOT NULL DEFAULT '[]',
 	deny_all BOOLEAN NOT NULL DEFAULT FALSE,
 	rpm INTEGER NOT NULL DEFAULT 0,
@@ -266,7 +269,8 @@ CREATE TABLE budgets (
 -- One row per request, partitioned by month. credential is the label of
 -- the credential that served it; session comes from X-Session-Id,
 -- Session_id or X-Claude-Code-Session-Id; trace_id is the W3C trace ID,
--- which ties the record to its spans and log records. Speech requests
+-- which ties the record to its spans and log records; end_user is the
+-- application's own ID of its user the request was for. Speech requests
 -- count audio tokens, the seconds of audio transcribed or generated, and
 -- the characters spoken; image requests image tokens and the images sent
 -- and generated.
@@ -280,6 +284,7 @@ CREATE TABLE usage_logs (
 	key_id TEXT NOT NULL DEFAULT '',
 	project_id UUID,
 	session TEXT NOT NULL DEFAULT '',
+	end_user TEXT COLLATE "C" NOT NULL DEFAULT '',
 	route TEXT NOT NULL DEFAULT '',
 	provider TEXT NOT NULL DEFAULT '',
 	credential TEXT NOT NULL DEFAULT '',
@@ -324,6 +329,14 @@ CREATE INDEX usage_logs_project ON usage_logs (project_id, created_at);
 CREATE INDEX usage_logs_application ON usage_logs (application_id, created_at);
 CREATE INDEX usage_logs_session ON usage_logs (session, created_at) WHERE session <> '';
 CREATE INDEX usage_logs_trace ON usage_logs (trace_id) WHERE trace_id <> '';
+-- One end user of an application over a time range, and an application's end
+-- users in order, a page at a time. An entry is about 112 bytes with a UUID
+-- for the end user, some 110 MB a million requests, and goes with its
+-- month's partition. It is partial, so requests that name nobody add nothing
+-- to it; IDs compare bytewise (COLLATE "C"), the cheapest to insert. The
+-- totals are left to the table: an index that held the counts as well would
+-- be several times the size.
+CREATE INDEX usage_logs_end_user ON usage_logs (application_id, end_user, created_at) WHERE end_user <> '';
 -- The spend of a credential is summed by provider and credential label, from
 -- the index alone.
 CREATE INDEX usage_logs_credential ON usage_logs (provider, credential, created_at) INCLUDE (cost) WHERE cost > 0;

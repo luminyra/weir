@@ -338,6 +338,31 @@ func TestUsage(t *testing.T) {
 	}
 }
 
+func TestUsageOfEndUsers(t *testing.T) {
+	a := newAPI(t)
+	a.reply = func(r *http.Request) (int, string) {
+		return 200, `{"rows":[{"group":"u-1","requests":3,"cost":"1.50"}],"total_cost":"1.50","total_requests":3,"next":"c1"}`
+	}
+	env, out, errOut := testEnv(t, map[string]string{"WEIR_SERVER": a.srv.URL, "WEIR_KEY": "k"})
+	env.IsTerminal = true
+	for want, args := range map[string][]string{
+		"/weir/v1/me/end-users/usage?by=day":                                 {"-end-users", "-by", "day"},
+		"/weir/v1/me/end-users/usage?by=model&end_user=u-1":                  {"-end-user", "u-1", "-by", "model"},
+		"/weir/v1/me/end-users/usage?after=c0&by=end_user&limit=1":           {"-by", "end_user", "-limit", "1", "-after", "c0"},
+		"/weir/v1/admin/usage?application=notes&by=end_user&from=2026-12-01": {"-by", "end_user", "-application", "notes", "-from", "2026-12-01"},
+	} {
+		if err := Usage(t.Context(), args, env); err != nil {
+			t.Fatal(err)
+		}
+		if got := a.last(); got.path+"?"+got.query != want {
+			t.Errorf("%v: %s?%s, want %s", args, got.path, got.query, want)
+		}
+	}
+	if !strings.Contains(out.String(), "u-1") || !strings.Contains(errOut.String(), "More: -after c1") {
+		t.Errorf("printed %s%s", out, errOut)
+	}
+}
+
 func TestDefaultEnv(t *testing.T) {
 	e := DefaultEnv()
 	if e.Lookup == nil || e.HTTP == nil || e.Stdout == nil {

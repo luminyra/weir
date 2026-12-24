@@ -25,6 +25,7 @@ type keyPO struct {
 	MemberID       uuid.UUID           `db:"member_id"`
 	ProjectID      *uuid.UUID          `db:"project_id"`
 	Admin          bool                `db:"admin"`
+	EndUsers       bool                `db:"end_users"`
 	Allowed        cask.JSON[[]string] `db:"allowed"`
 	RPM            int                 `db:"rpm"`
 	TPM            int                 `db:"tpm"`
@@ -37,7 +38,7 @@ type keyPO struct {
 
 func (po keyPO) domain() access.Key {
 	k := access.Key{
-		ID: po.ID, Name: po.Name, MemberID: po.MemberID, ProjectID: po.ProjectID, Admin: po.Admin, ApplicationID: po.ApplicationID, DenyAll: po.DenyAll,
+		ID: po.ID, Name: po.Name, MemberID: po.MemberID, ProjectID: po.ProjectID, Admin: po.Admin, EndUsers: po.EndUsers, ApplicationID: po.ApplicationID, DenyAll: po.DenyAll,
 		Disabled: po.Disabled, Allowed: po.Allowed.V, RPM: po.RPM, TPM: po.TPM, MaxConcurrency: po.MaxConcurrency, ExpiresAt: po.ExpiresAt, RevokedAt: po.RevokedAt,
 		LastUsedAt: po.LastUsedAt, CreatedAt: po.CreatedAt,
 	}
@@ -51,7 +52,7 @@ func keyRow(k *access.Key) keyPO {
 		allowed = []string{}
 	}
 	return keyPO{
-		ID: k.ID, Hash: k.Hash[:], Name: k.Name, MemberID: k.MemberID, ProjectID: k.ProjectID, Admin: k.Admin, ApplicationID: k.ApplicationID, DenyAll: k.DenyAll,
+		ID: k.ID, Hash: k.Hash[:], Name: k.Name, MemberID: k.MemberID, ProjectID: k.ProjectID, Admin: k.Admin, EndUsers: k.EndUsers, ApplicationID: k.ApplicationID, DenyAll: k.DenyAll,
 		Disabled: k.Disabled, Allowed: cask.JSON[[]string]{V: allowed}, RPM: k.RPM, TPM: k.TPM, MaxConcurrency: k.MaxConcurrency, ExpiresAt: k.ExpiresAt, RevokedAt: k.RevokedAt,
 		LastUsedAt: k.LastUsedAt, CreatedAt: k.CreatedAt,
 	}
@@ -84,7 +85,7 @@ func (s *Store) UpdateKey(ctx context.Context, k *access.Key) error {
 		return err
 	}
 	po := keyRow(k)
-	return keyErr(s.apiKeys.Update(ctx, &po, &po.MemberID, &po.ApplicationID, &po.Name, &po.ProjectID, &po.Admin, &po.DenyAll, &po.Disabled,
+	return keyErr(s.apiKeys.Update(ctx, &po, &po.MemberID, &po.ApplicationID, &po.Name, &po.ProjectID, &po.Admin, &po.EndUsers, &po.DenyAll, &po.Disabled,
 		&po.Allowed, &po.RPM, &po.TPM, &po.MaxConcurrency, &po.ExpiresAt, &po.RevokedAt))
 }
 

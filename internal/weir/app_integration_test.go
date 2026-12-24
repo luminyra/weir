@@ -406,6 +406,32 @@ func TestServe(t *testing.T) {
 		t.Errorf("no log record of the trace:\n%s", log.String())
 	}
 
+	// An application's own key names an end user and reads what they used;
+	// their ID is in the usage log alone.
+	const endUser = "u-7f3c9e41"
+	status, body = call(t, adminKey, "POST", public+"/weir/v1/admin/keys", `{"member":"root","end_users":true}`)
+	var own struct {
+		Key string `json:"key"`
+	}
+	if err := json.Unmarshal([]byte(body), &own); err != nil || status != 201 {
+		t.Fatalf("own key: %d %s", status, body)
+	}
+	req, _ = http.NewRequest("POST", public+"/v1/chat/completions", strings.NewReader(`{"model":"chat","max_tokens":1,"messages":[{"role":"user","content":"ping"}]}`))
+	req.Header.Set("Authorization", "Bearer "+own.Key)
+	req.Header.Set("X-Weir-End-User", endUser)
+	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != 200 {
+		t.Fatalf("chat for an end user: %v %v", resp, err)
+	} else {
+		resp.Body.Close()
+	}
+	eventually(t, "the end user's usage", func() bool {
+		_, body := call(t, own.Key, "GET", public+"/weir/v1/me/end-users/usage?end_user="+endUser, "")
+		return strings.Contains(body, `"group":"`+endUser+`"`) && strings.Contains(body, `"total_requests":1`)
+	})
+	if got := log.String(); strings.Contains(got, endUser) || !strings.Contains(got, "end_user=*******") {
+		t.Error("the log has the end user's ID, or not the masked query")
+	}
+
 	for _, path := range []string{"/livez", "/readyz"} {
 		if status, body := call(t, "", "GET", internal+path, ""); status != 200 {
 			t.Errorf("%s: %d %s", path, status, body)
@@ -413,6 +439,9 @@ func TestServe(t *testing.T) {
 	}
 	// The names deploy/ queries, as the Prometheus exporter writes them.
 	_, metrics := call(t, "", "GET", internal+"/metrics", "")
+	if strings.Contains(metrics, endUser) {
+		t.Error("the metrics have the end user's ID")
+	}
 	for _, name := range []string{"weir_requests_total{", "weir_upstream_errors_total{", "weir_tokens_total{", "weir_cost_usd_total{",
 		"weir_request_duration_seconds_bucket{", "weir_time_to_first_byte_seconds_bucket{", "weir_probes_total{",
 		"weir_credential_disables_total{", "weir_providers_disabled{", "weir_credentials_disabled{", "weir_target_ttft_seconds{",

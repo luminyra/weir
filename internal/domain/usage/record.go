@@ -25,6 +25,9 @@ type Record struct {
 	// Session is the client's session, from X-Session-Id, Session_id or
 	// X-Claude-Code-Session-Id.
 	Session string `json:"session,omitempty"`
+	// EndUser is the application's own ID of its user the request was
+	// for, which only keys with end users may name.
+	EndUser string `json:"end_user,omitempty"`
 	// TraceID is the request's W3C trace ID, which its spans and log
 	// records carry as trace_id.
 	TraceID         string         `json:"trace_id,omitempty"`

@@ -300,7 +300,9 @@ func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 	mux.Handle("/", a.gw)
 	var handler http.Handler = mux
 	if cfg.AccessLog {
-		handler = sl.HTTPMiddleware(logger, sl.HTTPConfig{SecretKeys: []string{"key"}, RequestIDHeader: "X-Request-Id"})(handler)
+		// Gemini's API has the key in the query. An end user's ID is an
+		// application's own, and so is the cursor made of one.
+		handler = sl.HTTPMiddleware(logger, sl.HTTPConfig{SecretKeys: []string{"key", "end_user", "after"}, RequestIDHeader: "X-Request-Id"})(handler)
 	}
 	// Outside the access log, so that it records the client a trusted
 	// proxy names.
