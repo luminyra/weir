@@ -159,10 +159,10 @@ type keyStore struct {
 	app    uuid.UUID
 	// durable stores the application's usage before its answers end.
 	durable bool
-	state  func() *inference.State
-	mu     sync.Mutex
-	keys   map[string]access.Key
-	err    error
+	state   func() *inference.State
+	mu      sync.Mutex
+	keys    map[string]access.Key
+	err     error
 }
 
 func (s *keyStore) Key(_ context.Context, id string) (access.Key, error) {

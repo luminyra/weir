@@ -22,6 +22,9 @@ type Principal struct {
 	// Key is then a stand-in with the member's admin right alone.
 	Ward    *access.Identity
 	Console bool
+	// ReadsUsage lets a ward identity read the usage of the application
+	// linked to its app. One that may do nothing else has no Member.
+	ReadsUsage bool
 }
 
 func (p *Principal) IsAdmin() bool { return p.Key.Admin && p.Member.Role == access.RoleAdmin }

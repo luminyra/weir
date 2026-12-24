@@ -54,6 +54,9 @@ type Service struct {
 	// AdminRoles are the ward roles of weir's admins. MemberRoles, when
 	// set, are those a user needs at all.
 	AdminRoles, MemberRoles []string
+	// UsageRoles are those that read the usage of their own application.
+	// Alone they make no member.
+	UsageRoles []string
 	// KeysRevoked is told of the keys a disabled member lost, so that
 	// caches drop them at once; nil skips it.
 	KeysRevoked func(ctx context.Context, ids []string)
@@ -94,7 +97,8 @@ var ErrUnauthenticated = seal.ErrUnauthenticated
 
 // Authenticate signs in the user of a ward access token, and returns them
 // as a principal whose key stands in for the token: it has the member's
-// admin right, no application and no model. Its errors match ErrUnauthenticated,
+// admin right, no application and no model. One that only reads usage is
+// no member. Its errors match ErrUnauthenticated,
 // ErrForbidden or inference.ErrUnavailable.
 func (s *Service) Authenticate(ctx context.Context, token string) (*inference.Principal, error) {
 	id, err := s.Tokens.Verify(ctx, token)
@@ -104,6 +108,10 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*inference.Pr
 	case err != nil:
 		return nil, fmt.Errorf("%w: %w", inference.ErrUnavailable, err)
 	}
+	reads := id.HasRole(s.UsageRoles...)
+	if reads && !id.HasRole(s.AdminRoles...) && !id.HasRole(s.MemberRoles...) {
+		return s.usageReader(ctx, id)
+	}
 	m, err := s.SignIn(ctx, id)
 	switch {
 	case errors.Is(err, ErrForbidden):
@@ -112,7 +120,21 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*inference.Pr
 		return nil, fmt.Errorf("%w: %w", inference.ErrUnavailable, err)
 	}
 	key := &access.Key{MemberID: m.ID, Admin: m.Role == access.RoleAdmin, DenyAll: true}
-	return &inference.Principal{Member: m, Key: key, Ward: &id}, nil
+	return &inference.Principal{Member: m, Key: key, Ward: &id, ReadsUsage: reads}, nil
+}
+
+// usageReader is the principal of an identity that only reads usage. A
+// member of its user that is disabled refuses it all the same.
+func (s *Service) usageReader(ctx context.Context, id access.Identity) (*inference.Principal, error) {
+	m, err := s.Repository.MemberByWard(ctx, id.AppID, id.UserID)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+	case err != nil:
+		return nil, fmt.Errorf("%w: %w", inference.ErrUnavailable, err)
+	case m.Disabled:
+		return nil, fmt.Errorf("%w: the member is disabled", ErrForbidden)
+	}
+	return &inference.Principal{Key: &access.Key{DenyAll: true}, Ward: &id, ReadsUsage: true}, nil
 }
 
 // SignIn returns the member of a verified identity: the one weir keeps for

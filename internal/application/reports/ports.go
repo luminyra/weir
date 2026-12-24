@@ -2,6 +2,7 @@ package reports
 
 import (
 	"context"
+	"uuid"
 
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain/access"
@@ -21,6 +22,12 @@ type Repository interface {
 	AuditPage(ctx context.Context, q page.Query) (page.Page[audit.Entry], error)
 	// Application returns an application by ID or name.
 	Application(ctx context.Context, ref string) (app.Application, error)
+	// LinkedApplication returns the application linked to a ward app, or
+	// domain.ErrNotFound unless there is exactly one.
+	LinkedApplication(ctx context.Context, issuer, appID string) (app.Application, error)
+	// PendingUsage lists the requests of a trace that have not ended, of
+	// an application that stores its usage before its answers end.
+	PendingUsage(ctx context.Context, application uuid.UUID, traceID string) ([]usage.Record, error)
 }
 
 // Directory resolves members and projects by ID or name.

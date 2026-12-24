@@ -115,6 +115,10 @@ type UsageRow struct {
 	// WebSearchCalls are the web searches providers ran.
 	WebSearchCalls int64       `json:"web_search_calls" db:"web_search_calls"`
 	Cost           toll.Amount `json:"cost" db:"cost"`
+	// EstimatedCost is the part of Cost that weir estimated, and
+	// UnknownRequests the requests whose cost it does not know.
+	EstimatedCost   toll.Amount `json:"estimated_cost" db:"estimated_cost"`
+	UnknownRequests int64       `json:"unknown_requests" db:"unknown_requests"`
 	// The median time to the first token of the requests that streamed
 	// one, and the median and 95th percentile durations of the successful
 	// requests, in milliseconds; 0 without such requests.

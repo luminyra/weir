@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/luminyra/seal"
 
@@ -20,6 +21,8 @@ import (
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/compose"
 	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/app"
+	"github.com/luminyra/weir/internal/domain/usage"
 	"github.com/luminyra/weir/internal/port/admin"
 	"github.com/luminyra/weir/internal/port/gateway"
 )
@@ -122,6 +125,67 @@ func TestWardMembers(t *testing.T) {
 	audit := h.must(200, h.call("boss.t.k", "GET", "/weir/v1/admin/audit", ""))
 	if !strings.Contains(audit.body, "ward user deleted") {
 		t.Errorf("audit: %s", audit.body)
+	}
+
+	// ann's app may read its own usage, and nothing else.
+	toks["bill.t.k"] = access.Identity{Issuer: issuer, AppID: "tools", UserID: "u-bill", Name: "bill", Roles: []string{"weir.usage.read"}}
+	toks["lone.t.k"] = access.Identity{Issuer: issuer, AppID: "other", UserID: "u-lone", Name: "lone", Roles: []string{"weir.usage.read"}}
+	id.UsageRoles = []string{"weir.usage.read"}
+	own := app.Application{ID: uuid.NewV7(), Name: "tools", Allowed: []string{"*"}, WardIssuer: issuer + "/", WardAppID: "tools"}
+	foreign := app.Application{ID: uuid.NewV7(), Name: "foreign", Allowed: []string{"*"}}
+	for _, a := range []*app.Application{&own, &foreign} {
+		if err := st.WriteApplication(ctx, "create", a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const trace, others = "4bf92f3577b34da6a3ce929d0e0e4736", "00000000000000000000000000000bad"
+	if err := st.InsertUsage(ctx, []usage.Record{
+		{ID: uuid.NewV7(), CreatedAt: time.Now(), ApplicationID: &own.ID, TraceID: trace, Status: 499, Route: "chat", Provider: "hush", Credential: "hush", ClientIP: "10.9.8.7", UserAgent: "hush", Cost: 8, CostStatus: usage.CostEstimated},
+		{ID: uuid.NewV7(), CreatedAt: time.Now(), ApplicationID: &foreign.ID, TraceID: trace, Cost: 100},
+		{ID: uuid.NewV7(), CreatedAt: time.Now(), ApplicationID: &foreign.ID, TraceID: others, Cost: 100},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	costs := h.must(200, h.call("bill.t.k", "GET", "/weir/v1/app/costs/"+trace, ""))
+	if costs.v["status"] != "estimated" || costs.v["settled"] != true || costs.v["cost"] != "0.000000008" || len(costs.v["requests"].([]any)) != 1 ||
+		strings.Contains(costs.body, "hush") || strings.Contains(costs.body, "10.9.8.7") {
+		t.Errorf("costs: %s", costs.body)
+	}
+	sum := h.must(200, h.call("bill.t.k", "GET", "/weir/v1/app/usage?by=route", ""))
+	if sum.v["total_cost"] != "0.000000008" || !strings.Contains(sum.body, `"estimated_cost":"0.000000008"`) {
+		t.Errorf("usage: %s", sum.body)
+	}
+	for path, want := range map[string]int{
+		"/weir/v1/app/costs/" + others:                         404,
+		"/weir/v1/app/costs/nope":                              400,
+		"/weir/v1/app/costs/" + trace + "?application=foreign": 400,
+		"/weir/v1/app/usage?application=foreign":               400,
+		"/weir/v1/app/usage?member=ann":                        400,
+		"/weir/v1/app/usage?by=provider":                       400,
+		"/weir/v1/me":                                          403,
+		"/weir/v1/me/keys":                                     403,
+		"/weir/v1/me/usage":                                    403,
+		"/weir/v1/admin/apps":                                  403,
+		"/weir/v1/admin/usage":                                 403,
+		"/weir/v1/admin/usage/recent":                          403,
+	} {
+		h.must(want, h.call("bill.t.k", "GET", path, ""))
+	}
+	h.must(403, h.call("bill.t.k", "POST", "/weir/v1/me/keys", `{"name":"x"}`))
+	h.must(403, h.call("bill.t.k", "PATCH", "/weir/v1/admin/apps/tools", `{"durable_usage":true}`))
+	h.must(403, h.call("lone.t.k", "GET", "/weir/v1/app/usage", "")) // no application is linked
+	h.must(403, h.call("guest.t.k", "GET", "/weir/v1/app/costs/"+trace, ""))
+	if r := h.must(200, h.call("boss.t.k", "GET", "/weir/v1/admin/members", "")); strings.Contains(r.body, "u-bill") {
+		t.Errorf("a member was made: %s", r.body)
+	}
+	// An admin names the application.
+	h.must(400, h.call("boss.t.k", "GET", "/weir/v1/app/costs/"+trace, ""))
+	h.must(404, h.call("boss.t.k", "GET", "/weir/v1/app/costs/"+trace+"?application=nope", ""))
+	if r := h.must(200, h.call("boss.t.k", "GET", "/weir/v1/app/costs/"+trace+"?application=foreign", "")); r.v["cost"] != "0.0000001" {
+		t.Errorf("costs for an admin: %s", r.body)
+	}
+	if r := h.must(200, h.call("boss.t.k", "PATCH", "/weir/v1/admin/apps/tools", `{"durable_usage":true}`)); r.v["durable_usage"] != true {
+		t.Errorf("application: %s", r.body)
 	}
 
 	// Members ward does not let in.

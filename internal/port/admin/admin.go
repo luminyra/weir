@@ -126,8 +126,8 @@ func New(o Options) *API {
 	a := &API{svc: o.Services, auth: o.Auth, tokens: o.Tokens, now: time.Now, claude: o.Claude, chatGPT: o.ChatGPT, grok: o.Grok, ward: o.Ward}
 	m := http.NewServeMux()
 	a.mux = m
-	admin := func(pattern string, h handler) { m.Handle(pattern, a.wrap(h, true)) }
-	self := func(pattern string, h handler) { m.Handle(pattern, a.wrap(h, false)) }
+	admin := func(pattern string, h handler) { m.Handle(pattern, a.wrap(h, asAdmin)) }
+	self := func(pattern string, h handler) { m.Handle(pattern, a.wrap(h, asMember)) }
 
 	if o.Console != nil {
 		a.console.ConsoleStore = o.Console
@@ -143,6 +143,9 @@ func New(o Options) *API {
 	self("GET /weir/v1/me/usage", a.myUsage)
 	self("GET /weir/v1/me/end-users/usage", a.endUserUsage)
 	self("GET /weir/v1/me/budgets", a.myBudgets)
+
+	m.Handle("GET /weir/v1/app/usage", a.wrap(a.appUsage, asUsageReader))
+	m.Handle("GET /weir/v1/app/costs/{trace_id}", a.wrap(a.appCosts, asUsageReader))
 
 	for _, method := range []string{"GET", "POST"} {
 		admin(method+" /weir/v1/admin/apps", a.applications)
@@ -267,7 +270,30 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.mux.ServeHTT
 
 type handler func(w http.ResponseWriter, r *http.Request, p *inference.Principal) error
 
-func (a *API) wrap(h handler, adminOnly bool) http.Handler {
+// The rights a route asks for. Each returns why a principal lacks it, or
+// nothing.
+func asAdmin(p *inference.Principal) string {
+	if !p.IsAdmin() {
+		return "this key may not use the admin API"
+	}
+	return ""
+}
+
+func asMember(p *inference.Principal) string {
+	if p.Member.ID == (uuid.UUID{}) {
+		return "this token may only read the usage of its application"
+	}
+	return ""
+}
+
+func asUsageReader(p *inference.Principal) string {
+	if !p.IsAdmin() && !p.ReadsUsage {
+		return "this token may not read the usage of an application"
+	}
+	return ""
+}
+
+func (a *API) wrap(h handler, lacks func(*inference.Principal) string) http.Handler {
 	return trans.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		// The server span and its metrics take the pattern's route.
 		_, route, _ := strings.Cut(r.Pattern, " ")
@@ -281,8 +307,9 @@ func (a *API) wrap(h handler, adminOnly bool) http.Handler {
 		case err != nil:
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			return errs.Wrap(seal.ErrUnauthenticated, "authenticate", trans.Status(trans.Unauthenticated), errs.Public.Attr("invalid API key or token"))
-		case adminOnly && !p.IsAdmin():
-			return errs.New("not an admin key", trans.Status(trans.PermissionDenied), errs.Public.Attr("this key may not use the admin API"))
+		}
+		if why := lacks(p); why != "" {
+			return errs.New("not allowed", trans.Status(trans.PermissionDenied), errs.Public.Attr(why))
 		}
 		return h(w, r, p)
 	})

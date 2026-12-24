@@ -52,7 +52,7 @@ var columns = map[string][]string{
 	"routes":    {"id", "name", "strategy", "stickiness", "targets"},
 	"models":    {"name", "context_window", "price"},
 	"budgets":   {"subject", "name", "limits"},
-	"requests":  {"created_at", "application_id", "route", "provider", "upstream_model", "status", "input_tokens", "output_tokens", "cost", "duration_ms", "trace_id"},
+	"requests":  {"created_at", "application_id", "route", "provider", "upstream_model", "status", "input_tokens", "output_tokens", "cost", "cost_status", "duration_ms", "trace_id"},
 	"entries":   {"created_at", "action", "resource", "resource_id"},
 	"targets":   {"route", "provider", "model", "fallback"},
 	"endpoints": {"id", "name", "format", "url", "events", "enabled"},

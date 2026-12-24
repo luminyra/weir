@@ -150,6 +150,14 @@ func (l *UsageLedger) touch(ctx context.Context) {
 	}
 }
 
+// PendingUsage lists the requests of a trace of an application that have
+// not ended.
+func (s *Store) PendingUsage(ctx context.Context, application uuid.UUID, traceID string) ([]Usage, error) {
+	rows, err := s.db.List[pendingPO](ctx, `SELECT id, application_id, trace_id, record FROM usage_pending
+		WHERE trace_id = @trace AND application_id = @app`, cask.Args{"trace": traceID, "app": application})
+	return mapRows(rows, func(po pendingPO) Usage { return po.Record.V }), err
+}
+
 // CloseUsage stores the usage of a request in place of what is stored of
 // it: that it is under way, or that it was interrupted.
 func (s *Store) CloseUsage(ctx context.Context, u Usage) error {

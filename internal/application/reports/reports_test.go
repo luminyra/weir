@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 	"uuid"
+
+	"github.com/luminyra/toll"
 
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/domain"
@@ -25,6 +29,20 @@ type world struct {
 	query   UsageQuery
 	filter  UsageFilter
 	fail    error
+	// pending are the requests under way, and logged those that ended, in
+	// pages of one; nil logged is one record of the session asked for.
+	pending, logged []usage.Record
+}
+
+func (w *world) LinkedApplication(_ context.Context, issuer, appID string) (app.Application, error) {
+	if issuer == w.app.WardIssuer && appID == w.app.WardAppID {
+		return w.app, nil
+	}
+	return app.Application{}, domain.ErrNotFound
+}
+
+func (w *world) PendingUsage(context.Context, uuid.UUID, string) ([]usage.Record, error) {
+	return slices.Clone(w.pending), w.fail
 }
 
 func (w *world) SummarizeUsage(_ context.Context, q UsageQuery) ([]UsageRow, error) {
@@ -38,8 +56,15 @@ func (w *world) SummarizeUsage(_ context.Context, q UsageQuery) ([]UsageRow, err
 	return w.rows, w.fail
 }
 
-func (w *world) UsagePage(_ context.Context, f UsageFilter, _ page.Query) (page.Page[usage.Record], error) {
+func (w *world) UsagePage(_ context.Context, f UsageFilter, q page.Query) (page.Page[usage.Record], error) {
 	w.filter = f
+	if w.logged != nil {
+		n, _ := strconv.Atoi(q.After)
+		if n >= len(w.logged) {
+			return page.Page[usage.Record]{}, w.fail
+		}
+		return page.Page[usage.Record]{Items: w.logged[n : n+1], Next: strconv.Itoa(n + 1)}, w.fail
+	}
 	return page.Page[usage.Record]{Items: []usage.Record{{Session: f.Session}}}, w.fail
 }
 
@@ -129,6 +154,62 @@ func TestOwnSummary(t *testing.T) {
 	w.rows = []UsageRow{{Group: member.String()}}
 	if sum, err := s.OwnSummary(t.Context(), member, application, SummaryRequest{By: ByMember}); err != nil || sum.Rows[0].Name != "" {
 		t.Errorf("without runtime %+v %v", sum, err)
+	}
+}
+
+func TestCosts(t *testing.T) {
+	s, w := newService()
+	now := time.Now()
+	record := func(n int, status usage.CostStatus, cost toll.Amount) usage.Record {
+		return usage.Record{ID: uuid.NewV7(), CreatedAt: now.Add(time.Duration(n) * time.Second), CostStatus: status, Cost: cost, Provider: "secret", CacheWrite5m: 1, CacheWrite1h: 2}
+	}
+	exact, estimated, unknown, pending := record(1, usage.CostExact, 5), record(2, usage.CostEstimated, 3), record(3, usage.CostUnknown, 0), record(0, usage.CostPending, 0)
+	ended := pending
+	ended.CostStatus, ended.Cost = usage.CostExact, 7
+	for name, tt := range map[string]struct {
+		pending, logged []usage.Record
+		status          usage.CostStatus
+		settled         bool
+		cost            toll.Amount
+		requests        int
+	}{
+		"exact":           {nil, []usage.Record{exact}, usage.CostExact, true, 5, 1},
+		"estimated":       {nil, []usage.Record{estimated, exact}, usage.CostEstimated, true, 8, 2},
+		"unknown":         {nil, []usage.Record{unknown, estimated, exact}, usage.CostUnknown, false, 8, 3},
+		"under way":       {[]usage.Record{pending}, []usage.Record{unknown, exact}, usage.CostPending, false, 5, 3},
+		"ended meanwhile": {[]usage.Record{pending}, []usage.Record{ended}, usage.CostExact, true, 7, 1},
+	} {
+		w.pending, w.logged = tt.pending, tt.logged
+		c, err := s.Costs(t.Context(), w.app.ID, "t")
+		if err != nil || c.Status != tt.status || c.Settled != tt.settled || c.Cost != tt.cost || len(c.Requests) != tt.requests {
+			t.Errorf("%s: %+v %v", name, c, err)
+		}
+		if *w.filter.Application != w.app.ID || w.filter.TraceID != "t" || c.Requests[0].CacheWrite != 3 {
+			t.Errorf("%s: filter %+v", name, w.filter)
+		}
+		if !slices.IsSortedFunc(c.Requests, func(a, b RequestCost) int { return a.CreatedAt.Compare(b.CreatedAt) }) {
+			t.Errorf("%s: not in order", name)
+		}
+	}
+	w.pending, w.logged = nil, []usage.Record{}
+	if _, err := s.Costs(t.Context(), w.app.ID, "t"); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("no record %v", err)
+	}
+	w.fail = errors.New("down")
+	if _, err := s.Costs(t.Context(), w.app.ID, "t"); err != w.fail {
+		t.Errorf("failing store %v", err)
+	}
+}
+
+func TestAppSummary(t *testing.T) {
+	s, w := newService()
+	if _, err := s.AppSummary(t.Context(), w.app.ID, SummaryRequest{Split: ByModel}); err != nil || w.query.By != ByDay || w.query.Split != ByModel || *w.query.Application != w.app.ID {
+		t.Errorf("query %+v %v", w.query, err)
+	}
+	for _, req := range []SummaryRequest{{By: ByProvider}, {By: ByCredential}, {By: ByApplication}, {Split: ByProvider}, {By: "nope"}} {
+		if _, err := s.AppSummary(t.Context(), w.app.ID, req); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("%+v: %v", req, err)
+		}
 	}
 }
 
