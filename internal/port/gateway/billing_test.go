@@ -46,7 +46,7 @@ func (e *env) leave(path, body string, wait time.Duration) {
 	if resp, err := http.DefaultClient.Do(req); err == nil {
 		_, _ = io.ReadFull(resp.Body, make([]byte, 100))
 		cancel()
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	}
 }
 
@@ -87,7 +87,7 @@ func TestInterruptedStreamsAreCharged(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer tracker.Close()
+			defer func() { _ = tracker.Close() }()
 			e := openAIEnv(t, halfway(tt.breaks), func(o *Options) { o.Budget = tracker })
 			subject := spend.Subject(spend.SubjectKey, e.keyRec.ID)
 			e.setBudget(spend.Budget{Subject: subject, Limits: []spend.Limit{{Window: "month", Max: toll.Dollar}}})
