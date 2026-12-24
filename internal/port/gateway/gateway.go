@@ -77,10 +77,13 @@ type Options struct {
 	// LingerTimeout is how long weir reads on for the usage of an answer
 	// whose client left, when the application charges for its usage. Zero
 	// ends the answer with its client. LingerLimit caps the answers read
-	// on at once for one application. Zero means 100.
-	LingerTimeout time.Duration
-	LingerLimit   int
-	Disabler      Disabler
+	// on at once for one application, and LingerLimitPerUser those of one
+	// of its end users, or of a key when a request names none. Zero means
+	// 100 and 5.
+	LingerTimeout      time.Duration
+	LingerLimit        int
+	LingerLimitPerUser int
+	Disabler           Disabler
 	// SaveQuota records, for every instance, the plan quota a linked
 	// credential's answers carry in their headers; nil keeps it here.
 	SaveQuota func(ctx context.Context, q upstream.Quota) error
@@ -189,7 +192,7 @@ type Gateway struct {
 	pacer    CredentialPacer
 	shared   sharedTokens
 	linger   *lingering
-	refused  unpricedLog
+	refused  throttle
 	mcp      *mcpGateway
 
 	limitMu    sync.Mutex

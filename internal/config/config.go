@@ -499,9 +499,13 @@ type Usage struct {
 	DurableConnections int `toml:"durable_connections" env:"DURABLE_CONNECTIONS" default:"8" usage:"database connections that store the usage of charging applications"`
 	// LingerTimeout is how long weir reads on for the usage of an answer
 	// whose client left, for an application that charges for its usage;
-	// LingerLimit caps such answers of one application on an instance.
+	// LingerLimit caps such answers of one application on an instance, and
+	// LingerLimitPerUser those of one of its end users, or of a key when a
+	// request names none.
 	LingerTimeout time.Duration `toml:"linger_timeout" env:"LINGER_TIMEOUT" default:"30s" usage:"longest a charging application's answer is read on for its usage after its client left; zero estimates it at once"`
 	LingerLimit   int           `toml:"linger_limit" env:"LINGER_LIMIT" default:"100" usage:"answers read on at once for one charging application on an instance"`
+
+	LingerLimitPerUser int `toml:"linger_limit_per_user" env:"LINGER_LIMIT_PER_USER" default:"5" usage:"of those, answers of one end user, or of one key whose requests name none"`
 }
 
 // Validate checks the retention and what charging applications may take.
@@ -517,6 +521,9 @@ func (u Usage) Validate() error {
 	}
 	if u.LingerLimit < 0 {
 		return fmt.Errorf("usage.linger_limit: must not be negative, got %d", u.LingerLimit)
+	}
+	if u.LingerLimitPerUser < 0 {
+		return fmt.Errorf("usage.linger_limit_per_user: must not be negative, got %d", u.LingerLimitPerUser)
 	}
 	return nil
 }

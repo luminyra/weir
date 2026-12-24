@@ -183,8 +183,8 @@ func (a *runtime) report(ctx context.Context, st *inference.State) {
 		a.logger.WarnContext(ctx, "configuration problem", slog.String("problem", p))
 	}
 	for _, u := range a.router.Unpriced(time.Now()) {
-		if u.Fallback && !u.Partial {
-			continue
+		if u.Refused != inference.RefusedAll {
+			continue // the request that is refused says so in the log
 		}
 		msg := "routed model has no price; keys under a budget and applications that charge for their usage cannot use it"
 		if u.Partial {

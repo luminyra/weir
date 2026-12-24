@@ -120,6 +120,34 @@ func WaysOf(kind string) Ways {
 	return Ways{{toll.InputTokens, toll.OutputTokens}}
 }
 
+// What an application that charges for its usage is refused with a target,
+// for want of a price: everything, or the requests of [NarrowWays].
+const (
+	RefusedAll       = "all"
+	RefusedSearch    = "web_search"
+	RefusedPlainText = "plain_text"
+	RefusedPlain     = "plain_audio"
+	RefusedEdits     = "image_edit"
+)
+
+// NarrowWays returns the ways providers bill those requests of a route's
+// kind that fewer prices cover, and what they are: chats that search the
+// web, transcripts in plain text and bare audio, which have no room for a
+// count of tokens, and edits of images. There are none of other kinds.
+func NarrowWays(kind string) (name string, ways Ways) {
+	switch kind {
+	case routing.KindEmbedding, routing.KindRerank:
+		return "", nil
+	case routing.KindTranscription:
+		return RefusedPlainText, Ways{{toll.AudioSeconds}}
+	case routing.KindSpeech:
+		return RefusedPlain, Ways{{toll.InputCharacters}, {toll.Seconds}}
+	case routing.KindImage:
+		return RefusedEdits, Ways{{toll.OutputImages}, {toll.InputTokens, ImageInputTokens, ImageOutputTokens}, {toll.InputTokens, toll.Images, ImageOutputTokens}}
+	}
+	return RefusedSearch, Ways{{toll.InputTokens, toll.OutputTokens, toll.WebSearchCalls}}
+}
+
 // Covered reports whether a price has a rate for all the meters of one of
 // the ways.
 func (w Ways) Covered(price toll.Price, found bool) bool {

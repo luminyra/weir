@@ -27,6 +27,19 @@ interface Unpriced {
   fallback: boolean;
   // partial says that the price lacks a rate requests are billed by.
   partial?: boolean;
+  // refused is what an application that charges its users is refused.
+  refused?: "" | "all" | "web_search" | "plain_text" | "plain_audio" | "image_edit";
+}
+
+function PriceGap({ of: u }: { of: Unpriced }) {
+  const { t } = useTranslation();
+  const some = u.refused && u.refused !== "all" ? u.refused : undefined;
+  return (
+    <div className="flex flex-wrap gap-1">
+      {u.partial ? <Badge variant="warning">{t("models.partialPrice")}</Badge> : u.fallback ? <Badge variant="warning">{t("models.fallbackPrice")}</Badge> : !some && <Badge variant="destructive">{t("models.refusedUnderBudgets")}</Badge>}
+      {some && <Badge variant="outline">{t(`models.noPriceFor.${some}`)}</Badge>}
+    </div>
+  );
 }
 
 // YourModels lists the models with settings of your own, and the routed
@@ -71,7 +84,7 @@ export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
   const unpricedCols = ucol.columns([
     ucol.accessor("route", { header: t("common.route"), cell: ({ getValue }) => <span>{getValue()}</span> }),
     ucol.display({ id: "target", header: t("routes.providerModel"), cell: ({ row: { original: u } }) => <Labelled mark={<ModelMark model={u.model} provider={u.provider} size="xs" />}>{`${u.provider}/${u.model}`}</Labelled> }),
-    ucol.display({ id: "effect", header: t("common.state"), cell: ({ row: { original: u } }) => (u.partial ? <Badge variant="warning">{t("models.partialPrice")}</Badge> : u.fallback ? <Badge variant="warning">{t("models.fallbackPrice")}</Badge> : <Badge variant="destructive">{t("models.refusedUnderBudgets")}</Badge>) }),
+    ucol.display({ id: "effect", header: t("common.state"), cell: ({ row: { original: u } }) => <PriceGap of={u} /> }),
     ucol.display({
       id: "actions",
       meta: { align: "right" },

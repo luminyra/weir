@@ -144,7 +144,7 @@ func (r *Router) ApplyCooldowns(cs ...upstream.Cooldown) {
 type UnpricedTarget = routes.UnpricedTarget
 
 // Unpriced lists the targets of the served routes whose models no price
-// source prices in full, at t.
+// source prices in full, or for some requests alone, at t.
 func (r *Router) Unpriced(t time.Time) []UnpricedTarget {
 	var out []UnpricedTarget
 	st := r.State()
@@ -159,12 +159,33 @@ func (r *Router) Unpriced(t time.Time) []UnpricedTarget {
 			}
 			price, found, fallback := r.o.Prices.Resolve(tg.Model, up.Preset, t)
 			full := WaysOf(rt.Kind).Covered(price, found)
-			if !full || fallback {
-				out = append(out, UnpricedTarget{Route: rt.Name, Provider: up.Name, Model: tg.Model, Fallback: fallback, Partial: found && !full})
+			refused, narrow := NarrowWays(rt.Kind)
+			switch {
+			case !full:
+				refused = RefusedAll
+			case narrow == nil || narrow.Covered(price, found) || refused == RefusedSearch && !searches(up, rt, tg.Model):
+				refused = ""
+			}
+			if refused != "" || fallback {
+				out = append(out, UnpricedTarget{Route: rt.Name, Provider: up.Name, Model: tg.Model, Fallback: fallback, Partial: found && !full, Refused: refused})
 			}
 		}
 	}
 	return out
+}
+
+// searches reports whether a target takes any request to search the web, in
+// whichever API, and passes it on.
+func searches(up *Upstream, rt *routing.Route, model string) bool {
+	for _, client := range []string{upstream.DialectOpenAI, upstream.DialectResponses, upstream.DialectAnthropic, upstream.DialectGemini} {
+		for _, extension := range []bool{false, true} {
+			r, why := upstream.ResolveWebSearch(&up.Provider, up.Endpoints, client, model, rt.WebSearch, false, extension)
+			if why == "" && r.Mode != upstream.WebSearchOff {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // TargetStatus is what one instance knows of a route's target with one of

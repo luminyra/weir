@@ -1,6 +1,8 @@
 package translate
 
 import (
+	"time"
+
 	"github.com/luminyra/loom"
 	"github.com/luminyra/trans/sse"
 )
@@ -18,6 +20,41 @@ type Tally struct {
 	// Ended reports that the provider ended the answer. Until then what it
 	// reported may be of the beginning alone.
 	Ended bool
+	// Silence is when nothing but reasoning came.
+	Silence Silence
+}
+
+// Silence measures the time in which a stream brings no text and no tool
+// arguments, in stretches of a second or more: shorter ones are the pace of
+// writing.
+type Silence struct {
+	first, last time.Time
+	within      time.Duration
+}
+
+func stretch(from, to time.Time) time.Duration {
+	if d := to.Sub(from); d >= time.Second {
+		return d
+	}
+	return 0
+}
+
+func (s *Silence) heard(now time.Time) {
+	if s.first.IsZero() {
+		s.first = now
+	} else {
+		s.within += stretch(s.last, now)
+	}
+	s.last = now
+}
+
+// Between returns how long it was silent from the start of a request to its
+// end.
+func (s Silence) Between(start, end time.Time) time.Duration {
+	if s.first.IsZero() {
+		return stretch(start, end)
+	}
+	return stretch(start, s.first) + s.within + stretch(s.last, end)
 }
 
 // TallyOf is the tally of a whole answer.
@@ -79,7 +116,10 @@ func (d tallyDecoder) count(emit func(loom.Event) error) func(loom.Event) error 
 			d.t.think(loom.PartThinking, e.Text)
 		}
 		switch e.Kind {
-		case loom.EventText, loom.EventThinking, loom.EventArgs:
+		case loom.EventText, loom.EventArgs:
+			d.t.Silence.heard(time.Now())
+			d.t.Received += len(e.Text)
+		case loom.EventThinking:
 			d.t.Received += len(e.Text)
 		case loom.EventStop:
 			d.t.Ended = true

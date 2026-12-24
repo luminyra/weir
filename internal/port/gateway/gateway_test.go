@@ -19,6 +19,7 @@ import (
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
 
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/upstream"
@@ -751,7 +752,10 @@ func TestUnpricedModel(t *testing.T) {
 			o.Budget = tracker
 		})
 	t.Cleanup(func() { _ = tracker.Close() })
-	if got := e.gw.Unpriced(time.Now()); len(got) != 2 || got[0].Model != "no-price" || got[0].Fallback {
+	unpriced := func() []inference.UnpricedTarget { // apart from searches
+		return slices.DeleteFunc(e.gw.Unpriced(time.Now()), func(u inference.UnpricedTarget) bool { return u.Refused == inference.RefusedSearch && !u.Fallback })
+	}
+	if got := unpriced(); len(got) != 2 || got[0].Model != "no-price" || got[0].Fallback {
 		t.Errorf("unpriced = %+v", got)
 	}
 	// Without a budget an unpriced model is served and recorded unpriced.
@@ -773,13 +777,58 @@ func TestUnpricedModel(t *testing.T) {
 	if r := e.post("/v1/chat/completions", fmt.Sprintf(chatBody, "free")); r.status != 200 || !e.rec.last(t).Unpriced || e.rec.last(t).Cost == 0 {
 		t.Fatalf("fallback: %d %s %+v", r.status, r.body, e.rec.last(t))
 	}
-	if got := e.gw.Unpriced(time.Now()); len(got) != 2 || !got[0].Fallback {
+	if got := unpriced(); len(got) != 2 || !got[0].Fallback {
 		t.Errorf("unpriced with fallback = %+v", got)
 	}
 	// A price without an output rate is not a full one.
 	e.prices.SetModels([]routing.Model{{Name: "no-price", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: 1}}}})
-	if got := e.gw.Unpriced(time.Now()); len(got) != 3 || !got[0].Partial || got[0].Fallback || got[2].Partial {
+	if got := unpriced(); len(got) != 3 || !got[0].Partial || got[0].Fallback || got[2].Partial {
 		t.Errorf("partly priced = %+v", got)
+	}
+}
+
+// The list names every target some request of a charging application is
+// refused with, and the gateway refuses just those.
+func TestUnpricedNamesWhatIsRefused(t *testing.T) {
+	up := newFake(t, openAIUpstream)
+	speech := newRoute("say", routing.StrategyPriority, target("a", "tts", 0, 0))
+	speech.Kind = routing.KindSpeech
+	quiet := newRoute("quiet", routing.StrategyPriority, target("a", "up-model", 0, 0))
+	quiet.WebSearch = upstream.WebSearchOff
+	e := newEnv(t, []upstream.Provider{newProvider("a", "openai-compatible", map[string]string{"openai": up.srv.URL + "/v1"})},
+		[]routing.Route{newRoute("chat", routing.StrategyPriority, target("a", "up-model", 0, 0)), quiet, speech},
+		func(o *Options) { o.Ledger = recorderLedger{o.Recorder} })
+	e.keys.durable = true
+	price := func(name string, meters ...toll.Meter) routing.Model {
+		p := toll.Price{Rates: map[toll.Meter]toll.Rate{}}
+		for _, m := range meters {
+			p.Rates[m] = toll.DollarPerMillion
+		}
+		return routing.Model{Name: name, Price: &p}
+	}
+	list := func() map[string]string {
+		got := map[string]string{}
+		for _, u := range e.gw.Unpriced(time.Now()) {
+			got[u.Route] = u.Refused
+		}
+		return got
+	}
+	const search = `{"model":%q,"web_search_options":{},"messages":[{"role":"user","content":"hi"}]}`
+	e.prices.SetModels([]routing.Model{price("up-model", toll.InputTokens, toll.OutputTokens), price("tts", toll.InputTokens, toll.AudioOutputTokens)})
+	if got := list(); len(got) != 2 || got["chat"] != "web_search" || got["say"] != "plain_audio" {
+		t.Errorf("listed %v", got)
+	}
+	for model, status := range map[string]int{"chat": 403, "quiet": 200} {
+		if r := e.post("/v1/chat/completions", fmt.Sprintf(search, model)); r.status != status {
+			t.Errorf("a search with %s: %d %s", model, r.status, r.body)
+		}
+	}
+	e.prices.SetModels([]routing.Model{price("up-model", toll.InputTokens, toll.OutputTokens, toll.WebSearchCalls), price("tts", toll.InputCharacters)})
+	if got := list(); len(got) != 0 {
+		t.Errorf("with a full price %v", got)
+	}
+	if r := e.post("/v1/chat/completions", fmt.Sprintf(search, "chat")); r.status != 200 {
+		t.Errorf("a priced search: %d %s", r.status, r.body)
 	}
 }
 
