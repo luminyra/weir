@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luminyra/toll"
+
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/domain/usage"
@@ -196,6 +198,8 @@ func TestDurableUsageUnavailable(t *testing.T) {
 			l.openErr, l.closeErr = tt.openErr, tt.closeErr
 			close(l.goOn)
 			e := durableEnv(t, "openai-compatible", "openai", up.srv.URL+"/v1", l)
+			e.prices.SetModels([]routing.Model{{Name: "up-model", Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{
+				toll.InputTokens: 1, toll.OutputTokens: 1, toll.InputCharacters: 1}}}})
 			_, end := e.send(tt.path, tt.body)
 			status, body, err := end()
 			if status != tt.status || (err != nil) != tt.cut || calls.Load() != tt.calls || strings.Contains(body, "[DONE]") || strings.Contains(body, "hello from") {

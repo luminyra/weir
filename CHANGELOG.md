@@ -6,17 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-The schema changes: `0002_cost_status.sql` and `0003_usage_pending.sql` add `usage_logs.cost_status`, `applications.durable_usage` and the table `usage_pending`. weir migrates at startup, or `weir migrate` does. The first fills in the status of the requests logged before, which takes a lock on `usage_logs` for as long as it takes to read it. The release before runs on the new schema, so going back needs no change to the database.
+The schema changes: `0002_cost_status.sql` and `0003_usage_pending.sql` add `usage_logs.cost_status` and `cost_may_be_low`, `applications.durable_usage` and the table `usage_pending`. weir migrates at startup, or `weir migrate` does. The first fills in the status of the requests logged before and locks `usage_logs` meanwhile, for reads and writes, about 5 seconds per million rows; requests go on, and their usage is written afterwards. The migrations start from the schema of v0.32.0: a database of v0.29.0 to v0.31.0 first takes the statements given under v0.32.0. v0.32.0 runs on the new schema, so going back to it needs no change to the database, but it stores no usage before an answer ends and refuses no model without a price: charge nobody by usage while it runs.
+
+An instance opens up to nine more database connections (`usage.durable_connections`) once an application charges for its usage.
 
 ### Added
 
 - `durable_usage` of an application, off by default: usage is stored before the client gets the end of an answer, and a request under way when weir is killed is logged as `interrupted` instead of going missing. See [Charging your users](README.md#charging-your-users).
+- When the client of such an application leaves early, weir reads the answer on for its exact usage, for up to `usage.linger_timeout` (30 seconds) and `usage.linger_limit` (100) answers of an application at once.
+- Such an application is refused models without a full price. `weir admin models unpriced` and the console also list those whose price is incomplete, as `partial`.
+- `cost_may_be_low` marks an estimated cost that misses reasoning the provider did unseen, or an answer that never came.
+- Every answer names the trace weir recorded in `X-Weir-Trace-Id`.
 - `cost_status` of a request, `exact`, `estimated` or `unknown`, in the usage log, the CLI and the console, and `estimated_cost` and `unknown_requests` in usage summaries.
 - The ward role `weir.usage.read` (`ward.usage_roles`) reads the usage of its own application, and the cost of its requests by trace ID, from `/weir/v1/app/usage` and `/weir/v1/app/costs/{trace_id}`, and nothing else.
 
 ### Fixed
 
-- A request whose client left, or whose provider broke off, was logged and charged to budgets at no cost, or at that of what the provider had reported by then. It now costs its input and the output received, as an estimate. So does an answer whose provider reports no usage.
+- A request whose client left, or whose provider broke off, was logged and charged to budgets at no cost, or at that of what the provider had reported by then. It now costs its input and the output received, as an estimate. So does an answer whose provider reports no usage. A request that never reached the provider costs nothing.
+- Speech and transcription whose provider reports tokens, of a model priced by the second or the character, are charged by that price instead of not at all.
+- The usage page shows what a request priced by `pricing.fallback` cost, as an estimate, instead of only that the model has no price.
 
 ## [0.32.0] - 2026-12-24
 

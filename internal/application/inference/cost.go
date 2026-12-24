@@ -3,9 +3,12 @@ package inference
 import (
 	"errors"
 	"math"
+	"slices"
+	"strings"
 
 	"github.com/luminyra/toll"
 
+	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/domain/usage"
 )
@@ -89,4 +92,55 @@ func EstimateUsage(price toll.Price, found bool, u toll.Usage) toll.Amount {
 // A nil credential, or one without a rate, leaves the cost unchanged.
 func Rated(cost toll.Amount, cred *upstream.Credential) toll.Amount {
 	return upstream.Scale(cost, cred.Rate())
+}
+
+// The meters of image tokens, which toll does not predefine. OpenAI prices
+// them apart from text tokens.
+const (
+	ImageInputTokens  toll.Meter = "image_input_tokens"
+	ImageOutputTokens toll.Meter = "image_output_tokens"
+)
+
+// Ways are the ways providers bill a kind of request: each the meters that
+// together price it in full.
+type Ways [][]toll.Meter
+
+// WaysOf returns the ways providers bill the requests of a route's kind.
+func WaysOf(kind string) Ways {
+	switch kind {
+	case routing.KindEmbedding, routing.KindRerank:
+		return Ways{{toll.InputTokens}}
+	case routing.KindTranscription:
+		return Ways{{toll.AudioSeconds}, {toll.InputTokens, toll.AudioInputTokens, toll.OutputTokens}}
+	case routing.KindSpeech:
+		return Ways{{toll.InputCharacters}, {toll.Seconds}, {toll.InputTokens, toll.AudioOutputTokens}}
+	case routing.KindImage:
+		return Ways{{toll.OutputImages}, {toll.InputTokens, ImageOutputTokens}}
+	}
+	return Ways{{toll.InputTokens, toll.OutputTokens}}
+}
+
+// Covered reports whether a price has a rate for all the meters of one of
+// the ways.
+func (w Ways) Covered(price toll.Price, found bool) bool {
+	return slices.ContainsFunc(w, func(meters []toll.Meter) bool {
+		u := toll.Usage{}
+		for _, m := range meters {
+			u[m] = 1
+		}
+		_, unpriced := Charge(price, found, u)
+		return !unpriced
+	})
+}
+
+func (w Ways) String() string {
+	var ways []string
+	for _, meters := range w {
+		var names []string
+		for _, m := range meters {
+			names = append(names, string(m))
+		}
+		ways = append(ways, strings.Join(names, " and "))
+	}
+	return strings.Join(ways, ", or ")
 }

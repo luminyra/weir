@@ -129,7 +129,7 @@ func (g *Gateway) admitRoute(ctx context.Context, w http.ResponseWriter, r *http
 			"no provider of model "+strconvQuote(model)+" serves "+what+" requests", 0)
 		return admission{}, false
 	}
-	if cands = g.router.Priced(g.o.Budget != nil, call.Budgets, cands, rec.CreatedAt); len(cands) == 0 {
+	if cands = g.router.Priced(g.o.Budget != nil && !call.Durable(g.o.Ledger), call.Budgets, cands, rec.CreatedAt); len(cands) == 0 {
 		g.unpriced(w, d, rec, model)
 		return admission{}, false
 	}
@@ -150,7 +150,7 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 			ID: uuid.NewV7(), CreatedAt: start, RequestID: reqID, ClientDialect: api.name,
 			ClientIP: clientIP(r), UserAgent: truncate(r.UserAgent(), 256), Session: session(r),
 		}
-		ctx, span := g.startRequest(r.Context(), rec)
+		ctx, span := g.startRequest(r.Context(), w.Header(), rec)
 		var p *Principal
 		defer func() { endRequest(span, rec, p) }()
 		r = r.WithContext(ctx)
@@ -160,7 +160,7 @@ func (g *Gateway) pass(api passAPI) http.HandlerFunc {
 		}
 		call := inference.Begin(p, rec)
 		var metricRoute *routing.Route
-		w, cut := g.hold(w, d, call)
+		w, cut := g.hold(ctx, w, d, call)
 		defer cut()
 		defer func() { g.finish(ctx, call, metricRoute) }()
 

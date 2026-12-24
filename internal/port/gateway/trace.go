@@ -115,8 +115,10 @@ func operation(clientAPI string) string {
 }
 
 // startRequest starts the span of a gateway request, a child of the
-// server span, and returns the trace ID the usage record keeps.
-func (g *Gateway) startRequest(ctx context.Context, rec *usage.Record) (context.Context, trace.Span) {
+// server span, and sets the trace ID that the usage record keeps in it and
+// in the header of the answer: it is the client's only when the client
+// sent a valid one.
+func (g *Gateway) startRequest(ctx context.Context, h http.Header, rec *usage.Record) (context.Context, trace.Span) {
 	ctx, span := g.tracer.Start(ctx, "gateway", trace.WithAttributes(
 		attrOperation.String(operation(rec.ClientDialect)),
 		attrClientAPI.String(rec.ClientDialect),
@@ -124,6 +126,7 @@ func (g *Gateway) startRequest(ctx context.Context, rec *usage.Record) (context.
 	))
 	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
 		rec.TraceID = sc.TraceID().String()
+		h.Set("X-Weir-Trace-Id", rec.TraceID)
 	}
 	if rec.Session != "" {
 		span.SetAttributes(attrSession.String(rec.Session))

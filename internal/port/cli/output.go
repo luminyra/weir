@@ -54,7 +54,7 @@ var columns = map[string][]string{
 	"budgets":   {"subject", "name", "limits"},
 	"requests":  {"created_at", "application_id", "route", "provider", "upstream_model", "status", "input_tokens", "output_tokens", "cost", "cost_status", "duration_ms", "trace_id"},
 	"entries":   {"created_at", "action", "resource", "resource_id"},
-	"targets":   {"route", "provider", "model", "fallback"},
+	"targets":   {"route", "provider", "model", "fallback", "partial"},
 	"endpoints": {"id", "name", "format", "url", "events", "enabled"},
 	"policies":  {"id", "name", "check_request", "check_response", "detectors", "moderation", "disabled"},
 	"servers":   {"id", "name", "url", "enabled", "has_token", "rpm", "log_arguments"},

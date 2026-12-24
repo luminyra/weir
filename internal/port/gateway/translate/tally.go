@@ -12,6 +12,9 @@ type Tally struct {
 	// Received counts the bytes of text, reasoning and tool arguments the
 	// provider sent.
 	Received int
+	// Thinking says that the provider reasoned, and ThinkingShown that it
+	// sent text of that, a summary or the whole.
+	Thinking, ThinkingShown bool
 	// Ended reports that the provider ended the answer. Until then what it
 	// reported may be of the beginning alone.
 	Ended bool
@@ -22,11 +25,18 @@ func TallyOf(r *Answer) Tally {
 	t := Tally{Usage: r.Usage, Ended: true}
 	for _, p := range r.Parts {
 		t.Received += len(p.Text)
+		t.think(p.Kind, p.Text)
 		if p.ToolCall != nil {
 			t.Received += len(p.ToolCall.Args)
 		}
 	}
 	return t
+}
+
+func (t *Tally) think(part loom.PartKind, text string) {
+	if part == loom.PartThinking || part == loom.PartRedactedThinking {
+		t.Thinking, t.ThinkingShown = true, t.ThinkingShown || part == loom.PartThinking && text != ""
+	}
 }
 
 // Settle returns the tokens to charge, and whether they are estimated: the
@@ -62,6 +72,12 @@ type tallyDecoder struct {
 
 func (d tallyDecoder) count(emit func(loom.Event) error) func(loom.Event) error {
 	return func(e loom.Event) error {
+		switch e.Kind {
+		case loom.EventPartStart:
+			d.t.think(e.Part, "")
+		case loom.EventThinking:
+			d.t.think(loom.PartThinking, e.Text)
+		}
 		switch e.Kind {
 		case loom.EventText, loom.EventThinking, loom.EventArgs:
 			d.t.Received += len(e.Text)

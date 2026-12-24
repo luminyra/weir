@@ -183,10 +183,14 @@ func (a *runtime) report(ctx context.Context, st *inference.State) {
 		a.logger.WarnContext(ctx, "configuration problem", slog.String("problem", p))
 	}
 	for _, u := range a.router.Unpriced(time.Now()) {
-		if u.Fallback {
+		if u.Fallback && !u.Partial {
 			continue
 		}
-		a.logger.WarnContext(ctx, "routed model has no price; keys under a budget cannot use it",
+		msg := "routed model has no price; keys under a budget and applications that charge for their usage cannot use it"
+		if u.Partial {
+			msg = "routed model has no full price; applications that charge for their usage cannot use it"
+		}
+		a.logger.WarnContext(ctx, msg,
 			slog.String("route", u.Route), slog.String("provider", u.Provider), slog.String("model", u.Model))
 	}
 	a.logger.DebugContext(ctx, "configuration applied", slog.Int("routes", len(st.Routes())))

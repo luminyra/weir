@@ -63,6 +63,7 @@ type usageColumns struct {
 	WebSearchCalls    int64                `db:"web_search_calls"`
 	Cost              toll.Amount          `db:"cost"`
 	CostStatus        usage.CostStatus     `db:"cost_status"`
+	CostMayBeLow      bool                 `db:"cost_may_be_low"`
 	Unpriced          bool                 `db:"unpriced"`
 	TTFTMillis        int                  `db:"ttft_ms"`
 	DurationMillis    int                  `db:"duration_ms"`

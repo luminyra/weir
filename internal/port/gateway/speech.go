@@ -80,7 +80,7 @@ func (g *Gateway) beginAudio(w http.ResponseWriter, r *http.Request, api audioAP
 		ID: uuid.NewV7(), CreatedAt: start, RequestID: reqID, ClientDialect: api.name,
 		ClientIP: clientIP(r), UserAgent: truncate(r.UserAgent(), 256), Session: session(r),
 	}
-	ctx, span := g.startRequest(r.Context(), rec)
+	ctx, span := g.startRequest(r.Context(), w.Header(), rec)
 	r = r.WithContext(ctx)
 	p, ok := g.authenticate(w, r, errorDialect)
 	if !ok {
@@ -104,7 +104,7 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 		defer end()
 		ctx, rec, d := r.Context(), call.Record, errorDialect
 		var metricRoute *routing.Route
-		w, cut := g.hold(w, d, call)
+		w, cut := g.hold(ctx, w, d, call)
 		defer cut()
 		defer func() { g.finish(ctx, call, metricRoute) }()
 
@@ -150,6 +150,9 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 			estimate:     func(price toll.Price, found bool) toll.Amount { return inference.EstimateUsage(price, found, hold) },
 			errorDialect: func(inference.Candidate) translate.Dialect { return errorDialect },
 		}
+		if f := up.value("response_format"); !stream && f != "" && !strings.HasSuffix(f, "json") {
+			x.ways = inference.Ways{{toll.AudioSeconds}} // a text answer has no room for tokens
+		}
 		x.body = func(cand inference.Candidate) ([]byte, error) { return up.fieldsJSON(cand.Target.Model), nil }
 		x.send = func(ctx context.Context, cand inference.Candidate, rw rewritten) (*http.Request, error) {
 			body, err := up.body(rw.body)
@@ -190,7 +193,11 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 			rec.AudioSeconds = billedSeconds(time.Duration(spent.seconds * float64(time.Second)))
 			rec.AudioInputTokens = spent.audioIn
 			if spent.reported {
-				return inference.Charge(s.price, s.found, spent.meter())
+				cost, unpriced := inference.Charge(s.price, s.found, spent.meter())
+				if by, missing := audioCharge(s.price, s.found, toll.Usage{toll.Requests: 1, toll.AudioSeconds: rec.AudioSeconds}, toll.AudioSeconds); unpriced && !missing {
+					return by, false // the price is by the second
+				}
+				return cost, unpriced
 			}
 			return audioCharge(s.price, s.found, toll.Usage{toll.Requests: 1, toll.AudioSeconds: rec.AudioSeconds}, toll.AudioSeconds)
 		}
@@ -211,7 +218,7 @@ func (g *Gateway) speech(w http.ResponseWriter, r *http.Request) {
 	defer end()
 	ctx, rec, d := r.Context(), call.Record, errorDialect
 	var metricRoute *routing.Route
-	w, cut := g.hold(w, d, call)
+	w, cut := g.hold(ctx, w, d, call)
 	defer cut()
 	defer func() { g.finish(ctx, call, metricRoute) }()
 
@@ -266,6 +273,9 @@ func (g *Gateway) speech(w http.ResponseWriter, r *http.Request) {
 		estimate:     func(price toll.Price, found bool) toll.Amount { return inference.EstimateUsage(price, found, hold) },
 		errorDialect: func(inference.Candidate) translate.Dialect { return errorDialect },
 	}
+	if !rec.Stream {
+		x.ways = inference.Ways{{toll.InputCharacters}, {toll.Seconds}} // bare audio has no room for tokens
+	}
 	x.body = func(cand inference.Candidate) ([]byte, error) {
 		return passBody(fields, cand.Target.Model, false)
 	}
@@ -296,14 +306,17 @@ func (g *Gateway) speech(w http.ResponseWriter, r *http.Request) {
 		}
 		rec.AudioOutputTokens = spent.audioOut
 		rec.AudioSeconds = billedSeconds(time.Duration(spent.seconds * float64(time.Second)))
-		if spent.reported {
-			return inference.Charge(s.price, s.found, spent.meter())
-		}
 		u := toll.Usage{toll.Requests: 1, toll.InputCharacters: chars}
 		if rec.AudioSeconds > 0 {
 			u[toll.Seconds] = rec.AudioSeconds
 		}
-		return audioCharge(s.price, s.found, u, toll.InputCharacters, toll.Seconds)
+		cost, unpriced := audioCharge(s.price, s.found, u, toll.InputCharacters, toll.Seconds)
+		if spent.reported {
+			if byToken, missing := inference.Charge(s.price, s.found, spent.meter()); !missing || unpriced {
+				return byToken, missing
+			}
+		}
+		return cost, unpriced
 	}
 	x.forward()
 }

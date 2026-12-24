@@ -234,6 +234,8 @@ type searchRelay struct {
 	// guard checks the answer; input is the request's estimated tokens.
 	guard *answerGuard
 	input int
+	// left reports that weir reads on without the client.
+	left func() bool
 }
 
 // wantReport reports a request whose answer carries weir_web_search.
@@ -342,6 +344,10 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 	return out.Close(sr.guard.report(s.ctx, rep))
 }
 
+// errLeft ends a loop whose client left: weir reads on for the usage of a
+// call under way, but starts no other.
+var errLeft = errors.New("the client left")
+
 // loop completes the tool calls of Kimi's builtin search, or runs the
 // searches a model asks for, until the model answers.
 func (sr *searchRelay) loop(w http.ResponseWriter, a *lane.Attempt, s *attemptState) (failed error) {
@@ -363,7 +369,7 @@ func (sr *searchRelay) loop(w http.ResponseWriter, a *lane.Attempt, s *attemptSt
 		u := sess.Usage()
 		if s.estimated {
 			u.Input, u.Output = max(u.Input, s.usage.Input), max(u.Output, s.usage.Output)
-		} else {
+		} else if !errors.Is(failed, errLeft) { // the calls that ended are counted
 			s.estimated = failed != nil && ans == nil && u != (translate.Usage{})
 		}
 		s.usage = u
@@ -421,6 +427,9 @@ func (sr *searchRelay) loop(w http.ResponseWriter, a *lane.Attempt, s *attemptSt
 // when the credential's pacing of the kind of call allows, however long
 // that takes while the client waits.
 func (sr *searchRelay) call(s *attemptState, first *http.Request, url string, body []byte, kind string) (*http.Response, []byte, error) {
+	if sr.left != nil && sr.left() {
+		return nil, nil, errLeft
+	}
 	if _, _, err := sr.g.pace(s.ctx, s.cand, kind, math.MaxInt64); err != nil {
 		if s.ctx.Err() == nil {
 			s.broke = "credential_pace_unavailable"

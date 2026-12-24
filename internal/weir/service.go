@@ -97,6 +97,7 @@ func registerService(c *ioc.Container) {
 		g := cfg.Gateway
 		opts := gateway.Options{
 			Keys: st, Wire: wire, Recorder: c.Need[*persistence.UsageWriter](), Ledger: c.Need[*persistence.UsageLedger](), Metrics: metrics,
+			LingerTimeout: cfg.Usage.LingerTimeout, LingerLimit: cfg.Usage.LingerLimit,
 			TracerProvider: ins.TracerProvider(), Logger: logger, Version: c.Need[Options]().Version,
 			MaxBodyBytes: g.MaxBodyBytes, MaxAttempts: g.MaxAttempts, DefaultMaxTokens: g.DefaultMaxTokens, MaxOutputTokens: g.MaxOutputTokens,
 			StreamIdleTimeout: g.StreamIdleTimeout, DefaultRPM: g.DefaultRPM, DefaultTPM: g.DefaultTPM, AutoCache: g.AutoCache, OverloadCooldown: g.OverloadCooldown, RateLimitCooldown: g.RateLimitCooldown,
@@ -206,12 +207,14 @@ func registerService(c *ioc.Container) {
 			public = id.HTTP(public)
 			lifecycle.Add(srv.Worker("identity", id.Run))
 		}
-		servers["public"] = srv.HTTP(cfg.Listen, &http.Server{
+		server := &http.Server{
 			Handler: public, Protocols: protocols, TLSConfig: id.ServerTLS(),
 			ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout,
 			ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelDebug),
 			// No ReadTimeout or WriteTimeout: they would cut streams short.
-		})
+		}
+		server.RegisterOnShutdown(a.gw.StopLingering)
+		servers["public"] = srv.HTTP(cfg.Listen, server)
 		serve := srv.Serve("public", servers["public"])
 		if id := c.Need[*identity.Service](); id != nil && cfg.Ward.Events.URL != "" {
 			e := cfg.Ward.Events

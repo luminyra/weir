@@ -3,8 +3,10 @@
 package persistence_test
 
 import (
+	"context"
 	"io/fs"
 	"log/slog"
+	"slices"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -24,11 +26,11 @@ import (
 func TestUsageLedger(t *testing.T) {
 	ctx := t.Context()
 	db, st := dbtest.Store(t)
-	l := persistence.NewUsageLedger(st, slog.New(slog.DiscardHandler))
+	l := persistence.NewUsageLedger(st, persistence.UsageLedgerConfig{Logger: slog.New(slog.DiscardHandler)})
 	id := app.DefaultID
 	request := func(trace string) persistence.Usage {
 		return persistence.Usage{ID: uuid.NewV7(), CreatedAt: time.Now(), ApplicationID: &id, TraceID: trace,
-			Route: "m\x00", CostStatus: usage.CostPending, RoutingEvents: []usage.RoutingEvent{{Action: "skip"}}}
+			Route: "m\x00", EndUser: "7f3c9e", CostStatus: usage.CostPending, RoutingEvents: []usage.RoutingEvent{{Action: "skip"}}}
 	}
 	logged := func(trace string) []persistence.Usage {
 		t.Helper()
@@ -88,7 +90,7 @@ func TestUsageLedger(t *testing.T) {
 	if left := expire(); len(left) != 1 || left[0].ID != u.ID || pending() != 0 {
 		t.Fatalf("left %+v", left)
 	}
-	if got := logged("b"); len(got) != 1 || got[0].CostStatus != usage.CostUnknown || got[0].ErrorKind != "interrupted" || got[0].Route != "m" || len(got[0].RoutingEvents) != 1 {
+	if got := logged("b"); len(got) != 1 || got[0].CostStatus != usage.CostUnknown || got[0].ErrorKind != "interrupted" || got[0].Route != "m" || got[0].EndUser != "7f3c9e" || len(got[0].RoutingEvents) != 1 {
 		t.Fatalf("interrupted %+v", got)
 	}
 	u.Cost, u.CostStatus = 9, usage.CostEstimated
@@ -114,6 +116,81 @@ func TestUsageLedger(t *testing.T) {
 	if got := logged("c"); len(got) != 1 || got[0].Cost != 3 {
 		t.Errorf("logged %+v", got)
 	}
+}
+
+// A round that cannot renew the requests under way must not take them for
+// those of an instance that is gone.
+func TestLedgerKeepsWhatItCannotRenew(t *testing.T) {
+	db, st := dbtest.Store(t)
+	l := persistence.NewUsageLedger(st, persistence.UsageLedgerConfig{Logger: slog.New(slog.DiscardHandler)})
+	id := app.DefaultID
+	if err := l.Open(t.Context(), persistence.Usage{ID: uuid.NewV7(), CreatedAt: time.Now(), ApplicationID: &id, TraceID: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"UPDATE usage_pending SET expires_at = now() - interval '1 second'",
+		"CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no renewal'; END $$",
+		"CREATE TRIGGER refuse BEFORE UPDATE ON usage_pending FOR EACH ROW EXECUTE FUNCTION refuse()"} {
+		if _, err := db.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	if err := l.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p, err := st.UsagePage(t.Context(), reports.UsageFilter{TraceID: "a"}, page.Query{})
+	if err != nil || len(p.Items) != 0 {
+		t.Errorf("taken for interrupted: %+v %v", p.Items, err)
+	}
+}
+
+// The totals of a trace are of all its requests, however many it lists.
+func TestTraceUsage(t *testing.T) {
+	ctx := t.Context()
+	_, st := dbtest.Store(t)
+	l := persistence.NewUsageLedger(st, persistence.UsageLedgerConfig{Logger: slog.New(slog.DiscardHandler)})
+	id, foreign, start := app.DefaultID, uuid.NewV7(), time.Now().Add(-time.Minute)
+	record := func(n int, trace string, status usage.CostStatus) persistence.Usage {
+		at := start.Add(time.Duration(n) * time.Millisecond)
+		return persistence.Usage{ID: uuid.NewV7(), CreatedAt: at, ApplicationID: &id, TraceID: trace, Cost: 2, CostStatus: status}
+	}
+	var many []persistence.Usage
+	for n := range 250 {
+		many = append(many, record(n, "many", usage.CostExact))
+	}
+	low, unknown, others := record(300, "low", usage.CostEstimated), record(0, "unknown", usage.CostUnknown), record(0, "many", usage.CostUnknown)
+	low.CostMayBeLow, others.ApplicationID = true, &foreign
+	if err := st.InsertUsage(ctx, append(many, low, record(1, "low", usage.CostExact), unknown, others)); err != nil {
+		t.Fatal(err)
+	}
+	check := func(trace string, count, listed int, cost int64, status usage.CostStatus, low bool) {
+		t.Helper()
+		u, err := st.TraceUsage(ctx, id, trace, 100)
+		if err != nil || u.Requests != count || len(u.First) != listed || int64(u.Cost) != cost || u.Status != status || u.CostMayBeLow != low {
+			t.Errorf("%s: %d requests, %d listed, %d %s low=%v, %v", trace, u.Requests, len(u.First), u.Cost, u.Status, u.CostMayBeLow, err)
+		}
+		if !slices.IsSortedFunc(u.First, func(a, b persistence.Usage) int { return a.CreatedAt.Compare(b.CreatedAt) }) {
+			t.Errorf("%s: not in order", trace)
+		}
+	}
+	check("many", 250, 100, 500, usage.CostExact, false)
+	check("low", 2, 2, 4, usage.CostEstimated, true)
+	check("unknown", 1, 1, 2, usage.CostUnknown, false)
+	check("none", 0, 0, 0, "", false)
+
+	// A request under way counts once, also when it is logged already.
+	running := record(400, "many", usage.CostPending)
+	running.Cost = 0
+	if err := l.Open(ctx, running); err != nil {
+		t.Fatal(err)
+	}
+	check("many", 251, 100, 500, usage.CostPending, false)
+	running.Cost, running.CostStatus = 2, usage.CostExact
+	if err := st.InsertUsage(ctx, []persistence.Usage{running}); err != nil {
+		t.Fatal(err)
+	}
+	check("many", 251, 100, 502, usage.CostExact, false)
 }
 
 // A database of the last release upgrades with its data, and the requests

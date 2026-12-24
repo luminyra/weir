@@ -282,6 +282,11 @@ secret = "short"
 			t.Errorf("%+v refused: %v", ok, err)
 		}
 	}
+	for _, u := range []Usage{{LingerTimeout: -1}, {LingerLimit: -1}, {DurableConnections: -1}} {
+		if u.Validate() == nil {
+			t.Errorf("accepted %+v", u)
+		}
+	}
 	if err := (Usage{Retention: -1}).Validate(); err == nil {
 		t.Error("negative retention accepted")
 	}

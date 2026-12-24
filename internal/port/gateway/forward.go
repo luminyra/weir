@@ -8,7 +8,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptrace"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/luminyra/lane"
@@ -77,11 +79,22 @@ type exchange struct {
 	// charge, when set, prices the usage of the attempt that answered
 	// and fills the record with it, instead of pricing its tokens.
 	charge func(s *attemptState) (cost toll.Amount, unpriced bool)
+	// ways are how providers bill the request, one of which a price must
+	// cover for an application that charges for its usage; that of the
+	// route's kind when nil.
+	ways inference.Ways
+	// reasons says that the request asks the model to reason.
+	reasons bool
 	// larger finds the targets with a larger context window than c, for a
 	// request c found too long; nil when no window applies.
 	larger func(c inference.Candidate) []inference.Candidate
 	// onAttempt, when set, is called as each attempt starts.
 	onAttempt func(at *attempt)
+
+	// client is the client's context when the request may go on without it,
+	// see linger; current is the attempt under way.
+	client  context.Context
+	current atomic.Pointer[attemptState]
 
 	tried map[string]bool
 	// answered is the target whose response reached the client.
@@ -111,6 +124,8 @@ type attemptState struct {
 	errorDialect    translate.Dialect
 	price           toll.Price
 	found, fallback bool
+	// sent says that the provider got the whole request.
+	sent atomic.Bool
 	// kind names the upstream error that failed the attempt.
 	kind string
 	// relayed says that the response was accepted and relay began.
@@ -127,6 +142,9 @@ type attemptState struct {
 	usage  translate.Usage
 	// estimated says that weir counted some of the usage itself.
 	estimated bool
+	// thinking says that the provider reasoned, thinkingShown that it sent
+	// text of that, and unseen that weir got nothing of its answer.
+	thinking, thinkingShown, unseen bool
 	// audio is what an audio API's answer used.
 	audio *speechUsage
 	// image is what an image API's answer used.
@@ -136,6 +154,10 @@ type attemptState struct {
 // forward sends the request to the targets until one answers, and answers
 // the client when none does.
 func (x *exchange) forward() {
+	if !x.priced() {
+		return
+	}
+	defer x.linger()()
 	release, ok := x.admitCaller()
 	if !ok {
 		return
@@ -155,7 +177,7 @@ func (x *exchange) forward() {
 			rec.Status = x.g.fail(x.w, x.dialect, translate.KindOverloaded, http.StatusServiceUnavailable,
 				"caller capacity could no longer be verified", time.Second)
 		}
-	case x.r.Context().Err() != nil:
+	case x.r.Context().Err() != nil, x.left():
 		if a == nil || !a.Written() {
 			rec.Status, rec.ErrorKind = 499, "canceled"
 		}
@@ -211,6 +233,10 @@ func (x *exchange) forward() {
 // that cannot take the request is skipped for another.
 func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 	g, rec := x.g, x.call.Record
+	if x.left() {
+		return nil, context.Cause(x.client) // nobody waits for another answer
+	}
+	x.current.Store(nil)
 	var wait capacityWait
 	defer wait.close()
 	var saturated []string
@@ -237,6 +263,11 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 			continue
 		}
 		x.tried[cand.ID()] = true
+		// Before the request holds what others wait for: the ledger may be
+		// slow.
+		if err := x.open(ctx, cand, n); err != nil {
+			return nil, err
+		}
 		attemptCtx, release, err := g.holdCredential(ctx, cand, wait.until)
 		if wait.expired() {
 			if release != nil {
@@ -367,13 +398,6 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 			g.o.Logger.WarnContext(ctx, "request cannot be rewritten for a target", slog.String("target", cand.TargetID()), slog.Any("error", err))
 			continue
 		}
-		if err := x.call.Open(ctx, g.o.Ledger); err != nil {
-			release()
-			g.o.Logger.ErrorContext(ctx, "cannot store that a request is under way", slog.String("request_id", rec.RequestID), slog.Any("error", err))
-			rec.ErrorKind = inference.Unstored
-			rec.Status = g.fail(x.w, x.dialect, translate.KindOverloaded, http.StatusServiceUnavailable, unstored, time.Second)
-			return nil, errAnswered
-		}
 		s.ctx, s.at = g.startAttempt(attemptCtx, x.opName, cand, n, x.stream)
 		rewrote(s.at.span, rw)
 		if x.onAttempt != nil {
@@ -397,8 +421,31 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 			x.recordRouting(cand, "skip", "credential", 0)
 			continue
 		}
+		x.current.Store(s)
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+			WroteRequest: func(i httptrace.WroteRequestInfo) {
+				if i.Err == nil {
+					s.sent.Store(true)
+				}
+			}}))
 		return &lane.Attempt{Request: req, Transport: cand.Up.Client.Transport, Target: s}, nil
 	}
+}
+
+// open stores that the request goes to c, when its application charges for
+// its usage, or answers the client.
+func (x *exchange) open(ctx context.Context, c inference.Candidate, n int) error {
+	g, rec := x.g, x.call.Record
+	r := *rec
+	r.Attempts, r.Provider, r.Credential, r.UpstreamModel, r.UpstreamDialect = n, c.Up.Name, c.Label(), c.Target.Model, c.Endpoint.Dialect
+	err := x.call.Open(ctx, g.o.Ledger, r)
+	if err == nil {
+		return nil
+	}
+	g.o.Logger.ErrorContext(ctx, "cannot store that a request is under way", slog.String("request_id", rec.RequestID), slog.Any("error", err))
+	rec.ErrorKind = inference.Unstored
+	rec.Status = g.fail(x.w, x.dialect, translate.KindOverloaded, http.StatusServiceUnavailable, unstored, time.Second)
+	return errAnswered
 }
 
 // recordRouting keeps a bounded, deduplicated history for this request.
@@ -421,6 +468,9 @@ func (x *exchange) recordRouting(c inference.Candidate, action, reason string, s
 func (x *exchange) judge(a *lane.Attempt) lane.Verdict {
 	g, s := x.g, a.Target.(*attemptState)
 	c := s.cand
+	if x.left() && a.Err != nil {
+		return lane.Reject
+	}
 	if a.Response == nil {
 		if a.Kind == lane.Canceled {
 			return lane.Reject
@@ -504,6 +554,8 @@ func (x *exchange) relayAttempt(w http.ResponseWriter, a *lane.Attempt) error {
 func (x *exchange) done(a *lane.Attempt) {
 	g, s, rec := x.g, a.Target.(*attemptState), x.call.Record
 	defer s.release()
+	// The client left before the answer was whole.
+	gone := a.Kind == lane.Canceled || a.Err != nil && s.failed == nil && x.left()
 	if a.Verdict == lane.Retry {
 		status := 0
 		if a.Response != nil {
@@ -521,7 +573,7 @@ func (x *exchange) done(a *lane.Attempt) {
 		}
 		return
 	case s.relayed:
-	case a.Kind == lane.Canceled:
+	case gone:
 		if a.Response == nil || a.Response.StatusCode/100 == 2 {
 			x.billCanceled(a, s)
 		}
@@ -535,7 +587,7 @@ func (x *exchange) done(a *lane.Attempt) {
 		return
 	}
 	x.answered = &s.cand
-	if a.Kind == lane.Canceled {
+	if gone {
 		x.billCanceled(a, s)
 	} else {
 		x.bill(s)
@@ -570,6 +622,9 @@ func (x *exchange) done(a *lane.Attempt) {
 	default:
 		rec.ErrorKind = s.broke
 	}
+	if x.left() {
+		rec.Status, rec.ErrorKind = 499, "canceled"
+	}
 	if rec.ErrorKind == "" {
 		g.health.Success(s.cand)
 	}
@@ -585,6 +640,7 @@ func (s *attemptState) settle(used translate.Tally, input int) {
 		return
 	}
 	s.usage, s.estimated = used.Settle(input)
+	s.thinking, s.thinkingShown = used.Thinking, used.ThinkingShown
 }
 
 // answered is settle for a whole answer, of which usage was read.
@@ -604,15 +660,34 @@ func (s *attemptState) metered() bool {
 }
 
 // billCanceled bills an attempt whose client left. When it left before
-// anything came, the provider has read the input all the same.
+// anything came, the provider has read the input all the same, unless the
+// request never reached it.
 func (x *exchange) billCanceled(a *lane.Attempt, s *attemptState) {
+	if a.Response == nil && !s.sent.Load() {
+		return
+	}
 	if !s.metered() {
 		if !a.Written() && errors.Is(context.Cause(s.ctx), inference.ErrSlotLost) {
 			return // weir gave the request up, not the client
 		}
 		s.usage.Input, s.estimated = int64(x.input), true
+		s.unseen = !x.stream
 	}
 	x.bill(s)
+}
+
+// mayBeLow reports an estimate that misses what weir cannot count: an
+// answer it never got, or reasoning the provider does not show.
+func (x *exchange) mayBeLow(s *attemptState) bool {
+	switch {
+	case !s.estimated || x.charge != nil || s.usage.Reasoning > 0:
+		return false
+	case s.unseen, x.reasons, s.thinking:
+		// The Chat Completions API shows reasoning in full, if at all.
+		return s.unseen || !s.thinkingShown || s.cand.Endpoint.Dialect != upstream.DialectOpenAI
+	}
+	// Claude tells when it reasons; the others may not.
+	return s.cand.Reasons && s.cand.Endpoint.Dialect != upstream.DialectAnthropic
 }
 
 // bill adds what an attempt used and cost to the record.
@@ -626,11 +701,21 @@ func (x *exchange) bill(s *attemptState) {
 	rec.ReasoningTokens += u.Reasoning
 	rec.WebSearchCalls += u.WebSearches
 	var cost toll.Amount
-	var unpriced bool
+	var unpriced, repriced bool
 	if x.charge != nil {
 		cost, unpriced = x.charge(s)
 	} else {
 		cost, unpriced = inference.Cost(s.price, s.found, usage.Tokens(u))
+		if unpriced && x.call.Durable(x.g.o.Ledger) {
+			// A price without cache rates still charges cached tokens, as
+			// other input.
+			plain := usage.Tokens(u)
+			plain.Input += u.CacheRead + u.CacheWrite5m + u.CacheWrite1h
+			plain.CacheRead, plain.CacheWrite5m, plain.CacheWrite1h = 0, 0, 0
+			if c, missing := inference.Cost(s.price, s.found, plain); !missing {
+				cost, unpriced, repriced = c, false, true
+			}
+		}
 	}
 	// The credential's price rate scales what the request cost.
 	rec.Cost += inference.Rated(cost, s.cand.Cred)
@@ -641,10 +726,11 @@ func (x *exchange) bill(s *attemptState) {
 		status = "" // nothing was billed
 	case unpriced, s.estimated && cost == 0 && x.charge != nil:
 		status = usage.CostUnknown
-	case s.estimated, s.fallback:
+	case s.estimated, s.fallback, repriced:
 		status = usage.CostEstimated
 	}
 	rec.CostStatus = rec.CostStatus.Worse(status)
+	rec.CostMayBeLow = rec.CostMayBeLow || x.mayBeLow(s)
 }
 
 // request builds the upstream request of an operation for c: its URL, its

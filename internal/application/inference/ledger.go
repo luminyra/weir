@@ -19,14 +19,16 @@ type Ledger interface {
 // when it had to be.
 const Unstored = "usage_unavailable"
 
-// Open stores in l that the call is under way, when its application wants
-// its usage stored before the answer ends. A call opens once, before the
-// first provider is called.
-func (c *Call) Open(ctx context.Context, l Ledger) error {
-	if l == nil || c.ledger != nil || !c.Caller.Application.DurableUsage {
+// Durable reports whether the application of the call wants its usage
+// stored in l before the answer ends, since it charges for it.
+func (c *Call) Durable(l Ledger) bool { return l != nil && c.Caller.Application.DurableUsage }
+
+// Open stores in l that the call is under way as r, when its application
+// wants that. A call opens once, before the first provider is called.
+func (c *Call) Open(ctx context.Context, l Ledger, r usage.Record) error {
+	if c.ledger != nil || !c.Durable(l) {
 		return nil
 	}
-	r := *c.Record
 	r.CostStatus = usage.CostPending
 	if err := l.Open(ctx, r); err != nil {
 		return err

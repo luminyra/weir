@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net/http"
@@ -16,20 +17,27 @@ import (
 const unstored = "usage cannot be recorded right now"
 
 // heldAnswer holds the end of an answer back until its usage is stored:
-// all of a body, and of a stream the events from the one that ends the
-// answer on. Audio passes through, since a client knows its end only by
-// the end of the response.
+// all of a body, and of a stream the events that end the answer, or one of
+// its choices, and what follows them. Audio passes through, since a client
+// knows its end only by the end of the response.
 type heldAnswer struct {
 	http.ResponseWriter
+	// client is done when the client left: the answer then goes nowhere,
+	// which must not end it, since weir may read on for its usage.
+	client  context.Context
 	timeout time.Duration
 	stream  bool // an event stream
 	through bool // passes through
 	status  int
-	// held is what the client has not got: a body, or the events of a
-	// stream after the last whole one sent.
+	// held is what the client gets last: a body, or the events of a stream
+	// that end its choices.
 	held []byte
-	// ended says that the event that ends the answer is held.
-	ended bool
+	// part is a stream's event that is not whole yet.
+	part []byte
+	// choices are the choices of the answer whose end is held, and ended
+	// says that so is the end of the answer.
+	choices map[int]bool
+	ended   bool
 	// cut says that the client got a part of an answer that must not end
 	// as if it were whole.
 	cut bool
@@ -38,11 +46,11 @@ type heldAnswer struct {
 // hold makes w hold the end of the answer to call back, when its
 // application charges for its usage. The handler defers cut before it
 // defers finish, which stores the usage.
-func (g *Gateway) hold(w http.ResponseWriter, d translate.Dialect, call *inference.Call) (held http.ResponseWriter, cut func()) {
-	if g.o.Ledger == nil || !call.Caller.Application.DurableUsage {
+func (g *Gateway) hold(client context.Context, w http.ResponseWriter, d translate.Dialect, call *inference.Call) (held http.ResponseWriter, cut func()) {
+	if !call.Durable(g.o.Ledger) {
 		return w, func() {}
 	}
-	h := &heldAnswer{ResponseWriter: w, timeout: g.o.StreamIdleTimeout}
+	h := &heldAnswer{ResponseWriter: w, client: client, timeout: g.o.StreamIdleTimeout}
 	call.Stored = func(err error) {
 		if err == nil {
 			h.release()
@@ -52,7 +60,7 @@ func (g *Gateway) hold(w http.ResponseWriter, d translate.Dialect, call *inferen
 			h.cut = true
 			return
 		}
-		h.held, h.status = nil, 0
+		h.held, h.part, h.status = nil, nil, 0
 		for _, k := range []string{"Content-Disposition", "Content-Language"} {
 			h.Header().Del(k)
 		}
@@ -93,39 +101,57 @@ func (h *heldAnswer) Write(p []byte) (int, error) {
 	if h.status == 0 {
 		h.WriteHeader(http.StatusOK)
 	}
-	if h.through {
-		return h.ResponseWriter.Write(p)
-	}
-	from := max(len(h.held)-3, 0) // the end of an event may span two writes
-	h.held = append(h.held, p...)
-	if !h.stream || h.ended {
+	switch {
+	case h.through:
+		_, err := h.ResponseWriter.Write(p)
+		return len(p), h.lost(err)
+	case !h.stream || h.ended:
+		h.held = append(h.held, p...)
 		return len(p), nil
 	}
-	sent := 0
+	from := max(len(h.part)-3, 0) // the end of an event may span two writes
+	h.part = append(h.part, p...)
+	var pass []byte
+	start := 0
 	for !h.ended {
-		n := eventEnd(h.held[from:])
+		n := eventEnd(h.part[from:])
 		if n < 0 {
 			break
 		}
-		end := from + n
-		if endsAnswer(h.held[sent:end]) {
-			h.ended = true
-			break
+		event := h.part[start : from+n]
+		if h.holds(event) {
+			h.held = append(h.held, event...)
+		} else {
+			pass = append(pass, event...)
 		}
-		sent, from = end, end
+		start += len(event)
+		from = start
 	}
-	if sent == 0 {
+	rest := h.part[start:]
+	if h.ended {
+		h.held = append(h.held, rest...)
+		rest = nil
+	}
+	h.part = append(h.part[:0], rest...)
+	if len(pass) == 0 {
 		return len(p), nil
 	}
-	_, err := h.ResponseWriter.Write(h.held[:sent])
-	h.held = append(h.held[:0], h.held[sent:]...)
-	return len(p), err
+	_, err := h.ResponseWriter.Write(pass)
+	return len(p), h.lost(err)
+}
+
+// lost is an error of writing to the client, none once it left.
+func (h *heldAnswer) lost(err error) error {
+	if err != nil && h.client != nil && h.client.Err() != nil {
+		return nil
+	}
+	return err
 }
 
 // FlushError flushes what the client may have.
 func (h *heldAnswer) FlushError() error {
 	if h.stream || h.through {
-		return http.NewResponseController(h.ResponseWriter).Flush()
+		return h.lost(http.NewResponseController(h.ResponseWriter).Flush())
 	}
 	return nil
 }
@@ -139,10 +165,10 @@ func (h *heldAnswer) release() {
 		h.ResponseWriter.WriteHeader(h.status)
 	}
 	w := newStreamWriter(h.ResponseWriter, h.timeout)
-	if _, err := w.Write(h.held); err == nil && h.stream {
+	if _, err := w.Write(append(h.held, h.part...)); err == nil && h.stream {
 		_ = w.Flush()
 	}
-	h.held = nil
+	h.held, h.part = nil, nil
 }
 
 // eventEnd is the length of b up to the end of its first event, or -1.
@@ -156,47 +182,59 @@ func eventEnd(b []byte) int {
 	return end
 }
 
-// endsAnswer reports whether an event tells the client that the answer is
-// whole, in any API weir serves as a stream.
-func endsAnswer(event []byte) bool {
+// holds reports whether an event of a stream, in any API weir serves,
+// belongs to the end of the answer or of one of its choices.
+func (h *heldAnswer) holds(event []byte) bool {
 	var data []byte
 	for line := range bytes.Lines(event) {
 		if rest, ok := bytes.CutPrefix(line, []byte("data:")); ok {
 			data = append(data, rest...)
 		}
 	}
-	data = bytes.TrimSpace(data)
+	if data = bytes.TrimSpace(data); len(data) == 0 {
+		return false // a comment that keeps the connection alive
+	}
 	if string(data) == "[DONE]" {
+		h.ended = true
 		return true
 	}
+	type choice struct {
+		Index        int    `json:"index"`
+		Reason       string `json:"finish_reason"`
+		GeminiReason string `json:"finishReason"`
+	}
 	var e struct {
-		Type    string `json:"type"`
-		Choices []struct {
-			FinishReason string `json:"finish_reason"`
-		} `json:"choices"`
-		Candidates []struct {
-			FinishReason string `json:"finishReason"`
-		} `json:"candidates"`
-		Delta jsontext.Value `json:"delta"` // a string in some events
+		Type       string         `json:"type"`
+		Choices    []choice       `json:"choices"`
+		Candidates []choice       `json:"candidates"`
+		Delta      jsontext.Value `json:"delta"` // a string in some events
 	}
 	_ = json.Unmarshal(data, &e)
 	switch e.Type {
 	case "message_stop", "response.completed", "response.incomplete", "response.failed",
-		"transcript.text.done", "speech.audio.done", "image_generation.completed", "image_edit.completed":
+		"transcript.text.done", "speech.audio.done":
+		h.ended = true
 		return true
+	case "image_generation.completed", "image_edit.completed":
+		return true // one image; others may follow
 	}
-	for _, c := range e.Choices {
-		if c.FinishReason != "" {
-			return true
+	choices := append(e.Choices, e.Candidates...)
+	hold := len(choices) == 0 && len(h.choices) > 0 // the usage of them all
+	for _, c := range choices {
+		if c.Reason != "" || c.GeminiReason != "" {
+			if h.choices == nil {
+				h.choices = map[int]bool{}
+			}
+			h.choices[c.Index] = true
 		}
-	}
-	for _, c := range e.Candidates {
-		if c.FinishReason != "" {
-			return true
-		}
+		hold = hold || h.choices[c.Index]
 	}
 	var delta struct {
 		StopReason string `json:"stop_reason"`
 	}
-	return e.Delta.Kind() == '{' && json.Unmarshal(e.Delta, &delta) == nil && delta.StopReason != ""
+	if e.Delta.Kind() == '{' && json.Unmarshal(e.Delta, &delta) == nil && delta.StopReason != "" {
+		h.ended = true
+		return true
+	}
+	return hold
 }

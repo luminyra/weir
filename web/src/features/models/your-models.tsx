@@ -25,10 +25,12 @@ interface Unpriced {
   provider: string;
   model: string;
   fallback: boolean;
+  // partial says that the price lacks a rate requests are billed by.
+  partial?: boolean;
 }
 
 // YourModels lists the models with settings of your own, and the routed
-// models weir has no price for.
+// models weir has no full price for.
 export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
   const { t } = useTranslation();
   const models = useQuery(modelsQuery);
@@ -69,7 +71,7 @@ export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
   const unpricedCols = ucol.columns([
     ucol.accessor("route", { header: t("common.route"), cell: ({ getValue }) => <span>{getValue()}</span> }),
     ucol.display({ id: "target", header: t("routes.providerModel"), cell: ({ row: { original: u } }) => <Labelled mark={<ModelMark model={u.model} provider={u.provider} size="xs" />}>{`${u.provider}/${u.model}`}</Labelled> }),
-    ucol.display({ id: "effect", header: t("common.state"), cell: ({ row: { original: u } }) => (u.fallback ? <Badge variant="warning">{t("models.fallbackPrice")}</Badge> : <Badge variant="destructive">{t("models.refusedUnderBudgets")}</Badge>) }),
+    ucol.display({ id: "effect", header: t("common.state"), cell: ({ row: { original: u } }) => (u.partial ? <Badge variant="warning">{t("models.partialPrice")}</Badge> : u.fallback ? <Badge variant="warning">{t("models.fallbackPrice")}</Badge> : <Badge variant="destructive">{t("models.refusedUnderBudgets")}</Badge>) }),
     ucol.display({
       id: "actions",
       meta: { align: "right" },
@@ -85,7 +87,7 @@ export function YourModels({ onEdit }: { onEdit: (m: Model) => void }) {
     <div className="flex flex-col gap-4">
       <ErrorAlert error={models.error ?? unpriced.error} />
       {(unpriced.data?.length ?? 0) > 0 && (
-        <Section flush title={t("models.unpricedTitle")}>
+        <Section flush title={t("models.unpricedTitle")} description={t("models.unpricedHint")}>
             <DataTable columns={unpricedCols} rowId={(u) => `${u.route}/${u.provider}/${u.model}`} data={unpriced.data} />
           </Section>
       )}

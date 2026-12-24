@@ -152,6 +152,15 @@ describe("what the overview says", { concurrency: 3 }, () => {
   });
 });
 
+test("what a request cost is shown however it was priced, with how sure that is", async () => {
+  const { page, close } = await open("usage?view=requests");
+  const text = (await page.locator("table").last().innerText()).replace(/\s+/g, " ");
+  assert.match(text, /\$0\.123\d* estimated/, "a request priced by the fallback");
+  assert.match(text, /estimated, may be low/);
+  assert.match(text, /Unpriced/);
+  await close();
+});
+
 test("the charts that left the overview are on the usage page", async () => {
   const { page, close } = await open("usage?view=trends");
   for (const name of ["Requests per day", "Cost per day", "Duration", "Duration, 95th percentile", "Cost breakdown", "Cache hit rate"]) await page.getByRole("region", { name, exact: true }).waitFor();

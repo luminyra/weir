@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -78,6 +79,30 @@ func (g *Gateway) fail(w http.ResponseWriter, d translate.Dialect, kind translat
 	return status
 }
 
+// asksToReason reports whether a request, of any chat API, asks the model
+// to reason.
+func asksToReason(body []byte) bool {
+	type thinking struct {
+		Type   string `json:"type"`
+		Budget int    `json:"thinkingBudget"`
+		Level  string `json:"thinkingLevel"`
+	}
+	var r struct {
+		Effort    string `json:"reasoning_effort"`
+		Reasoning struct {
+			Effort string `json:"effort"`
+		} `json:"reasoning"`
+		Thinking   thinking `json:"thinking"`
+		Generation struct {
+			Thinking thinking `json:"thinkingConfig"`
+		} `json:"generationConfig"`
+	}
+	_ = json.Unmarshal(body, &r)
+	asks := func(s, no string) bool { return s != "" && s != no }
+	t := r.Generation.Thinking
+	return asks(r.Effort, "none") || asks(r.Reasoning.Effort, "none") || asks(r.Thinking.Type, "disabled") || t.Budget != 0 || t.Level != ""
+}
+
 func writeJSON(w http.ResponseWriter, status int, body []byte) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -134,7 +159,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 		ID: uuid.NewV7(), CreatedAt: start, RequestID: reqID, ClientDialect: c.name,
 		ClientIP: clientIP(r), UserAgent: truncate(r.UserAgent(), 256), Session: session(r),
 	}
-	ctx, span := g.startRequest(r.Context(), rec)
+	ctx, span := g.startRequest(r.Context(), w.Header(), rec)
 	var p *Principal
 	defer func() { endRequest(span, rec, p) }()
 	r = r.WithContext(ctx)
@@ -144,7 +169,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 	}
 	call := inference.Begin(p, rec)
 	var metricRoute *routing.Route
-	w, cut := g.hold(w, c.dialect, call)
+	w, cut := g.hold(ctx, w, c.dialect, call)
 	defer cut()
 	defer func() { g.finish(ctx, call, metricRoute) }()
 	if rec.Status, ok = m.enabled(g, w, c.dialect); !ok {
@@ -279,7 +304,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 		prefer = g.router.Affinity().Get(ctx, stuck.key, start)
 	}
 
-	if cands = g.router.Priced(g.o.Budget != nil, call.Budgets, cands, start); len(cands) == 0 {
+	if cands = g.router.Priced(g.o.Budget != nil && !call.Durable(g.o.Ledger), call.Budgets, cands, start); len(cands) == 0 {
 		g.unpriced(w, c.dialect, rec, model)
 		return
 	}
@@ -293,7 +318,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 	}
 	x := &exchange{g: g, w: w, r: r, span: span, call: call, st: st, route: rt, start: start, begin: begin, model: model,
 		dialect: c.dialect, op: upstream.OpGenerate, opName: operation(c.name), stream: stream,
-		cands: cands, strategy: rt.Strategy, seed: stuck.seed, prefer: prefer, input: input,
+		cands: cands, strategy: rt.Strategy, seed: stuck.seed, prefer: prefer, input: input, reasons: asksToReason(body),
 		estimate: func(price toll.Price, found bool) toll.Amount {
 			return inference.Estimate(price, found, input, maxTokens, searchEstimate(ask))
 		},
@@ -311,6 +336,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 		send: func(ctx context.Context, cand inference.Candidate, rw rewritten) (*http.Request, error) {
 			return m.request(ctx, g, gen, cand, rw)
 		},
+	}
+	if searchEstimate(ask) > 0 {
+		x.ways = inference.Ways{{toll.InputTokens, toll.OutputTokens, toll.WebSearchCalls}}
 	}
 	x.body = func(cand inference.Candidate) ([]byte, error) {
 		upD := translate.For(cand.Endpoint.Dialect, cand.Endpoint.Compat)
@@ -340,7 +368,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 		guard := policies.answer()
 		if pl := plans.of(s.cand); pl != nil && pl.ad != nil {
 			sr := &searchRelay{g: g, pl: pl, client: c.dialect, clientModel: named(s.cand), stream: stream, includeUsage: info.IncludeUsage, admin: p.IsAdmin(),
-				guard: guard, input: input}
+				guard: guard, input: input, left: x.left}
 			return sr.relay(w, a, s)
 		}
 		if m.turnState {

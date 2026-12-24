@@ -29,11 +29,9 @@ const (
 	imageEdit       = "image_edit"
 )
 
-// The meters of image tokens, which toll does not predefine. OpenAI
-// prices them apart from text tokens.
 const (
-	imageInputTokens  toll.Meter = "image_input_tokens"
-	imageOutputTokens toll.Meter = "image_output_tokens"
+	imageInputTokens  = inference.ImageInputTokens
+	imageOutputTokens = inference.ImageOutputTokens
 )
 
 const (
@@ -70,7 +68,7 @@ func (g *Gateway) image(edit bool) http.HandlerFunc {
 		defer end()
 		ctx, rec, d := r.Context(), call.Record, errorDialect
 		var metricRoute *routing.Route
-		w, cut := g.hold(w, d, call)
+		w, cut := g.hold(ctx, w, d, call)
 		defer cut()
 		defer func() { g.finish(ctx, call, metricRoute) }()
 
@@ -145,6 +143,9 @@ func (g *Gateway) image(edit bool) http.HandlerFunc {
 				return inference.EstimateUsage(price, found, u)
 			},
 			errorDialect: func(inference.Candidate) translate.Dialect { return errorDialect },
+		}
+		if req.inputs > 0 {
+			x.ways = inference.Ways{{toll.OutputImages}, {toll.InputTokens, imageInputTokens, imageOutputTokens}, {toll.InputTokens, toll.Images, imageOutputTokens}}
 		}
 		if up != nil {
 			x.body = func(cand inference.Candidate) ([]byte, error) { return up.fieldsJSON(cand.Target.Model), nil }
