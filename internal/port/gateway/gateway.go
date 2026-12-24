@@ -83,7 +83,12 @@ type Options struct {
 	LingerTimeout      time.Duration
 	LingerLimit        int
 	LingerLimitPerUser int
-	Disabler           Disabler
+	// UnseenRate is how many tokens a second a model whose speed weir has
+	// not measured is taken to reason at, when an answer of such an
+	// application has to be estimated, and UnseenLimit the most tokens one
+	// estimate adds for that; zero adds none.
+	UnseenRate, UnseenLimit int
+	Disabler                Disabler
 	// SaveQuota records, for every instance, the plan quota a linked
 	// credential's answers carry in their headers; nil keeps it here.
 	SaveQuota func(ctx context.Context, q upstream.Quota) error

@@ -85,8 +85,8 @@ type exchange struct {
 	// maxOutput is the most tokens the client lets the model write, zero
 	// when it does not say.
 	maxOutput int
-	// reasons says that the request asks the model to reason.
-	reasons bool
+	// reasoning says whether the request asks the model to reason, or not to.
+	reasoning reasoning
 	// larger finds the targets with a larger context window than c, for a
 	// request c found too long; nil when no window applies.
 	larger func(c inference.Candidate) []inference.Candidate
@@ -144,11 +144,12 @@ type attemptState struct {
 	usage  translate.Usage
 	// estimated says that weir counted some of the usage itself.
 	estimated bool
-	// thinking says that the provider reasoned, thinkingShown that it sent
-	// text of that, and unseen that weir got nothing of its answer.
-	thinking, thinkingShown, unseen bool
-	// silence is when a stream brought nothing to see.
-	silence translate.Silence
+	// tally is what came of the answer, and unseen says that weir got
+	// nothing of a whole one.
+	tally  translate.Tally
+	unseen bool
+	// reasoning is the exchange's, unless a rewrite rule changed it.
+	reasoning reasoning
 	// audio is what an audio API's answer used.
 	audio *speechUsage
 	// image is what an image API's answer used.
@@ -402,6 +403,10 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 			g.o.Logger.WarnContext(ctx, "request cannot be rewritten for a target", slog.String("target", cand.TargetID()), slog.Any("error", err))
 			continue
 		}
+		s.reasoning = x.reasoning
+		if rw.rules > 0 {
+			s.reasoning = cmp.Or(asksToReason(rw.body), x.reasoning)
+		}
 		s.ctx, s.at = g.startAttempt(attemptCtx, x.opName, cand, n, x.stream)
 		rewrote(s.at.span, rw)
 		if x.onAttempt != nil {
@@ -633,19 +638,18 @@ func (x *exchange) done(a *lane.Attempt) {
 		g.health.Success(s.cand)
 	}
 	s.at.succeed(rec)
-	g.measure(s.cand, rec, a, s.usage.Output, x.stream)
+	g.measure(s, rec, a, x.stream)
 }
 
 // settle sets what an answer of a model used, estimated where the provider
 // did not say. An answer that broke off before anything came used nothing
 // weir knows of.
 func (s *attemptState) settle(used translate.Tally, input int) {
+	s.tally = used
 	if !used.Ended && used.Received == 0 && used.Usage == (translate.Usage{}) {
 		return
 	}
 	s.usage, s.estimated = used.Settle(input)
-	s.silence = used.Silence
-	s.thinking, s.thinkingShown = used.Thinking, used.ThinkingShown
 }
 
 // answered is settle for a whole answer, of which usage was read.
@@ -678,19 +682,22 @@ func (x *exchange) billCanceled(a *lane.Attempt, s *attemptState) {
 		s.usage.Input, s.estimated = int64(x.input), true
 		s.unseen = !x.stream
 	}
-	x.guessUnseen(a, s)
+	x.guessUnseen(s)
 	x.bill(s)
 }
 
-// mayBeLow reports an estimate that misses what weir cannot count: an
-// answer it never got, or reasoning the provider does not show.
+// mayBeLow reports an estimate with a part weir cannot count: an answer it
+// never got, or reasoning the provider does not show, unless the request
+// said not to reason.
 func (x *exchange) mayBeLow(s *attemptState) bool {
 	switch {
 	case !s.estimated || x.charge != nil || s.usage.Reasoning > 0:
 		return false
-	case s.unseen, x.reasons, s.thinking:
+	case s.reasoning == reasoningOff && !s.tally.Thinking:
+		return false
+	case s.unseen, s.reasoning == reasoningOn, s.tally.Thinking:
 		// The Chat Completions API shows reasoning in full, if at all.
-		return s.unseen || !s.thinkingShown || s.cand.Endpoint.Dialect != upstream.DialectOpenAI
+		return s.unseen || !s.tally.ThinkingShown || s.cand.Endpoint.Dialect != upstream.DialectOpenAI
 	}
 	// Claude tells when it reasons; the others may not.
 	return s.cand.Reasons && s.cand.Endpoint.Dialect != upstream.DialectAnthropic

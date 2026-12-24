@@ -282,7 +282,7 @@ secret = "short"
 			t.Errorf("%+v refused: %v", ok, err)
 		}
 	}
-	for _, u := range []Usage{{LingerTimeout: -1}, {LingerLimit: -1}, {LingerLimitPerUser: -1}, {DurableConnections: -1}} {
+	for _, u := range []Usage{{LingerTimeout: -1}, {LingerLimit: -1}, {LingerLimitPerUser: -1}, {DurableConnections: -1}, {UnseenTokensPerSecond: -1}, {UnseenTokenLimit: -1}} {
 		if u.Validate() == nil {
 			t.Errorf("accepted %+v", u)
 		}

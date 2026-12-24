@@ -7,8 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/luminyra/lane"
-
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
@@ -136,20 +134,27 @@ func (x *exchange) linger() (done func()) {
 // left reports a request that goes on without its client.
 func (x *exchange) left() bool { return x.client != nil && x.client.Err() != nil }
 
-// unseenRate is how many tokens a second weir takes a model to write
-// unseen: more than most reasoning models do, so that leaving early is no
-// cheaper than staying.
-const unseenRate = 200
-
-// guessUnseen adds to an estimate, for an application that charges for its
-// usage, what the model may have written while nothing came of it.
-func (x *exchange) guessUnseen(a *lane.Attempt, s *attemptState) {
-	if x.op != upstream.OpGenerate || a.Sent.IsZero() || !x.call.Durable(x.g.o.Ledger) || !x.mayBeLow(s) {
+// guessUnseen raises an estimate, for an application that charges for its
+// usage, to what the model may have reasoned without showing it, by the
+// time it was seen to reason and the speed its target was measured to write
+// at. It would rather miss some than charge for what never happened: a
+// request the provider has not begun to answer is not guessed at.
+func (x *exchange) guessUnseen(s *attemptState) {
+	if x.op != upstream.OpGenerate || !x.call.Durable(x.g.o.Ledger) || !x.mayBeLow(s) {
 		return
 	}
-	n := int64(s.silence.Between(a.Sent, time.Now()).Seconds() * unseenRate)
-	if limit := cmp.Or(x.maxOutput, s.cand.Output); limit > 0 {
-		n = min(n, int64(limit)-s.usage.Output)
+	rate := float64(x.g.o.UnseenRate)
+	if sp, ok := x.g.health.Speed(s.cand.TargetID()); ok && sp.TPS > 0 {
+		rate = sp.TPS
 	}
-	s.usage.Output += max(n, 0)
+	// Chat Completions and Gemini do not tell when a model reasons: with
+	// them it is until the first word.
+	d := s.cand.Endpoint.Dialect
+	tells := d == upstream.DialectAnthropic || d == upstream.DialectResponses
+	n := min(int64(s.tally.Reasoned(time.Now(), tells).Seconds()*rate), int64(x.g.o.UnseenLimit))
+	n += s.tally.Written()
+	if limit := cmp.Or(x.maxOutput, s.cand.Output); limit > 0 {
+		n = min(n, int64(limit))
+	}
+	s.usage.Output = max(s.usage.Output, n)
 }

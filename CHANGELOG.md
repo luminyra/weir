@@ -13,9 +13,9 @@ An instance opens up to nine more database connections (`usage.durable_connectio
 ### Added
 
 - `durable_usage` of an application, off by default: usage is stored before the client gets the end of an answer, and a request under way when weir is killed is logged as `interrupted` instead of going missing. See [Charging your users](README.md#charging-your-users).
-- When the client of such an application leaves early, weir reads the answer on for its exact usage, for up to `usage.linger_timeout` (30 seconds) and, at once, `usage.linger_limit` (100) answers of an application, `usage.linger_limit_per_user` (5) of an end user or of a key without them, and half of a credential's slots. Beyond that it estimates, reasoning by the time it may have taken included, logs it and counts it in `weir_linger_refused_total`.
+- When the client of such an application leaves early, weir reads the answer on for its exact usage, for up to `usage.linger_timeout` (30 seconds) and, at once, `usage.linger_limit` (100) answers of an application, `usage.linger_limit_per_user` (5) of an end user or of a key without them, and half of a credential's slots. Beyond that it estimates, logs it and counts it in `weir_linger_refused_total`. The estimate guesses the reasoning a model was seen to do without showing it, by its time and the measured speed of the target, or `usage.unseen_tokens_per_second` (100), up to `usage.unseen_token_limit` (10000) tokens.
 - Such an application is refused models without a full price. `weir admin models unpriced` and the console also list those whose price is incomplete, as `partial`, and say in `refused` what such an application is refused: also searches, transcripts in plain text, bare audio or image edits alone.
-- `cost_may_be_low` marks an estimated cost that may miss reasoning the provider did unseen, or a whole answer that never came.
+- `cost_may_be_low` marks an estimated cost with a part nobody saw, reasoning that was not shown or a whole answer that never came: left out, or guessed for an application that charges for its usage.
 - Every answer names the trace weir recorded in `X-Weir-Trace-Id`.
 - `cost_status` of a request, `exact`, `estimated` or `unknown`, in the usage log, the CLI and the console, and `estimated_cost` and `unknown_requests` in usage summaries.
 - The ward role `weir.usage.read` (`ward.usage_roles`) reads the usage of its own application, and the cost of its requests by trace ID, from `/weir/v1/app/usage` and `/weir/v1/app/costs/{trace_id}`, and nothing else.
@@ -24,6 +24,7 @@ An instance opens up to nine more database connections (`usage.durable_connectio
 
 - A request whose client left, or whose provider broke off, was logged and charged to budgets at no cost, or at that of what the provider had reported by then. It now costs its input and the output received, as an estimate. So does an answer whose provider reports no usage. A request that never reached the provider costs nothing.
 - Speech and transcription whose provider reports tokens, of a model priced by the second or the character, are charged by that price instead of not at all.
+- The measured output speed of a target, which the `fastest` strategy and `weir_target_output_tokens_per_second` use, no longer counts reasoning that was done before the first word and never shown, which made such models look many times faster.
 - The usage page shows what a request priced by `pricing.fallback` cost, as an estimate, instead of only that the model has no price.
 
 ## [0.32.0] - 2026-12-24

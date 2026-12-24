@@ -102,8 +102,9 @@ type Record struct {
 	WebSearchCalls int64       `json:"web_search_calls,omitempty"`
 	Cost           toll.Amount `json:"cost"`
 	CostStatus     CostStatus  `json:"cost_status"`
-	// CostMayBeLow says that an estimated cost misses reasoning the
-	// provider did unseen, without a count of it.
+	// CostMayBeLow says that an estimated cost has a part nobody saw, such
+	// as reasoning. It is left out, or guessed for an application that
+	// charges for its usage, and then as easily too high as too low.
 	CostMayBeLow   bool   `json:"cost_may_be_low,omitempty"`
 	Unpriced       bool   `json:"unpriced,omitempty"`
 	TTFTMillis     int    `json:"ttft_ms,omitempty"`

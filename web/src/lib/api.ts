@@ -492,7 +492,8 @@ export interface UsageRecord {
   cost: string;
   // cost_status is missing from a weir older than it.
   cost_status?: "exact" | "estimated" | "unknown";
-  // cost_may_be_low says that an estimate misses reasoning nobody counted.
+  // cost_may_be_low says that part of an estimate is unseen: left out, or
+  // guessed, which may be too low or too high.
   cost_may_be_low?: boolean;
   ttft_ms?: number;
   duration_ms: number;
