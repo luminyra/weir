@@ -37,6 +37,7 @@ require (
 	github.com/luminyra/toll v0.5.0
 	github.com/luminyra/trans v0.8.0
 	github.com/luminyra/trans/rpc v0.8.1
+	github.com/luminyra/trans/sse v0.3.1
 	github.com/luminyra/veto v0.4.1-0.20261223173957-de404e9efe86
 	github.com/luminyra/ward/api v0.8.0
 	github.com/luminyra/ward/event v0.4.0
@@ -76,7 +77,6 @@ require (
 	github.com/luminyra/rx v0.3.2 // indirect
 	github.com/luminyra/trans/proto v0.3.4 // indirect
 	github.com/luminyra/trans/rest v0.7.1 // indirect
-	github.com/luminyra/trans/sse v0.3.1 // indirect
 	github.com/minio/highwayhash v1.0.4 // indirect
 	github.com/nats-io/jwt/v2 v2.9.1 // indirect
 	github.com/nats-io/nkeys v0.5.1 // indirect
