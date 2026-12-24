@@ -14,7 +14,7 @@ require (
 	github.com/luminyra/disc/consul v0.6.0
 	github.com/luminyra/dock v0.3.0
 	github.com/luminyra/dove v0.6.0
-	github.com/luminyra/dove/nats v0.8.0
+	github.com/luminyra/dove/nats v0.9.0
 	github.com/luminyra/errs v0.2.0
 	github.com/luminyra/hail v0.10.0
 	github.com/luminyra/ioc v0.4.1
@@ -36,11 +36,11 @@ require (
 	github.com/luminyra/tick v0.4.0
 	github.com/luminyra/toll v0.5.0
 	github.com/luminyra/trans v0.8.0
-	github.com/luminyra/trans/rpc v0.8.0
+	github.com/luminyra/trans/rpc v0.8.1
 	github.com/luminyra/veto v0.4.1-0.20261223173957-de404e9efe86
-	github.com/luminyra/ward/api v0.7.0
-	github.com/luminyra/ward/event v0.3.0
-	github.com/luminyra/ward/sdk v0.9.0
+	github.com/luminyra/ward/api v0.8.0
+	github.com/luminyra/ward/event v0.4.0
+	github.com/luminyra/ward/sdk v0.10.0
 	github.com/luminyra/writ v0.5.0
 	github.com/luminyra/writ/otelwrit v0.3.0
 	github.com/nats-io/nats-server/v2 v2.15.4
@@ -75,7 +75,7 @@ require (
 	github.com/luminyra/obs v0.1.3 // indirect
 	github.com/luminyra/rx v0.3.2 // indirect
 	github.com/luminyra/trans/proto v0.3.4 // indirect
-	github.com/luminyra/trans/rest v0.7.0 // indirect
+	github.com/luminyra/trans/rest v0.7.1 // indirect
 	github.com/luminyra/trans/sse v0.3.1 // indirect
 	github.com/minio/highwayhash v1.0.4 // indirect
 	github.com/nats-io/jwt/v2 v2.9.1 // indirect
