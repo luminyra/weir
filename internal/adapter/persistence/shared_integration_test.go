@@ -282,18 +282,22 @@ func TestPaceCredential(t *testing.T) {
 	if got, err := st.Credential(ctx, cred.ID); err != nil || got.MinIntervalMillis != 1000 || got.SearchMinIntervalMillis != 500 {
 		t.Fatalf("stored %+v %v", got, err)
 	}
+	began := time.Now()
+	// least is a wait of d counted from the first start, as of now: calls
+	// may be slow.
+	least := func(d time.Duration) time.Duration { return d - time.Since(began) }
 	if wait, ok, err := st.PaceCredential(ctx, cred.ID, upstream.PaceModel, time.Second, 0); err != nil || !ok || wait != 0 {
 		t.Fatalf("first %v %v %v", wait, ok, err)
 	}
 	// The next start is a second away: not within no wait, within two.
-	if wait, ok, err := st.PaceCredential(ctx, cred.ID, upstream.PaceModel, time.Second, 0); err != nil || ok || wait < 900*time.Millisecond {
+	if wait, ok, err := st.PaceCredential(ctx, cred.ID, upstream.PaceModel, time.Second, 0); err != nil || ok || wait < least(time.Second) {
 		t.Errorf("refused %v %v %v", wait, ok, err)
 	}
-	if wait, ok, err := st.PaceCredential(ctx, cred.ID, upstream.PaceModel, time.Second, 2*time.Second); err != nil || !ok || wait < 900*time.Millisecond {
+	if wait, ok, err := st.PaceCredential(ctx, cred.ID, upstream.PaceModel, time.Second, 2*time.Second); err != nil || !ok || wait < least(time.Second) {
 		t.Errorf("reserved %v %v %v", wait, ok, err)
 	}
 	// The reservation moved the next start a second further.
-	if wait, ok, _ := st.PaceCredential(ctx, cred.ID, upstream.PaceModel, time.Second, 0); ok || wait < 1900*time.Millisecond {
+	if wait, ok, _ := st.PaceCredential(ctx, cred.ID, upstream.PaceModel, time.Second, 0); ok || wait < least(2*time.Second) {
 		t.Errorf("after a reservation %v %v", wait, ok)
 	}
 	// Search calls are paced apart from model calls.

@@ -159,7 +159,7 @@ function answer(method: string, url: URL): unknown {
   const [, kind, name, rest = ""] = /^([\w-]+)\/([^/]+)(\/.+)?$/.exec(path) ?? [];
   if (path === "usage/recent") return { requests: records.filter((r) => ["member"].every((k) => !q.get(k) || r[`${k}_id` as "member_id"] === q.get(k))).slice(0, Number(q.get("limit") ?? 50)) };
   if (path === "routing/recent") return { requests: records.filter((r) => r.routing_events && (!q.get("route") || r.route === q.get("route"))) };
-  if (path === "models/unpriced") return { targets: [{ route: "cellar-llama", provider: "llama-in-the-cellar", model: "llama-4-scout", fallback: false, partial: false }, { route: "sonnet", provider: "bedrock-eu", model: "eu.anthropic.claude-sonnet-5-6", fallback: false, partial: true }, { route: "sonnet", provider: "anthropic", model: "claude-sonnet-preview", fallback: true, partial: false }] };
+  if (path === "models/unpriced") return { targets: [{ route: "cellar-llama", provider: "llama-in-the-cellar", model: "llama-4-scout", fallback: false, partial: false, refused: "all" }, { route: "sonnet", provider: "bedrock-eu", model: "eu.anthropic.claude-sonnet-5-6", fallback: false, partial: true, refused: "all" }, { route: "sonnet", provider: "anthropic", model: "claude-sonnet-preview", fallback: true, partial: false, refused: "web_search" }, { route: "sonnet", provider: "anthropic", model: "claude-sonnet-5-6", fallback: false, partial: false, refused: "web_search" }] };
   if (path === "presets/models") return { models: presetModels };
   if (path.startsWith("catalog/models/")) return { name: path.slice(15), info: { name: "Claude Sonnet 5.6" }, price, context_window: 200_000, max_output_tokens: 64_000 };
   if (kind === "providers") {

@@ -145,7 +145,7 @@ func (g *Gateway) image(edit bool) http.HandlerFunc {
 			errorDialect: func(inference.Candidate) translate.Dialect { return errorDialect },
 		}
 		if req.inputs > 0 {
-			x.ways = inference.Ways{{toll.OutputImages}, {toll.InputTokens, imageInputTokens, imageOutputTokens}, {toll.InputTokens, toll.Images, imageOutputTokens}}
+			x.narrow = func(inference.Candidate) bool { return true }
 		}
 		if up != nil {
 			x.body = func(cand inference.Candidate) ([]byte, error) { return up.fieldsJSON(cand.Target.Model), nil }

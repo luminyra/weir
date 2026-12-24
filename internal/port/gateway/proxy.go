@@ -318,7 +318,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 	}
 	x := &exchange{g: g, w: w, r: r, span: span, call: call, st: st, route: rt, start: start, begin: begin, model: model,
 		dialect: c.dialect, op: upstream.OpGenerate, opName: operation(c.name), stream: stream,
-		cands: cands, strategy: rt.Strategy, seed: stuck.seed, prefer: prefer, input: input, reasons: asksToReason(body),
+		cands: cands, strategy: rt.Strategy, seed: stuck.seed, prefer: prefer, input: input, maxOutput: info.MaxTokens, reasons: asksToReason(body),
 		estimate: func(price toll.Price, found bool) toll.Amount {
 			return inference.Estimate(price, found, input, maxTokens, searchEstimate(ask))
 		},
@@ -338,7 +338,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 		},
 	}
 	if searchEstimate(ask) > 0 {
-		x.ways = inference.Ways{{toll.InputTokens, toll.OutputTokens, toll.WebSearchCalls}}
+		x.narrow = func(cand inference.Candidate) bool {
+			pl := plans.of(cand)
+			return pl == nil || pl.route.Mode != upstream.WebSearchOff
+		}
 	}
 	x.body = func(cand inference.Candidate) ([]byte, error) {
 		upD := translate.For(cand.Endpoint.Dialect, cand.Endpoint.Compat)

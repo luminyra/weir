@@ -151,7 +151,7 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 			errorDialect: func(inference.Candidate) translate.Dialect { return errorDialect },
 		}
 		if f := up.value("response_format"); !stream && f != "" && !strings.HasSuffix(f, "json") {
-			x.ways = inference.Ways{{toll.AudioSeconds}} // a text answer has no room for tokens
+			x.narrow = func(inference.Candidate) bool { return true } // a text answer has no room for tokens
 		}
 		x.body = func(cand inference.Candidate) ([]byte, error) { return up.fieldsJSON(cand.Target.Model), nil }
 		x.send = func(ctx context.Context, cand inference.Candidate, rw rewritten) (*http.Request, error) {
@@ -274,7 +274,7 @@ func (g *Gateway) speech(w http.ResponseWriter, r *http.Request) {
 		errorDialect: func(inference.Candidate) translate.Dialect { return errorDialect },
 	}
 	if !rec.Stream {
-		x.ways = inference.Ways{{toll.InputCharacters}, {toll.Seconds}} // bare audio has no room for tokens
+		x.narrow = func(inference.Candidate) bool { return true } // bare audio has no room for tokens
 	}
 	x.body = func(cand inference.Candidate) ([]byte, error) {
 		return passBody(fields, cand.Target.Model, false)

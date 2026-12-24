@@ -34,6 +34,7 @@ type Metrics struct {
 	mcpTime  metric.Float64Histogram
 	disables metric.Int64Counter
 	credOffs metric.Int64Counter
+	unread   metric.Int64Counter
 	meter    metric.Meter
 	// unavailable and disabled are gauges a gateway observes.
 	unavailable metric.Int64ObservableGauge
@@ -98,6 +99,9 @@ func NewMetrics(mp metric.MeterProvider) (*Metrics, error) {
 		return nil, err
 	}
 	if out.credOffs, err = m.Int64Counter("weir.credential.disables", metric.WithUnit("{disable}"), metric.WithDescription("Credentials weir turned off when the upstream refused them, by provider and credential.")); err != nil {
+		return nil, err
+	}
+	if out.unread, err = m.Int64Counter("weir.linger.refused", metric.WithUnit("{answer}"), metric.WithDescription("Answers of charging applications not read on after their client left, by application and the limit reached: user, application or credential.")); err != nil {
 		return nil, err
 	}
 	if out.credsOff, err = m.Int64ObservableGauge("weir.credentials.disabled", metric.WithUnit("{credential}"), metric.WithDescription("Credentials turned off now, by provider, credential and by whom.")); err != nil {
@@ -229,6 +233,15 @@ func (m *Metrics) safety(ctx context.Context, f safety.Finding) {
 	}
 	m.findings.Add(ctx, int64(f.Count), metric.WithAttributes(attribute.String("policy", f.Policy), attribute.String("rule", f.Rule),
 		attribute.String("stage", f.Stage), attribute.String("action", string(f.Action))))
+}
+
+// notReadOn records an answer whose cost is estimated because a limit of
+// those read on is reached.
+func (m *Metrics) notReadOn(ctx context.Context, application, limit string) {
+	if m == nil {
+		return
+	}
+	m.unread.Add(ctx, 1, metric.WithAttributes(attribute.String("application", application), attribute.String("limit", limit)))
 }
 
 // mcpCall records a call of an MCP tool. Names no server has are not

@@ -42,4 +42,8 @@ type UnpricedTarget struct {
 	Fallback bool `json:"fallback"`
 	// Partial is true when the price lacks a rate requests are billed by.
 	Partial bool `json:"partial"`
+	// Refused is what an application that charges for its usage is refused
+	// with the target: "all", "web_search", "plain_text", "plain_audio" or
+	// "image_edit"; empty for nothing.
+	Refused string `json:"refused"`
 }

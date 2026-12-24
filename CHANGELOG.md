@@ -13,9 +13,9 @@ An instance opens up to nine more database connections (`usage.durable_connectio
 ### Added
 
 - `durable_usage` of an application, off by default: usage is stored before the client gets the end of an answer, and a request under way when weir is killed is logged as `interrupted` instead of going missing. See [Charging your users](README.md#charging-your-users).
-- When the client of such an application leaves early, weir reads the answer on for its exact usage, for up to `usage.linger_timeout` (30 seconds) and `usage.linger_limit` (100) answers of an application at once.
-- Such an application is refused models without a full price. `weir admin models unpriced` and the console also list those whose price is incomplete, as `partial`.
-- `cost_may_be_low` marks an estimated cost that misses reasoning the provider did unseen, or an answer that never came.
+- When the client of such an application leaves early, weir reads the answer on for its exact usage, for up to `usage.linger_timeout` (30 seconds) and, at once, `usage.linger_limit` (100) answers of an application, `usage.linger_limit_per_user` (5) of an end user or of a key without them, and half of a credential's slots. Beyond that it estimates, reasoning by the time it may have taken included, logs it and counts it in `weir_linger_refused_total`.
+- Such an application is refused models without a full price. `weir admin models unpriced` and the console also list those whose price is incomplete, as `partial`, and say in `refused` what such an application is refused: also searches, transcripts in plain text, bare audio or image edits alone.
+- `cost_may_be_low` marks an estimated cost that may miss reasoning the provider did unseen, or a whole answer that never came.
 - Every answer names the trace weir recorded in `X-Weir-Trace-Id`.
 - `cost_status` of a request, `exact`, `estimated` or `unknown`, in the usage log, the CLI and the console, and `estimated_cost` and `unknown_requests` in usage summaries.
 - The ward role `weir.usage.read` (`ward.usage_roles`) reads the usage of its own application, and the cost of its requests by trace ID, from `/weir/v1/app/usage` and `/weir/v1/app/costs/{trace_id}`, and nothing else.

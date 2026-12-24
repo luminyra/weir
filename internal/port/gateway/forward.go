@@ -79,10 +79,12 @@ type exchange struct {
 	// charge, when set, prices the usage of the attempt that answered
 	// and fills the record with it, instead of pricing its tokens.
 	charge func(s *attemptState) (cost toll.Amount, unpriced bool)
-	// ways are how providers bill the request, one of which a price must
-	// cover for an application that charges for its usage; that of the
-	// route's kind when nil.
-	ways inference.Ways
+	// narrow, when set, says for which targets the request takes a price
+	// that fewer models have, see [inference.NarrowWays].
+	narrow func(c inference.Candidate) bool
+	// maxOutput is the most tokens the client lets the model write, zero
+	// when it does not say.
+	maxOutput int
 	// reasons says that the request asks the model to reason.
 	reasons bool
 	// larger finds the targets with a larger context window than c, for a
@@ -145,6 +147,8 @@ type attemptState struct {
 	// thinking says that the provider reasoned, thinkingShown that it sent
 	// text of that, and unseen that weir got nothing of its answer.
 	thinking, thinkingShown, unseen bool
+	// silence is when a stream brought nothing to see.
+	silence translate.Silence
 	// audio is what an audio API's answer used.
 	audio *speechUsage
 	// image is what an image API's answer used.
@@ -640,6 +644,7 @@ func (s *attemptState) settle(used translate.Tally, input int) {
 		return
 	}
 	s.usage, s.estimated = used.Settle(input)
+	s.silence = used.Silence
 	s.thinking, s.thinkingShown = used.Thinking, used.ThinkingShown
 }
 
@@ -673,6 +678,7 @@ func (x *exchange) billCanceled(a *lane.Attempt, s *attemptState) {
 		s.usage.Input, s.estimated = int64(x.input), true
 		s.unseen = !x.stream
 	}
+	x.guessUnseen(a, s)
 	x.bill(s)
 }
 

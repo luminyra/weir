@@ -97,7 +97,7 @@ func registerService(c *ioc.Container) {
 		g := cfg.Gateway
 		opts := gateway.Options{
 			Keys: st, Wire: wire, Recorder: c.Need[*persistence.UsageWriter](), Ledger: c.Need[*persistence.UsageLedger](), Metrics: metrics,
-			LingerTimeout: cfg.Usage.LingerTimeout, LingerLimit: cfg.Usage.LingerLimit,
+			LingerTimeout: cfg.Usage.LingerTimeout, LingerLimit: cfg.Usage.LingerLimit, LingerLimitPerUser: cfg.Usage.LingerLimitPerUser,
 			TracerProvider: ins.TracerProvider(), Logger: logger, Version: c.Need[Options]().Version,
 			MaxBodyBytes: g.MaxBodyBytes, MaxAttempts: g.MaxAttempts, DefaultMaxTokens: g.DefaultMaxTokens, MaxOutputTokens: g.MaxOutputTokens,
 			StreamIdleTimeout: g.StreamIdleTimeout, DefaultRPM: g.DefaultRPM, DefaultTPM: g.DefaultTPM, AutoCache: g.AutoCache, OverloadCooldown: g.OverloadCooldown, RateLimitCooldown: g.RateLimitCooldown,
