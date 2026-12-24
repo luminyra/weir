@@ -63,6 +63,21 @@ export function Usage() {
   );
 }
 
+// Cost is what a request cost, and how far to trust it when weir had to
+// estimate it or cannot tell.
+function Cost({ of: r }: { of: UsageRecord }) {
+  const { t } = useTranslation();
+  if (r.unpriced) return <Badge variant="warning">{t("common.unpriced")}</Badge>;
+  if (r.cost_status === "unknown") return <Badge variant="warning" title={t("usage.costUnknownHint")}>{t("usage.costUnknown")}</Badge>;
+  if (r.cost_status !== "estimated") return money(r.cost);
+  return (
+    <span className="whitespace-nowrap" title={t("usage.costEstimatedHint")}>
+      {money(r.cost)}
+      <span className="block text-xs text-muted-foreground">{t("usage.costEstimated")}</span>
+    </span>
+  );
+}
+
 // RecentRequests pages through the usage log, newest first.
 function RecentRequests({ member, application }: { member?: string; application?: string }) {
   const { t } = useTranslation();
@@ -93,7 +108,7 @@ function RecentRequests({ member, application }: { member?: string; application?
     }),
     col.display({ id: "status", header: t("common.status"), cell: ({ row: { original: r } }) => (
         <span className="flex flex-col items-start gap-1">
-          <Badge variant={r.status >= 400 ? "destructive" : "success"}>{r.error_kind ? `${r.status} ${reason(r.error_kind)}` : r.status}</Badge>
+          <Badge variant={r.status >= 400 || !r.status ? "destructive" : "success"}>{[r.status || "", r.error_kind && reason(r.error_kind)].filter(Boolean).join(" ")}</Badge>
           {!!r.safety?.length && <span className="text-xs text-muted-foreground" title={r.safety.map((f) => `${f.policy}: ${f.rule} (${t(`safety.stages.${f.stage}`)}) ${t(`safety.actions.${f.action}`)} × ${f.count}`).join("\n")}>{t("usage.findings", { count: r.safety.reduce((n, f) => n + f.count, 0) })}</span>}
         </span>
       ) }),
@@ -110,7 +125,7 @@ function RecentRequests({ member, application }: { member?: string; application?
     }),
     col.display({ id: "ttft", header: t("usage.firstToken"), cell: ({ row }) => millis(row.original.ttft_ms), meta: { align: "right", className: "@max-[62rem]/table:hidden" } }),
     col.display({ id: "duration", header: t("usage.duration"), cell: ({ row }) => millis(row.original.duration_ms), meta: { align: "right", className: "@max-[52rem]/table:hidden" } }),
-    col.display({ id: "cost", header: t("common.cost"), cell: ({ row: { original: r } }) => (r.unpriced ? <Badge variant="warning">{t("common.unpriced")}</Badge> : money(r.cost)), meta: { align: "right" } }),
+    col.display({ id: "cost", header: t("common.cost"), cell: ({ row: { original: r } }) => <Cost of={r} />, meta: { align: "right" } }),
   ]);
   return (
     <Section

@@ -71,6 +71,7 @@ export function AppDetail() {
           [t("nav.pages.providers"), <Badges key="providers" items={grantedProviders} />],
           [t("common.concurrency"), a.max_concurrency || t("common.unlimited")],
           [t("safety.policy"), <PolicyName key="policy" id={a.safety_policy} />],
+          ...(a.durable_usage ? [[t("applications.usage"), t("applications.durable")] as [string, ReactNode]] : []),
           ...(a.ward_app_id ? [[t("applications.wardApp"), <span key="ward" className="font-mono text-xs leading-5 font-normal break-all">{a.ward_app_id}</span>] as [string, ReactNode]] : []),
         ]}
         actions={

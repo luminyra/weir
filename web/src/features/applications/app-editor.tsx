@@ -19,11 +19,11 @@ import { type Application, api, enc } from "@/lib/api";
 import { providersQuery, routesQuery } from "@/lib/queries";
 import { list, required, whole } from "@/lib/schemas";
 
-const appSchema = z.object({ name: required, allowed: list, allowed_providers: z.array(z.string()), max_concurrency: whole(), safety_policy: z.string(), ward_app_id: z.string().trim() });
+const appSchema = z.object({ name: required, allowed: list, allowed_providers: z.array(z.string()), max_concurrency: whole(), safety_policy: z.string(), durable_usage: z.boolean(), ward_app_id: z.string().trim() });
 
 type AppValues = z.input<typeof appSchema>;
 
-const appValues = (a?: Application): AppValues => ({ name: a?.name ?? "", allowed: a ? a.allowed.join(", ") : "*", allowed_providers: a?.allowed_providers ?? ["*"], max_concurrency: a ? String(a.max_concurrency ?? 0) : "", safety_policy: a?.safety_policy ?? "", ward_app_id: a?.ward_app_id ?? "" });
+const appValues = (a?: Application): AppValues => ({ name: a?.name ?? "", allowed: a ? a.allowed.join(", ") : "*", allowed_providers: a?.allowed_providers ?? ["*"], max_concurrency: a ? String(a.max_concurrency ?? 0) : "", safety_policy: a?.safety_policy ?? "", durable_usage: a?.durable_usage ?? false, ward_app_id: a?.ward_app_id ?? "" });
 
 // AppEditor adds an application, or edits one's name, the models and
 // providers it grants and its concurrency limit.
@@ -48,7 +48,7 @@ export function AppEditor({ editing, onClose }: { editing: Application | "new" |
         const linked = editing === "new" ? "" : (editing?.ward_app_id ?? "");
         // weir asks ward about a link that is sent, so only a changed one is.
         const link = v.ward_app_id === linked ? {} : { ward_app_id: v.ward_app_id, ward_issuer: v.ward_app_id ? (ward?.issuer ?? "") : "" };
-        const body = { name: v.name, allowed: v.allowed, allowed_providers: v.allowed_providers, max_concurrency: v.max_concurrency ?? 0, safety_policy: v.safety_policy || null, ...link };
+        const body = { name: v.name, allowed: v.allowed, allowed_providers: v.allowed_providers, max_concurrency: v.max_concurrency ?? 0, safety_policy: v.safety_policy || null, durable_usage: v.durable_usage, ...link };
         return editing === "new" || !editing ? api.post("/weir/v1/admin/apps", body) : api.patch(`/weir/v1/admin/apps/${enc(editing.id)}`, body);
       }}
     >
@@ -98,6 +98,16 @@ export function AppEditor({ editing, onClose }: { editing: Application | "new" |
         </FormField>
         <FormField control={form.control} name="safety_policy" label={t("safety.policy")} description={t("applications.safetyHint")}>
           {(field) => <PolicySelect id={field.id} value={field.value} onChange={field.onChange} />}
+        </FormField>
+        <FormField control={form.control} name="durable_usage" description={t("applications.durableHint")}>
+          {(field) => (
+            <Field orientation="horizontal">
+              <Checkbox id={field.id} aria-describedby={field["aria-describedby"]} checked={field.value} onCheckedChange={(on) => field.onChange(on)} />
+              <FieldLabel htmlFor={field.id} className="font-normal">
+                {t("applications.durable")}
+              </FieldLabel>
+            </Field>
+          )}
         </FormField>
         {(ward || (editing && editing !== "new" && editing.ward_app_id)) && (
           <FormField control={form.control} name="ward_app_id" label={t("applications.wardApp")} description={t("applications.wardAppHint")}>

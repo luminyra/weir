@@ -19,7 +19,7 @@ const members: Member[] = [
 ];
 const apps: Application[] = [
   { id: "00000000-0000-0000-0000-000000000001", name: "default", disabled: false, allowed: ["*"], allowed_providers: ["*"], created_at: at(200) },
-  { id: "app-reader", name: "Reading room", disabled: false, allowed: ["sonnet", "gpt-mini"], allowed_providers: ["p-anthropic", "p-openai"], max_concurrency: 20, safety_policy: "pol-1", created_at: at(150) },
+  { id: "app-reader", name: "Reading room", disabled: false, allowed: ["sonnet", "gpt-mini"], allowed_providers: ["p-anthropic", "p-openai"], max_concurrency: 20, safety_policy: "pol-1", durable_usage: true, created_at: at(150) },
   { id: "app-search", name: "catalogue-search", disabled: false, allowed: ["embeddings", "rerank"], allowed_providers: ["*"], created_at: at(80) },
   { id: "app-night", name: "night-batch-translation", disabled: true, allowed: ["*"], allowed_providers: ["*"], created_at: at(30) },
 ];
@@ -140,7 +140,7 @@ const events: RoutingEvent[] = [{ action: "retry", reason: "rate_limit", provide
 const records: UsageRecord[] = Array.from({ length: 160 }, (_, i) => {
   const l = traffic[(i * 5) % traffic.length];
   const kind = l.provider === "" ? "disabled" : i % 23 === 7 ? "rate_limit" : i % 31 === 9 ? "context_window" : "";
-  return { id: `req-${i}`, created_at: at(i * 0.13, i % 5), member_id: l.member, route: l.route, provider: l.provider, credential: l.credential, upstream_model: l.model, stream: true, status: kind ? (kind === "rate_limit" ? 429 : kind === "disabled" ? 503 : 400) : 200, ...(kind ? { error_kind: kind } : {}), attempts: i % 9 ? 1 : 2, ...(i % 9 ? {} : { routing_events: events }), input_tokens: 900 + i * 13, cache_read_tokens: i % 3 ? 2100 : 0, output_tokens: kind ? 0 : 420 + i * 3, cost: kind ? "0" : (l.cost * (1 + (i % 4) / 3)).toFixed(6), ttft_ms: Math.round(l.ms * 0.28), duration_ms: Math.round(l.ms * (0.5 + (i % 9) / 3)), ...(i === 4 ? { unpriced: true } : {}), ...(i === 5 ? { safety: [{ policy: "Reading room", rule: "email", stage: "request" as const, action: "mask" as const, count: 2 }] } : {}) };
+  return { id: `req-${i}`, created_at: at(i * 0.13, i % 5), member_id: l.member, route: l.route, provider: l.provider, credential: l.credential, upstream_model: l.model, stream: true, status: kind ? (kind === "rate_limit" ? 429 : kind === "disabled" ? 503 : 400) : 200, ...(kind ? { error_kind: kind } : {}), attempts: i % 9 ? 1 : 2, ...(i % 9 ? {} : { routing_events: events }), input_tokens: 900 + i * 13, cache_read_tokens: i % 3 ? 2100 : 0, output_tokens: kind ? 0 : 420 + i * 3, cost: kind ? "0" : (l.cost * (1 + (i % 4) / 3)).toFixed(6), ttft_ms: Math.round(l.ms * 0.28), duration_ms: Math.round(l.ms * (0.5 + (i % 9) / 3)), ...(i === 4 ? { unpriced: true } : {}), ...(i === 2 ? { status: 499, error_kind: "canceled", cost_status: "estimated" as const } : i === 3 ? { status: 0, error_kind: "interrupted", cost: "0", output_tokens: 0, cost_status: "unknown" as const } : {}), ...(i === 5 ? { safety: [{ policy: "Reading room", rule: "email", stage: "request" as const, action: "mask" as const, count: 2 }] } : {}) };
 });
 const capacity: CredentialCapacity[] = providers.flatMap((p) => (p.credentials ?? []).map((c, i) => ({ provider_id: p.id, provider: p.name, credential_id: c.id, credential: c.label, max_concurrency: c.max_concurrency ?? 0, ...(c.max_concurrency ? { in_flight: 11 - i } : {}), disabled: !!(p.disabled || c.disabled) })));
 

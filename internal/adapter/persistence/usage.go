@@ -211,7 +211,7 @@ func (s *Store) SummarizeUsage(ctx context.Context, q reports.UsageQuery) ([]rep
 		group = "1, 2"
 	}
 	query := "SELECT " + col + " AS grp, " + split + ` AS split, count(*) AS requests,
-		count(*) FILTER (WHERE status >= 400) AS errors,
+		count(*) FILTER (WHERE status >= 400 OR status = 0) AS errors,
 		COALESCE(sum(input_tokens), 0) AS input_tokens,
 		COALESCE(sum(cache_read_tokens), 0) AS cache_read_tokens,
 		COALESCE(sum(cache_write_5m_tokens + cache_write_1h_tokens), 0) AS cache_write_tokens,

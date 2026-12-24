@@ -255,6 +255,10 @@
     "hideRaw": "Hide the original error"
   },
   "usage": {
+    "costEstimated": "estimated",
+    "costEstimatedHint": "The answer broke off, or the provider reported no usage. weir estimated the cost from what was sent and received.",
+    "costUnknown": "Unknown",
+    "costUnknownHint": "The provider may have charged for this request, but weir got no usable answer or stopped before it ended.",
     "images": "Images",
     "imageCount_one": "{{count}} image",
     "imageCount_other": "{{count}} images",
@@ -331,6 +335,8 @@
     "not_found": "Upstream model or endpoint unavailable",
     "connection": "Connection failed",
     "upstream_failure": "Upstream request failed",
+    "interrupted": "weir stopped during the request",
+    "usage_unavailable": "Usage could not be stored",
     "upstream_read": "Upstream response interrupted",
     "upstream_response": "Upstream response invalid",
     "stream": "Stream interrupted",
@@ -904,6 +910,9 @@
     "disabledHint": "A disabled key is refused until it is enabled again; unlike revoking, this can be undone."
   },
   "applications": {
+    "usage": "Usage",
+    "durable": "Store usage before the answer ends",
+    "durableHint": "For an application that charges its users: whoever got a whole answer has its usage stored, even if weir stops right after. Each request waits for the database twice, and is refused while the database is away.",
     "description": "Applications grant models to their keys. Projects group keys for usage and budgets.",
     "apps": "Applications",
     "add": "Add application",
