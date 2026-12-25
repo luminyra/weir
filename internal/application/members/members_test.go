@@ -42,6 +42,10 @@ func (m *memory) Member(_ context.Context, id uuid.UUID) (access.Member, error) 
 	return access.Member{}, domain.ErrNotFound
 }
 
+func (m *memory) LockMember(ctx context.Context, id uuid.UUID) (access.Member, error) {
+	return m.Member(ctx, id)
+}
+
 func (m *memory) MemberByName(_ context.Context, name string) (access.Member, error) {
 	for _, v := range m.members {
 		if strings.EqualFold(v.Name, name) {

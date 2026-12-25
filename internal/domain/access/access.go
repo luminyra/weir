@@ -4,6 +4,7 @@ package access
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -13,6 +14,9 @@ import (
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/spend"
 )
+
+// ErrDeleted reports a user or machine that ward deleted.
+var ErrDeleted = errors.New("ward deleted the user")
 
 // Role is a member's role.
 type Role string

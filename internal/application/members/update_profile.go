@@ -38,7 +38,7 @@ func (c UpdateProfile) Validate() error {
 type updateProfile struct{ repo Repository }
 
 func (h updateProfile) Handle(ctx context.Context, c UpdateProfile) (access.Member, error) {
-	m, err := h.repo.Member(ctx, c.By.Member)
+	m, err := h.repo.LockMember(ctx, c.By.Member)
 	if err != nil {
 		return m, err
 	}

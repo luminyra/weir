@@ -73,6 +73,13 @@ func TestMembersProjectsKeys(t *testing.T) {
 
 	_, rec, _ := seal.GenerateAPIKey("weir")
 	k := access.Key{ID: rec.ID, Hash: rec.Hash, Name: "laptop", MemberID: m.ID, ProjectID: &p.ID, Allowed: []string{"claude-*"}, RPM: 60, TPM: 50000}
+	if err := st.CreateKey(ctx, &k); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("key of a member who is off: %v", err)
+	}
+	m.Disabled = false
+	if err := st.UpdateMember(ctx, &m); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.CreateKey(ctx, &k); err != nil {
 		t.Fatal(err)
 	}

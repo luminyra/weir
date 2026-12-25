@@ -123,6 +123,18 @@ func TestWardMembers(t *testing.T) {
 	}
 	h.must(401, h.call(second.v["key"].(string), "GET", "/weir/v1/me", ""))
 	h.must(403, h.call("ann.t.k", "GET", "/weir/v1/me", ""))
+	h.must(403, h.call("ann.t.k", "POST", "/weir/v1/me/keys", `{"name":"late"}`))
+	// Nor does an admin make a key for her, unless they turn her on again,
+	// and an update that comes late does not do that.
+	if err := id.UserChanged(ctx, access.ExternalUser{AppID: "tools", UserID: "u-ann", Email: "late@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.call("boss.t.k", "POST", "/weir/v1/admin/keys", `{"name":"late","member":"ann"}`); r.status != 400 || !strings.Contains(r.body, "disabled") {
+		t.Errorf("a key for a member who is off: %d %s", r.status, r.body)
+	}
+	h.must(200, h.call("boss.t.k", "PATCH", "/weir/v1/admin/members/ann", `{"disabled":false}`))
+	h.must(201, h.call("boss.t.k", "POST", "/weir/v1/admin/keys", `{"name":"kept","member":"ann"}`))
+	h.must(403, h.call("ann.t.k", "GET", "/weir/v1/me", ""))
 	audit := h.must(200, h.call("boss.t.k", "GET", "/weir/v1/admin/audit", ""))
 	if !strings.Contains(audit.body, "ward user deleted") {
 		t.Errorf("audit: %s", audit.body)

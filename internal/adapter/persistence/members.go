@@ -1,7 +1,9 @@
 package persistence
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"time"
 	"uuid"
 
@@ -55,9 +57,10 @@ func (s *Store) MemberByName(ctx context.Context, name string) (access.Member, e
 }
 
 // WardUsers returns the IDs of the ward users and machines of an app who have
-// a member that is not turned off.
+// a member that is not turned off, or that has keys which are not revoked.
 func (s *Store) WardUsers(ctx context.Context, appID string) ([]string, error) {
-	return s.db.List[string](ctx, "SELECT ward_user_id FROM members WHERE ward_app_id = @app AND ward_user_id <> '' AND NOT disabled ORDER BY ward_user_id", cask.Args{"app": appID})
+	return s.db.List[string](ctx, `SELECT ward_user_id FROM members WHERE ward_app_id = @app AND ward_user_id <> ''
+		AND (NOT disabled OR EXISTS (SELECT 1 FROM keys WHERE member_id = members.id AND revoked_at IS NULL)) ORDER BY ward_user_id`, cask.Args{"app": appID})
 }
 
 // UsableKeys returns how many keys of a member are not revoked.
@@ -71,39 +74,126 @@ func (s *Store) MemberByWard(ctx context.Context, appID, userID string) (access.
 	return po.domain(), mapErr(err)
 }
 
-// DisableMember turns a member off and revokes their usable keys at t,
-// with the audit entry and a new revision, and returns the revoked keys.
-func (s *Store) DisableMember(ctx context.Context, id uuid.UUID, t time.Time, e audit.Entry) ([]string, error) {
+// WardMember returns the member of a ward user, or access.ErrDeleted for one
+// that ward deleted, whether or not they have a member.
+func (s *Store) WardMember(ctx context.Context, appID, userID string) (access.Member, error) {
+	if gone, err := s.wardDeleted(ctx, appID, userID); err != nil || gone {
+		return access.Member{}, cmp.Or(err, access.ErrDeleted)
+	}
+	return s.MemberByWard(ctx, appID, userID)
+}
+
+func (s *Store) wardDeleted(ctx context.Context, appID, userID string) (bool, error) {
+	return s.db.Get[bool](ctx, "SELECT EXISTS (SELECT 1 FROM ward_deletions WHERE ward_app_id = @app AND ward_user_id = @user)", cask.Args{"app": appID, "user": userID})
+}
+
+// lockWardUser puts what makes the member of a ward user and what ends it one
+// after the other, also while there is no member to lock.
+func (s *Store) lockWardUser(ctx context.Context, appID, userID string) error {
+	_, err := s.db.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(@key, 0))", cask.Args{"key": "weir/ward/" + appID + "/" + userID})
+	return err
+}
+
+// CreateWardMember inserts m, the member of a ward user, and reports true. It
+// returns the member there is when another call made one meanwhile, and
+// access.ErrDeleted when ward deleted the user.
+func (s *Store) CreateWardMember(ctx context.Context, m access.Member) (made access.Member, created bool, err error) {
+	err = s.Tx(ctx, func(ctx context.Context) error {
+		if err := s.lockWardUser(ctx, m.WardAppID, m.WardUserID); err != nil {
+			return err
+		}
+		var err error
+		if made, err = s.WardMember(ctx, m.WardAppID, m.WardUserID); !errors.Is(err, domain.ErrNotFound) {
+			created = false
+			return err
+		}
+		made, created = m, true
+		return s.CreateMember(ctx, &made)
+	})
+	return made, created && err == nil, err
+}
+
+// SetSignIn writes the role and the email that a sign-in brought, and nothing
+// else. A member that was turned off or deleted meanwhile is
+// domain.ErrNotFound, and stays as it is.
+func (s *Store) SetSignIn(ctx context.Context, id uuid.UUID, role access.Role, email string) error {
+	res, err := s.db.Exec(ctx, "UPDATE members SET role = @role, email = @email, updated_at = @t WHERE id = @id AND NOT disabled",
+		cask.Args{"id": id, "role": string(role), "email": email, "t": s.stamp()})
+	if err != nil {
+		return mapErr(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return cmp.Or(err, domain.ErrNotFound)
+	}
+	return nil
+}
+
+// SetWardEmail writes the email of a ward user to their member, if there is
+// one that is not turned off.
+func (s *Store) SetWardEmail(ctx context.Context, appID, userID, email string) error {
+	_, err := s.db.Exec(ctx, `UPDATE members SET email = @email, updated_at = @t
+		WHERE ward_app_id = @app AND ward_user_id = @user AND ward_user_id <> '' AND NOT disabled AND email <> @email`,
+		cask.Args{"app": appID, "user": userID, "email": email, "t": s.stamp()})
+	return mapErr(err)
+}
+
+// DemoteWardUser takes the admin right from the member of a ward user, also
+// from one that is turned off, who would have it again once turned on.
+func (s *Store) DemoteWardUser(ctx context.Context, appID, userID string) error {
+	_, err := s.db.Exec(ctx, `UPDATE members SET role = 'member', updated_at = @t
+		WHERE ward_app_id = @app AND ward_user_id = @user AND ward_user_id <> '' AND role = 'admin'`,
+		cask.Args{"app": appID, "user": userID, "t": s.stamp()})
+	return mapErr(err)
+}
+
+// EndWardUser turns the member of a ward user off and revokes all their keys,
+// those of a member that was turned off before included, and with deleted
+// notes that ward deleted the user, for good. It writes the audit entry that
+// entry makes of the member, with a new revision, and returns the member and
+// the keys. When there is nothing to end, the member has no ID.
+func (s *Store) EndWardUser(ctx context.Context, appID, userID string, deleted bool, entry func(access.Member) audit.Entry) (access.Member, []string, error) {
+	var ended access.Member
 	var ids []string
 	err := s.Tx(ctx, func(ctx context.Context) error {
-		stamp := t.UTC().Truncate(time.Microsecond)
-		res, err := s.db.Exec(ctx, "UPDATE members SET disabled = true, updated_at = @t WHERE id = @id", cask.Args{"id": id, "t": stamp})
-		if err != nil {
+		ended, ids = access.Member{}, nil // a retried transaction starts over
+		if err := s.lockWardUser(ctx, appID, userID); err != nil {
 			return err
 		}
-		if n, err := res.RowsAffected(); err != nil || n == 0 {
-			return domain.ErrNotFound
+		args := cask.Args{"app": appID, "user": userID, "t": s.stamp()}
+		if deleted {
+			if _, err := s.db.Exec(ctx, "INSERT INTO ward_deletions (ward_app_id, ward_user_id, deleted_at) VALUES (@app, @user, @t) ON CONFLICT DO NOTHING", args); err != nil {
+				return err
+			}
 		}
-		rows, err := s.db.List[struct {
-			ID string `db:"id"`
-		}](ctx, "UPDATE keys SET revoked_at = @t WHERE member_id = @id AND revoked_at IS NULL RETURNING id", cask.Args{"id": id, "t": stamp})
-		if err != nil {
+		if open, err := s.db.Get[bool](ctx, `SELECT EXISTS (SELECT 1 FROM members m WHERE ward_app_id = @app AND ward_user_id = @user AND ward_user_id <> ''
+			AND (NOT disabled OR EXISTS (SELECT 1 FROM keys WHERE member_id = m.id AND revoked_at IS NULL)))`, args); err != nil || !open {
 			return err
 		}
-		for _, r := range rows {
-			ids = append(ids, r.ID)
-		}
+		// The revision is locked first, as WriteKey does: a key that is being
+		// made is found here, or finds the member turned off.
 		rev, err := s.revise(ctx)
 		if err != nil {
 			return err
 		}
+		po, err := s.db.Get[memberPO](ctx, "UPDATE members SET disabled = true, updated_at = @t WHERE ward_app_id = @app AND ward_user_id = @user RETURNING *", args)
+		if errors.Is(err, cask.ErrNotFound) {
+			return nil // an admin deleted the member meanwhile
+		}
+		if err != nil {
+			return err
+		}
+		ended = po.domain()
+		if ids, err = s.db.List[string](ctx, "UPDATE keys SET revoked_at = @t WHERE member_id = @id AND revoked_at IS NULL RETURNING id", cask.Args{"id": po.ID, "t": args["t"]}); err != nil {
+			return err
+		}
+		e := entry(ended)
 		if e.Detail == nil {
 			e.Detail = map[string]any{}
 		}
 		e.Detail["revision"], e.Detail["keys_revoked"] = rev, ids
 		return s.Audit(ctx, e)
 	})
-	return ids, err
+	return ended, ids, err
 }
 
 // CreateMember inserts m, setting its ID and times.
@@ -118,7 +208,16 @@ func (s *Store) CreateMember(ctx context.Context, m *access.Member) error {
 	return mapErr(s.members.Insert(ctx, &po))
 }
 
-// UpdateMember writes m.
+// LockMember returns a member as it is now, and holds off every other change
+// of it until the transaction of ctx ends.
+func (s *Store) LockMember(ctx context.Context, id uuid.UUID) (access.Member, error) {
+	po, err := s.db.Get[memberPO](ctx, "SELECT * FROM members WHERE id = @id FOR UPDATE", cask.Args{"id": id})
+	return po.domain(), mapErr(err)
+}
+
+// UpdateMember writes all of m. Read it with LockMember, in the same
+// transaction: it would undo what was changed since, such as that ward
+// deleted the user.
 func (s *Store) UpdateMember(ctx context.Context, m *access.Member) error {
 	if err := m.Validate(); err != nil {
 		return err

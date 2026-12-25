@@ -64,7 +64,24 @@ func (s *Store) Key(ctx context.Context, id string) (access.Key, error) {
 	return po.domain(), mapErr(err)
 }
 
-// CreateKey inserts k, whose ID and hash the caller set.
+// memberOn fails for a member that is turned off, and keeps one that is not
+// from being turned off until the transaction of ctx ends: whoever turns them
+// off then finds the key that is being written.
+func (s *Store) memberOn(ctx context.Context, id uuid.UUID) error {
+	disabled, err := s.db.Get[bool](ctx, "SELECT disabled FROM members WHERE id = @id FOR SHARE", cask.Args{"id": id})
+	switch {
+	case errors.Is(err, cask.ErrNotFound):
+		return domain.Invalid("member_id", "names no member")
+	case err != nil:
+		return mapErr(err)
+	case disabled:
+		return domain.Invalid("member", "is disabled: only a member who is not can have a key")
+	}
+	return nil
+}
+
+// CreateKey inserts k, whose ID and hash the caller set. Its member must not
+// be turned off.
 func (s *Store) CreateKey(ctx context.Context, k *access.Key) error {
 	if err := k.Validate(); err != nil {
 		return err
@@ -73,8 +90,13 @@ func (s *Store) CreateKey(ctx context.Context, k *access.Key) error {
 		k.ApplicationID = app.DefaultID
 	}
 	k.CreatedAt = s.stamp()
-	po := keyRow(k)
-	return keyErr(s.apiKeys.Insert(ctx, &po))
+	return s.Tx(ctx, func(ctx context.Context) error {
+		if err := s.memberOn(ctx, k.MemberID); err != nil {
+			return err
+		}
+		po := keyRow(k)
+		return keyErr(s.apiKeys.Insert(ctx, &po))
+	})
 }
 
 // UpdateKey writes the settable fields of k: member, application, name,
