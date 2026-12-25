@@ -3,6 +3,7 @@
   "status": "estimated",
   "settled": true,
   "cost": "0.008100019",
+  "withheld_cost": "0.000000019",
   "cost_may_be_low": true,
   "request_count": 2,
   "requests": [

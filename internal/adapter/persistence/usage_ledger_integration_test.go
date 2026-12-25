@@ -17,6 +17,7 @@ import (
 	"github.com/luminyra/weir/internal/adapter/persistence"
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 	"github.com/luminyra/weir/internal/adapter/persistence/migrations"
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/application/page"
 	"github.com/luminyra/weir/internal/application/reports"
 	"github.com/luminyra/weir/internal/domain/app"
@@ -178,6 +179,23 @@ func TestTraceUsage(t *testing.T) {
 	check("low", 2, 2, 4, usage.CostEstimated, true)
 	check("unknown", 1, 1, 2, usage.CostUnknown, false)
 	check("none", 0, 0, 0, "", false)
+
+	// What was withheld is of all requests too, listed or not.
+	var long []persistence.Usage
+	for n := range 103 {
+		r := record(n, "long", usage.CostExact)
+		r.Cost = 1000
+		if n == 50 || n > 100 {
+			r.Cost, r.ErrorKind = 50_000_000, inference.Unstored
+		}
+		long = append(long, r)
+	}
+	if err := st.InsertUsage(ctx, long); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := st.TraceUsage(ctx, id, "long", 100); err != nil || u.Requests != 103 || u.Cost != 150_100_000 || u.Withheld != 150_000_000 {
+		t.Errorf("%d requests, %s of %s withheld, %v", u.Requests, u.Withheld, u.Cost, err)
+	}
 
 	// A request under way counts once, also when it is logged already.
 	running := record(400, "many", usage.CostPending)
