@@ -315,13 +315,16 @@ func (c *Credential) Validate() error {
 }
 
 // Cooldown keeps a route target out of rotation until a time, after the
-// upstream rate limited or overloaded it. Target is the lower-case provider
+// upstream rate limited, overloaded or refused it. Target is the lower-case provider
 // name and the upstream model, joined by "|"; a cooldown of one credential
 // adds "|" and the credential's ID.
 type Cooldown struct {
 	Target    string    `json:"target"`
 	Until     time.Time `json:"until"`
 	RateLimit bool      `json:"rate_limit"`
+	// Unpaid says the vendor answered 402. Instances tell each other; the
+	// database does not keep it.
+	Unpaid bool `json:"unpaid,omitempty"`
 	// Clear ends the target's cooldown early, after a probe succeeded.
 	Clear bool `json:"clear,omitempty"`
 }

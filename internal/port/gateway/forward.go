@@ -528,6 +528,9 @@ func (x *exchange) judge(a *lane.Attempt) lane.Verdict {
 	}
 	kind, msg, retry := g.judge(s.ctx, c, s.errorDialect, res, errorBody)
 	s.kind = kindName(kind)
+	if res.StatusCode == http.StatusPaymentRequired {
+		s.kind = inference.OutOfCredit
+	}
 	g.o.Metrics.upstreamError(s.ctx, c, res.StatusCode, s.kind)
 	var detail []byte
 	if x.call.Caller.IsAdmin() {

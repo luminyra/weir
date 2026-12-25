@@ -96,6 +96,9 @@ type Options struct {
 	// quota answers carried, as the quota poller calls it after a read,
 	// such as to alert.
 	QuotaRead func(ctx context.Context, src upstream.QuotaSource, prev, cur upstream.Quota)
+	// OutOfCredit, when set, is called in its own goroutine when a vendor
+	// answers 402 for a model with a credential, such as to alert.
+	OutOfCredit func(ctx context.Context, provider, credential, model, reason string)
 	// Budget enforces spending limits; nil enforces none.
 	Budget Budget
 	// OnSpend, when set, is called in its own goroutine after a request's

@@ -31,6 +31,7 @@ An instance opens up to nine more database connections (`usage.durable_connectio
 - Speech and transcription whose provider reports tokens, of a model priced by the second or the character, are charged by that price instead of not at all.
 - The measured output speed of a target, which the `fastest` strategy and `weir_target_output_tokens_per_second` use, no longer counts reasoning that was done before the first word and never shown, which made such models look many times faster.
 - The usage page shows what a request priced by `pricing.fallback` cost, as an estimate, instead of only that the model has no price.
+- A 402 from a vendor moves on to the next credential or target and rests the credential for that model, as a 403 does, instead of going to the client while every further request met the same refusal. The credential keeps serving its other models. The prober brings it back once the account is paid for. While every candidate is out of credit, weir answers 402 itself, without `Retry-After`.
 
 ## [0.32.0] - 2026-12-24
 

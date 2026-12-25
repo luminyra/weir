@@ -107,7 +107,7 @@ func NewMetrics(mp metric.MeterProvider) (*Metrics, error) {
 	if out.credsOff, err = m.Int64ObservableGauge("weir.credentials.disabled", metric.WithUnit("{credential}"), metric.WithDescription("Credentials turned off now, by provider, credential and by whom.")); err != nil {
 		return nil, err
 	}
-	if out.unavailable, err = m.Int64ObservableGauge("weir.targets.cooling", metric.WithUnit("{target}"), metric.WithDescription("Targets cooling down now, by provider and reason: rate_limit, or other for an overload or a 403.")); err != nil {
+	if out.unavailable, err = m.Int64ObservableGauge("weir.targets.cooling", metric.WithUnit("{target}"), metric.WithDescription("Targets cooling down now, by provider and reason: rate_limit, out_of_credit, or other for an overload or a 403.")); err != nil {
 		return nil, err
 	}
 	if out.disabled, err = m.Int64ObservableGauge("weir.providers.disabled", metric.WithUnit("{provider}"), metric.WithDescription("Providers turned off now, by provider and by whom.")); err != nil {
@@ -290,7 +290,10 @@ func (m *Metrics) observe(g *Gateway) error {
 		for id, c := range g.health.CoolingAll() {
 			name, _, _ := strings.Cut(id, "|")
 			reason := "other"
-			if c.RateLimit {
+			switch {
+			case c.Unpaid:
+				reason = inference.OutOfCredit
+			case c.RateLimit:
 				reason = "rate_limit"
 			}
 			counts[[2]string{name, reason}]++

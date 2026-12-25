@@ -449,9 +449,19 @@ func (g *Gateway) giveUp(w http.ResponseWriter, d translate.Dialect, rec *usage.
 		}
 		writeJSON(w, status, data)
 		rec.Status, rec.ErrorKind = status, kindName(last.kind)
+		if last.status == http.StatusPaymentRequired {
+			rec.ErrorKind = inference.OutOfCredit
+		}
 	case last != nil && last.status > 0:
 		rec.Status = g.fail(w, d, last.kind, last.status, "no provider of model "+strconvQuote(model)+" can take this request", 0)
 		rec.ErrorKind = kindName(last.kind)
+	case why.Unpaid:
+		// What the vendor answers, and no Retry-After: waiting pays nothing.
+		// The dialects know no 402 and would write a 403.
+		_, data := translate.Error(d, translate.KindPermission, http.StatusPaymentRequired,
+			"every provider of model "+strconvQuote(model)+" is out of credit")
+		writeJSON(w, http.StatusPaymentRequired, data)
+		rec.Status, rec.ErrorKind = http.StatusPaymentRequired, inference.OutOfCredit
 	case why.RateLimit:
 		rec.Status = g.fail(w, d, translate.KindRateLimit, http.StatusTooManyRequests,
 			"every provider of model "+strconvQuote(model)+" is rate limited", why.RetryAt.Sub(g.o.now()))
@@ -564,7 +574,7 @@ func (g *Gateway) rateLimit(ctx context.Context, c inference.Candidate, headers 
 		wait = g.o.RateLimitCooldown
 	}
 	wait = min(max(wait, time.Second), g.o.MaxCooldown)
-	g.cooldown(ctx, c, wait, true, false)
+	g.cooldown(ctx, c, wait, inference.Cooling{RateLimit: true}, false)
 	g.o.Metrics.cooldown(ctx, c, "rate_limit")
 	note(ctx, cooldownAttrs("rate_limit", wait)...)
 	g.o.Logger.InfoContext(ctx, "upstream rate limit", slog.String("target", c.TargetID()),
@@ -578,7 +588,7 @@ func (g *Gateway) rateLimit(ctx context.Context, c inference.Candidate, headers 
 // judge decides what an upstream error means for the target and its
 // credential, and whether another target or credential may take the
 // request, with the upstream's message. Rate limits, refusals and 403s
-// belong to one credential; an overload to the target, whichever
+// belong to one credential, as do 402s; an overload to the target, whichever
 // credential calls it.
 func (g *Gateway) judge(ctx context.Context, c inference.Candidate, d translate.Dialect, resp *http.Response, body []byte) (translate.Kind, string, bool) {
 	kind, msg := translate.Classify(resp.StatusCode, body, d)
@@ -591,16 +601,25 @@ func (g *Gateway) judge(ctx context.Context, c inference.Candidate, d translate.
 		resp.Header.Set("Retry-After", g.rateLimit(ctx, c, resp.Header))
 		return translate.KindRateLimit, msg, true
 	case status == 529 || status == http.StatusServiceUnavailable || kind == translate.KindOverloaded:
-		g.cooldown(ctx, c, g.o.OverloadCooldown, false, true)
+		g.cooldown(ctx, c, g.o.OverloadCooldown, inference.Cooling{}, true)
 		g.o.Metrics.cooldown(ctx, c, "overload")
 		note(ctx, cooldownAttrs("overload", g.o.OverloadCooldown)...)
 		return translate.KindOverloaded, msg, true
 	case status == http.StatusUnauthorized || (status == http.StatusForbidden && kind == translate.KindAuthentication):
 		g.disable(ctx, c, fmt.Sprintf("upstream refused the credential with %d: %s", status, truncate(msg, 200)))
 		return kind, msg, true
+	case status == http.StatusPaymentRequired:
+		// The account is out of credit, or has no billing for this model:
+		// vendors sell some models one by one, so the credential keeps its
+		// others. The prober ends it once the account is paid for.
+		g.cooldown(ctx, c, g.o.MaxCooldown, inference.Cooling{Unpaid: true}, false)
+		g.o.Metrics.cooldown(ctx, c, inference.OutOfCredit)
+		note(ctx, cooldownAttrs(inference.OutOfCredit, g.o.MaxCooldown)...)
+		g.outOfCredit(ctx, c, truncate(msg, 200))
+		return kind, msg, true
 	case status == http.StatusForbidden:
 		// Often a model or region the account cannot use; try another.
-		g.cooldown(ctx, c, g.o.MaxCooldown, false, false)
+		g.cooldown(ctx, c, g.o.MaxCooldown, inference.Cooling{}, false)
 		g.o.Metrics.cooldown(ctx, c, "forbidden")
 		note(ctx, cooldownAttrs("forbidden", g.o.MaxCooldown)...)
 		return kind, msg, true
@@ -616,16 +635,28 @@ func (g *Gateway) judge(ctx context.Context, c inference.Candidate, d translate.
 // cooldown keeps c's credential, or with wide its whole target, out for
 // d, in this process at once and through the cooldown store in the
 // others.
-func (g *Gateway) cooldown(ctx context.Context, c inference.Candidate, d time.Duration, rateLimit, wide bool) {
-	id, until := g.health.Cooldown(c, d, rateLimit, wide)
+func (g *Gateway) cooldown(ctx context.Context, c inference.Candidate, d time.Duration, why inference.Cooling, wide bool) {
+	id, until := g.health.Cooldown(c, d, why, wide)
 	if g.o.Cooldowns == nil {
 		return
 	}
-	cd := upstream.Cooldown{Target: id, Until: until, RateLimit: rateLimit}
+	cd := upstream.Cooldown{Target: id, Until: until, RateLimit: why.RateLimit, Unpaid: why.Unpaid}
 	inference.Background(ctx, 5*time.Second, func(ctx context.Context) {
 		if err := g.o.Cooldowns.SetCooldown(ctx, cd); err != nil {
 			g.o.Logger.WarnContext(ctx, "cannot share a cooldown", slog.String("target", cd.Target), slog.Any("error", err))
 		}
+	})
+}
+
+// outOfCredit logs and tells that a vendor wants c's account paid for.
+func (g *Gateway) outOfCredit(ctx context.Context, c inference.Candidate, reason string) {
+	g.o.Logger.WarnContext(ctx, "upstream account out of credit", slog.String("target", c.TargetID()),
+		slog.String("credential", c.Label()), slog.String("reason", reason))
+	if g.o.OutOfCredit == nil {
+		return
+	}
+	inference.Background(ctx, 10*time.Second, func(ctx context.Context) {
+		g.o.OutOfCredit(ctx, c.Up.Name, c.Label(), c.Target.Model, reason)
 	})
 }
 
