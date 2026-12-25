@@ -36,6 +36,10 @@ An instance opens up to nine more database connections (`usage.durable_connectio
 - The usage page shows what a request priced by `pricing.fallback` cost, as an estimate, instead of only that the model has no price.
 - A 402 from a vendor moves on to the next credential or target and rests the credential for that model, as a 403 does, instead of going to the client while every further request met the same refusal. The credential keeps serving its other models. The prober brings it back once the account is paid for. While every candidate is out of credit, weir answers 402 itself, without `Retry-After`.
 
+### Security
+
+- An error about the configuration no longer quotes a value that is malformed or lacks its quotation marks, which may be a secret, and one about `ward.events.url`, `catalog.models_dev_url` or `catalog.litellm_url` does not quote the address, which may hold a password. Each still names the setting or the line.
+
 ## [0.32.0] - 2026-12-24
 
 Released as `v0.32.0`.
