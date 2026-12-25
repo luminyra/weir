@@ -136,7 +136,7 @@ func (r *Router) ApplyCooldowns(cs ...upstream.Cooldown) {
 			r.health.Clear(c.Target)
 			continue
 		}
-		r.health.Cool(c.Target, c.Until, c.RateLimit)
+		r.health.Cool(c.Target, Cooling{Until: c.Until, RateLimit: c.RateLimit, Unpaid: c.Unpaid})
 	}
 }
 

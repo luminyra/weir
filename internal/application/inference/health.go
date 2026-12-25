@@ -33,10 +33,12 @@ type Health struct {
 	now       func() time.Time
 }
 
-// Cooling is a cooldown: until when, and whether for a rate limit.
+// Cooling is a cooldown: until when, and whether for a rate limit or
+// because the vendor wants the account paid for.
 type Cooling struct {
 	Until     time.Time
 	RateLimit bool
+	Unpaid    bool
 }
 
 func newHealth(cfg resil.OutlierConfig[string], now func() time.Time) (*Health, error) {
@@ -78,7 +80,7 @@ func (h *Health) availability(c Candidate) (ok bool, until time.Time, rateLimit 
 		h.mu.Unlock()
 		return false, time.Time{}, false, "disabled"
 	}
-	cooled, rateLimit := false, true
+	cooled, rateLimit, unpaid := false, true, false
 	ids := []string{c.TargetID()}
 	if c.Cred != nil {
 		ids = append(ids, c.ID())
@@ -98,6 +100,7 @@ func (h *Health) availability(c Candidate) (ok bool, until time.Time, rateLimit 
 			until = cl.Until
 		}
 		rateLimit = rateLimit && cl.RateLimit
+		unpaid = unpaid || cl.Unpaid
 	}
 	h.mu.Unlock()
 	if spent, rest := h.exhausted(c, now); spent {
@@ -118,7 +121,10 @@ func (h *Health) availability(c Candidate) (ok bool, until time.Time, rateLimit 
 	}
 	if cooled {
 		reason := "cooldown"
-		if rateLimit {
+		switch {
+		case unpaid:
+			reason = OutOfCredit
+		case rateLimit:
 			reason = "rate_limit_cooldown"
 		}
 		return false, until, rateLimit, reason
@@ -131,27 +137,32 @@ func (h *Health) availability(c Candidate) (ok bool, until time.Time, rateLimit 
 	return true, time.Time{}, false, ""
 }
 
+// OutOfCredit is why a candidate is skipped whose vendor answered 402: the
+// account has no credit left for the model, or no billing.
+const OutOfCredit = "out_of_credit"
+
 // Cooldown keeps c's credential out for d, or with wide every credential
-// of c's target, and returns the id it cooled and until when.
-func (h *Health) Cooldown(c Candidate, d time.Duration, rateLimit, wide bool) (string, time.Time) {
+// of c's target, for the reason why gives, and returns the id it cooled and
+// until when.
+func (h *Health) Cooldown(c Candidate, d time.Duration, why Cooling, wide bool) (string, time.Time) {
 	id := c.ID()
 	if wide {
 		id = c.TargetID()
 	}
-	until := h.now().Add(d)
-	h.Cool(id, until, rateLimit)
-	return id, until
+	why.Until = h.now().Add(d)
+	h.Cool(id, why)
+	return id, why.Until
 }
 
 // Cool keeps the target or candidate with the id out until a time, unless
 // it already is for longer.
-func (h *Health) Cool(id string, until time.Time, rateLimit bool) {
-	if !until.After(h.now()) {
+func (h *Health) Cool(id string, c Cooling) {
+	if !c.Until.After(h.now()) {
 		return
 	}
 	h.mu.Lock()
-	if cur, ok := h.cools[id]; !ok || cur.Until.Before(until) {
-		h.cools[id] = Cooling{Until: until, RateLimit: rateLimit}
+	if cur, ok := h.cools[id]; !ok || cur.Until.Before(c.Until) {
+		h.cools[id] = c
 	}
 	h.mu.Unlock()
 }
@@ -257,10 +268,12 @@ func (h *Health) Success(c Candidate) { h.outlier.Success(strings.ToLower(c.Up.N
 func (h *Health) Failure(c Candidate) { h.outlier.Failure(strings.ToLower(c.Up.Name)) }
 
 // Unavailable says why no candidate was left: the earliest known retry time.
-// RateLimit is set only when all remaining candidates are rate limited.
+// RateLimit is set only when all remaining candidates are rate limited, and
+// Unpaid only when all of them are out of credit.
 type Unavailable struct {
 	RetryAt   time.Time
 	RateLimit bool
+	Unpaid    bool
 }
 
 // Pick chooses a candidate not yet tried: at each level of the route,
@@ -275,7 +288,7 @@ type Unavailable struct {
 // each candidate that is not usable and why.
 func (h *Health) Pick(cands []Candidate, strategy routing.Strategy, tried map[string]bool, seed, prefer string, rnd func(int) int, loads map[uuid.UUID]CredentialLoad, unavailable func(Candidate, string)) (Candidate, bool, Unavailable) {
 	var why Unavailable
-	why.RateLimit = true
+	why.RateLimit, why.Unpaid = true, true
 	usable := make([]Candidate, 0, len(cands))
 	for _, c := range cands {
 		if tried[c.ID()] {
@@ -289,6 +302,9 @@ func (h *Health) Pick(cands []Candidate, strategy routing.Strategy, tried map[st
 			if !rl {
 				why.RateLimit = false
 			}
+			if cause != OutOfCredit {
+				why.Unpaid = false
+			}
 			if !until.IsZero() && (why.RetryAt.IsZero() || until.Before(why.RetryAt)) {
 				why.RetryAt = until
 			}
@@ -298,7 +314,7 @@ func (h *Health) Pick(cands []Candidate, strategy routing.Strategy, tried map[st
 	}
 	if len(usable) == 0 {
 		if why.RetryAt.IsZero() {
-			why.RateLimit = false
+			why.RateLimit, why.Unpaid = false, false
 		}
 		return Candidate{}, false, why
 	}
