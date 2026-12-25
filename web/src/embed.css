@@ -1,0 +1,16 @@
+/* What a page that embeds this console adds to its own stylesheet, after
+   @luminyra/console's: where Tailwind finds the classes used here, and the
+   color of traffic that got through, the only one of its own. */
+@source "./";
+
+@layer theme {
+  :root,
+  .light,
+  .dark {
+    --flow: var(--lm-ok);
+  }
+}
+
+@theme inline {
+  --color-flow: var(--flow);
+}

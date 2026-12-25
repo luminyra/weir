@@ -2,18 +2,20 @@ import { Booting, Leaving } from "@luminyra/console/booting";
 import { ErrorAlert } from "@luminyra/console/error-alert";
 import { outlivesSession } from "@luminyra/console/lib/cache";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RouterProvider } from "@tanstack/react-router";
+import { createHashHistory, RouterProvider } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { forgetToken, saveToken, savedToken, type Session, SessionContext } from "@/context/session";
+import { forgetToken, isAdmin, saveToken, savedToken, type Session, SessionContext } from "@/context/session";
 import type { Credentials } from "@/features/auth/login";
 import { NoAccess } from "@/features/auth/no-access";
 import { api, cookieSession, ApiError, config as loadConfig, me as signIn, setToken as setApiToken, signInMethods, wardSession } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import { callback, ward } from "@/lib/ward";
-import { router } from "@/router";
+import { makeRouter } from "@/router";
+
+const router = makeRouter({ history: createHashHistory() });
 
 // The sign-in page is its own chunk, with the form library it needs; a
 // remembered token never loads it.
@@ -198,7 +200,7 @@ export function App() {
   const session: Session = {
     config: config.data,
     me: me.data,
-    admin: me.data.member.role === "admin" && (!me.data.key || !!me.data.key.admin),
+    admin: isAdmin(me.data),
     update: (who) => queryClient.setQueryData(qk.me(token), who),
     ward: methods.data?.ward ?? null,
     atWard: token === wardSession,

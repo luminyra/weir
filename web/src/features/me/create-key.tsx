@@ -16,11 +16,11 @@ import { Advanced } from "@/components/advanced";
 import { DatePicker } from "@luminyra/console/date-picker";
 import { TagInput } from "@/components/tag-input";
 import { useSession } from "@/context/session";
-import { api, type KeyOptions, type Me } from "@/lib/api";
+import { api, type KeyOptions, whoami } from "@/lib/api";
 import { toDay } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
 import { list, whole } from "@/lib/schemas";
-import { organizations, ward } from "@/lib/ward";
+import { actFor, organizations, switches } from "@/lib/ward";
 
 const schema = z.object({ name: z.string().trim(), organization: z.string(), expires: z.string(), allowed: list, rpm: whole(), tpm: whole() });
 
@@ -34,7 +34,7 @@ export function CreateKey({ onCreated }: { onCreated: (secret: string) => void }
   const { me, admin, atWard, update } = useSession();
   const [open, setOpen] = useState(false);
   const options = useQuery({ queryKey: qk.meKeyOptions(), queryFn: () => api.get<KeyOptions>("/weir/v1/me/key-options"), enabled: open });
-  const orgs = useQuery({ queryKey: qk.meOrganizations(), queryFn: organizations, enabled: open && atWard });
+  const orgs = useQuery({ queryKey: qk.meOrganizations(), queryFn: organizations, enabled: open && atWard && switches() });
   const current = me.ward?.organization_id ?? "";
   const blank: Values = { name: "", organization: current, expires: "", allowed: "", rpm: "", tpm: "" };
   const form = useForm({ resolver: zodResolver(schema), defaultValues: blank });
@@ -63,8 +63,8 @@ export function CreateKey({ onCreated }: { onCreated: (secret: string) => void }
       done={null}
       onSubmit={async (v) => {
         if (v.organization !== current) {
-          await ward.actFor(v.organization);
-          update(await api.get<Me>("/weir/v1/me"));
+          await actFor(v.organization);
+          update(await whoami());
         }
         const body: Record<string, unknown> = { name: v.name };
         if (v.allowed.length) body.allowed = v.allowed;
@@ -85,7 +85,7 @@ export function CreateKey({ onCreated }: { onCreated: (secret: string) => void }
               id={field.id}
               value={field.value}
               onChange={field.onChange}
-              items={[{ value: "", label: t("me.personal") }, ...(orgs.data ?? (current ? [{ id: current, name: current }] : [])).map((o) => ({ value: o.id, label: o.name }))]}
+              items={[...(switches() || !current ? [{ value: "", label: t("me.personal") }] : []), ...(orgs.data ?? (current ? [{ id: current, name: current }] : [])).map((o) => ({ value: o.id, label: o.name }))]}
             />
           )}
         </FormField>

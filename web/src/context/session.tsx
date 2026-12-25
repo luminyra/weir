@@ -19,6 +19,10 @@ export interface Session {
   update: (me: Me) => void;
 }
 
+// isAdmin says whether whoever signed in sees the whole console: an admin, and
+// with a key only if that is an admin's too.
+export const isAdmin = (me: Me) => me.member.role === "admin" && (!me.key || !!me.key.admin);
+
 export const SessionContext = createContext<Session | null>(null);
 
 export function useSession(): Session {

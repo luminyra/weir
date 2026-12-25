@@ -43,6 +43,12 @@ export const budgetsQuery = queryOptions({
   queryFn: () => listAll<Budget>("/weir/v1/admin/budgets", "budgets"),
 });
 
+// myBudgetsQuery is the budgets that the signed-in member's requests count to.
+export const myBudgetsQuery = queryOptions({
+  queryKey: qk.meBudgets(),
+  queryFn: () => api.get<{ budgets?: Budget[] }>("/weir/v1/me/budgets").then((r) => r.budgets ?? []),
+});
+
 export const proxiesQuery = queryOptions({
   queryKey: qk.proxies(),
   queryFn: () => api.get<{ proxies: Proxy[] }>("/weir/v1/admin/proxies").then((r) => r.proxies ?? []),
@@ -93,11 +99,12 @@ export const presetModelsQuery = queryOptions({
   queryFn: () => api.get<{ models: PresetModel[] }>("/weir/v1/admin/presets/models").then((r) => r.models ?? []),
 });
 
-// usageQuery is an admin usage summary, cached by its query.
-export const usageQuery = (query: Record<string, string>) =>
+// usageQuery is a usage summary, cached by its query: of the gateway, or with
+// another path of the signed-in member alone.
+export const usageQuery = (query: Record<string, string>, path: "/weir/v1/admin/usage" | "/weir/v1/me/usage" = "/weir/v1/admin/usage") =>
   queryOptions({
-    queryKey: qk.usage("/weir/v1/admin/usage", query),
-    queryFn: () => api.get<Summary>("/weir/v1/admin/usage", query),
+    queryKey: qk.usage(path, query),
+    queryFn: () => api.get<Summary>(path, query),
   });
 
 // sampleSize is how many of the latest requests the insight charts read:

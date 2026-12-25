@@ -1,5 +1,6 @@
-import i18next from "i18next";
 import { z } from "zod";
+
+import { i18n } from "./text.ts";
 
 // A credential's price rate and spend cap, checked and written apart from
 // React so node:test can cover them.
@@ -47,17 +48,17 @@ export function capShare(spent: string | undefined, amount: string): number {
 export const rate = z
   .string()
   .trim()
-  .refine((v) => v === "" || isRate(v), { error: () => i18next.t("forms.rate") });
+  .refine((v) => v === "" || isRate(v), { error: () => i18n.t("forms.rate") });
 
 // amount is a cap's dollar amount, or empty for no cap.
 export const amount = z
   .string()
   .trim()
-  .refine((v) => v === "" || isAmount(v), { error: () => i18next.t("forms.amount") });
+  .refine((v) => v === "" || isAmount(v), { error: () => i18n.t("forms.amount") });
 
 // duration is a custom window's length, or empty when a named window is
 // picked.
 export const duration = z
   .string()
   .trim()
-  .refine((v) => v === "" || isDuration(v), { error: () => i18next.t("forms.duration") });
+  .refine((v) => v === "" || isDuration(v), { error: () => i18n.t("forms.duration") });

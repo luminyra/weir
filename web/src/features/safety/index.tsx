@@ -19,7 +19,6 @@ import { Spinner } from "@luminyra/console/ui/spinner";
 import { Switch } from "@luminyra/console/ui/switch";
 import { Textarea } from "@luminyra/console/ui/textarea";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import i18next from "i18next";
 import { FlaskConical, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { type Control, useFieldArray, useForm } from "react-hook-form";
@@ -30,6 +29,7 @@ import { api, enc, type SafetyFinding, type SafetyPolicy } from "@/lib/api";
 import { actions, detectors, lines, strictest } from "@/lib/policy";
 import { policiesQuery } from "@/lib/queries";
 import { required } from "@/lib/schemas";
+import { i18n } from "@/lib/text";
 
 const path = "/weir/v1/admin/safety-policies";
 const tones = { log: "secondary", mask: "warning", block: "destructive" } as const;
@@ -185,9 +185,9 @@ function Findings({ items }: { items: SafetyFinding[] }) {
 // ruleName names a finding's rule: a detector, a word list, or moderation.
 function ruleName(rule: string): string {
   if (rule.startsWith("words:")) return rule.slice("words:".length);
-  if (rule === "moderation") return i18next.t("safety.moderation");
+  if (rule === "moderation") return i18n.t("safety.moderation");
   const d = detectors.find((x) => x === rule);
-  return d ? i18next.t(`safety.detectors.${d}`) : rule;
+  return d ? i18n.t(`safety.detectors.${d}`) : rule;
 }
 
 const action = z.enum(actions);
@@ -198,7 +198,7 @@ const schema = z.object({
   description: z.string().trim(),
   check_request: z.boolean(),
   check_response: z.boolean(),
-  word_lists: z.array(z.object({ name: required, action, words: words.refine((w) => w.length > 0, { error: () => i18next.t("forms.required") }), allow: words, whole_words: z.boolean() })),
+  word_lists: z.array(z.object({ name: required, action, words: words.refine((w) => w.length > 0, { error: () => i18n.t("forms.required") }), allow: words, whole_words: z.boolean() })),
   detectors: z.object({ email: z.string(), phone: z.string(), china_id: z.string(), bank_card: z.string(), api_key: z.string() }),
   moderation: z.string(),
 });

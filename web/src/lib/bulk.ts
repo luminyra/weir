@@ -1,5 +1,6 @@
-import i18next from "i18next";
 import { toast } from "sonner";
+
+import { i18n } from "./text";
 
 // BulkError is a change that failed for some of its items; partial says
 // some others were done, so the lists they are in have changed.
@@ -27,6 +28,6 @@ export async function runAll<T>(items: T[], each: (item: T) => Promise<unknown>)
       else errors.push(d.reason instanceof Error ? d.reason.message : String(d.reason));
     }
   }
-  if (errors.length > 0) throw new BulkError(i18next.t("bulk.partial", { ok, failed: errors.length, error: errors[0] }), ok > 0);
-  toast.success(i18next.t("bulk.done", { count: ok }));
+  if (errors.length > 0) throw new BulkError(i18n.t("bulk.partial", { ok, failed: errors.length, error: errors[0] }), ok > 0);
+  toast.success(i18n.t("bulk.done", { count: ok }));
 }

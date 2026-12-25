@@ -1,7 +1,7 @@
 import { shareLook } from "@luminyra/console/lib/look";
 import { serverURL } from "@luminyra/console/lib/server";
 
-import { SessionOver, ward, type WardProvider } from "./ward";
+import { actThrough, bearer, type Host, SessionOver, type WardProvider } from "./ward";
 
 // The console is deployed apart from weir. config.json, beside
 // index.html, names the weir it talks to; without it, or without a
@@ -29,8 +29,29 @@ export const cookieSession = "@session";
 export const wardSession = "@ward";
 let token = "";
 
+// proxied says that this console is embedded in a page that passes weir's admin
+// API on, and nothing else of weir.
+let proxied = false;
+
+// gateway is where clients reach weir: where the console does, as weir serves
+// the model APIs beside the admin API. In a page that passes the admin API on,
+// weir's own address is not known.
+export const gateway = () => (proxied ? undefined : root.href);
+
 // mcpEndpoint is where MCP clients reach weir.
-export const mcpEndpoint = () => new URL("mcp", root).href;
+export const mcpEndpoint = () => gateway() && new URL("mcp", root).href;
+
+// settled is the configuration in force.
+export const settled = (): ConsoleConfig => ({ server: root.href });
+
+// connect takes the place of config.json and of signing in, in a page that this
+// console is embedded in: the session is one at ward, which that page keeps.
+export function connect(to: Host) {
+  root = new URL(to.server);
+  proxied = root.origin === window.location.origin;
+  token = wardSession;
+  actThrough(to);
+}
 
 // authorization is the bearer token of a request, empty for a password
 // session. A ward session that cannot be renewed is over, as on a 401.
@@ -38,7 +59,7 @@ async function authorization(): Promise<string> {
   if (token === cookieSession) return "";
   if (token !== wardSession) return token;
   try {
-    return await ward.bearer();
+    return await bearer();
   } catch (e) {
     throw e instanceof SessionOver ? new ApiError(401, e.message) : e;
   }
@@ -152,12 +173,15 @@ export async function listAll<T>(path: string, name: string, query: Query = {}):
   return out;
 }
 
+// whoami is who the session in force belongs to.
+export const whoami = () => api.get<Me>("/weir/v1/me");
+
 // me checks a token and returns who it belongs to; every request after
 // it carries the token.
 export async function me(value: string): Promise<Me> {
   setToken(value);
   try {
-    return await api.get<Me>("/weir/v1/me");
+    return await whoami();
   } catch (e) {
     setToken("");
     throw e;

@@ -20,9 +20,11 @@ import { LimitMeter, useWindowName } from "@/features/budgets/limits";
 import { KeyState } from "@/features/keys/key-state";
 import { CreateKey } from "@/features/me/create-key";
 import { Appearance, Profile } from "@/features/me/profile";
+import { useSubjectName } from "@/features/me/subject";
 import { type Grouping, groupings, UsageView } from "@/features/usage/usage-view";
-import { api, type Budget, enc, type Key } from "@/lib/api";
+import { api, enc, type Key } from "@/lib/api";
 import { relative } from "@/lib/format";
+import { myBudgetsQuery } from "@/lib/queries";
 import { qk } from "@/lib/query-keys";
 
 const page = getRouteApi("/me");
@@ -38,18 +40,9 @@ export function Me() {
   const navigate = page.useNavigate();
   const windowName = useWindowName();
   const keys = useQuery({ queryKey: qk.meKeys(), queryFn: () => api.get<{ keys: Key[] }>("/weir/v1/me/keys").then((r) => r.keys ?? []) });
-  const budgets = useQuery({ queryKey: qk.meBudgets(), queryFn: () => api.get<{ budgets: Budget[] }>("/weir/v1/me/budgets").then((r) => r.budgets ?? []) });
+  const budgets = useQuery(myBudgetsQuery);
   const [secret, setSecret] = useState<string | null>(null);
-  // The budgets name their subjects by ID; the signed-in key knows the
-  // names of its own member, key and application.
-  const subject = (b: Budget) => {
-    const [kind, id] = b.subject.split(":");
-    if (b.name) return b.name;
-    if (kind === "member" && id === me.member.id) return me.member.name;
-    if (kind === "key" && id === me.key?.id) return `${t("common.key")} ${me.key.name || id}`;
-    if (kind === "application" && id === me.application?.id) return `${t("common.application")} ${me.application.name}`;
-    return `${kind} ${id.slice(0, 8)}`;
-  };
+  const subject = useSubjectName();
   const col = columns<Key>();
   const cols = col.columns([
     col.accessor("name", { header: t("common.name"), cell: ({ getValue }) => <Clip max="max-w-64" className="font-medium">{getValue() || "—"}</Clip> }),

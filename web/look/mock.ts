@@ -1,3 +1,5 @@
+import type { ServerResponse } from "node:http";
+
 import type { Connect, Plugin } from "vite";
 
 import type { Alert, Application, AuditEntry, Budget, CredentialCapacity, Key, KeyOptions, MCPCall, MCPServer, Me, Member, Model, Preset, PresetModel, Project, Provider, Proxy, Quota, Route, RoutingEvent, SafetyPolicy, Status, Summary, TargetStatus, UsageRecord, UsageRow } from "../src/lib/api.ts";
@@ -6,7 +8,8 @@ import type { Alert, Application, AuditEntry, Budget, CredentialCapacity, Key, K
 // the console without a weir or a ward. Changes are accepted and forgotten.
 // The cookie "look" shows the console's other states: empty, error, slow, or
 // partial, where the allowances never come and the routes per day cannot be
-// read; member, who sees their own account alone; and denied.
+// read; member, who sees their own account alone, as viewer does, which is what
+// bridge calls it; and denied.
 
 const at = (days: number, hours = 0) => new Date(Date.now() - (days * 24 + hours) * 3_600_000).toISOString();
 const date = (days: number) => at(days).slice(0, 10);
@@ -199,33 +202,42 @@ function empty(path: string, v: object): object {
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, Array.isArray(x) ? [] : k === "total_requests" || k === "models" ? 0 : k === "total_cost" ? "0" : x]));
 }
 
+const json = (res: ServerResponse, v: unknown, status = 200) => {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json");
+  res.end(JSON.stringify(v));
+};
+
+// api is weir's admin API alone. A state other than the usual is in the
+// address, as /look-error/weir/v1/me. bridge's preview has it too.
+export const api: Connect.NextHandleFunction = (req, res, next) => {
+  const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
+  const [, picked, path] = /^(?:\/look-(\w+))?(\/weir\/v1\/.*)$/.exec(url.pathname) ?? [];
+  if (!path) return next();
+  const state = picked === "viewer" ? "member" : picked;
+  url.pathname = path;
+  if (path === "/weir/v1/auth/methods") return json(res, { password: true, ward: { issuer: url.origin, client_id: "look" } });
+  if (state === "denied") return json(res, { title: "no role in weir's app at ward" }, 403);
+  if (path === "/weir/v1/me") return json(res, me(state ?? ""));
+  if (state === "slow" || (state === "partial" && path.endsWith("/quota"))) return;
+  if (state === "error" || (state === "partial" && url.searchParams.get("by") === "route" && url.searchParams.get("split") === "day")) return json(res, { title: "the database did not answer" }, 500);
+  if (state === "member" && path.startsWith("/weir/v1/admin/")) return json(res, { title: "an admin key is needed" }, 403);
+  const found = answer(req.method ?? "GET", url);
+  if (found === undefined) return json(res, { title: "not found" }, 404);
+  json(res, state === "empty" ? empty(path, found as object) : found);
+};
+
 export function mock(): Plugin {
   const handle: Connect.NextHandleFunction = (req, res, next) => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
-    const json = (v: unknown, status = 200) => {
-      res.statusCode = status;
-      res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify(v));
-    };
     // The API's requests carry no cookies: the state goes in their address.
     const picked = /(?:^|; )look=(\w+)/.exec(req.headers.cookie ?? "")?.[1];
-    if (url.pathname === "/oauth2/apps") return json(wardApps(url));
+    if (url.pathname === "/oauth2/apps") return json(res, wardApps(url));
     if (url.pathname.startsWith(`/oauth2/apps/${shop}/icon/`)) return void res.writeHead(200, { "Content-Type": "image/svg+xml" }).end(wardIcon);
     if (url.pathname.startsWith("/oauth2/apps/")) return void res.writeHead(404).end();
-    if (url.pathname === "/config.json") return json({ server: picked ? `/look-${picked}/` : "/" });
-    if (url.pathname === "/v1/me/organizations") return json({ organizations: [{ organization: { organizationId: "org-lakeside", name: "Lakeside Research Library" } }] });
-    const [, state, path] = /^(?:\/look-(\w+))?(\/weir\/v1\/.*)$/.exec(url.pathname) ?? [];
-    if (!path) return next();
-    url.pathname = path;
-    if (path === "/weir/v1/auth/methods") return json({ password: true, ward: { issuer: url.origin, client_id: "look" } });
-    if (state === "denied") return json({ title: "no role in weir's app at ward" }, 403);
-    if (path === "/weir/v1/me") return json(me(state ?? ""));
-    if (state === "slow" || (state === "partial" && path.endsWith("/quota"))) return;
-    if (state === "error" || (state === "partial" && url.searchParams.get("by") === "route" && url.searchParams.get("split") === "day")) return json({ title: "the database did not answer" }, 500);
-    if (state === "member" && path.startsWith("/weir/v1/admin/")) return json({ title: "an admin key is needed" }, 403);
-    const found = answer(req.method ?? "GET", url);
-    if (found === undefined) return json({ title: "not found" }, 404);
-    json(state === "empty" ? empty(path, found as object) : found);
+    if (url.pathname === "/config.json") return json(res, { server: picked ? `/look-${picked}/` : "/" });
+    if (url.pathname === "/v1/me/organizations") return json(res, { organizations: [{ organization: { organizationId: "org-lakeside", name: "Lakeside Research Library" } }] });
+    api(req, res, next);
   };
   return {
     name: "weir-mock",

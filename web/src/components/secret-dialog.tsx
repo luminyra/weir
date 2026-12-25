@@ -6,7 +6,9 @@ import { TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useSession } from "@/context/session";
+import { gateway } from "@/lib/api";
+
+const example = "https://weir.example.com";
 
 type Client = "claude" | "openai" | "curl";
 
@@ -27,12 +29,11 @@ function snippet(client: Client, base: string, key: string): string {
 // at it.
 export function SecretDialog({ value, onClose }: { value: string | null; onClose: () => void }) {
   const { t } = useTranslation();
-  const { config } = useSession();
   const [client, setClient] = useState<Client>("claude");
-  // weir serves the model APIs where it serves the admin API: the
-  // console's own address when one host serves both, with any path the
-  // server is under, such as https://example.com/gw.
-  const base = config.server.replace(/\/+$/, "");
+  // With any path that weir is under, such as https://example.com/gw. Where
+  // its address is not known, an example stands for it.
+  const at = gateway()?.replace(/\/+$/, "");
+  const base = at ?? example;
   const key = value ?? "";
   return (
     <Dialog open={value !== null} onOpenChange={(open) => !open && onClose()}>
@@ -71,6 +72,7 @@ export function SecretDialog({ value, onClose }: { value: string | null; onClose
               <CopyButton value={snippet(client, base, key)} />
             </div>
           </div>
+          {!at && <p className="text-xs text-pretty text-muted-foreground">{t("secret.address", { example })}</p>}
         </div>
         <DialogFooter>
           <Button onClick={onClose}>{t("secret.saved")}</Button>
