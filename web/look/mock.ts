@@ -17,10 +17,17 @@ const members: Member[] = [
   { id: "m-ines", name: "Inês Carvalho", role: "member", disabled: true, email: "ines@example.com", created_at: at(90) },
   { id: "m-aki", name: "秋山 結衣", role: "member", disabled: false, created_at: at(40) },
 ];
+// ward's word on its apps: the first has an icon, and that of the second
+// cannot be had.
+const shop = "01a2a202-8d43-7a49-bd6d-8588e016ad4d";
+const notes = "01a2a202-8d51-76f5-a2d8-edf9261bb394";
+const wardApps = (url: URL) => ({ apps: [{ app_id: shop, name: "山隅书店" }, { app_id: notes, name: "Fieldnotes" }].filter((a) => url.searchParams.getAll("app_id").includes(a.app_id)).map((a) => ({ ...a, icon_url: `${url.origin}/oauth2/apps/${a.app_id}/icon/look/128.png` })) });
+const wardIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#0f766e"/><path d="M12 20l18 5v24l-18-5zM52 20l-18 5v24l18-5z" fill="#fff"/></svg>';
+
 const apps: Application[] = [
   { id: "00000000-0000-0000-0000-000000000001", name: "default", disabled: false, allowed: ["*"], allowed_providers: ["*"], created_at: at(200) },
-  { id: "app-reader", name: "Reading room", disabled: false, allowed: ["sonnet", "gpt-mini"], allowed_providers: ["p-anthropic", "p-openai"], max_concurrency: 20, safety_policy: "pol-1", durable_usage: true, created_at: at(150) },
-  { id: "app-search", name: "catalogue-search", disabled: false, allowed: ["embeddings", "rerank"], allowed_providers: ["*"], created_at: at(80) },
+  { id: "app-reader", name: "Reading room", disabled: false, allowed: ["sonnet", "gpt-mini"], allowed_providers: ["p-anthropic", "p-openai"], max_concurrency: 20, safety_policy: "pol-1", durable_usage: true, ward_app_id: shop, created_at: at(150) },
+  { id: "app-search", name: "catalogue-search", disabled: false, allowed: ["embeddings", "rerank"], allowed_providers: ["*"], ward_app_id: notes, created_at: at(80) },
   { id: "app-night", name: "night-batch-translation", disabled: true, allowed: ["*"], allowed_providers: ["*"], created_at: at(30) },
 ];
 const projects: Project[] = [
@@ -195,6 +202,9 @@ export function mock(): Plugin {
     };
     // The API's requests carry no cookies: the state goes in their address.
     const picked = /(?:^|; )look=(\w+)/.exec(req.headers.cookie ?? "")?.[1];
+    if (url.pathname === "/oauth2/apps") return json(wardApps(url));
+    if (url.pathname.startsWith(`/oauth2/apps/${shop}/icon/`)) return void res.writeHead(200, { "Content-Type": "image/svg+xml" }).end(wardIcon);
+    if (url.pathname.startsWith("/oauth2/apps/")) return void res.writeHead(404).end();
     if (url.pathname === "/config.json") return json({ server: picked ? `/look-${picked}/` : "/" });
     if (url.pathname === "/v1/me/organizations") return json({ organizations: [{ organization: { organizationId: "org-lakeside", name: "Lakeside Research Library" } }] });
     const [, state, path] = /^(?:\/look-(\w+))?(\/weir\/v1\/.*)$/.exec(url.pathname) ?? [];

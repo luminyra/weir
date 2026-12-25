@@ -1,3 +1,4 @@
+import { AppMark } from "@luminyra/console/app-mark";
 import { EntityIcon } from "@luminyra/console/entity-icon";
 import { Facts } from "@luminyra/console/facts";
 import { FlowGraph, FlowKey, type FlowLink, type FlowNode, type FlowTone } from "@luminyra/console/flow-graph";
@@ -9,10 +10,10 @@ import { ArrowRight, Ellipsis, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { AppMark } from "@/components/app-mark";
 import { ProviderIcon } from "@/components/provider-icon";
 import { color } from "@luminyra/console/lib/chart-colors";
 import { RouteMark } from "@/components/route-mark";
+import { useAppMark } from "@/lib/app-mark";
 import { type Flow, type FlowLink as Band, type FlowNode as Place, failing, failingShare, other } from "@/lib/flow";
 import { count, percent } from "@/lib/format";
 
@@ -96,9 +97,10 @@ export function FlowView({ flow, slot, range }: { flow: Flow; slot: Map<string, 
 }
 
 function PlaceIcon({ place: n, slot }: { place: Place; slot: Map<string, number> }) {
+  const { mark } = useAppMark();
   if (n.key === other) return <EntityIcon kind="route" mark={<Ellipsis />} />;
   if (n.state === "unserved") return <EntityIcon kind="provider" mark={<TriangleAlert className="text-destructive" />} />;
-  if (n.column === 0) return n.key ? <AppMark app={{ id: n.key, name: n.label }} size="sm" className="rounded-md" /> : <EntityIcon kind="application" />;
+  if (n.column === 0) return n.key ? <AppMark {...mark({ id: n.key, name: n.label })} size="sm" beside className="rounded-md" /> : <EntityIcon kind="application" />;
   if (n.column === 1) return <RouteMark name={n.key} />;
   return <ProviderIcon provider={n.key} color={color(slot.get(n.key) ?? -1)} />;
 }
