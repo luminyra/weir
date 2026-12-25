@@ -13,6 +13,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/luminyra/toll"
 	weir "github.com/luminyra/weir/sdk"
@@ -60,17 +61,17 @@ func file(t *testing.T, name string) string {
 func TestNew(t *testing.T) {
 	for name, cfg := range map[string]weir.ClientConfig{
 		"no URL":           {Tokens: token("a")},
-		"unreadable":       {URL: "https://a b", Tokens: token("a")},
+		"unreadable":       {URL: "https://alice:secret@weir.test:port", Tokens: token("a")},
 		"no host":          {URL: "models.example.com", Tokens: token("a")},
 		"another scheme":   {URL: "ftp://weir.test", Tokens: token("a")},
 		"a query":          {URL: "https://weir.test?a=b", Tokens: token("a")},
-		"a user":           {URL: "https://u:p@weir.test", Tokens: token("a")},
+		"a user":           {URL: "https://alice:secret@weir.test", Tokens: token("a")},
 		"in the clear":     {URL: "http://weir.test", Tokens: token("a")},
 		"no tokens":        {URL: "https://weir.test"},
 		"negative timeout": {URL: "https://weir.test", Tokens: token("a"), Timeout: -1},
 	} {
-		if _, err := weir.New(cfg); err == nil {
-			t.Errorf("%s: no error", name)
+		if _, err := weir.New(cfg); err == nil || strings.Contains(err.Error(), "alice") || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 	if _, err := weir.New(weir.ClientConfig{URL: "http://weir.internal:8080", Insecure: true, Tokens: token("a")}); err != nil {
@@ -100,12 +101,8 @@ func TestCosts(t *testing.T) {
 	if got.Requests[0] != want {
 		t.Errorf("%+v, want %+v", got.Requests[0], want)
 	}
-	if n, err := got.Withheld(); n != 19 || err != nil || got.Truncated() {
-		t.Errorf("withheld %s, %v", n, err)
-	}
-	got.RequestCount = 101
-	if n, err := got.Withheld(); n != 19 || !errors.Is(err, weir.ErrTruncated) {
-		t.Errorf("withheld %s of a long trace, %v", n, err)
+	if got.Withheld != 19 || got.Requests[1].ErrorKind != weir.Withheld || got.Truncated() {
+		t.Errorf("withheld %s", got.Withheld)
 	}
 }
 
@@ -113,7 +110,7 @@ func TestCosts(t *testing.T) {
 // 0 or a trace without requests.
 func TestAnswers(t *testing.T) {
 	costs := func(status string, settled bool, total, one string) string {
-		return fmt.Sprintf(`{"trace_id":%q,"status":%q,"settled":%t,"cost":%q,"request_count":1,"requests":[{"id":"r","cost_status":%q,"cost":%q}]}`, users, status, settled, total, status, one)
+		return fmt.Sprintf(`{"trace_id":%q,"status":%q,"settled":%t,"cost":%q,"withheld_cost":"0","request_count":1,"requests":[{"id":"r","cost_status":%q,"cost":%q}]}`, users, status, settled, total, status, one)
 	}
 	for name, test := range map[string]struct {
 		status int
@@ -128,7 +125,9 @@ func TestAnswers(t *testing.T) {
 		"no route at a gateway":      {404, `{"title":"Not Found","status":404,"detail":"no route matches the request","code":"NOT_FOUND"}`, weir.ErrUnexpected, 1},
 		"an older weir":              {404, "404 page not found\n", weir.ErrUnexpected, 1},
 		"another service":            {404, `{"code":"NOT_FOUND","details":[{"reason":"TILL_NOT_FOUND"}]}`, weir.ErrUnexpected, 1},
-		"bad request":                {400, `{}`, weir.ErrInvalid, 1},
+		"bad request":                {400, `{"code":"INVALID_ARGUMENT","detail":"name the application in the application parameter"}`, weir.ErrUnexpected, 1},
+		"nginx's own":                {499, "", weir.ErrUnexpected, 1},
+		"broken":                     {500, "", weir.ErrUnavailable, 3},
 		"token refused":              {401, `{}`, weir.ErrUnauthenticated, 1},
 		"no role":                    {403, `{"code":"PERMISSION_DENIED","detail":"this token may not read the usage of an application"}`, weir.ErrForbidden, 1},
 		"redirect":                   {302, "", weir.ErrUnexpected, 1},
@@ -138,7 +137,7 @@ func TestAnswers(t *testing.T) {
 		"a page":                     {200, "<html>", weir.ErrUnexpected, 1},
 		"nothing":                    {200, "", weir.ErrUnexpected, 1},
 		"empty":                      {200, "{}", weir.ErrUnexpected, 1},
-		"too long":                   {200, strings.Repeat(" ", 4<<20+1), weir.ErrUnexpected, 1},
+		"too long":                   {200, costs("exact", true, "0", "0") + strings.Repeat(" ", 4<<20), weir.ErrUnexpected, 1},
 		"another trace":              {200, strings.Replace(costs("exact", true, "0", "0"), users, "0af7651916cd43dd8448eb211c80319c", 1), weir.ErrUnexpected, 1},
 		"a new status":               {200, costs("disputed", false, "0", "0"), weir.ErrUnexpected, 1},
 		"settled while pending":      {200, costs("pending", true, "0", "0"), weir.ErrUnexpected, 1},
@@ -149,6 +148,14 @@ func TestAnswers(t *testing.T) {
 		"negative":                   {200, costs("exact", true, "-1", "0"), weir.ErrUnexpected, 1},
 		"finer than a nano-dollar":   {200, costs("exact", true, "0.0000000001", "0"), weir.ErrUnexpected, 1},
 		"more than fits":             {200, costs("exact", true, "10000000000", "0"), weir.ErrUnexpected, 1},
+		"a request under the total":  {200, costs("exact", true, "2", "1"), weir.ErrUnexpected, 1},
+		"a surer request":            {200, strings.Replace(costs("estimated", true, "0", "0"), `"cost_status":"estimated"`, `"cost_status":"exact"`, 1), weir.ErrUnexpected, 1},
+		"a less sure request":        {200, strings.Replace(costs("exact", true, "0", "0"), `"cost_status":"exact"`, `"cost_status":"pending"`, 1), weir.ErrUnexpected, 1},
+		"not said to be withheld":    {200, strings.Replace(costs("exact", true, "7", "7"), `"withheld_cost":"0",`, "", 1), weir.ErrUnexpected, 1},
+		"negative withheld":          {200, strings.Replace(costs("exact", true, "7", "7"), `"withheld_cost":"0"`, `"withheld_cost":"-1"`, 1), weir.ErrUnexpected, 1},
+		"more withheld than cost":    {200, strings.Replace(costs("exact", true, "7", "7"), `"withheld_cost":"0"`, `"withheld_cost":"8"`, 1), weir.ErrUnexpected, 1},
+		"withheld by no request":     {200, strings.Replace(costs("exact", true, "7", "7"), `"withheld_cost":"0"`, `"withheld_cost":"7"`, 1), weir.ErrUnexpected, 1},
+		"a withheld one not counted": {200, strings.Replace(costs("exact", true, "7", "7"), `"id":"r"`, `"id":"r","error_kind":"usage_unavailable"`, 1), weir.ErrUnexpected, 1},
 		"a request over the total":   {200, costs("exact", true, "1", "2"), weir.ErrUnexpected, 1},
 		"no requests":                {200, `{"trace_id":"` + users + `","status":"exact","settled":true,"cost":"0","request_count":0,"requests":[]}`, weir.ErrUnexpected, 1},
 		"more requests than counted": {200, strings.Replace(costs("exact", true, "0", "0"), `"request_count":1`, `"request_count":0`, 1), weir.ErrUnexpected, 1},
@@ -166,6 +173,46 @@ func TestAnswers(t *testing.T) {
 				t.Errorf("%s: %v does not say why", name, err)
 			}
 		})
+	}
+}
+
+// Of a long trace the totals are of more than is listed, but of no less.
+func TestTruncated(t *testing.T) {
+	long := func(status, cost, withheld, listed string) string {
+		return fmt.Sprintf(`{"trace_id":%q,"status":%q,"settled":%t,"cost":%q,"withheld_cost":%q,"request_count":101,"requests":[{"id":"r","cost_status":%q,"cost":"1","error_kind":"usage_unavailable"}]}`,
+			users, status, weir.Status(status).Settled(), cost, withheld, listed)
+	}
+	for name, test := range map[string]struct {
+		body string
+		ok   bool
+	}{
+		"more":            {long("unknown", "9", "3", "exact"), true},
+		"less":            {long("exact", "0.5", "0.5", "exact"), false},
+		"less withheld":   {long("exact", "9", "0.5", "exact"), false},
+		"surer than some": {long("exact", "9", "3", "estimated"), false},
+	} {
+		got, err := client(t, says(new(atomic.Int32), 200, test.body)).Costs(t.Context(), users)
+		if test.ok != (err == nil) || !test.ok && !errors.Is(err, weir.ErrUnexpected) || test.ok && (!got.Truncated() || got.Withheld != 3*toll.Dollar) {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+}
+
+// An answer may be as long as the limit, and what an error quotes is short.
+func TestLongAnswers(t *testing.T) {
+	body := file(t, "costs.json")
+	body += strings.Repeat(" ", 4<<20-len(body))
+	if _, err := client(t, says(new(atomic.Int32), 200, body)).Costs(t.Context(), users); err != nil {
+		t.Error(err)
+	}
+	if _, err := client(t, says(new(atomic.Int32), 200, body+" ")).Costs(t.Context(), users); !errors.Is(err, weir.ErrUnexpected) || !strings.Contains(err.Error(), "bytes") {
+		t.Errorf("one byte more: %v", err)
+	}
+	long := strings.Repeat("é", 5000)
+	_, err := client(t, says(new(atomic.Int32), 403, `{"code":"`+long+`","detail":"`+long+`x","details":[{"reason":"`+long+`"}]}`)).Costs(t.Context(), users)
+	e, ok := errors.AsType[*weir.Error](err)
+	if !ok || len(err.Error()) > 1200 || len(e.Code) > 1030 || len(e.Reason) > 1030 || !utf8.ValidString(err.Error()) || !strings.HasSuffix(e.Message, "é…") {
+		t.Errorf("%d bytes: %v", len(err.Error()), err)
 	}
 }
 

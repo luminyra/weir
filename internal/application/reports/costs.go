@@ -25,6 +25,9 @@ type Costs struct {
 	Status  usage.CostStatus `json:"status"`
 	Settled bool             `json:"settled"`
 	Cost    toll.Amount      `json:"cost"`
+	// WithheldCost is the part of Cost of requests whose answers weir did
+	// not let end, since it could not store their usage in time.
+	WithheldCost toll.Amount `json:"withheld_cost"`
 	// CostMayBeLow says that an estimate in Cost has a part nobody saw,
 	// such as reasoning: left out, or guessed, too low or too high.
 	CostMayBeLow bool `json:"cost_may_be_low"`
@@ -77,7 +80,7 @@ func (s *Service) Costs(ctx context.Context, application uuid.UUID, traceID stri
 	if t.Requests == 0 {
 		return Costs{}, domain.ErrNotFound
 	}
-	out := Costs{TraceID: traceID, Status: t.Status, Settled: t.Status.Settled(), Cost: t.Cost, CostMayBeLow: t.CostMayBeLow,
+	out := Costs{TraceID: traceID, Status: t.Status, Settled: t.Status.Settled(), Cost: t.Cost, WithheldCost: t.Withheld, CostMayBeLow: t.CostMayBeLow,
 		RequestCount: t.Requests, Requests: make([]RequestCost, len(t.First))}
 	for i, r := range t.First {
 		out.Requests[i] = RequestCost{ID: r.ID, CreatedAt: r.CreatedAt, RequestID: r.RequestID, Route: r.Route,

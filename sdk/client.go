@@ -20,9 +20,9 @@ var (
 	// ErrNoRecord is a trace that weir has no request of, yet or at all. A
 	// request that has just been made may still show up.
 	ErrNoRecord = errors.New("weir: no request of the trace is recorded")
-	// ErrInvalid is a question that weir can never answer, such as for an ID
-	// that is no trace ID.
-	ErrInvalid = errors.New("weir: invalid request")
+	// ErrInvalid is a question that was not asked, since the ID is no trace
+	// ID. It never becomes one.
+	ErrInvalid = errors.New("weir: invalid trace ID")
 	// ErrToken is a token that the TokenSource did not have.
 	ErrToken = errors.New("weir: no access token")
 	// ErrUnauthenticated is a token that weir does not accept.
@@ -34,7 +34,8 @@ var (
 	// again later.
 	ErrUnavailable = errors.New("weir: unavailable")
 	// ErrUnexpected is an answer that weir does not give, as when the URL is
-	// that of something else, or of a weir without this API.
+	// that of something else, or of a weir without this API, or when weir
+	// takes the question for a wrong one, as from a machine that is an admin.
 	ErrUnexpected = errors.New("weir: unexpected answer")
 )
 
@@ -44,7 +45,7 @@ type Error struct {
 	// Status is the HTTP status.
 	Status int
 	// Code, Reason and Message are weir's, such as PERMISSION_DENIED, and
-	// empty when the answer was not in weir's form.
+	// empty when the answer was not in weir's form. Each is cut to 1 KiB.
 	Code, Reason, Message string
 
 	kind  error
@@ -111,7 +112,8 @@ func New(cfg ClientConfig) (*Client, error) {
 	u, err := url.Parse(cfg.URL)
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("weir: URL: %w", err)
+		// The error quotes the URL, which may have a password.
+		return nil, errors.New("weir: URL cannot be read")
 	case u.Host == "" || u.Scheme != "https" && u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.Fragment != "":
 		return nil, errors.New("weir: URL must be like https://models.example.com")
 	case u.Scheme == "http" && !cfg.Insecure:
@@ -132,10 +134,15 @@ func New(cfg ClientConfig) (*Client, error) {
 	return c, nil
 }
 
-// Check returns nil when weir tells the app its costs. Call it at startup:
+// Check returns nil when weir answers the app's questions for costs. Call it at startup:
 // ErrForbidden, ErrUnauthenticated and ErrUnexpected mean that nobody can be
 // charged until the deployment is put right, while ErrUnavailable and
 // ErrToken may pass.
+//
+// It asks for a trace that nobody used, so it cannot tell whether the calls
+// are found: not when their weir key is of another application than the one
+// linked to the token's ward app, nor when the application lacks
+// durable_usage. For that, make a call and read its costs.
 func (c *Client) Check(ctx context.Context) error {
 	_, err := c.Costs(ctx, random(16))
 	if errors.Is(err, ErrNoRecord) {
@@ -150,7 +157,7 @@ func (c *Client) Check(ctx context.Context) error {
 // found out. A weir that is unavailable is asked three times.
 func (c *Client) Costs(ctx context.Context, traceID string) (Costs, error) {
 	if !validTrace(traceID) {
-		return Costs{}, fmt.Errorf("%w: %q is no trace ID, 32 lowercase hex digits", ErrInvalid, traceID)
+		return Costs{}, fmt.Errorf("%w: %q is not 32 lowercase hex digits", ErrInvalid, traceID)
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
@@ -195,7 +202,7 @@ func (c *Client) ask(ctx context.Context, traceID, token string) (Costs, error) 
 	defer cancel()
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/weir/v1/app/costs/"+traceID, nil)
 	if err != nil {
-		return Costs{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+		return Costs{}, fmt.Errorf("%w: %w", ErrUnexpected, err)
 	}
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("Accept", "application/json")
@@ -217,6 +224,15 @@ func (c *Client) ask(ctx context.Context, traceID, token string) (Costs, error) 
 	return decodeCosts(body, traceID)
 }
 
+// cut keeps a log line, or a store's, from taking whatever answers for weir.
+func cut(s string) string {
+	const most = 1 << 10
+	if len(s) <= most {
+		return s
+	}
+	return strings.ToValidUTF8(s[:most], "") + "…"
+}
+
 // noRecord is weir's reason for a trace without requests. A 404 without it
 // comes from something else, and says nothing of the trace.
 const noRecord = "WEIR_TRACE_NOT_FOUND"
@@ -232,10 +248,10 @@ func refusal(resp *http.Response, body []byte) error {
 		} `json:"details"`
 	}
 	if json.Unmarshal(body, &problem) == nil {
-		e.Code, e.Message = problem.Code, problem.Detail
+		e.Code, e.Message = cut(problem.Code), cut(problem.Detail)
 		for _, d := range problem.Details {
 			if d.Reason != "" {
-				e.Reason = d.Reason
+				e.Reason = cut(d.Reason)
 			}
 		}
 	}
@@ -245,8 +261,6 @@ func refusal(resp *http.Response, body []byte) error {
 	switch s := resp.StatusCode; {
 	case s == http.StatusNotFound && e.Reason == noRecord:
 		e.kind = ErrNoRecord
-	case s == http.StatusBadRequest:
-		e.kind = ErrInvalid
 	case s == http.StatusUnauthorized:
 		e.kind = ErrUnauthenticated
 	case s == http.StatusForbidden:

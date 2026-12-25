@@ -32,6 +32,7 @@ type Trace struct {
 	sent string
 
 	mu       sync.Mutex
+	answered bool
 	recorded string // when weir's word differs from sent
 }
 
@@ -55,6 +56,16 @@ func (t *Trace) ID() string {
 // that right, since a call whose answer never arrives can then not be found.
 func (t *Trace) Sent() string { return t.sent }
 
+// Answered reports whether weir answered a call of t, with whatever status.
+// When it did and there is still ErrNoRecord two minutes later, the call is
+// free by mistake: its weir key is of another application than the token of
+// the Client, or refused, or the application lacks durable_usage.
+func (t *Trace) Answered() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.answered
+}
+
 type traceKey struct{}
 
 // WithTrace returns a context whose requests through a Transport are those
@@ -66,8 +77,11 @@ func WithTrace(ctx context.Context, t *Trace) context.Context {
 // Transport sends requests to weir with the Trace of their context, as a
 // traceparent of their own. The traceparent, tracestate and baggage that a
 // request already has are left out, so that those of a user never reach weir,
-// also when their headers were copied. A request without a Trace fails with
-// ErrNoTrace.
+// also when their headers were copied. So are the headers for the connection
+// alone, Connection, Proxy-Connection, Keep-Alive, Te, Trailer,
+// Transfer-Encoding and Upgrade, and trailers: a Connection header that names
+// traceparent has the next proxy delete it. A request without a Trace fails
+// with ErrNoTrace.
 //
 // It has to be the last to touch the headers: a transport that adds tracing
 // of its own, such as OpenTelemetry's, goes around it and not into Base.
@@ -92,10 +106,12 @@ func (t *Transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	for name := range out.Header {
 		// A key set past http.Header's methods may be of any case.
 		switch textproto.CanonicalMIMEHeaderKey(name) {
-		case "Traceparent", "Tracestate", "Baggage":
+		case "Traceparent", "Tracestate", "Baggage",
+			"Connection", "Proxy-Connection", "Keep-Alive", "Te", "Trailer", "Transfer-Encoding", "Upgrade":
 			delete(out.Header, name)
 		}
 	}
+	out.Trailer = nil
 	out.Header.Set("Traceparent", "00-"+trace.sent+"-"+random(8)+"-01")
 	base := t.Base
 	if base == nil {
@@ -103,7 +119,7 @@ func (t *Transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	resp, err := base.RoundTrip(out)
 	if resp != nil {
-		trace.answered(resp.Header.Get(TraceHeader))
+		trace.heard(resp.Header.Get(TraceHeader))
 	}
 	return resp, err
 }
@@ -120,15 +136,16 @@ func (t *Trace) usable() error {
 	return nil
 }
 
-// answered takes note of the trace that an answer names, if it does: one
+// heard takes note of the trace that an answer names, if it does: one
 // that is not weir's, such as a proxy's 502, names none.
-func (t *Trace) answered(id string) {
-	if id == t.sent || !validTrace(id) {
+func (t *Trace) heard(id string) {
+	if !validTrace(id) {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.recorded == "" {
+	t.answered = true
+	if id != t.sent && t.recorded == "" {
 		t.recorded = id
 	}
 }

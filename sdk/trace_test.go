@@ -45,9 +45,26 @@ func TestTransportLeavesOutTheUsersTrace(t *testing.T) {
 	r.Header["traceparent"] = []string{"00-" + users + "-00f067aa0ba902b7-01"}
 	r.Header["TRACESTATE"] = []string{"a=b"}
 	r.Header.Set("Baggage", "user=1")
+	// They would have a proxy take the app's own away, or are for this
+	// connection alone.
+	r.Header.Set("Connection", "keep-alive, traceparent")
+	r.Header["connection"] = []string{"Traceparent"}
+	for _, name := range []string{"Proxy-Connection", "Keep-Alive", "TE", "Trailer", "Transfer-Encoding", "Upgrade"} {
+		r.Header.Set(name, "traceparent")
+	}
+	r.Trailer = http.Header{"Traceparent": {"00-" + users + "-00f067aa0ba902b7-01"}}
 	r.Header.Set("X-Api-Key", "k")
 	before := r.Header.Clone()
-	transport := &weir.Transport{Base: answer(&got, "")}
+	base := answer(&got, "")
+	transport := &weir.Transport{Base: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if len(r.Trailer) != 0 {
+			t.Errorf("trailers %v", r.Trailer)
+		}
+		return base(r)
+	})}
+	if trace.Answered() {
+		t.Error("answered before the call")
+	}
 	for range 2 { // an SDK tries again with the same request
 		if _, err := transport.RoundTrip(r); err != nil {
 			t.Fatal(err)
@@ -65,7 +82,7 @@ func TestTransportLeavesOutTheUsersTrace(t *testing.T) {
 	if len(r.Header) != len(before) || r.Header.Get("Traceparent") != before.Get("Traceparent") {
 		t.Errorf("the caller's request was changed to %v", r.Header)
 	}
-	if trace.ID() != trace.Sent() || trace.Sent() == users || trace.Sent() == weir.NewTrace().Sent() {
+	if !trace.Answered() || trace.ID() != trace.Sent() || trace.Sent() == users || trace.Sent() == weir.NewTrace().Sent() {
 		t.Errorf("ID %s, sent %s", trace.ID(), trace.Sent())
 	}
 }
@@ -108,6 +125,9 @@ func TestTransportFollowsWeirsWord(t *testing.T) {
 		if _, err := transport.RoundTrip(request(weir.WithTrace(t.Context(), trace), nil)); err != nil {
 			t.Fatal(err)
 		}
+		if trace.Answered() != (test.id != "") {
+			t.Errorf("%s: answered: %t", name, trace.Answered())
+		}
 		want := test.id
 		if want == "" {
 			want = trace.Sent()
@@ -119,6 +139,25 @@ func TestTransportFollowsWeirsWord(t *testing.T) {
 		if changed := trace.ID() != trace.Sent(); errors.Is(err, weir.ErrTraceChanged) != changed {
 			t.Errorf("%s: the next call: %v", name, err)
 		}
+	}
+}
+
+// Calls under way at once may each come back under another ID. The first is
+// kept, so that ID does not change once it has been read.
+func TestTransportKeepsTheFirstWord(t *testing.T) {
+	trace := weir.NewTrace()
+	ctx := weir.WithTrace(t.Context(), trace)
+	first, second := strings.Repeat("1", 32), strings.Repeat("2", 32)
+	outer := &weir.Transport{Base: roundTrip(func(r *http.Request) (*http.Response, error) {
+		var got []http.Header
+		// Another call begins and ends while this one is under way.
+		if _, err := (&weir.Transport{Base: answer(&got, first)}).RoundTrip(request(ctx, nil)); err != nil {
+			t.Error(err)
+		}
+		return answer(&got, second)(r)
+	})}
+	if _, err := outer.RoundTrip(request(ctx, nil)); err != nil || trace.ID() != first {
+		t.Errorf("ID %s, %v", trace.ID(), err)
 	}
 }
 
