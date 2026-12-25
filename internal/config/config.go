@@ -623,6 +623,10 @@ type Ward struct {
 	// MemberRoles, when set, are the roles a user needs to be let in at
 	// all; empty lets every user of Apps in as a member.
 	MemberRoles []string `toml:"member_roles" env:"MEMBER_ROLES" usage:"ward app roles that let a user in; empty lets every user in"`
+	// AdminOnlyApps are those of Apps from which only a user with one of
+	// AdminRoles is let in, whatever MemberRoles and UsageRoles say, such as
+	// an app that several services share for their operators.
+	AdminOnlyApps []string `toml:"admin_only_apps" env:"ADMIN_ONLY_APPS" usage:"those of apps that let in nobody without one of admin_roles"`
 	// UsageRoles are the roles that read the usage and the cost of the
 	// requests of the application linked to the token's app, and nothing
 	// else.
@@ -683,7 +687,7 @@ type WardEvents struct {
 // Validate checks the settings.
 func (w Ward) Validate() error {
 	if !w.Enabled() {
-		if len(w.Apps) > 0 || w.ConsoleApp != "" || w.JWKSURL != "" || w.Address != "" || w.Webhook.Configured() || w.Events.URL != "" {
+		if len(w.Apps) > 0 || len(w.AdminOnlyApps) > 0 || w.ConsoleApp != "" || w.JWKSURL != "" || w.Address != "" || w.Webhook.Configured() || w.Events.URL != "" {
 			return errors.New("ward: issuer is required with the other ward settings")
 		}
 		return nil
@@ -706,6 +710,11 @@ func (w Ward) Validate() error {
 	}
 	if w.ConsoleApp != "" && !slices.Contains(w.Apps, w.ConsoleApp) {
 		errs = append(errs, errors.New("ward.console_app: must be one of ward.apps"))
+	}
+	for _, app := range w.AdminOnlyApps {
+		if !slices.Contains(w.Apps, app) {
+			errs = append(errs, fmt.Errorf("ward.admin_only_apps: %q must be one of ward.apps", app))
+		}
 	}
 	if len(w.AdminRoles) == 0 {
 		errs = append(errs, errors.New("ward.admin_roles: name the roles of weir's admins"))

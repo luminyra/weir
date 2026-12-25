@@ -307,6 +307,10 @@ func TestWard(t *testing.T) {
 	if err := two.Validate(); err != nil || two.SignInApp() != "console" {
 		t.Errorf("console app: %q, %v", two.SignInApp(), err)
 	}
+	two.AdminOnlyApps = []string{"console"}
+	if err := two.Validate(); err != nil {
+		t.Errorf("admin-only app: %v", err)
+	}
 	local := ok
 	local.Issuer = "http://127.0.0.1:8080"
 	local.Address, local.SecretKeys = "127.0.0.1:9090", map[string]string{"tools": "sk_x"}
@@ -339,6 +343,9 @@ func TestWard(t *testing.T) {
 	if err := (Ward{JWKSURL: "https://ward.internal/keys", Webhook: WardWebhook{Path: "/hooks/ward"}}).Validate(); err == nil {
 		t.Error("jwks_url without issuer accepted")
 	}
+	if err := (Ward{AdminOnlyApps: []string{"tools"}, Webhook: WardWebhook{Path: "/hooks/ward"}}).Validate(); err == nil {
+		t.Error("admin_only_apps without issuer accepted")
+	}
 	if err := (Ward{Webhook: WardWebhook{Path: "/hooks/ward"}}).Validate(); err != nil {
 		t.Errorf("standalone: %v", err)
 	}
@@ -350,6 +357,7 @@ func TestWard(t *testing.T) {
 		"jwks_url scheme": func(w *Ward) { w.JWKSURL = "ftp://ward.internal/keys" },
 		"jwks_url host":   func(w *Ward) { w.JWKSURL = "https:///keys" },
 		"console app":     func(w *Ward) { w.ConsoleApp = "other" },
+		"admin-only app":  func(w *Ward) { w.AdminOnlyApps = []string{"tools", "other"} },
 		"no admin roles":  func(w *Ward) { w.AdminRoles = nil },
 		"negative leeway": func(w *Ward) { w.Leeway = -1 },
 		"address alone":   func(w *Ward) { w.Address = "ward:9090" },

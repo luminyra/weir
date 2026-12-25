@@ -23,7 +23,7 @@ An instance opens up to nine more database connections (`usage.durable_connectio
 - `cost_status` of a request, `exact`, `estimated` or `unknown`, in the usage log, the CLI and the console, and `estimated_cost` and `unknown_requests` in usage summaries.
 - The ward role `weir.usage.read` (`ward.usage_roles`) reads the usage of its own application, and the cost of its requests by trace ID, from `/weir/v1/app/usage` and `/weir/v1/app/costs/{trace_id}`, and nothing else.
 - `credential.out_of_credit` alerts, at most once a day for each credential and model, when a vendor answers 402: the account has no credit left, or no billing for the model. `weir_cooldowns_total` and `weir_targets_cooling` have the reason `out_of_credit`, the usage log and the routing history name it, and `WeirOutOfCredit` in the Prometheus rules fires on it.
-
+- `ward.admin_only_apps` names those of `ward.apps` that let in only users with one of `ward.admin_roles`, such as one app that the operators of several services share. Anybody else from it gets the 403 that `ward.member_roles` gives, and no member is made. It is empty by default, which changes nothing. See [An app shared by several services](README.md#an-app-shared-by-several-services).
 - `/weir/v1/admin/audit` takes `actor` (a member's ID or name), `action`, `resource`, `from` and `to`; without them it lists the whole log as before. `weir admin audit -query 'actor=alice&action=delete'` passes them on.
 
 ### Changed

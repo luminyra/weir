@@ -197,4 +197,39 @@ func TestWardMembers(t *testing.T) {
 	// Members ward does not let in.
 	id.MemberRoles = []string{"weir.user"}
 	h.must(403, h.call("guest.t.k", "GET", "/weir/v1/me", ""))
+	id.MemberRoles = nil
+	h.must(200, h.call("guest.t.k", "GET", "/weir/v1/me", ""))
+
+	// An app that several services share lets their other operators in
+	// nowhere, and the members it made before no longer; admins come in, and
+	// the other apps are as before.
+	toks["olga.t.k"] = access.Identity{Issuer: issuer, AppID: "ops", UserID: "u-olga", Name: "olga", Roles: []string{"weir.admin"}}
+	toks["pete.t.k"] = access.Identity{Issuer: issuer, AppID: "ops", UserID: "u-pete", Name: "pete", Roles: []string{"till.admin"}}
+	h.must(200, h.call("pete.t.k", "GET", "/weir/v1/me", ""))
+	adminKey := h.must(201, h.call("olga.t.k", "POST", "/weir/v1/admin/keys", `{"name":"olga","member":"olga","admin":true}`)).v["key"].(string)
+	h.must(200, h.call(adminKey, "GET", "/weir/v1/admin/members", ""))
+	id.AdminOnlyApps = []string{"ops"}
+	toks["quin.t.k"] = access.Identity{Issuer: issuer, AppID: "ops", UserID: "u-quin", Name: "quin", Roles: []string{"till.admin"}}
+	toks["rhea.t.k"] = access.Identity{Issuer: issuer, AppID: "ops", UserID: "u-rhea", Name: "rhea", Roles: []string{"weir.usage.read"}}
+	for _, token := range []string{"pete.t.k", "quin.t.k", "rhea.t.k"} {
+		for _, path := range []string{"/weir/v1/me", "/weir/v1/me/keys", "/weir/v1/app/usage", "/weir/v1/app/costs/" + trace, "/weir/v1/admin/members"} {
+			if r := h.must(403, h.call(token, "GET", path, "")); !strings.Contains(r.body, "not allowed to use weir") {
+				t.Errorf("%s %s: %s", token, path, r.body)
+			}
+		}
+		h.must(403, h.call(token, "POST", "/weir/v1/me/keys", `{"name":"x"}`))
+	}
+	h.must(200, h.call("guest.t.k", "GET", "/weir/v1/me", ""))
+	if r := h.must(200, h.call("olga.t.k", "GET", "/weir/v1/admin/members", "")); strings.Contains(r.body, "u-quin") || strings.Contains(r.body, "u-rhea") {
+		t.Errorf("a member was made: %s", r.body)
+	}
+	// Models take keys alone, never a ward token, an admin's either.
+	for _, token := range []string{"olga.t.k", "pete.t.k"} {
+		h.must(401, h.call(token, "GET", "/v1/models", ""))
+		h.must(401, h.call(token, "POST", "/v1/chat/completions", `{"model":"m","messages":[]}`))
+	}
+	// Once ward says that olga is no admin, her admin key is none either.
+	toks["olga.t.k"] = access.Identity{Issuer: issuer, AppID: "ops", UserID: "u-olga", Name: "olga"}
+	h.must(403, h.call("olga.t.k", "GET", "/weir/v1/me", ""))
+	h.must(403, h.call(adminKey, "GET", "/weir/v1/admin/members", ""))
 }

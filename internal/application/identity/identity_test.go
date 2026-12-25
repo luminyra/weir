@@ -9,6 +9,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
 	"github.com/luminyra/weir/internal/domain/audit"
@@ -163,6 +164,47 @@ func TestUsageRole(t *testing.T) {
 	repo.members[0].Disabled = true
 	if _, err := s.Authenticate(t.Context(), "token"); !errors.Is(err, ErrForbidden) {
 		t.Errorf("disabled member: %v", err)
+	}
+}
+
+// An admin-only app lets nobody in but admins, whatever other roles they have
+// and whether weir knows them; the other apps are as before.
+func TestAdminOnlyApps(t *testing.T) {
+	const reads, admin, user = "weir.usage.read", "weir.admin", "weir.user"
+	ctx := t.Context()
+	repo := &fakeRepo{}
+	s := &Service{Repository: repo, AdminRoles: []string{admin}, MemberRoles: []string{user}, UsageRoles: []string{reads}, AdminOnlyApps: []string{"ops"}}
+	from := func(app, name string, roles ...string) (*inference.Principal, error) {
+		id := identity(name, roles...)
+		id.AppID = app
+		s.Tokens = tokenOf(id)
+		return s.Authenticate(ctx, "token")
+	}
+	for _, roles := range [][]string{nil, {"till.admin"}, {user}, {reads}, {user, reads}} {
+		if _, err := from("ops", "bob", roles...); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), admin) || len(repo.members) != 0 {
+			t.Errorf("roles %v: %v, %d members", roles, err, len(repo.members))
+		}
+	}
+	if p, err := from("app", "bob", user); err != nil || p.IsAdmin() || len(repo.members) != 1 {
+		t.Errorf("another app: %+v %v", p, err)
+	}
+	if p, err := from("ops", "eve", admin, reads); err != nil || !p.IsAdmin() || !p.ReadsUsage || len(repo.members) != 2 {
+		t.Fatalf("admin: %+v %v", p, err)
+	}
+
+	// Who is an admin no more is refused, and their admin keys stop being
+	// ones.
+	repo.failNext = errors.New("db down")
+	if _, err := from("ops", "eve", reads); !errors.Is(err, inference.ErrUnavailable) || repo.members[1].Role != access.RoleAdmin {
+		t.Errorf("db error: %v", err)
+	}
+	for range 2 {
+		if _, err := from("ops", "eve", reads); !errors.Is(err, ErrForbidden) || repo.members[1].Role != access.RoleMember {
+			t.Errorf("former admin: %v, %+v", err, repo.members[1])
+		}
+	}
+	if p, err := from("ops", "eve", admin); err != nil || !p.IsAdmin() || len(repo.members) != 2 {
+		t.Errorf("admin again: %+v %v", p, err)
 	}
 }
 

@@ -108,6 +108,6 @@ func registerUseCases(root *ioc.Container) {
 			return nil, nil
 		}
 		return &identity.Service{Repository: c.Need[*persistence.Store](), Tokens: v.Verifier,
-			AdminRoles: cfg.AdminRoles, MemberRoles: cfg.MemberRoles, UsageRoles: cfg.UsageRoles, Logger: c.Need[*slog.Logger]()}, nil
+			AdminRoles: cfg.AdminRoles, MemberRoles: cfg.MemberRoles, AdminOnlyApps: cfg.AdminOnlyApps, UsageRoles: cfg.UsageRoles, Logger: c.Need[*slog.Logger]()}, nil
 	})
 }
