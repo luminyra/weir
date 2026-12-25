@@ -172,9 +172,14 @@ const mcpRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/mcp"), "MCP"),
 });
 
+// The audit log's filters live in the URL. A name of digits alone reads as a
+// number there.
+const word = z.coerce.string().optional().catch(undefined);
+
 const auditRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "/audit",
+  validateSearch: rangeSearch.extend({ actor: word, action: word, resource: word }),
   component: lazyRouteComponent(() => import("@/features/audit"), "Audit"),
 });
 

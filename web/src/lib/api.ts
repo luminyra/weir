@@ -599,7 +599,7 @@ export interface AuditEntry {
   action: string;
   resource: string;
   resource_id?: string;
-  detail?: unknown;
+  detail?: Record<string, unknown>;
 }
 
 export interface QuotaWindow {
