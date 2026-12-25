@@ -19,7 +19,6 @@ An instance opens up to nine more database connections (`usage.durable_connectio
 - Every answer names the trace weir recorded in `X-Weir-Trace-Id`.
 - `cost_status` of a request, `exact`, `estimated` or `unknown`, in the usage log, the CLI and the console, and `estimated_cost` and `unknown_requests` in usage summaries.
 - The ward role `weir.usage.read` (`ward.usage_roles`) reads the usage of its own application, and the cost of its requests by trace ID, from `/weir/v1/app/usage` and `/weir/v1/app/costs/{trace_id}`, and nothing else.
-- The web console leads to the other consoles of the deployment, from a menu beside its name and from the search, where its `config.json` names them in `consoles` (`CONSOLES` in the image).
 - `credential.out_of_credit` alerts, at most once a day for each credential and model, when a vendor answers 402: the account has no credit left, or no billing for the model. `weir_cooldowns_total` and `weir_targets_cooling` have the reason `out_of_credit`, the usage log and the routing history name it, and `WeirOutOfCredit` in the Prometheus rules fires on it.
 
 ### Changed
