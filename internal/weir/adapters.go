@@ -10,6 +10,7 @@ import (
 	"uuid"
 
 	"github.com/luminyra/cask"
+	"github.com/luminyra/cask/postgres"
 	"github.com/luminyra/disc"
 	"github.com/luminyra/disc/consul"
 	dovenats "github.com/luminyra/dove/nats"
@@ -111,7 +112,7 @@ func registerAdapters(c *ioc.Container) {
 	})
 	c.Provide(func(c *ioc.Container) (*cask.DB, error) {
 		cfg := c.Need[*config.Config]()
-		db, err := cask.Open("pgx", cfg.Database, cask.Config{Dialect: cask.Postgres, Hook: otelcask.Hook(c.Need[*telemetry.Instruments]())})
+		db, err := cask.Open(postgres.Driver, cfg.Database, cask.Config{Dialect: cask.Postgres, Hook: otelcask.Hook(c.Need[*telemetry.Instruments]())})
 		if err != nil {
 			return nil, srv.UsageError(fmt.Errorf("database: %w", err))
 		}
@@ -124,7 +125,7 @@ func registerAdapters(c *ioc.Container) {
 		// many are being stored.
 		pool.MaxOpenConns = cmp.Or(cfg.Usage.DurableConnections, persistence.DefaultLedgerConcurrency) + 1
 		pool.MaxIdleConns = min(pool.MaxIdleConns, pool.MaxOpenConns)
-		db, err := cask.Open("pgx", pool, cask.Config{Dialect: cask.Postgres, Hook: otelcask.Hook(c.Need[*telemetry.Instruments]())})
+		db, err := cask.Open(postgres.Driver, pool, cask.Config{Dialect: cask.Postgres, Hook: otelcask.Hook(c.Need[*telemetry.Instruments]())})
 		if err != nil {
 			return ledgerDB{}, srv.UsageError(fmt.Errorf("database: %w", err))
 		}

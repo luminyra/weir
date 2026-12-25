@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"net/url"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // registers pgx
 	"github.com/luminyra/cask"
+	"github.com/luminyra/cask/postgres"
 	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/toll/budget"
 
@@ -17,7 +17,7 @@ import (
 // Open opens the database and its store. keys may be nil for commands
 // that read no provider credential.
 func Open(cfg cask.PoolConfig, keys *safe.Keyring, hook cask.Hook) (*cask.DB, *Store, error) {
-	db, err := cask.Open("pgx", cfg, cask.Config{Dialect: cask.Postgres, Hook: hook})
+	db, err := cask.Open(postgres.Driver, cfg, cask.Config{Dialect: cask.Postgres, Hook: hook})
 	if err != nil {
 		return nil, nil, fmt.Errorf("database: %w", err)
 	}
