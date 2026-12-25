@@ -8,6 +8,7 @@
 //	weir keygen                             make a credential-sealing key
 //	weir admin bootstrap -config weir.toml  create the first admin and key
 //	weir admin <resource> <command>         manage weir over its admin API
+//	weir user delete APP [ID...] [-yes]     turn off members whom ward deleted without weir hearing of it
 //	weir usage                              show spending
 //	weir me keys create name=laptop         make a key for yourself with a ward token
 //	weir connect claude-code|codex          point a coding tool at weir
@@ -60,6 +61,11 @@ func run(ctx context.Context, args []string, env cli.Env) error {
 		} else {
 			err = cli.Admin(ctx, args, env)
 		}
+	case "user":
+		if len(args) == 0 || args[0] != "delete" {
+			return srv.UsageError(errors.New("usage: weir user delete APP [ID...] [-yes] [-config weir.toml]"))
+		}
+		return weir.DeleteUsers(ctx, args[1:], weir.Options{Version: srv.Version(), Lookup: env.Lookup, Log: env.Stderr}, env.Stdout)
 	case "usage":
 		err = cli.Usage(ctx, args, env)
 	case "me":
@@ -87,6 +93,7 @@ const help = `usage: weir <command> [flags]
   migrate    apply the database schema
   keygen     print a new key for secrets.key
   admin      bootstrap, or manage members, keys, providers, routes and budgets
+  user       turn off members whom ward deleted without weir hearing of it
   usage      show spending
   me         your own keys and budgets; with a ward token, make and revoke keys
   connect    point Claude Code or Codex at weir

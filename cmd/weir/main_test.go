@@ -8,6 +8,8 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -110,4 +112,14 @@ func TestExampleConfig(t *testing.T) {
 	if err != nil || cfg.Listen != ":8080" || cfg.Secrets.KeyFile == "" {
 		t.Errorf("%+v %v", cfg, err)
 	}
+}
+
+// writeFile returns the path of a file with content.
+func writeFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "weir.toml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

@@ -54,6 +54,17 @@ func (s *Store) MemberByName(ctx context.Context, name string) (access.Member, e
 	return po.domain(), mapErr(err)
 }
 
+// WardUsers returns the IDs of the ward users and machines of an app who have
+// a member that is not turned off.
+func (s *Store) WardUsers(ctx context.Context, appID string) ([]string, error) {
+	return s.db.List[string](ctx, "SELECT ward_user_id FROM members WHERE ward_app_id = @app AND ward_user_id <> '' AND NOT disabled ORDER BY ward_user_id", cask.Args{"app": appID})
+}
+
+// UsableKeys returns how many keys of a member are not revoked.
+func (s *Store) UsableKeys(ctx context.Context, id uuid.UUID) (int, error) {
+	return s.db.Get[int](ctx, "SELECT count(*) FROM keys WHERE member_id = @id AND revoked_at IS NULL", cask.Args{"id": id})
+}
+
 // MemberByWard returns the member of a ward user.
 func (s *Store) MemberByWard(ctx context.Context, appID, userID string) (access.Member, error) {
 	po, err := s.db.Get[memberPO](ctx, "SELECT * FROM members WHERE ward_app_id = @app AND ward_user_id = @user AND ward_user_id <> ''", cask.Args{"app": appID, "user": userID})
