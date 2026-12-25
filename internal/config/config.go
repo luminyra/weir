@@ -180,9 +180,9 @@ func (c Catalog) Validate() error {
 	if c.Interval <= 0 || c.Timeout <= 0 || c.MaxBytes <= 0 {
 		return errors.New("catalog: interval, timeout and max_bytes must be positive")
 	}
-	for _, u := range []string{c.ModelsDevURL, c.LiteLLMURL} {
+	for name, u := range map[string]string{"models_dev_url": c.ModelsDevURL, "litellm_url": c.LiteLLMURL} {
 		if u != "" && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
-			return fmt.Errorf("catalog: %q is not an http or https URL", u)
+			return fmt.Errorf("catalog.%s: expected an HTTP or HTTPS URL", name)
 		}
 	}
 	return nil
@@ -675,7 +675,7 @@ func (w WardWebhook) Configured() bool {
 // WardEvents reads the user events that ward publishes to NATS JetStream.
 type WardEvents struct {
 	// URL is the NATS that ward publishes to; empty reads no events.
-	URL       string `toml:"url" env:"URL" usage:"NATS that ward publishes its events to; empty reads none"`
+	URL       string `toml:"url" env:"URL" secret:"true" usage:"NATS that ward publishes its events to; empty reads none"`
 	CredsFile string `toml:"creds_file" env:"CREDS_FILE" usage:"NATS credentials file"`
 	// Stream is ward's stream and SubjectPrefix its nats.subject_prefix.
 	Stream        string `toml:"stream" env:"STREAM" default:"WARD_EVENTS" usage:"ward's JetStream stream"`
