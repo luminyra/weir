@@ -247,7 +247,7 @@ func TestConsumer(t *testing.T) {
 		`{"type":"user.updated","data":"not a user"}`,
 		`{"type":"user.updated","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools","user":{"userId":"u-1","email":"ann@example.com","disabled":true}}}`,
 	} {
-		if err := pub.Publish(t.Context(), dove.Message{ID: "evt_" + strconv.Itoa(i), Topic: "ward.events.user.updated", Payload: []byte(body)}); err != nil {
+		if err := pub.Publish(t.Context(), dove.Message{ID: "evt_" + strconv.Itoa(i), Topic: "ward.events.tools.user.updated", Payload: []byte(body)}); err != nil {
 			t.Fatal(err)
 		}
 	}
