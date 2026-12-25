@@ -188,6 +188,7 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `ward.admin_roles` | `[weir.admin]` | ward app roles that make a user a weir admin |
 | `ward.usage_roles` | `[weir.usage.read]` | ward app roles that only read the usage of [their own application](#usage-of-an-application) |
 | `ward.member_roles` | | ward app roles a user needs at all; empty lets every user of `ward.apps` in as a member |
+| `ward.admin_only_apps` | | those of `ward.apps` that let in nobody without one of `ward.admin_roles`, such as [an app that several services share](#an-app-shared-by-several-services) |
 | `ward.jwks_url` | `<issuer>/.well-known/jwks.json` | where ward's keys are read, such as ward's address inside the cluster when its public URL is not reachable from weir; a plain `http` URL whose host is not a loopback address needs `ward.jwks.allow_http` |
 | `ward.jwks`, `ward.leeway` | as in seal, `30s` | the cache of ward's keys (`ttl`, `min_refresh`, `max_stale`, `allow_http`), and the clock skew allowed |
 | `ward.address`, `ward.secret_keys`, `ward.insecure` | | ward's gRPC address (`host:port`, or `disc:///ward` with `discovery`) and the `sk_` secret keys by app ID, with which weir checks the ward apps that applications link to; `insecure` calls ward without TLS. The calls carry the trace, have a 5s deadline, retry idempotent methods and stop for a while when ward keeps failing |
@@ -1047,6 +1048,22 @@ curl "${admin[@]}" "$ward/v1/apps/${app}:setAllowedOrigins" -d '{"allowedOrigins
 A member who belongs to ward organizations picks the one that a new key is for. The role of a ward user is changed in ward; weir refuses to change it. Passwords of local members and keys keep working beside ward.
 
 Members and keys that existed before ward was configured keep working, and admins manage them as before.
+
+### An app shared by several services
+
+When the operators of several services sign in through one ward app, name it in `ward.apps`, and in `ward.admin_only_apps` as well: otherwise everybody who can sign in to that app, such as an operator of another service, becomes a weir member and can make keys for model calls.
+
+```toml
+[ward]
+issuer = "https://auth.example.com"
+apps = ["people", "operators"]
+console_app = "people"              # where weir's own console signs members in
+admin_only_apps = ["operators"]     # only weir.admin gets in from here
+```
+
+From such an app weir lets in only users with one of `ward.admin_roles`. Anybody else gets a 403 at the admin API and in the CLI, also with a role of `ward.member_roles` or `ward.usage_roles`, and no member is made. The other apps are as before. A backend that reads [the usage of its application](#usage-of-an-application) needs an app of its own.
+
+A member whom the app made earlier is refused in the same way, and one who was an admin loses that right, for their admin keys too, when they next call with a token without the role. The model keys they have keep working: revoke those, or disable the member, with `weir admin members update NAME disabled=true`.
 
 ## Rate limits
 

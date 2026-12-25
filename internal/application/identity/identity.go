@@ -6,10 +6,12 @@
 package identity
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 	"uuid"
 
@@ -54,6 +56,9 @@ type Service struct {
 	// AdminRoles are the ward roles of weir's admins. MemberRoles, when
 	// set, are those a user needs at all.
 	AdminRoles, MemberRoles []string
+	// AdminOnlyApps are the ward apps from which only admins are let in,
+	// whatever the other roles say.
+	AdminOnlyApps []string
 	// UsageRoles are those that read the usage of their own application.
 	// Alone they make no member.
 	UsageRoles []string
@@ -80,15 +85,21 @@ func (s *Service) logger() *slog.Logger {
 
 // Role is the weir role of an identity: admin with one of AdminRoles,
 // member with one of MemberRoles or when none are required, else
-// ErrForbidden.
+// ErrForbidden. An app of AdminOnlyApps has no members but admins.
 func (s *Service) Role(id access.Identity) (access.Role, error) {
 	switch {
 	case id.HasRole(s.AdminRoles...):
 		return access.RoleAdmin, nil
+	case s.adminOnly(id):
+		return "", fmt.Errorf("%w: the user has none of the roles %v", ErrForbidden, s.AdminRoles)
 	case len(s.MemberRoles) == 0 || id.HasRole(s.MemberRoles...):
 		return access.RoleMember, nil
 	}
 	return "", fmt.Errorf("%w: the user has none of the roles %v", ErrForbidden, s.MemberRoles)
+}
+
+func (s *Service) adminOnly(id access.Identity) bool {
+	return slices.Contains(s.AdminOnlyApps, id.AppID)
 }
 
 // ErrUnauthenticated reports a token that is not a valid ward access
@@ -109,7 +120,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*inference.Pr
 		return nil, fmt.Errorf("%w: %w", inference.ErrUnavailable, err)
 	}
 	reads := id.HasRole(s.UsageRoles...)
-	if reads && !id.HasRole(s.AdminRoles...) && !id.HasRole(s.MemberRoles...) {
+	if reads && !id.HasRole(s.AdminRoles...) && !id.HasRole(s.MemberRoles...) && !s.adminOnly(id) {
 		return s.usageReader(ctx, id)
 	}
 	m, err := s.SignIn(ctx, id)
@@ -143,6 +154,9 @@ func (s *Service) usageReader(ctx context.Context, id access.Identity) (*inferen
 func (s *Service) SignIn(ctx context.Context, id access.Identity) (access.Member, error) {
 	role, err := s.Role(id)
 	if err != nil {
+		if s.adminOnly(id) {
+			err = cmp.Or(s.demote(ctx, id), err)
+		}
 		return access.Member{}, err
 	}
 	m, err := s.Repository.MemberByWard(ctx, id.AppID, id.UserID)
@@ -162,6 +176,22 @@ func (s *Service) SignIn(ctx context.Context, id access.Identity) (access.Member
 		return access.Member{}, err
 	}
 	return m, nil
+}
+
+// demote takes the admin right from the member of a user who is no longer
+// let in, if weir keeps one: their admin keys would keep it otherwise.
+func (s *Service) demote(ctx context.Context, id access.Identity) error {
+	m, err := s.Repository.MemberByWard(ctx, id.AppID, id.UserID)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return nil
+	case err != nil:
+		return err
+	case m.Role != access.RoleAdmin:
+		return nil
+	}
+	m.Role, m.UpdatedAt = access.RoleMember, s.now()
+	return s.Repository.UpdateMember(ctx, &m)
 }
 
 // create adds the member of a user's first call. Member names are unique,
