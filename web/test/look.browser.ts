@@ -197,6 +197,9 @@ test("apps have the icons of ward, and letters without ward", async () => {
   await mark("Reading room").waitFor();
   await page.waitForTimeout(1500);
   assert.deepEqual([await mark("Reading room").getAttribute("data-icon"), await mark("Reading room").innerText()], [null, "RR"]);
+  // The tint of the letters is that of the app at ward, whose ID the mock has,
+  // and as ward's login page has it.
+  assert.match(await mark("Reading room").getAttribute("class") ?? "", /\btint-1\b/);
   assert.equal(await page.locator("[data-sonner-toast]").count(), 0);
   await close();
 });
