@@ -6,14 +6,15 @@ import { useTranslation } from "react-i18next";
 
 import { useSession } from "@/context/session";
 
-// NavUser is the header's user menu: who is signed in, to which weir or
-// with which key, and their own profile.
+// NavUser is the header's user menu: who is signed in, as what, to
+// which weir or with which key, and their own profile.
 export function NavUser() {
   const { t } = useTranslation();
   const { me, config, signOut } = useSession();
   const host = new URL(config.server).host;
+  const role = t(`members.roles.${me.member.role === "admin" ? "admin" : "member"}`);
   return (
-    <UserMenu who={{ name: me.member.name, avatar: me.member.avatar, line: me.key ? me.key.name || me.key.id : host, details: [me.member.email || host] }} onSignOut={signOut}>
+    <UserMenu who={{ name: me.member.name, avatar: me.member.avatar, line: role, details: [...new Set([me.member.email || host, me.key ? me.key.name || me.key.id : host])] }} onSignOut={signOut}>
       <DropdownMenuItem render={<Link to="/me" hash="profile" />}>
         <UserRound />
         {t("profile.edit")}
