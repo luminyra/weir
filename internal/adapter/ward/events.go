@@ -67,7 +67,7 @@ type EventsConfig struct {
 // outermost first.
 func NewConsumer(js jetstream.JetStream, cfg EventsConfig, sink UserSink, logger *slog.Logger, middleware ...dove.Middleware) (*dove.Consumer, error) {
 	src, err := dovenats.NewSubscriber(dovenats.Config{JS: js, Stream: cfg.Stream},
-		dovenats.Subscription{Topic: cfg.SubjectPrefix + ".user.>", Group: cfg.Group}, dovenats.SubscriberOptions{Logger: logger})
+		dovenats.Subscription{Topic: event.Filter(cfg.SubjectPrefix, "", "user.>"), Group: cfg.Group}, dovenats.SubscriberOptions{Logger: logger})
 	if err != nil {
 		return nil, err
 	}
