@@ -965,8 +965,9 @@ A Go backend needs to write none of that. [`github.com/luminyra/weir/sdk`](sdk),
 
 ```go
 costs, err := weir.New(weir.ClientConfig{URL: "https://models.example.com", Tokens: machine}) // ward.NewMachineTokens
-m, err := meter.New(costs, meter.Config{Price: meter.RoundUp(toll.Cent)})
-charges, err := usage.New(till.Credits, m, usage.NewPostgres(db), usage.Config{})
+cfg := usage.Config{}
+m, err := meter.New(costs, meter.Config{Price: meter.RoundUp(toll.Cent)}, cfg)
+charges, err := usage.New(till.Credits, m, usage.NewPostgres(db), cfg)
 go charges.Run(ctx)
 
 models := openai.NewClient(option.WithBaseURL("https://models.example.com/v1"), option.WithAPIKey(weirKey),
@@ -990,7 +991,7 @@ curl "$weir/weir/v1/app/costs/$trace_id" -H "Authorization: Bearer $token"
 curl "$weir/weir/v1/app/usage?by=day&split=model" -H "Authorization: Bearer $token"
 ```
 
-`/app/costs/{trace_id}` answers with the trace's requests, those under way included with `durable_usage`, their `cost`, its `status` (see [Cost status](#cost-status)) and whether it is `settled`: charge your user once it is, by the request's `id`, which never repeats. The totals are of all `request_count` requests; `requests` lists the first 100. `cost_may_be_low` marks an estimate with a part nobody saw (see [Cost status](#cost-status)); charge it like any other. A trace without requests is a 404 with the reason `WEIR_TRACE_NOT_FOUND` in its `details`: any other 404 is not weir's word on the trace, such as that of a gateway without a route, and must not pass for "free". `/app/usage` shows a model under the name the application asked for.
+`/app/costs/{trace_id}` answers with the trace's requests, those under way included with `durable_usage`, their `cost`, its `status` (see [Cost status](#cost-status)) and whether it is `settled`: charge your user once it is, by the request's `id`, which never repeats. The totals are of all `request_count` requests; `requests` lists the first 100. `withheld_cost` is the part of `cost` of requests that ended as `usage_unavailable`, listed or not: their users got no whole answer, so you may not want to charge it. `cost_may_be_low` marks an estimate with a part nobody saw (see [Cost status](#cost-status)); charge it like any other. A trace without requests is a 404 with the reason `WEIR_TRACE_NOT_FOUND` in its `details`: any other 404 is not weir's word on the trace, such as that of a gateway without a route, and must not pass for "free". `/app/usage` shows a model under the name the application asked for.
 
 Your backend must make a `traceparent` of its own for each request to charge for, and not pass one on from its users, who could otherwise mix up their bills. Every answer names the trace that weir recorded in `X-Weir-Trace-Id`. A trace may stay `pending` for as long as weir reads on after the client left. One that is `unknown` can still change for a few minutes, when an instance that was cut off comes back to say what a request cost: wait that long before you release what you held for it.
 

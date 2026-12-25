@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/luminyra/till/sdk v0.8.1-0.20261224055744-5a9d196bb5ee
 	github.com/luminyra/toll v0.5.0
-	github.com/luminyra/weir/sdk v0.0.0-20261225132306-f9ab2a2fd308
+	github.com/luminyra/weir/sdk v0.0.0-20261225135527-96ab1c90e631
 )
 
 require (

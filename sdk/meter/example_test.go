@@ -29,12 +29,13 @@ func Example() {
 		log.Print(err)
 		return
 	}
-	m, err := meter.New(costs, meter.Config{Price: meter.RoundUp(toll.Cent)})
+	var cfg usage.Config // the defaults
+	m, err := meter.New(costs, meter.Config{Price: meter.RoundUp(toll.Cent)}, cfg)
 	if err != nil {
 		log.Print(err)
 		return
 	}
-	charges, err := usage.New(credit.Credits, m, usage.NewPostgres(db), usage.Config{})
+	charges, err := usage.New(credit.Credits, m, usage.NewPostgres(db), cfg)
 	if err != nil {
 		log.Print(err)
 		return
