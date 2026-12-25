@@ -170,6 +170,15 @@ func (w *Watch) QuotaRead(ctx context.Context, src upstream.QuotaSource, _, cur 
 	}
 }
 
+// OutOfCredit alerts that a vendor wants a credential's account paid for
+// before it serves a model, at most once a day.
+func (w *Watch) OutOfCredit(ctx context.Context, provider, credential, model, reason string) {
+	if !w.Sender.On() {
+		return
+	}
+	w.Sender.Emit(ctx, alert.CredentialOutOfCreditEvent(provider, credential, model, reason, w.now().UTC().Format(time.DateOnly)))
+}
+
 // SpendCapped alerts that a credential reached its spend cap, once per
 // renewal of its window.
 func (w *Watch) SpendCapped(ctx context.Context, provider, credential string, spent, limit toll.Amount, window string, until time.Time) {

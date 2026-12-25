@@ -60,6 +60,14 @@ groups:
           summary: Provider {{ $labels.provider }} keeps failing with {{ $labels.kind }}
           description: "{{ $value | humanize }} failed attempts a second for ten minutes."
 
+      - alert: WeirOutOfCredit
+        expr: max by (provider) (weir_targets_cooling{reason="out_of_credit"}) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: Provider {{ $labels.provider }} wants the account paid for
+          description: The vendor answered 402 for a model. Top the account up or enable billing for the model; the prober then brings it back.
+
       - alert: WeirRateLimited
         expr: sum by (provider) (weir_targets_cooling{reason="rate_limit"}) > 0
         for: 30m
