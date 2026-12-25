@@ -1,5 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AccentPicker } from "@luminyra/console/accent-picker";
+import { useHost } from "@luminyra/console/embed";
 import { ErrorAlert } from "@luminyra/console/error-alert";
 import { FormDialog } from "@luminyra/console/form-dialog";
 import { FormField } from "@luminyra/console/form-field";
@@ -27,12 +28,15 @@ import { required } from "@/lib/schemas";
 
 // Profile is the signed-in member's own card: their picture, name and
 // email, and their console password. A member whose sign-in ward keeps
-// changes only their picture here.
+// changes only their picture here. A unified console has no sign-in by
+// password, and says nothing of one.
 export function Profile() {
   const { t } = useTranslation();
   const { me, update } = useSession();
   const m = me.member;
   const linked = !!m.ward_user_id;
+  const hosted = !!useHost();
+  const password = hosted ? undefined : me.password;
   const input = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
 
@@ -95,7 +99,7 @@ export function Profile() {
 
         <form noValidate className="flex min-w-0 flex-1 flex-col gap-5" onSubmit={form.handleSubmit((v) => save.mutate(v))}>
           <FieldGroup className="grid gap-5 sm:grid-cols-2">
-            <FormField control={form.control} name="name" label={t("common.name")} description={linked ? undefined : t("profile.nameHint")}>
+            <FormField control={form.control} name="name" label={t("common.name")} description={linked || hosted ? undefined : t("profile.nameHint")}>
               {(field) => <Input {...field} disabled={linked} autoComplete="username" />}
             </FormField>
             <FormField control={form.control} name="email" label={t("members.email")}>
@@ -106,10 +110,10 @@ export function Profile() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="flex items-center gap-2 text-sm text-muted-foreground">
               <Badge variant="outline">{m.role === "admin" ? t("finder.admin") : t("finder.member")}</Badge>
-              {me.password === true && <span>{t("profile.hasPassword")}</span>}
+              {password === true && <span>{t("profile.hasPassword")}</span>}
             </span>
             <div className="flex flex-wrap gap-2">
-              {me.password !== undefined && !linked && <ChangePassword hasPassword={me.password} />}
+              {password !== undefined && !linked && <ChangePassword hasPassword={password} />}
               {!linked && (
                 <Button type="submit" disabled={save.isPending || !form.formState.isDirty}>
                   {save.isPending && <Spinner data-icon="inline-start" />}

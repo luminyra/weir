@@ -2,6 +2,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { ConfirmDialog } from "@luminyra/console/confirm-dialog";
 import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
 import { DataTable } from "@luminyra/console/data-table/data-table";
+import { useHost } from "@luminyra/console/embed";
 import { FormDialog } from "@luminyra/console/form-dialog";
 import { FormField } from "@luminyra/console/form-field";
 import { columns } from "@luminyra/console/lib/table";
@@ -37,6 +38,8 @@ import { required, whole } from "@/lib/schemas";
 export function Members() {
   const { t } = useTranslation();
   const { me, ward } = useSession();
+  // Nobody signs in to a unified console with a password.
+  const passwords = !useHost();
   const list = useQuery(membersQuery);
   const navigate = useNavigate();
   const [setting, setSetting] = useState<Member | null>(null);
@@ -107,7 +110,7 @@ export function Members() {
                 <List />
                 {t("members.viewKeys")}
               </DropdownMenuItem>
-              {!m.ward_user_id && <DropdownMenuItem onClick={() => setSetting(m)}>
+              {passwords && !m.ward_user_id && <DropdownMenuItem onClick={() => setSetting(m)}>
                 <LockKeyhole />
                 {t("login.setPassword")}
               </DropdownMenuItem>}

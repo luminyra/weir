@@ -22,6 +22,10 @@ The console is assembled from open-source parts rather than written from scratch
 
 `src/features` holds a folder per page, `src/components` the parts pages share, and `src/lib` the API client, its queries and the formatting, series and search-matching logic that `pnpm test` covers.
 
+## In bridge
+
+[bridge](https://github.com/luminyra/bridge), the console of all services, shows these pages too. It installs this directory from git as `weir-console` and imports `weir-console/embed` (`src/embed.tsx`): the whole console without its frame, and a card for its first page (`src/features/embed`). bridge signs the operator in at ward, so whatever is about passwords is left out there; an admin sees the whole console and anybody else their own account, as here. weir's applications are its own: the app picked in bridge has nothing to do with these pages. bridge passes the admin API alone on, so with a new key and on the page of MCP servers the console says that it does not know the address that clients call. [Embedding a console](https://github.com/luminyra/theme/blob/main/console/README.md#embedding-a-console) says how the two fit together. `src/app.tsx` and `src/main.tsx` are of the console that stands alone.
+
 ## Configure
 
 `config.json`, beside `index.html`, names the weir the console calls:

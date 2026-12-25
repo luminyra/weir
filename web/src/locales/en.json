@@ -58,7 +58,8 @@
     "description": "Hand it to the person or program that will use it.",
     "created": "Key created",
     "once": "This key is shown only now and cannot be seen again; copy it before closing.",
-    "use": "Connect"
+    "use": "Connect",
+    "address": "This page does not know weir's address: put it in place of {{example}}."
   },
   "nav": {
     "tagline": "model gateway",
@@ -1613,6 +1614,18 @@
       "canceled": "Canceled",
       "error": "weir failed"
     },
-    "nameInvalid": "Use only lower-case letters, digits and hyphens, with a letter or digit at both ends."
+    "nameInvalid": "Use only lower-case letters, digits and hyphens, with a letter or digit at both ends.",
+    "atWeir": "at weir's own address"
+  },
+  "embedded": {
+    "span_one": "Last {{count}} day",
+    "span_other": "Last {{count}} days",
+    "own_one": "Your own requests, last {{count}} day",
+    "own_other": "Your own requests, last {{count}} days",
+    "done": "Nothing needs doing: every provider is on, and every budget has room.",
+    "ownDone": "Your budgets have room.",
+    "more_one": "{{count}} more",
+    "more_other": "{{count}} more",
+    "seeAll": "See all"
   }
 }

@@ -5,19 +5,4 @@
 @import "@luminyra/theme/console.css";
 @import "@luminyra/console/styles.css";
 @import "@fontsource-variable/ibm-plex-sans/wdth.css";
-
-@source "./";
-
-/* The color of traffic that got through, the only one of its own: the rest are
-   @luminyra/console's. */
-@layer theme {
-  :root,
-  .light,
-  .dark {
-    --flow: var(--lm-ok);
-  }
-}
-
-@theme inline {
-  --color-flow: var(--flow);
-}
+@import "./embed.css";

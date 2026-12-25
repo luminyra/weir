@@ -58,7 +58,8 @@
     "description": "把它交给要用它的人或程序。",
     "created": "密钥已创建",
     "once": "这个密钥只显示这一次，关闭后无法再查看，请现在复制保存。",
-    "use": "接入方式"
+    "use": "接入方式",
+    "address": "这个页面不知道 weir 的地址，请把 {{example}} 换成实际地址。"
   },
   "nav": {
     "tagline": "模型网关",
@@ -1586,6 +1587,15 @@
       "canceled": "已取消",
       "error": "weir 出错"
     },
-    "nameInvalid": "只能使用小写字母、数字和连字符，且首尾须为字母或数字。"
+    "nameInvalid": "只能使用小写字母、数字和连字符，且首尾须为字母或数字。",
+    "atWeir": "（在 weir 自己的地址下）"
+  },
+  "embedded": {
+    "span_other": "最近 {{count}} 天",
+    "own_other": "你自己的请求，最近 {{count}} 天",
+    "done": "没有待办：供应商都已启用，预算都有余量。",
+    "ownDone": "你的预算都有余量。",
+    "more_other": "还有 {{count}} 项",
+    "seeAll": "查看全部"
   }
 }

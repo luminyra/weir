@@ -3,7 +3,6 @@ import { FormField } from "@luminyra/console/form-field";
 import { SelectDropdown } from "@luminyra/console/select-dropdown";
 import { Button } from "@luminyra/console/ui/button";
 import { Input } from "@luminyra/console/ui/input";
-import i18next from "i18next";
 import { Plus, Trash2 } from "lucide-react";
 import { type ReactNode } from "react";
 import { useWatch, type UseFormReturn } from "react-hook-form";
@@ -16,6 +15,7 @@ import { api, enc, type Model } from "@/lib/api";
 import type { KV } from "@/lib/kv";
 import { allMeters, blankServiceTier, blankTier, commonMeters, fromPriceDraft, otherMeters, type PriceDraft, serviceTierNames, type ServiceTierDraft, type TierDraft, toPriceDraft, validatePrice } from "@/lib/price";
 import { decimal, required, whole } from "@/lib/schemas";
+import { i18n } from "@/lib/text";
 
 // rateOf reads one meter's rate of a model's own price.
 export function rateOf(m: Model, meter: string): string | undefined {
@@ -24,7 +24,7 @@ export function rateOf(m: Model, meter: string): string | undefined {
 
 const rateRows = z.array(z.object({ key: z.string(), value: decimal }));
 // above stays text, as the draft keeps it; it must be a whole number.
-const tier = z.object({ above: z.string().trim().regex(/^\d*$/, { error: () => i18next.t("forms.whole") }), on: z.string(), rates: rateRows });
+const tier = z.object({ above: z.string().trim().regex(/^\d*$/, { error: () => i18n.t("forms.whole") }), on: z.string(), rates: rateRows });
 
 export const modelSchema = z.object({
   name: required,

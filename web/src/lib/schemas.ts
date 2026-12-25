@@ -1,5 +1,6 @@
-import i18next from "i18next";
 import { z } from "zod";
+
+import { i18n } from "./text.ts";
 
 // Form fields hold text as typed; these schemas check it and turn it into
 // the values the API takes. Their messages follow the console's language.
@@ -8,16 +9,16 @@ import { z } from "zod";
 export const required = z
   .string()
   .trim()
-  .min(1, { error: () => i18next.t("forms.required") });
+  .min(1, { error: () => i18n.t("forms.required") });
 
 // whole is a whole number up to max, or undefined when the field is empty.
 export function whole(max = 2147483647) {
   return z
     .string()
     .trim()
-    .regex(/^\d*$/, { error: () => i18next.t("forms.whole") })
+    .regex(/^\d*$/, { error: () => i18n.t("forms.whole") })
     .transform((v) => (v === "" ? undefined : Number(v)))
-    .refine((n) => n === undefined || n <= max, { error: () => i18next.t("forms.atMost", { max }) });
+    .refine((n) => n === undefined || n <= max, { error: () => i18n.t("forms.atMost", { max }) });
 }
 
 // decimal is an amount such as a price or a limit, kept as typed: weir
@@ -25,14 +26,14 @@ export function whole(max = 2147483647) {
 export const decimal = z
   .string()
   .trim()
-  .regex(/^(\d+(\.\d*)?|\.\d+)?$/, { error: () => i18next.t("forms.decimal") });
+  .regex(/^(\d+(\.\d*)?|\.\d+)?$/, { error: () => i18n.t("forms.decimal") });
 
 // json is a JSON document, parsed.
 export const json = z.string().transform((text, ctx): unknown => {
   try {
     return JSON.parse(text);
   } catch (e) {
-    ctx.addIssue({ code: "custom", message: i18next.t("forms.json", { error: (e as Error).message }) });
+    ctx.addIssue({ code: "custom", message: i18n.t("forms.json", { error: (e as Error).message }) });
     return z.NEVER;
   }
 });
@@ -51,7 +52,7 @@ export const proxy = z
     } catch {
       return false;
     }
-  }, { error: () => i18next.t("forms.proxy") });
+  }, { error: () => i18n.t("forms.proxy") });
 
 export const list = z.string().transform((v) =>
   v

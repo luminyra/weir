@@ -17,7 +17,6 @@ import { Input } from "@luminyra/console/ui/input";
 import { Label } from "@luminyra/console/ui/label";
 import { Switch } from "@luminyra/console/ui/switch";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import i18next from "i18next";
 import { PlugZap, Plus, Trash2, TriangleAlert, Wrench } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -33,6 +32,7 @@ import { fromRows, type KV } from "@/lib/kv";
 import { moved, serverBody, serverName } from "@/lib/mcp";
 import { mcpServersQuery, statusQuery } from "@/lib/queries";
 import { required, whole } from "@/lib/schemas";
+import { i18n } from "@/lib/text";
 
 export const path = "/weir/v1/admin/mcp-servers";
 
@@ -41,6 +41,7 @@ export const path = "/weir/v1/admin/mcp-servers";
 export function MCP() {
   const { t } = useTranslation();
   const status = useQuery(statusQuery);
+  const endpoint = mcpEndpoint();
   const list = useQuery(mcpServersQuery);
   const [editing, setEditing] = useState<MCPServer | "new" | null>(null);
   const [opened, setOpened] = useState<MCPServer | null>(null);
@@ -117,8 +118,8 @@ export function MCP() {
         <p className="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <PlugZap className="size-4" aria-hidden="true" />
           {t("mcp.endpoint")}
-          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[13px] text-foreground">{mcpEndpoint()}</code>
-          <CopyButton value={mcpEndpoint()} />
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[13px] text-foreground">{endpoint ?? "/mcp"}</code>
+          {endpoint ? <CopyButton value={endpoint} /> : t("mcp.atWeir")}
         </p>
       )}
       <Card className="py-0">
@@ -148,9 +149,9 @@ const schema = z.object({
   name: z
     .string()
     .trim()
-    .regex(serverName, { error: () => i18next.t("mcp.nameInvalid") }),
+    .regex(serverName, { error: () => i18n.t("mcp.nameInvalid") }),
   description: z.string().trim(),
-  url: required.refine((v) => /^https?:\/\/[^/]/i.test(v), { error: () => i18next.t("mcp.urlInvalid") }),
+  url: required.refine((v) => /^https?:\/\/[^/]/i.test(v), { error: () => i18n.t("mcp.urlInvalid") }),
   credentials: z.enum(["keep", "replace"]),
   token: z.string().trim(),
   headers: z.array(z.custom<KV>()).transform((rows) => fromRows(rows)),
