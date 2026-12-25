@@ -259,6 +259,7 @@ var titles = map[string]string{
 	alert.QuotaLow:              "Allowance running low",
 	alert.BalanceLow:            "Balance low",
 	alert.CredentialSpendCapped: "Credential spend cap reached",
+	alert.CredentialOutOfCredit: "Credential out of credit",
 	alert.ProxyDown:             "Proxy down",
 	alert.ProxyRecovered:        "Proxy up again",
 	alert.Test:                  "Test alert",

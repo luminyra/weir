@@ -122,6 +122,22 @@ func CredentialSpendCappedEvent(provider, credential, window string, spent, limi
 	}
 }
 
+// CredentialOutOfCreditEvent tells that a vendor wants a credential's
+// account paid for before it serves a model, at most once a day.
+func CredentialOutOfCreditEvent(provider, credential, model, reason, day string) Event {
+	who := "provider " + provider
+	if credential != "" {
+		who = fmt.Sprintf("credential %s of provider %s", credential, provider)
+	}
+	return Event{
+		Type:     CredentialOutOfCredit,
+		Severity: Critical,
+		Text:     fmt.Sprintf("%s is out of credit for model %s, which it does not serve until the account is paid for: %s", who, model, reason),
+		Data:     map[string]any{"provider": provider, "credential": credential, "model": model, "reason": reason},
+		Once:     fmt.Sprintf("credit|%s|%s|%s|%s", provider, credential, model, day),
+	}
+}
+
 // ProxyDownEvent tells that a pool proxy is down and the providers that
 // use it take no requests, once per outage.
 func ProxyDownEvent(id, proxy, reason string, providers []string, since time.Time) Event {

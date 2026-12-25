@@ -799,6 +799,7 @@ weir moves to the next target only before anything has been sent to the client; 
 | 429 | the credential cools down for that model for as long as `Retry-After`, `anthropic-ratelimit-*-reset` or `x-ratelimit-reset-*` say; next credential or target |
 | 503, 529 | the target, every credential, cools down shortly; next target |
 | 401, or 403 for the credential | the credential is turned off, in the database too, with the reason, or the provider when it has no credential; next credential or target |
+| 402 | the account is out of credit, or has no billing for the model: the credential cools down for that model for `max_cooldown`, and `credential.out_of_credit` alerts; next credential or target. While every candidate is so, weir answers 402 itself, without `Retry-After` |
 | other 403 | the credential cools down for that model for `max_cooldown`; next credential or target |
 | 404 | next target |
 | 408, 5xx, a connection that was never made | counted for outlier ejection; next target |
@@ -834,7 +835,7 @@ When every credential of every target is cooling down for a rate limit, weir ans
 One instance at a time tests what is out of service and brings it back:
 
 - a credential weir turned off because the provider refused it is tested with its models list, which costs nothing, or, where an endpoint has none (Vertex AI, Bedrock) or it fails for another reason, with a 16-token request for a model a route sends it. When the test succeeds, weir turns the credential on in the database, sends `credential.recovered` and tells every instance through `NOTIFY`. A provider without credentials that weir turned off is tested the same way and sends `provider.recovered`;
-- a target cooling down for an overload, or a credential cooling down for a 403, is tested with a 16-token request; success ends the cooldown in every instance. A target of an `embedding` or `rerank` route is tested with a one-word embedding or a one-document rerank instead, a `transcription` target with half a second of silence as a WAV file, a `speech` target with "ok" in the voice `alloy`, and an `image` target with the models list alone. Rate limit cooldowns end when the provider said they would and are not tested.
+- a target cooling down for an overload, or a credential cooling down for a 402 or 403, is tested with a 16-token request; success ends the cooldown in every instance. A target of an `embedding` or `rerank` route is tested with a one-word embedding or a one-document rerank instead, a `transcription` target with half a second of silence as a WAV file, a `speech` target with "ok" in the voice `alloy`, and an `image` target with the models list alone. Rate limit cooldowns end when the provider said they would and are not tested.
 
 The first test comes `probe.min_backoff` after the provider or target went out, and the wait doubles after each failure up to `probe.max_backoff`. A provider or credential an admin turned off (`disabled_by: admin`) stays off, and `no_probe: true` keeps the prober away from a provider and its credentials altogether. The instance that probes holds a lease in PostgreSQL, renewed every `probe.interval` for three intervals; when it stops it lets the lease go, and when it dies another instance takes over once the lease expires, starting its backoffs afresh. Turning a provider on and ending a cooldown are idempotent, so a success alerts once even across a change of holder.
 
@@ -1145,6 +1146,7 @@ format = "slack"
 | `provider.quota_low` | a read found a credential's allowance window used to `alerts.quota_threshold` or more, once per window and renewal |
 | `provider.balance_low` | a read found a credential's balance under its quota's `low_balance`, or an admin's estimated balance under its `low`, at most once a day |
 | `credential.spend_capped` | a credential reached its `spend_cap`, once per renewal of its window |
+| `credential.out_of_credit` | a vendor answered 402 for a model: the account behind the credential has no credit left, or no billing for it; names the model and the vendor's message, at most once a day |
 | `proxy.down` | a pool proxy failed two background tests in a row; names the proxy, the error and the providers that stop taking requests, once per outage |
 | `proxy.recovered` | a pool proxy that was down passed a test; its providers take requests again |
 | `alert.test` | `weir admin alerts test NAME` |
@@ -1276,8 +1278,8 @@ Logs are JSON or text on standard error (`log.level`, `log.format`), with creden
 | `weir_safety_findings_total` | `policy`, `rule`, `stage`, `action` | matches of [content policies](#content-safety) |
 | `weir_mcp_calls_total` | `server`, `tool`, `outcome` | calls of [MCP tools](#mcp-gateway); a tool that does not exist is `unknown` |
 | `weir_mcp_call_duration_seconds` | `server`, `outcome` | time a call of an MCP tool took, a histogram |
-| `weir_cooldowns_total` | `provider`, `model`, `credential`, `reason` | credentials and targets sent to cool down: `rate_limit`, `overload` (the whole target, no credential), `forbidden` |
-| `weir_targets_cooling` | `provider`, `reason` | targets and credentials cooling down now: `rate_limit` or `other` |
+| `weir_cooldowns_total` | `provider`, `model`, `credential`, `reason` | credentials and targets sent to cool down: `rate_limit`, `overload` (the whole target, no credential), `forbidden`, `out_of_credit` |
+| `weir_targets_cooling` | `provider`, `reason` | targets and credentials cooling down now: `rate_limit`, `out_of_credit` or `other` |
 | `weir_linger_refused_total` | `application`, `limit` | answers of [charging applications](#charging-your-users) estimated rather than read on, because the `user`, the `application` or the `credential` has too many |
 | `weir_credential_disables_total` | `provider`, `credential` | credentials turned off because the provider refused them |
 | `weir_credentials_disabled` | `provider`, `credential`, `by` | 1 for a credential off now, by `auto` or `admin`, else 0 |

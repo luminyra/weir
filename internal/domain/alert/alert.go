@@ -84,6 +84,9 @@ const (
 	// CredentialSpendCapped tells that a credential reached its spend
 	// cap and rests until its window renews.
 	CredentialSpendCapped = "credential.spend_capped"
+	// CredentialOutOfCredit tells that a vendor answered 402: a credential's
+	// account has no credit left for a model, or no billing.
+	CredentialOutOfCredit = "credential.out_of_credit"
 	// ProxyDown and ProxyRecovered tell that a pool proxy failed its
 	// background tests, which takes its providers out, and came back.
 	ProxyDown      = "proxy.down"
