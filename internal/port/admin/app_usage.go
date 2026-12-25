@@ -16,6 +16,11 @@ import (
 
 var traceID = regexp.MustCompile("^[0-9a-f]{32}$")
 
+// noTrace is the reason of the 404 for a trace without requests. weir/sdk
+// tells it by that from the 404 of a proxy or of a weir without the API,
+// which say nothing of what a request cost.
+var noTrace = trans.Reason("weir.luminyra.dev", "WEIR_TRACE_NOT_FOUND")
+
 // readableApp is the application whose usage a principal asks for: an
 // admin names it, and another reads that of its ward app alone.
 func (a *API) readableApp(r *http.Request, p *inference.Principal) (uuid.UUID, error) {
@@ -71,6 +76,9 @@ func (a *API) appCosts(w http.ResponseWriter, r *http.Request, p *inference.Prin
 		return err
 	}
 	costs, err := a.svc.Reports.Costs(r.Context(), id, trace)
+	if errors.Is(err, domain.ErrNotFound) {
+		return errs.Wrap(err, "costs", trans.Status(trans.NotFound), noTrace, errs.Public.Attr("no request of the trace is recorded"))
+	}
 	if err != nil {
 		return fail(err)
 	}

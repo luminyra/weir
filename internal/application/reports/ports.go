@@ -34,8 +34,11 @@ type Repository interface {
 
 // TraceUsage is what the requests of one trace used.
 type TraceUsage struct {
-	Requests     int
-	Cost         toll.Amount
+	Requests int
+	Cost     toll.Amount
+	// Withheld is the part of Cost of the requests whose usage could not be
+	// stored in time, inference.Unstored.
+	Withheld     toll.Amount
 	CostMayBeLow bool
 	// Status is the least certain status of the requests.
 	Status usage.CostStatus

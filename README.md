@@ -959,6 +959,29 @@ From the next request on, without a restart:
 
 It costs each request two short transactions, on connections of their own: while the database is slow to store usage, the application's requests are refused with a 503 within about two seconds, and other applications go on as before. Bodies are held in memory until their usage is stored.
 
+### Charging with the Go SDK
+
+A Go backend needs to write none of that. [`github.com/luminyra/weir/sdk`](sdk), package `weir`, gives each call a trace of its own and reads what it cost, and [`weir/sdk/meter`](sdk/meter), a module of its own, makes it the meter of till's [`usage`](https://github.com/luminyra/till/tree/main/sdk#charging-for-usage), which holds a customer's credit and takes what was used. Models are called with the vendors' own SDKs:
+
+```go
+costs, err := weir.New(weir.ClientConfig{URL: "https://models.example.com", Tokens: machine}) // ward.NewMachineTokens
+cfg := usage.Config{}
+m, err := meter.New(costs, meter.Config{Price: meter.RoundUp(toll.Cent)}, cfg)
+charges, err := usage.New(till.Credits, m, usage.NewPostgres(db), cfg)
+go charges.Run(ctx)
+
+models := openai.NewClient(option.WithBaseURL("https://models.example.com/v1"), option.WithAPIKey(weirKey),
+	option.WithHTTPClient(&http.Client{Transport: &weir.Transport{}}))
+
+trace := weir.NewTrace()
+c, err := charges.Hold(ctx, usage.Request{ID: requestID, Customer: userID, Currency: "USD", Max: 50, Ref: trace.ID()})
+answer, err := models.Chat.Completions.New(weir.WithTrace(ctx, trace), params)
+c.Ref = trace.ID()
+charges.Done(ctx, c)
+```
+
+It needs `durable_usage`, and a machine at ward with the role `weir.usage.read` (see [Usage of an application](#usage-of-an-application)). See the [SDK](sdk/README.md) for its errors and for charging without till, and [quay's chain example](https://github.com/luminyra/quay/tree/main/examples/chain) for a whole app.
+
 ### Usage of an application
 
 A backend reads what its own application used with a ward access token that has one of `ward.usage_roles`, and needs no admin right:
@@ -968,7 +991,7 @@ curl "$weir/weir/v1/app/costs/$trace_id" -H "Authorization: Bearer $token"
 curl "$weir/weir/v1/app/usage?by=day&split=model" -H "Authorization: Bearer $token"
 ```
 
-`/app/costs/{trace_id}` answers with the trace's requests, those under way included with `durable_usage`, their `cost`, its `status` (see [Cost status](#cost-status)) and whether it is `settled`: charge your user once it is, by the request's `id`, which never repeats. The totals are of all `request_count` requests; `requests` lists the first 100. `cost_may_be_low` marks an estimate with a part nobody saw (see [Cost status](#cost-status)); charge it like any other. `/app/usage` shows a model under the name the application asked for.
+`/app/costs/{trace_id}` answers with the trace's requests, those under way included with `durable_usage`, their `cost`, its `status` (see [Cost status](#cost-status)) and whether it is `settled`: charge your user once it is, by the request's `id`, which never repeats. The totals are of all `request_count` requests; `requests` lists the first 100. `withheld_cost` is the part of `cost` of requests that ended as `usage_unavailable`, listed or not: their users got no whole answer, so you may not want to charge it. `cost_may_be_low` marks an estimate with a part nobody saw (see [Cost status](#cost-status)); charge it like any other. A trace without requests is a 404 with the reason `WEIR_TRACE_NOT_FOUND` in its `details`: any other 404 is not weir's word on the trace, such as that of a gateway without a route, and must not pass for "free". `/app/usage` shows a model under the name the application asked for.
 
 Your backend must make a `traceparent` of its own for each request to charge for, and not pass one on from its users, who could otherwise mix up their bills. Every answer names the trace that weir recorded in `X-Weir-Trace-Id`. A trace may stay `pending` for as long as weir reads on after the client left. One that is `unknown` can still change for a few minutes, when an instance that was cut off comes back to say what a request cost: wait that long before you release what you held for it.
 
@@ -1312,6 +1335,7 @@ weir is a modular Go monolith over one PostgreSQL schema, laid out in hexagonal 
 | `internal/adapter/...` | outbound adapters: `persistence` (cask over PostgreSQL), `provider` (endpoints, request shapes and credentials, with `cloud` for Vertex AI tokens, AWS signatures and Bedrock event streams), `quota`, `catalog`, `pricing`, `alerts`, `moderation`, `mcpclient` (the client side of MCP) and `ward` (token verification, app checks and user events) |
 | `internal/compose` | the application services built over the adapters, for the composition root and the admin API's tests |
 | `internal/weir` | the composition root: an [ioc](https://github.com/luminyra/ioc) container of adapters, use cases and the process, run by [srv](https://github.com/luminyra/srv) |
+| `sdk`, `sdk/meter` | the Go SDK of applications that charge their users, and the meter for till, modules of their own that weir itself does not use |
 | `web` | the web console, a static site that calls the admin API; not part of the Go module's build |
 
 Dependencies point inward: ports and adapters depend on the application and the domain, never the reverse, and only the composition root wires concrete types together. The gateway reaches providers, prices, the catalog and quota sources only through the interfaces of `inference`, which `internal/weir` fills with the adapters. `TestLayers` in `internal/weir` fails the build when a port, the application or the domain imports an adapter, or the application or the domain a port, directly or through another package.
@@ -1327,10 +1351,15 @@ Not built yet: several gateways in one schema and a management gRPC API.
 ```sh
 make test          # unit tests
 make integration   # unit and integration tests against a disposable PostgreSQL in Docker
-make check         # formatting, tidiness, vet and coverage, integration tests included
+make sdk-cover     # the SDK's modules, also under OpenAI's and Anthropic's SDKs
+make check         # formatting, tidiness, vet and coverage of every module, integration tests included
 make web          # build the web console into web/dist
 make web-check    # lint, type check, test and build the web console
 ```
+
+The repository holds three modules that are released: weir itself, with `vX.Y.Z` tags, [`sdk`](sdk), with `sdk/vX.Y.Z`, and [`sdk/meter`](sdk/meter), with `sdk/meter/vX.Y.Z`. `sdk/meter` requires `sdk` by version, so release `sdk` first. `sdk/integration` holds tests alone and is never released.
+
+weir needs Go 1.27 and builds against the other Luminyra modules through the workspace's `go.work`, which the Makefile finds by itself; it has to list `./weir`, `./weir/sdk` and `./weir/sdk/meter`, but not `./weir/sdk/integration`, whose `go.mod` names the SDK beside it. A standalone checkout, such as CI, uses the versions in each `go.mod`; `GOWORK=off make check` does the same.
 
 The console needs Node.js 24 and pnpm 12. For live reloading, run `pnpm dev` in `web` against a running weir: `WEIR_SERVER=http://127.0.0.1:8080 pnpm dev` proxies the admin API, so no CORS setting is needed.
 

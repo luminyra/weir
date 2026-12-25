@@ -17,6 +17,7 @@ import (
 	"github.com/luminyra/resil"
 	"github.com/luminyra/toll"
 
+	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/application/reports"
 	"github.com/luminyra/weir/internal/domain/usage"
 )
@@ -212,7 +213,7 @@ func (l *UsageLedger) touch(ctx context.Context) {
 // way included, and lists the first limit of them.
 func (s *Store) TraceUsage(ctx context.Context, application uuid.UUID, traceID string, limit int) (reports.TraceUsage, error) {
 	var out reports.TraceUsage
-	args := cask.Args{"trace": traceID, "app": application, "limit": limit}
+	args := cask.Args{"trace": traceID, "app": application, "limit": limit, "withheld": inference.Unstored}
 	// One snapshot, so that a request that ends meanwhile counts once.
 	err := s.db.TxWith(ctx, sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}, func(ctx context.Context) error {
 		const of = " WHERE trace_id = @trace AND trace_id <> '' AND application_id = @app" // as their indexes ask
@@ -223,10 +224,12 @@ func (s *Store) TraceUsage(ctx context.Context, application uuid.UUID, traceID s
 			Logged    int         `db:"logged"`
 			Pending   int         `db:"pending"`
 			Cost      toll.Amount `db:"cost"`
+			Withheld  toll.Amount `db:"withheld"`
 			MayBeLow  bool        `db:"may_be_low"`
 			Estimated bool        `db:"estimated"`
 			Unknown   bool        `db:"unknown"`
 		}](ctx, `SELECT count(*) AS logged, COALESCE(sum(cost), 0) AS cost,
+			COALESCE(sum(cost) FILTER (WHERE error_kind = @withheld), 0) AS withheld,
 			COALESCE(bool_or(cost_may_be_low), FALSE) AS may_be_low,
 			COALESCE(bool_or(cost_status = 'estimated'), FALSE) AS estimated,
 			COALESCE(bool_or(cost_status = 'unknown'), FALSE) AS unknown,
@@ -244,7 +247,7 @@ func (s *Store) TraceUsage(ctx context.Context, application uuid.UUID, traceID s
 		if err != nil {
 			return err
 		}
-		out = reports.TraceUsage{Requests: t.Logged + t.Pending, Cost: t.Cost, CostMayBeLow: t.MayBeLow}
+		out = reports.TraceUsage{Requests: t.Logged + t.Pending, Cost: t.Cost, Withheld: t.Withheld, CostMayBeLow: t.MayBeLow}
 		for status, any := range map[usage.CostStatus]bool{usage.CostExact: t.Logged > 0, usage.CostEstimated: t.Estimated,
 			usage.CostUnknown: t.Unknown, usage.CostPending: t.Pending > 0} {
 			if any {

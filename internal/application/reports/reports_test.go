@@ -148,10 +148,10 @@ func TestOwnSummary(t *testing.T) {
 
 func TestCosts(t *testing.T) {
 	s, w := newService()
-	w.trace = TraceUsage{Requests: 250, Cost: 7, CostMayBeLow: true, Status: usage.CostEstimated,
+	w.trace = TraceUsage{Requests: 250, Cost: 7, Withheld: 2, CostMayBeLow: true, Status: usage.CostEstimated,
 		First: []usage.Record{{ID: uuid.NewV7(), Cost: 5, CostMayBeLow: true, Provider: "secret", CacheWrite5m: 1, CacheWrite1h: 2}, {}}}
 	c, err := s.Costs(t.Context(), w.app.ID, "t")
-	if err != nil || !c.Settled || c.Status != usage.CostEstimated || c.Cost != 7 || !c.CostMayBeLow || c.RequestCount != 250 || w.limit != 100 ||
+	if err != nil || !c.Settled || c.Status != usage.CostEstimated || c.Cost != 7 || c.WithheldCost != 2 || !c.CostMayBeLow || c.RequestCount != 250 || w.limit != 100 ||
 		len(c.Requests) != 2 || c.Requests[0].Cost != 5 || !c.Requests[0].CostMayBeLow || c.Requests[0].CacheWrite != 3 {
 		t.Errorf("costs %+v %v", c, err)
 	}

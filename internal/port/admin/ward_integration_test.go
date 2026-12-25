@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -154,6 +155,11 @@ func TestWardMembers(t *testing.T) {
 	sum := h.must(200, h.call("bill.t.k", "GET", "/weir/v1/app/usage?by=route", ""))
 	if sum.v["total_cost"] != "0.000000008" || !strings.Contains(sum.body, `"estimated_cost":"0.000000008"`) {
 		t.Errorf("usage: %s", sum.body)
+	}
+	// weir/sdk reads both answers, and its tests the same files.
+	none, err := os.ReadFile("../../../sdk/testdata/no_record.json")
+	if got := h.must(404, h.call("bill.t.k", "GET", "/weir/v1/app/costs/"+others, "")); err != nil || got.body != string(none) {
+		t.Errorf("no record: %s, want %s, %v", got.body, none, err)
 	}
 	for path, want := range map[string]int{
 		"/weir/v1/app/costs/" + others:                         404,
