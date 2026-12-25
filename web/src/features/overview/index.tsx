@@ -1,3 +1,4 @@
+import { AppMark } from "@luminyra/console/app-mark";
 import { BarList } from "@luminyra/console/charts/bar-list";
 import { Metric } from "@luminyra/console/charts/metric";
 import { Sparkline } from "@luminyra/console/charts/sparkline";
@@ -21,10 +22,10 @@ import { Activity, CircleDollarSign, Plus, Timer, TriangleAlert } from "lucide-r
 import { lazy, Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { AppMark } from "@/components/app-mark";
 import { ModelMark } from "@/components/brand";
 import { RangeSelect } from "@/components/range-select";
 import { RouteMark } from "@/components/route-mark";
+import { useAppMark } from "@/lib/app-mark";
 import { buildFlow } from "@/lib/flow";
 import { count, dayAfter, days, millis, money, percent, shortDay, utcDay } from "@/lib/format";
 import { stateOf } from "@/lib/provider-state";
@@ -225,6 +226,7 @@ function Spenders({ span }: { span: Span }) {
   const [by, setBy] = useState<(typeof spenders)[number]>("application");
   const q = useQuery(usageQuery({ ...rangeOf(span), by }));
   const apps = useQuery(appsQuery);
+  const { mark } = useAppMark();
   const rows = (q.data?.rows ?? []).filter((r) => Number(r.cost) > 0).sort((a, b) => Number(b.cost) - Number(a.cost));
   return (
     <Section
@@ -252,7 +254,7 @@ function Spenders({ span }: { span: Span }) {
               key: r.group,
               name,
               label: name,
-              icon: by === "application" ? <AppMark app={{ id: r.group, name }} size="sm" /> : by === "model" ? <ModelMark model={r.group} size="xs" tile /> : <MemberAvatar name={name} size="sm" />,
+              icon: by === "application" ? <AppMark {...mark({ id: r.group, name })} size="sm" beside /> : by === "model" ? <ModelMark model={r.group} size="xs" tile /> : <MemberAvatar name={name} size="sm" />,
               value: Number(r.cost),
               onOpen: () => void navigate({ to: "/usage", search: { ...span, ...(by === "model" ? { by } : { [by]: r.group, by: "model" }) } }),
             };

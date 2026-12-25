@@ -1,5 +1,5 @@
+import { AppMark } from "@luminyra/console/app-mark";
 import { DetailError, DetailHeader, DetailHeaderSkeleton } from "@luminyra/console/detail-header";
-import { initials } from "@luminyra/console/lib/avatar";
 import { RowMenu } from "@luminyra/console/row-menu";
 import { Figure, Figures, Section } from "@luminyra/console/section";
 import { Badge } from "@luminyra/console/ui/badge";
@@ -16,8 +16,9 @@ import { chartHeight } from "@/components/charts/height";
 import { type Row, TimeChart } from "@luminyra/console/charts/time-chart";
 import { PolicyName } from "@/components/policy-select";
 import { api, enc } from "@/lib/api";
+import { useAppMark } from "@/lib/app-mark";
 import { count, dayAfter, days, money, percent, utcDay } from "@/lib/format";
-import { appsQuery, keysQuery, membersQuery, providersQuery, usageQuery, useAppTint } from "@/lib/queries";
+import { appsQuery, keysQuery, membersQuery, providersQuery, usageQuery } from "@/lib/queries";
 import { fromOf } from "@/lib/range";
 
 import { AppEditor } from "./app-editor";
@@ -44,7 +45,7 @@ export function AppDetail() {
   const routes = useQuery(usageQuery({ ...range, by: "route" }));
   const toggle = useMutation({ mutationFn: (disabled: boolean) => api.patch(`/weir/v1/admin/apps/${enc(id)}`, { disabled }) });
   const a = apps.data?.find((x) => x.id === id);
-  const tint = useAppTint(id);
+  const { at, mark } = useAppMark();
   if (apps.isPending) return <DetailHeaderSkeleton />;
   if (!a) return <DetailError name={t("common.application")} error={apps.error ?? t("applications.notFound")} />;
 
@@ -61,8 +62,7 @@ export function AppDetail() {
     <>
       <DetailHeader
         name={a.name}
-        mark={initials(a.name)}
-        tint={tint}
+        avatar={<AppMark {...mark(a)} size="lg" beside className="font-medium" />}
         status={a.disabled && <Badge variant="destructive">{t("members.disabled")}</Badge>}
         description={!a.disabled && t("applications.detailNote", { count: own.length })}
         label={t("applications.grants")}
@@ -72,7 +72,7 @@ export function AppDetail() {
           [t("common.concurrency"), a.max_concurrency || t("common.unlimited")],
           [t("safety.policy"), <PolicyName key="policy" id={a.safety_policy} />],
           ...(a.durable_usage ? [[t("applications.usage"), t("applications.durable")] as [string, ReactNode]] : []),
-          ...(a.ward_app_id ? [[t("applications.wardApp"), <span key="ward" className="font-mono text-xs leading-5 font-normal break-all">{a.ward_app_id}</span>] as [string, ReactNode]] : []),
+          ...(a.ward_app_id ? [[t("applications.wardApp"), <span key="ward" className="flex flex-col">{at(id)?.name}<span className="font-mono text-xs leading-5 font-normal break-all">{a.ward_app_id}</span></span>] as [string, ReactNode]] : []),
         ]}
         actions={
           <>

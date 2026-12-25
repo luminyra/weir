@@ -57,7 +57,7 @@ docker run -p 8081:80 -e WEIR_SERVER=https://weir.example.com -e WEIR_WARD=https
 
 The image writes `config.json` from `WEIR_SERVER` and the optional `LOOK_DOMAIN` at start and serves the console with the headers below; `WEIR_WARD` is the origin of the ward that signs members in, and is left out without one. On another host, set them yourself:
 
-- `Content-Security-Policy: default-src 'self'; img-src 'self' data: https://images.luminyra.dev; style-src 'self'; script-src 'self'; connect-src 'self' https://weir.example.com https://auth.example.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, with weir's and ward's origins in `connect-src`;
+- `Content-Security-Policy: default-src 'self'; img-src 'self' data: https://images.luminyra.dev https://auth.example.com; style-src 'self'; script-src 'self'; connect-src 'self' https://weir.example.com https://auth.example.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, with weir's and ward's origins in `connect-src`, and ward's in `img-src`, for the icons of apps;
 - `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`;
 - `Cache-Control: no-cache` for `index.html`, `no-store` for `config.json`, and a long immutable lifetime for `assets/`, whose names carry their content hash.
 

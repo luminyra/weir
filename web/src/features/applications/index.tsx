@@ -1,3 +1,4 @@
+import { AppMark } from "@luminyra/console/app-mark";
 import { DataTableColumnHeader } from "@luminyra/console/data-table/column-header";
 import { DataTable } from "@luminyra/console/data-table/data-table";
 import { columns } from "@luminyra/console/lib/table";
@@ -13,7 +14,7 @@ import { Plus, Power, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { AppMark } from "@/components/app-mark";
+import { useAppMark } from "@/lib/app-mark";
 import { type Application, api, enc, type Project } from "@/lib/api";
 import { appsQuery, projectsQuery, providersQuery } from "@/lib/queries";
 
@@ -41,6 +42,7 @@ export function Applications() {
 
 function Apps() {
   const { t } = useTranslation();
+  const { mark } = useAppMark();
   const apps = useQuery(appsQuery);
   const providers = useQuery(providersQuery);
   const [editing, setEditing] = useState<Application | "new" | null>(null);
@@ -52,7 +54,7 @@ function Apps() {
   const cols = col.columns([
     col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.name")} />, cell: ({ row: { original: a } }) => (
       <span className="flex min-w-0 items-center gap-3">
-        <AppMark app={a} />
+        <AppMark {...mark(a)} beside className="size-9" />
         <Link to="/applications/$id" params={{ id: a.id }} className="text-link truncate font-medium">{a.name}</Link>
       </span>
     ) }),

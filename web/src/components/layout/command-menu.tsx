@@ -1,13 +1,15 @@
+import { AppMark } from "@luminyra/console/app-mark";
 import { CommandPalette, PaletteGroup, PaletteRow } from "@luminyra/console/command-palette";
 import type { CommandMenuProps } from "@luminyra/console/shell";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Boxes, KeyRound, type LucideIcon, Plus, Route as RouteIcon, Server, Tags, UserRound } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { nav } from "@/components/layout/nav";
 import { useSession } from "@/context/session";
+import { useAppMark } from "@/lib/app-mark";
 import { appsQuery, keysQuery, membersQuery, modelsQuery, providersQuery, routesQuery } from "@/lib/queries";
 
 // A Hit is a row of something of the gateway's: where it opens, and the
@@ -19,6 +21,8 @@ interface Hit {
   badge?: string;
   keywords?: string[];
   path: string;
+  // mark stands there in place of the icon of its kind.
+  mark?: ReactNode;
   search?: Record<string, string>;
 }
 
@@ -39,6 +43,7 @@ export default function CommandMenu({ open, onOpenChange }: CommandMenuProps) {
   const routes = useQuery({ ...routesQuery, enabled: on });
   const members = useQuery({ ...membersQuery, enabled: on });
   const apps = useQuery({ ...appsQuery, enabled: on });
+  const { mark } = useAppMark(on);
   const models = useQuery({ ...modelsQuery, enabled: on });
   const keys = useQuery({ ...keysQuery(), enabled: on });
   const memberName = (id: string) => members.data?.find((m) => m.id === id)?.name ?? "";
@@ -49,7 +54,7 @@ export default function CommandMenu({ open, onOpenChange }: CommandMenuProps) {
     [t("nav.pages.providers"), Server, (providers.data ?? []).map((p) => ({ id: `provider:${p.name}`, title: p.name, sub: p.preset ? t("finder.preset", { name: p.preset }) : t("finder.custom"), badge: p.disabled ? t("common.off") : undefined, keywords: [p.preset ?? ""], path: `/providers/${encodeURIComponent(p.name)}` }))],
     [t("nav.pages.routes"), RouteIcon, (routes.data ?? []).map((r) => ({ id: `route:${r.name}`, title: r.name, sub: r.description || t("finder.targets", { count: r.targets.length }), keywords: r.targets.map((x) => x.model ?? x.route ?? ""), path: `/routes/${encodeURIComponent(r.name)}` }))],
     [t("nav.pages.members"), UserRound, (members.data ?? []).map((m) => ({ id: `member:${m.id}`, title: m.name, sub: m.email || (m.role === "admin" ? t("finder.admin") : t("finder.member")), badge: m.disabled ? t("common.off") : undefined, keywords: [m.email ?? ""], path: "/keys", search: { member: m.id } }))],
-    [t("finder.applications"), Boxes, (apps.data ?? []).map((a) => ({ id: `app:${a.id}`, title: a.name, sub: t("finder.application"), badge: a.disabled ? t("common.off") : undefined, path: `/applications/${encodeURIComponent(a.id)}` }))],
+    [t("finder.applications"), Boxes, (apps.data ?? []).map((a) => ({ id: `app:${a.id}`, title: a.name, sub: t("finder.application"), badge: a.disabled ? t("common.off") : undefined, path: `/applications/${encodeURIComponent(a.id)}`, mark: <AppMark {...mark(a)} size="sm" beside /> }))],
     [t("finder.models"), Tags, (models.data ?? []).map((m) => ({ id: `model:${m.name}`, title: m.name, sub: m.context_window ? t("finder.context", { count: Math.round(m.context_window / 1000) }) : t("finder.model"), path: `/models/${encodeURIComponent(m.name)}` }))],
     [t("nav.pages.keys"), KeyRound, (keys.data ?? []).filter((k) => !k.revoked_at).map((k) => ({ id: `key:${k.id}`, title: k.name || k.id, sub: [memberName(k.member_id), appName(k.application_id)].filter(Boolean).join(" · "), keywords: [k.id], path: "/keys", search: { member: k.member_id } }))],
   ];
@@ -75,7 +80,7 @@ export default function CommandMenu({ open, onOpenChange }: CommandMenuProps) {
             hits.length > 0 && (
               <PaletteGroup key={heading} heading={heading}>
                 {hits.map((h) => (
-                  <PaletteRow key={h.id} value={h.id} keywords={[h.title, h.sub ?? "", ...(h.keywords ?? [])]} icon={icon} title={h.title} sub={h.sub} badge={h.badge} opens={{ title: h.title, sub: h.sub, path: h.path, search: h.search }} />
+                  <PaletteRow key={h.id} value={h.id} keywords={[h.title, h.sub ?? "", ...(h.keywords ?? [])]} icon={h.mark ? undefined : icon} mark={h.mark} title={h.title} sub={h.sub} badge={h.badge} opens={{ title: h.title, sub: h.sub, path: h.path, search: h.search }} />
                 ))}
               </PaletteGroup>
             ),

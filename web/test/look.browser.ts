@@ -185,6 +185,22 @@ test("a member's own page has no tabs and asks nothing of the admin API", async 
   await context.close();
 });
 
+test("apps have the icons of ward, and letters without ward", async () => {
+  const { page, problems, close } = await open("applications");
+  const mark = (name: string) => page.locator("tr", { has: page.getByRole("link", { name, exact: true }) }).locator("span.relative.grid").first();
+  await page.locator("tr [data-icon=shown]").first().waitFor();
+  assert.equal(await mark("Reading room").getAttribute("data-icon"), "shown");
+  assert.deepEqual([await mark("catalogue-search").getAttribute("data-icon"), await mark("catalogue-search").innerText()], ["missing", "CS"]);
+  assert.deepEqual(problems, []);
+  await page.route("**/oauth2/apps?**", (r) => r.abort());
+  await page.reload();
+  await mark("Reading room").waitFor();
+  await page.waitForTimeout(1500);
+  assert.deepEqual([await mark("Reading room").getAttribute("data-icon"), await mark("Reading room").innerText()], [null, "RR"]);
+  assert.equal(await page.locator("[data-sonner-toast]").count(), 0);
+  await close();
+});
+
 describe("by the keyboard", { concurrency: 3 }, () => {
   test("a link in the busiest routes keeps the focus when new figures arrive", async () => {
     const { page, close } = await open("");
