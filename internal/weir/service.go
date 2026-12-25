@@ -220,14 +220,14 @@ func registerService(c *ioc.Container) {
 		serve := srv.Serve("public", servers["public"])
 		if id := c.Need[*identity.Service](); id != nil && cfg.Ward.Events.URL != "" {
 			e := cfg.Ward.Events
-			consumer, err := ward.NewConsumer(c.Need[jetstream.JetStream](), ward.EventsConfig{Stream: e.Stream, SubjectPrefix: e.SubjectPrefix, Group: e.Group},
+			users, machines, err := ward.NewConsumers(c.Need[jetstream.JetStream](), ward.EventsConfig{Stream: e.Stream, SubjectPrefix: e.SubjectPrefix, Group: e.Group},
 				id, logger, oteldove.Middleware(c.Need[*telemetry.Instruments]()))
 			if err != nil {
 				return nil, srv.UsageError(fmt.Errorf("ward.events: %w", err))
 			}
 			// Stopped at once, so that an event under way takes no time from
 			// the requests that finish.
-			serve = srv.Together(serve, srv.Serve("ward-events", consumer))
+			serve = srv.Together(serve, srv.Serve("ward-user-events", users), srv.Serve("ward-machine-events", machines))
 		}
 		lifecycle.Add(serve)
 		if announcer != nil {

@@ -41,8 +41,8 @@ require (
 	github.com/luminyra/trans/sse v0.3.1
 	github.com/luminyra/veto v0.4.1-0.20261223173957-de404e9efe86
 	github.com/luminyra/ward/api v0.8.1-0.20261225132453-ebb39f879226
-	github.com/luminyra/ward/event v0.4.1-0.20261225132453-ebb39f879226
-	github.com/luminyra/ward/sdk v0.10.1-0.20261225132528-eeaa78b8854e
+	github.com/luminyra/ward/event v0.4.1-0.20261225145814-eff957b56131
+	github.com/luminyra/ward/sdk v0.10.1-0.20261225185754-4e021c6e6840
 	github.com/luminyra/writ v0.5.0
 	github.com/luminyra/writ/otelwrit v0.3.0
 	github.com/nats-io/nats-server/v2 v2.15.4
@@ -71,7 +71,7 @@ require (
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/luminyra/coll v0.1.2 // indirect
-	github.com/luminyra/dove/envelope v0.1.1-0.20261225132251-f96718b93dd9 // indirect
+	github.com/luminyra/dove/envelope v0.1.1-0.20261225145438-6a4a9a5d2136 // indirect
 	github.com/luminyra/fp v0.3.0 // indirect
 	github.com/luminyra/mint v0.2.1 // indirect
 	github.com/luminyra/obs v0.1.3 // indirect

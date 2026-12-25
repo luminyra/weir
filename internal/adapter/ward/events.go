@@ -17,14 +17,23 @@ import (
 	"github.com/luminyra/weir/internal/domain/access"
 )
 
-// UserSink takes in what ward tells of its users.
+// UserSink takes in what ward tells of its users and machines.
 type UserSink interface {
 	UserChanged(ctx context.Context, u access.ExternalUser) error
 }
 
-// events hands ward's user events to sink.
+// events hands ward's user and machine events to sink. A machine signs in as a
+// user does, and may have a member and keys.
 func events(sink UserSink) wardsdk.Events {
-	return wardsdk.Events{User: func(ctx context.Context, m event.Message[event.UserData]) error {
+	return wardsdk.Events{Machine: func(ctx context.Context, m event.Message[event.MachineData]) error {
+		d := m.Data.Machine
+		if d.MachineID == "" {
+			return nil
+		}
+		return sink.UserChanged(ctx, access.ExternalUser{
+			AppID: m.Data.AppID, UserID: d.MachineID, Name: d.DisplayName, Disabled: d.Disabled, Deleted: m.Type == event.MachineDeleted,
+		})
+	}, User: func(ctx context.Context, m event.Message[event.UserData]) error {
 		u := m.Data.User
 		if u.UserID == "" {
 			return nil
@@ -47,8 +56,8 @@ type WebhookConfig struct {
 	AppSecrets map[string][]string
 }
 
-// Webhook returns the handler of ward's webhooks, which hands the user
-// events to sink.
+// Webhook returns the handler of ward's webhooks, which hands the user and
+// machine events to sink.
 func Webhook(cfg WebhookConfig, sink UserSink, logger *slog.Logger) (http.Handler, error) {
 	return wardsdk.Webhook{Events: events(sink), Secrets: cfg.Secrets, AppSecrets: cfg.AppSecrets, Logger: logger}.Handler()
 }
@@ -60,14 +69,22 @@ type EventsConfig struct {
 	Stream, SubjectPrefix, Group string
 }
 
-// NewConsumer returns a consumer that hands ward's user events, from NATS,
-// to sink, once across replicas. It waits for ward's stream, which ward
-// creates when it first starts with NATS, and subscribes again when the
+// NewConsumers returns the consumers that hand ward's user and machine events,
+// from NATS, to sink, once across replicas. They wait for ward's stream, which ward
+// creates when it first starts with NATS, and subscribe again when the
 // stream was made anew. The middleware wraps the handling of each event,
 // outermost first.
-func NewConsumer(js jetstream.JetStream, cfg EventsConfig, sink UserSink, logger *slog.Logger, middleware ...dove.Middleware) (*dove.Consumer, error) {
+func NewConsumers(js jetstream.JetStream, cfg EventsConfig, sink UserSink, logger *slog.Logger, middleware ...dove.Middleware) (users, machines *dove.Consumer, err error) {
+	if users, err = newConsumer(js, cfg, "user.>", cfg.Group, sink, logger, middleware); err != nil {
+		return nil, nil, err
+	}
+	machines, err = newConsumer(js, cfg, "machine.>", cfg.Group+"-machines", sink, logger, middleware)
+	return users, machines, err
+}
+
+func newConsumer(js jetstream.JetStream, cfg EventsConfig, types, group string, sink UserSink, logger *slog.Logger, middleware []dove.Middleware) (*dove.Consumer, error) {
 	src, err := dovenats.NewSubscriber(dovenats.Config{JS: js, Stream: cfg.Stream},
-		dovenats.Subscription{Topic: event.Filter(cfg.SubjectPrefix, "", "user.>"), Group: cfg.Group}, dovenats.SubscriberOptions{Logger: logger})
+		dovenats.Subscription{Topic: event.Filter(cfg.SubjectPrefix, "", types), Group: group}, dovenats.SubscriberOptions{Logger: logger})
 	if err != nil {
 		return nil, err
 	}

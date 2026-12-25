@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -178,6 +179,9 @@ func TestWebhook(t *testing.T) {
 		`{"type":"user.updated","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools","user":{"userId":"u-1","email":"ann@example.com","username":"ann","disabled":true}}}`,
 		`{"type":"user.deleted","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools","user":{"userId":"u-2","email":"bo@example.com"}}}`,
 		`{"type":"user.created","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools","user":{}}}`,
+		`{"type":"machine.deleted","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools","machine":{"machineId":"machine_1","displayName":"Helper"}}}`,
+		`{"type":"machine.updated","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools","machine":{"machineId":"machine_2","disabled":true}}}`,
+		`{"type":"machine.updated","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools","machine":{}}}`,
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/hooks/ward", strings.NewReader(body))
 		at, id := time.Now(), "msg_"+strconv.Itoa(i)
@@ -193,8 +197,10 @@ func TestWebhook(t *testing.T) {
 	want := []access.ExternalUser{
 		{AppID: "tools", UserID: "u-1", Email: "ann@example.com", Name: "ann", Disabled: true},
 		{AppID: "tools", UserID: "u-2", Email: "bo@example.com", Name: "bo@example.com", Deleted: true},
+		{AppID: "tools", UserID: "machine_1", Name: "Helper", Deleted: true},
+		{AppID: "tools", UserID: "machine_2", Disabled: true},
 	}
-	if len(s.got) != len(want) || s.got[0] != want[0] || s.got[1] != want[1] {
+	if !slices.Equal(s.got, want) {
 		t.Errorf("got %+v", s.got)
 	}
 }
@@ -227,42 +233,51 @@ type channelSink chan access.ExternalUser
 
 func (s channelSink) UserChanged(_ context.Context, u access.ExternalUser) error { s <- u; return nil }
 
-// The consumer starts before ward has made its stream, hands over the user
-// events of the stream from its beginning, and drops one that does not
+// The consumers start before ward has made its stream, hand over the user and
+// machine events of the stream from its beginning, and drop one that does not
 // decode instead of holding on to it.
-func TestConsumer(t *testing.T) {
+func TestConsumers(t *testing.T) {
 	js := startNATS(t)
 	got := make(channelSink, 1)
-	c, err := NewConsumer(js, EventsConfig{Stream: "WARD_EVENTS", SubjectPrefix: "ward.events", Group: "weir"}, got, slog.New(slog.DiscardHandler))
+	users, machines, err := NewConsumers(js, EventsConfig{Stream: "WARD_EVENTS", SubjectPrefix: "ward.events", Group: "weir"}, got, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Start(t.Context()); err != nil {
-		t.Fatal(err)
+	for _, c := range []*dove.Consumer{users, machines} {
+		if err := c.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	time.Sleep(100 * time.Millisecond) // a first try without the stream
 
 	pub := dovenats.NewStreamPublisher(js, jetstream.StreamConfig{Name: "WARD_EVENTS", Subjects: []string{"ward.events.>"}})
-	for i, body := range []string{
-		`{"type":"user.updated","data":"not a user"}`,
-		`{"type":"user.updated","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools","user":{"userId":"u-1","email":"ann@example.com","disabled":true}}}`,
+	for i, m := range []struct{ typ, body string }{
+		{"user.updated", `{"type":"user.updated","data":"not a user"}`},
+		{"user.updated", `{"type":"user.updated","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools","user":{"userId":"u-1","email":"ann@example.com","disabled":true}}}`},
+		{"machine.deleted", `{"type":"machine.deleted","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools","machine":{"machineId":"machine_1"}}}`},
 	} {
-		if err := pub.Publish(t.Context(), dove.Message{ID: "evt_" + strconv.Itoa(i), Topic: "ward.events.tools.user.updated", Payload: []byte(body)}); err != nil {
+		if err := pub.Publish(t.Context(), dove.Message{ID: "evt_" + strconv.Itoa(i), Topic: "ward.events.tools." + m.typ, Payload: []byte(m.body)}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	select {
-	case u := <-got:
-		if u.UserID != "u-1" || !u.Disabled {
-			t.Errorf("got %+v", u)
+	heard := map[string]access.ExternalUser{}
+	for range 2 {
+		select {
+		case u := <-got:
+			heard[u.UserID] = u
+		case <-time.After(20 * time.Second):
+			t.Fatalf("events missing, got %+v", heard)
 		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("no event")
+	}
+	if !heard["u-1"].Disabled || !heard["machine_1"].Deleted {
+		t.Errorf("got %+v", heard)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	if err := c.Shutdown(ctx); err != nil {
-		t.Fatal(err)
+	for _, c := range []*dove.Consumer{users, machines} {
+		if err := c.Shutdown(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	stream, err := js.Stream(ctx, "WARD_EVENTS")
 	if err != nil {
