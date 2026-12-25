@@ -28,7 +28,7 @@ import { type Alert, api, enc } from "@/lib/api";
 import { alertsQuery } from "@/lib/queries";
 import { required } from "@/lib/schemas";
 
-const events = ["budget.threshold", "credential.disabled", "credential.recovered", "credential.spend_capped", "provider.disabled", "provider.recovered", "provider.quota_low", "provider.balance_low", "proxy.down", "proxy.recovered", "key.expiring", "catalog.changed"] as const;
+const events = ["budget.threshold", "credential.disabled", "credential.recovered", "credential.spend_capped", "credential.out_of_credit", "provider.disabled", "provider.recovered", "provider.quota_low", "provider.balance_low", "proxy.down", "proxy.recovered", "key.expiring", "catalog.changed"] as const;
 
 const formats = ["standard", "feishu", "wecom", "dingtalk", "slack"];
 
