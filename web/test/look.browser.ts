@@ -161,6 +161,44 @@ test("what a request cost is shown however it was priced, with how sure that is"
   await close();
 });
 
+test("the audit log is narrowed by its filters, and says in words what changed", async () => {
+  const { page, close } = await open("audit");
+  const rows = page.locator("tbody tr");
+  const first = rows.first();
+  await first.getByText("Previous name").waitFor();
+  assert.match((await first.innerText()).replace(/\s+/g, " "), /Update Provider .*Changed Credential, Name, Disabled, Reason for disabling/);
+  await first.getByText("Raw JSON").click();
+  await first.getByText('"set_disabled": true').waitFor();
+  assert.deepEqual(await audit(page), []);
+  assert.match((await rows.filter({ hasText: "notebook" }).innerText()).replace(/\s+/g, " "), /archive notebook nb-1 shelf north/, "words the console does not know");
+
+  await page.getByRole("combobox", { name: "Actor" }).fill("Tom");
+  await page.getByRole("option", { name: "Tomás Ortega" }).click();
+  await page.waitForURL(/actor=m-tomas/);
+  await rows.getByText("Edit profile").waitFor();
+  assert.equal(await rows.count(), 1);
+  await page.getByRole("search").getByText("Clear", { exact: true }).click();
+  await page.getByRole("combobox", { name: "Resource" }).click();
+  const asked = page.waitForRequest(/admin\/audit\?.*resource=budget/);
+  await page.getByRole("option", { name: "Budget" }).click();
+  await asked;
+  await rows.getByText("window month at most 400, window day at most 30").waitFor();
+  assert.equal(await rows.count(), 1);
+  await close();
+
+  const days = await open("audit?from=2020-01-01&to=2020-01-02&action=update");
+  await days.page.getByText("No matches").waitFor();
+  await days.close();
+});
+
+test("an alert endpoint's events have names, and their codes in the hint", async () => {
+  const { page, close } = await open("alerts");
+  const names = page.getByText("Credential disabled, Budget threshold", { exact: false });
+  await names.hover();
+  await page.getByText("credential.disabled").waitFor();
+  await close();
+});
+
 test("the charts that left the overview are on the usage page", async () => {
   const { page, close } = await open("usage?view=trends");
   for (const name of ["Requests per day", "Cost per day", "Duration", "Duration, 95th percentile", "Cost breakdown", "Cache hit rate"]) await page.getByRole("region", { name, exact: true }).waitFor();

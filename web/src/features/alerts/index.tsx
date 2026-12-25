@@ -16,6 +16,7 @@ import { Input } from "@luminyra/console/ui/input";
 import { Label } from "@luminyra/console/ui/label";
 import { Spinner } from "@luminyra/console/ui/spinner";
 import { Switch } from "@luminyra/console/ui/switch";
+import { Hint } from "@luminyra/console/when";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import { Plus, Send, Trash2 } from "lucide-react";
@@ -24,6 +25,7 @@ import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
+import { useLabel } from "@/hooks/use-label";
 import { type Alert, api, enc } from "@/lib/api";
 import { alertsQuery } from "@/lib/queries";
 import { required } from "@/lib/schemas";
@@ -47,7 +49,7 @@ export function Alerts() {
     col.accessor("name", { header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.name")} />, cell: ({ getValue }) => <span className="font-medium whitespace-nowrap">{getValue()}</span> }),
     col.accessor("format", { header: t("alerts.format"), meta: { className: "@max-[52rem]/table:hidden" }, cell: ({ getValue }) => <span>{getValue()}</span> }),
     col.accessor((a) => a.url.replace(/(\?|#).*/, "…"), { id: "url", header: "URL", meta: { className: "w-[40%] max-w-0 @max-xl/table:hidden" }, cell: ({ getValue }) => <code className="block truncate font-mono text-[13px]" title={getValue()}>{getValue()}</code> }),
-    col.accessor((a) => (a.events?.length ? a.events.join(", ") : t("alerts.all")), { id: "events", header: t("alerts.events"), meta: { className: "w-[25%] max-w-0 @max-[52rem]/table:hidden" }, cell: ({ getValue }) => <span className="line-clamp-2 text-muted-foreground" title={getValue()}>{getValue()}</span> }),
+    col.display({ id: "events", header: t("alerts.events"), meta: { className: "w-[25%] max-w-0 @max-[52rem]/table:hidden" }, cell: ({ row }) => <EventNames events={row.original.events ?? []} /> }),
     col.display({ id: "state", header: t("common.state"), cell: ({ row: { original: a } }) => <EnabledToggle alert={a} /> }),
     col.display({
       id: "actions",
@@ -77,6 +79,19 @@ export function Alerts() {
       </Card>
       <AlertEditor form={form} alert={editing} onClose={() => setEditing(null)} />
     </>
+  );
+}
+
+// EventNames names the events an endpoint is sent, none meaning all, with
+// their codes in the hint.
+function EventNames({ events }: { events: string[] }) {
+  const { t } = useTranslation();
+  const label = useLabel();
+  const name = (ev: string) => label("alerts.eventNames", ev);
+  return (
+    <Hint content={events.map((ev) => (name(ev) === ev ? ev : `${name(ev)} ${ev}`)).join("\n")}>
+      <span className="line-clamp-2 whitespace-normal text-muted-foreground">{events.map(name).join(t("overview.and")) || t("alerts.all")}</span>
+    </Hint>
   );
 }
 
