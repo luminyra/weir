@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -62,6 +64,44 @@ func TestCommands(t *testing.T) {
 	}
 	if err := run(t.Context(), []string{"admin", "bootstrap", "-bogus"}, env); err == nil {
 		t.Error("bad flag accepted")
+	}
+}
+
+func TestCheck(t *testing.T) {
+	valid := map[string]string{"WEIR_DATABASE_URL": "postgres://weir:hunter2@127.0.0.1:1/weir", "WEIR_SECRETS_KEY": safe.GenerateKey()}
+	ward := map[string]string{"WEIR_WARD_ISSUER": "https://ward.test", "WEIR_WARD_APPS": "weir"}
+	for name, tc := range map[string]struct {
+		vars map[string]string
+		want string // in the error; empty when the configuration is right
+	}{
+		"valid":              {nil, ""},
+		"collector":          {map[string]string{"WEIR_TELEMETRY_OTLP_ENDPOINT": "collector:4317"}, ""},
+		"collector over URL": {map[string]string{"WEIR_TELEMETRY_OTLP_ENDPOINT": "http://user:hunter2@collector:4317"}, "telemetry.otlp_endpoint"},
+		"NATS":               {map[string]string{"WEIR_WARD_EVENTS_URL": "nats://weir:hunter2@nats:4222"}, ""},
+		"NATS host":          {map[string]string{"WEIR_WARD_EVENTS_URL": "hunter2"}, "ward.events.url"},
+		"no database":        {map[string]string{"WEIR_DATABASE_URL": ""}, "database"},
+		"no key":             {map[string]string{"WEIR_SECRETS_KEY": ""}, "secrets.key"},
+		"no key file":        {map[string]string{"WEIR_SECRETS_KEY": "", "WEIR_SECRETS_KEY_FILE": "/no/such/file"}, "/no/such/file"},
+	} {
+		vars := maps.Clone(valid)
+		maps.Copy(vars, ward)
+		maps.Copy(vars, tc.vars)
+		maps.DeleteFunc(vars, func(_, v string) bool { return v == "" })
+		env, out, errOut := testEnv(t, vars)
+		err := run(t.Context(), []string{"check"}, env)
+		switch {
+		case tc.want == "" && (err != nil || out.String() != "configuration ok\n"):
+			t.Errorf("%s: %v %q", name, err, out)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("%s: %v, want one about %s", name, err, tc.want)
+		}
+		if strings.Contains(fmt.Sprint(err, out, errOut), "hunter2") {
+			t.Errorf("%s shows a secret: %v %q %q", name, err, out, errOut)
+		}
+	}
+	env, _, _ := testEnv(t, nil)
+	if err := run(t.Context(), []string{"check", "-h"}, env); !errors.Is(err, flag.ErrHelp) {
+		t.Errorf("check -h: %v", err)
 	}
 }
 

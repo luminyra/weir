@@ -82,6 +82,7 @@ bin/weir connect claude-code -undo               # puts back what it changed
 | Command | Does |
 | --- | --- |
 | `weir serve -config weir.toml` | serves; `serve` is the default command |
+| `weir check -config weir.toml` | validates the configuration and the key of `secrets`, and exits; it connects to nothing |
 | `weir migrate` | applies the database schema, weir's and the budget tables; `serve` does it too unless `migrate = false` |
 | `weir keygen` | prints a new key for `secrets.key` |
 | `weir admin bootstrap [-name ops] [-email ...]` | creates the first admin member and an admin key, straight in the database; refuses when an admin exists |

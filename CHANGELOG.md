@@ -45,6 +45,7 @@ An instance opens up to nine more database connections (`usage.durable_connectio
 
 - An error about the configuration no longer quotes a value that is malformed or lacks its quotation marks, which may be a secret, and one about `ward.events.url`, `catalog.models_dev_url` or `catalog.litellm_url` does not quote the address, which may hold a password. Each still names the setting or the line.
 - **Breaking:** `telemetry.otlp_endpoint` must be `host:port` or a gRPC target such as `dns:///collector:4317`; one with `http://`, `https://` or a password is refused at the start, without quoting it. A `ward.events.url` needs a scheme or a port, as in `nats://nats` or `nats:4222`: a password in its place was looked up as the name of a server, and the log told it.
+- `weir check -config weir.toml` validates the configuration and the key of `secrets`, and exits, as the other services do. It finds a malformed `ward.events.url`, such as a host name alone, and a wrong `telemetry.otlp_endpoint`; so does the start, before it connects to anything.
 
 ## [0.32.0] - 2026-12-24
 

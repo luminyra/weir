@@ -17,6 +17,7 @@ import (
 	"github.com/luminyra/cask"
 	"github.com/luminyra/codec/toml"
 	"github.com/luminyra/disc/consul"
+	dovenats "github.com/luminyra/dove/nats"
 	"github.com/luminyra/hail"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/seal"
@@ -727,6 +728,9 @@ func (w Ward) Validate() error {
 	}
 	if !strings.HasPrefix(w.Webhook.Path, "/") {
 		errs = append(errs, errors.New("ward.webhook.path: must start with /"))
+	}
+	if dovenats.CheckURL(w.Events.URL) != nil {
+		errs = append(errs, errors.New("ward.events.url: must be a URL such as nats://host:4222, or several separated by commas"))
 	}
 	if w.Events.URL != "" && (w.Events.Stream == "" || w.Events.Group == "" || w.Events.SubjectPrefix == "" || strings.ContainsAny(w.Events.SubjectPrefix, "*> ")) {
 		errs = append(errs, errors.New("ward.events: stream, group and a subject_prefix without wildcards are required"))
