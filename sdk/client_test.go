@@ -189,6 +189,7 @@ func TestTruncated(t *testing.T) {
 		"more":            {long("unknown", "9", "3", "exact"), true},
 		"less":            {long("exact", "0.5", "0.5", "exact"), false},
 		"less withheld":   {long("exact", "9", "0.5", "exact"), false},
+		"more withheld":   {long("exact", "9", "10", "exact"), false},
 		"surer than some": {long("exact", "9", "3", "estimated"), false},
 	} {
 		got, err := client(t, says(new(atomic.Int32), 200, test.body)).Costs(t.Context(), users)

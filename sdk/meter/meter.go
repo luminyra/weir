@@ -91,7 +91,7 @@ func New(client *weir.Client, cfg Config, charging usage.Config) (usage.Meter, e
 	if client == nil || cfg.Price == nil {
 		return nil, errors.New("meter: a client and a Price are required")
 	}
-	grace := cmp.Or(charging.UnknownGrace, defaultUnknownGrace)
+	grace := cmp.Or(charging.UnknownGrace, usage.DefaultUnknownGrace)
 	if cfg.KnownAfter == 0 {
 		cfg.KnownAfter = grace / 5 * 4
 	}
@@ -103,9 +103,6 @@ func New(client *weir.Client, cfg Config, charging usage.Config) (usage.Meter, e
 	}
 	return &meter{client: client, cfg: cfg}, nil
 }
-
-// defaultUnknownGrace is that of usage.Config.
-const defaultUnknownGrace = 5 * time.Minute
 
 type meter struct {
 	client *weir.Client
