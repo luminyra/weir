@@ -1,0 +1,4 @@
+github.com/luminyra/errs v0.2.0 h1:PRsmHChQ80yEfVVqBaqJVEXpW9/qd+FQqdAO9VDayB8=
+github.com/luminyra/errs v0.2.0/go.mod h1:pRhRWQl+m3AOB/Z6OMiaKUYE9e4nETwJUPhWcsCWf9c=
+github.com/luminyra/toll v0.5.0 h1:pNy+Hw+b6JWPAACDUFlCl+SRvaC201iQKdpoCkXMM8A=
+github.com/luminyra/toll v0.5.0/go.mod h1:qHbArmqq+vFMVAm2FCxqFVnewW2AzhEu8pmKmiwC+Eo=

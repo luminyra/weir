@@ -1,0 +1,18 @@
+// Package weir is what a Go backend needs to charge its users for the model
+// calls it makes through weir, the model gateway:
+//
+//   - Transport gives each call a trace of the app's own, never one that came
+//     from a user, by which its cost is found. It goes under any HTTP client,
+//     such as those of OpenAI's and Anthropic's SDKs.
+//   - Client reads from weir what the calls of a trace cost.
+//
+// The package weir/sdk/meter, a module of its own, makes a Client the meter
+// of till/sdk/usage, which holds and takes customers' credit.
+//
+// The models are called with the vendors' own SDKs; there is no client for
+// them here.
+//
+// The package is named weir and its path ends in sdk, so import it by name:
+//
+//	import weir "github.com/luminyra/weir/sdk"
+package weir

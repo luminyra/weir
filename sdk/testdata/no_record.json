@@ -1,0 +1,1 @@
+{"type":"https://weir.luminyra.dev/problems/weir-trace-not-found","title":"Not Found","status":404,"detail":"no request of the trace is recorded","code":"NOT_FOUND","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"WEIR_TRACE_NOT_FOUND","domain":"weir.luminyra.dev"}]}
