@@ -23,6 +23,7 @@ An instance opens up to nine more database connections (`usage.durable_connectio
 
 ### Changed
 
+- **Breaking**, for those who read ward's events from NATS: weir reads `ward.events.*.user.>`, as a ward that puts the app in its subjects publishes them, through a new durable consumer. Let the old weir handle what waits, then replace ward and weir, and delete the old durable, whose filter is `ward.events.user.>`. Webhooks go on with either.
 - The web console is teal until another color is picked, so that one sees which console it is. The crumbs stand in the top bar.
 
 ### Fixed
