@@ -19,6 +19,11 @@ An instance opens up to nine more database connections (`usage.durable_connectio
 - Every answer names the trace weir recorded in `X-Weir-Trace-Id`.
 - `cost_status` of a request, `exact`, `estimated` or `unknown`, in the usage log, the CLI and the console, and `estimated_cost` and `unknown_requests` in usage summaries.
 - The ward role `weir.usage.read` (`ward.usage_roles`) reads the usage of its own application, and the cost of its requests by trace ID, from `/weir/v1/app/usage` and `/weir/v1/app/costs/{trace_id}`, and nothing else.
+- The web console leads to the other consoles of the deployment, from a menu beside its name and from the search, where its `config.json` names them in `consoles` (`CONSOLES` in the image).
+
+### Changed
+
+- The web console is teal until another color is picked, so that one sees which console it is. The crumbs stand in the top bar.
 
 ### Fixed
 
