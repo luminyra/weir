@@ -5,6 +5,8 @@ package persistence_test
 import (
 	"encoding/json/jsontext"
 	"errors"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -350,22 +352,83 @@ func TestRoutesModelsBudgetsAudit(t *testing.T) {
 	if err := st.Audit(ctx, audit.Entry{Action: "delete", Resource: "member"}); err != nil {
 		t.Fatal(err)
 	}
-	log, err := st.AuditPage(ctx, page.Query{Limit: 1})
+	log, err := st.AuditPage(ctx, reports.AuditFilter{}, page.Query{Limit: 1})
 	if err != nil || len(log.Items) != 1 || log.Items[0].Action != "delete" || log.Next == "" {
 		t.Errorf("audit %+v %v", log, err)
 	}
-	log, err = st.AuditPage(ctx, page.Query{Limit: 1, After: log.Next})
+	log, err = st.AuditPage(ctx, reports.AuditFilter{}, page.Query{Limit: 1, After: log.Next})
 	if err != nil || len(log.Items) != 1 || log.Items[0].Detail["name"] != "a" || log.Next != "" {
 		t.Errorf("audit page 2 %+v %v", log, err)
 	}
-	if _, err := st.AuditPage(ctx, page.Query{After: "bogus"}); !errors.Is(err, domain.ErrInvalid) {
+	if _, err := st.AuditPage(ctx, reports.AuditFilter{}, page.Query{After: "bogus"}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("bad cursor: %v", err)
 	}
-	if _, err := st.AuditPage(ctx, page.Query{Limit: 1000}); !errors.Is(err, domain.ErrInvalid) {
+	if _, err := st.AuditPage(ctx, reports.AuditFilter{}, page.Query{Limit: 1000}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("huge limit: %v", err)
 	}
 	if err := st.Notify(ctx); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestAuditFilters(t *testing.T) {
+	ctx := t.Context()
+	db, st := dbtest.Store(t)
+	alice, bob := uuid.NewV7(), uuid.NewV7()
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	// One change an hour: alice's and bob's in turn, every third a deletion
+	// and every fifth of a key.
+	for i := range 60 {
+		e := audit.Entry{ActorMemberID: &alice, Action: "update", Resource: "provider", ResourceID: strconv.Itoa(i)}
+		if i%2 == 1 {
+			e.ActorMemberID = &bob
+		}
+		if i%3 == 0 {
+			e.Action = "delete"
+		}
+		if i%5 == 0 {
+			e.Resource = "key"
+		}
+		if err := st.Audit(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, "UPDATE audit_log SET created_at = @at WHERE resource_id = @id", cask.Args{"at": start.Add(time.Duration(i) * time.Hour), "id": e.ResourceID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tt := range map[string]struct {
+		filter reports.AuditFilter
+		keep   func(i int) bool
+	}{
+		"all":      {reports.AuditFilter{}, func(int) bool { return true }},
+		"actor":    {reports.AuditFilter{Actor: &bob}, func(i int) bool { return i%2 == 1 }},
+		"action":   {reports.AuditFilter{Action: "delete"}, func(i int) bool { return i%3 == 0 }},
+		"resource": {reports.AuditFilter{Resource: "key"}, func(i int) bool { return i%5 == 0 }},
+		"days":     {reports.AuditFilter{From: start.Add(10 * time.Hour), To: start.Add(20 * time.Hour)}, func(i int) bool { return i >= 10 && i < 20 }},
+		"together": {reports.AuditFilter{Actor: &alice, Action: "delete", Resource: "key", From: start.Add(time.Hour)}, func(i int) bool { return i > 0 && i%30 == 0 }},
+		"none":     {reports.AuditFilter{Action: "sync"}, func(int) bool { return false }},
+	} {
+		var want, got []string
+		for i := 59; i >= 0; i-- {
+			if tt.keep(i) {
+				want = append(want, strconv.Itoa(i))
+			}
+		}
+		for q := (page.Query{Limit: 4}); ; {
+			p, err := st.AuditPage(ctx, tt.filter, q)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			for _, e := range p.Items {
+				got = append(got, e.ResourceID)
+			}
+			if q.After = p.Next; p.Next == "" {
+				break
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: got %v, want %v", name, got, want)
+		}
 	}
 }
 

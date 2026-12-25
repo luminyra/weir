@@ -21,7 +21,7 @@ type Repository interface {
 	// is [ErrBadGroup].
 	SummarizeUsage(ctx context.Context, q UsageQuery) ([]UsageRow, error)
 	UsagePage(ctx context.Context, f UsageFilter, q page.Query) (page.Page[usage.Record], error)
-	AuditPage(ctx context.Context, q page.Query) (page.Page[audit.Entry], error)
+	AuditPage(ctx context.Context, f AuditFilter, q page.Query) (page.Page[audit.Entry], error)
 	// Application returns an application by ID or name.
 	Application(ctx context.Context, ref string) (app.Application, error)
 	// LinkedApplication returns the application linked to a ward app, or

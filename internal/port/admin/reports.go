@@ -60,7 +60,15 @@ func (a *API) auditLog(w http.ResponseWriter, r *http.Request, _ *inference.Prin
 	if err != nil {
 		return err
 	}
-	list, err := a.svc.Reports.Audit(r.Context(), q)
+	v := r.URL.Query()
+	req := reports.AuditRequest{Actor: v.Get("actor"), Action: v.Get("action"), Resource: v.Get("resource")}
+	if req.From, err = timeParam(r, "from", req.From); err != nil {
+		return err
+	}
+	if req.To, err = timeParam(r, "to", req.To); err != nil {
+		return err
+	}
+	list, err := a.svc.Reports.Audit(r.Context(), req, q)
 	if err != nil {
 		return fail(err)
 	}

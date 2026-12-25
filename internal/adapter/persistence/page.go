@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 	"uuid"
 
 	"github.com/luminyra/cask"
@@ -97,9 +98,28 @@ func (s *Store) BudgetsPage(ctx context.Context, q page.Query) (page.Page[spend.
 	return findPage(ctx, s.budgets, nil, "subject", q, plain(budgetPO.domain))
 }
 
-// AuditPage lists audit entries, newest first.
-func (s *Store) AuditPage(ctx context.Context, q page.Query) (page.Page[audit.Entry], error) {
-	return findPage(ctx, s.audit, nil, "-created_at", q, plain(auditPO.domain))
+// AuditPage lists the audit entries f selects, newest first.
+func (s *Store) AuditPage(ctx context.Context, f reports.AuditFilter, q page.Query) (page.Page[audit.Entry], error) {
+	filter := struct {
+		ActorMemberID *uuid.UUID `db:"actor_member_id"`
+		Action        *string    `db:"action"`
+		Resource      *string    `db:"resource"`
+		From          *time.Time `db:"created_at,gte"`
+		To            *time.Time `db:"created_at,lt"`
+	}{ActorMemberID: f.Actor}
+	if f.Action != "" {
+		filter.Action = &f.Action
+	}
+	if f.Resource != "" {
+		filter.Resource = &f.Resource
+	}
+	if !f.From.IsZero() {
+		filter.From = new(f.From.UTC())
+	}
+	if !f.To.IsZero() {
+		filter.To = new(f.To.UTC())
+	}
+	return findPage(ctx, s.audit, filter, "-created_at", q, plain(auditPO.domain))
 }
 
 // UsagePage lists the usage records f selects, newest first.
