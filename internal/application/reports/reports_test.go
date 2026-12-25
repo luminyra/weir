@@ -24,6 +24,7 @@ type world struct {
 	rows    []UsageRow
 	query   UsageQuery
 	filter  UsageFilter
+	audit   AuditFilter
 	fail    error
 	trace   TraceUsage
 	limit   int
@@ -57,7 +58,8 @@ func (w *world) UsagePage(_ context.Context, f UsageFilter, _ page.Query) (page.
 	return page.Page[usage.Record]{Items: []usage.Record{{Session: f.Session}}}, w.fail
 }
 
-func (w *world) AuditPage(context.Context, page.Query) (page.Page[audit.Entry], error) {
+func (w *world) AuditPage(_ context.Context, f AuditFilter, _ page.Query) (page.Page[audit.Entry], error) {
+	w.audit = f
 	return page.Page[audit.Entry]{Items: []audit.Entry{{Action: "create"}}}, w.fail
 }
 
@@ -195,8 +197,21 @@ func TestRecentAuditStatus(t *testing.T) {
 	if _, err := s.Recent(ctx, RecentRequest{Application: "x"}, page.Query{}); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("unknown application %v", err)
 	}
-	if log, err := s.Audit(ctx, page.Query{}); err != nil || len(log.Items) != 1 {
-		t.Errorf("audit %+v %v", log, err)
+	if log, err := s.Audit(ctx, AuditRequest{}, page.Query{}); err != nil || len(log.Items) != 1 || w.audit != (AuditFilter{}) {
+		t.Errorf("audit %+v %+v %v", log, w.audit, err)
+	}
+	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := s.Audit(ctx, AuditRequest{Actor: "alice", Action: "update", Resource: "key", From: day}, page.Query{}); err != nil ||
+		*w.audit.Actor != w.member.ID || w.audit.Action != "update" || w.audit.Resource != "key" || w.audit.From != day || !w.audit.To.IsZero() {
+		t.Errorf("filtered audit %+v %v", w.audit, err)
+	}
+	// The ID of a member who is gone still names their entries.
+	gone := uuid.NewV7()
+	if _, err := s.Audit(ctx, AuditRequest{Actor: gone.String()}, page.Query{}); err != nil || *w.audit.Actor != gone {
+		t.Errorf("audit of a deleted member %+v %v", w.audit, err)
+	}
+	if _, err := s.Audit(ctx, AuditRequest{Actor: "bob"}, page.Query{}); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("audit of an unknown member %v", err)
 	}
 	if st := s.Status(); st.Routes != 2 || len(st.Problems) != 1 || !st.Budgets {
 		t.Errorf("status %+v", st)

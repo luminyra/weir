@@ -144,25 +144,25 @@ func replyPage[T any](w http.ResponseWriter, name string, p page.Page[T]) error 
 // last 30 days.
 func (a *API) timeRange(r *http.Request) (time.Time, time.Time, error) {
 	now := a.now()
-	from, to := now.AddDate(0, 0, -30), now.Add(time.Minute)
-	parse := func(name string, dst *time.Time) error {
-		v := r.URL.Query().Get(name)
-		if v == "" {
-			return nil
+	from, err := timeParam(r, "from", now.AddDate(0, 0, -30))
+	if err != nil {
+		return from, now, err
+	}
+	to, err := timeParam(r, "to", now.Add(time.Minute))
+	return from, to, err
+}
+
+// timeParam reads the time of a query parameter, RFC 3339 or YYYY-MM-DD, or
+// returns fallback without one.
+func timeParam(r *http.Request, name string, fallback time.Time) (time.Time, error) {
+	v := r.URL.Query().Get(name)
+	if v == "" {
+		return fallback, nil
+	}
+	for _, layout := range []string{time.RFC3339, time.DateOnly} {
+		if t, err := time.Parse(layout, v); err == nil {
+			return t, nil
 		}
-		for _, layout := range []string{time.RFC3339, time.DateOnly} {
-			if t, err := time.Parse(layout, v); err == nil {
-				*dst = t
-				return nil
-			}
-		}
-		return badRequest(name + " must be RFC 3339 or YYYY-MM-DD")
 	}
-	if err := parse("from", &from); err != nil {
-		return from, to, err
-	}
-	if err := parse("to", &to); err != nil {
-		return from, to, err
-	}
-	return from, to, nil
+	return fallback, badRequest(name + " must be RFC 3339 or YYYY-MM-DD")
 }

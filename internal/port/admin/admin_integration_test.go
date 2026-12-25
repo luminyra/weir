@@ -473,6 +473,25 @@ func TestMemberChangesAudited(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("audit %v, want %v", got, want)
 	}
+
+	entries := func(query string) int {
+		t.Helper()
+		return len(list(h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/audit?limit=100&"+query, "")).v, "entries"))
+	}
+	boss := str(h.must(200, h.call(h.admin, "GET", "/weir/v1/me", "")).v["member"].(map[string]any), "id")
+	today, tomorrow := time.Now().UTC().Format(time.DateOnly), time.Now().UTC().AddDate(0, 0, 1).Format(time.DateOnly)
+	for query, want := range map[string]int{
+		"resource=project": 3, "resource=member&action=update": 1, "action=grant": 0,
+		"resource=project&actor=" + boss: 3, "actor=" + id: 0,
+		"resource=project&from=" + today + "&to=" + tomorrow: 3, "from=" + tomorrow: 0, "to=2020-01-01T00:00:00Z": 0,
+	} {
+		if got := entries(query); got != want {
+			t.Errorf("audit?%s has %d entries, want %d", query, got, want)
+		}
+	}
+	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/audit?actor=nobody", ""))
+	h.must(400, h.call(h.admin, "GET", "/weir/v1/admin/audit?from=yesterday", ""))
+	h.must(400, h.call(h.admin, "GET", "/weir/v1/admin/audit?to=soon", ""))
 }
 
 // TestChangesAudited checks that the changes of applications, proxies,

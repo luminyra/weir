@@ -223,9 +223,41 @@ func (s *Service) Recent(ctx context.Context, req RecentRequest, q page.Query) (
 	return s.Repo.UsagePage(ctx, f, q)
 }
 
-// Audit lists audit entries, newest first.
-func (s *Service) Audit(ctx context.Context, q page.Query) (page.Page[audit.Entry], error) {
-	return s.Repo.AuditPage(ctx, q)
+// AuditRequest selects audit entries; empty fields do not filter.
+type AuditRequest struct {
+	// Actor is the member who made the change, by ID or name. An ID also
+	// finds the entries of a member who was deleted.
+	Actor string
+	// Action and Resource are the words the log keeps, such as update and
+	// provider.
+	Action, Resource string
+	// From and To bound when the change was made, From included.
+	From, To time.Time
+}
+
+// AuditFilter selects audit entries; its zero value selects all.
+type AuditFilter struct {
+	Actor            *uuid.UUID
+	Action, Resource string
+	// From is included, To is not; a zero time is no bound.
+	From, To time.Time
+}
+
+// Audit lists the audit entries req selects, newest first.
+func (s *Service) Audit(ctx context.Context, req AuditRequest, q page.Query) (page.Page[audit.Entry], error) {
+	f := AuditFilter{Action: req.Action, Resource: req.Resource, From: req.From, To: req.To}
+	if req.Actor != "" {
+		id, err := uuid.Parse(req.Actor)
+		if err != nil {
+			m, err := s.Directory.Member(ctx, req.Actor)
+			if err != nil {
+				return page.Page[audit.Entry]{}, err
+			}
+			id = m.ID
+		}
+		f.Actor = &id
+	}
+	return s.Repo.AuditPage(ctx, f, q)
 }
 
 // Status is the state of the configuration served.

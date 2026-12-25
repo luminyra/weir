@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-The schema changes: `0002_cost_status.sql` and `0003_usage_pending.sql` add `usage_logs.cost_status` and `cost_may_be_low`, `applications.durable_usage` and the table `usage_pending`. weir migrates at startup, or `weir migrate` does. The first fills in the status of the requests logged before and locks `usage_logs` meanwhile, for reads and writes, about 5 seconds per million rows; requests go on, and their usage is written afterwards. The migrations start from the schema of v0.32.0: a database of v0.29.0 to v0.31.0 first takes the statements given under v0.32.0. v0.32.0 runs on the new schema, so going back to it needs no change to the database, but it stores no usage before an answer ends and refuses no model without a price: charge nobody by usage while it runs.
+The schema changes: `0002_cost_status.sql` and `0003_usage_pending.sql` add `usage_logs.cost_status` and `cost_may_be_low`, `applications.durable_usage` and the table `usage_pending`. weir migrates at startup, or `weir migrate` does. The first fills in the status of the requests logged before and locks `usage_logs` meanwhile, for reads and writes, about 5 seconds per million rows; requests go on, and their usage is written afterwards. The migrations start from the schema of v0.32.0: a database of v0.29.0 to v0.31.0 first takes the statements given under v0.32.0. v0.32.0 runs on the new schema, so going back to it needs no change to the database, but it stores no usage before an answer ends and refuses no model without a price: charge nobody by usage while it runs. `0004_audit_filters.sql` adds three indexes to `audit_log`, and holds back changes made through the admin API while it builds them.
 
 An instance opens up to nine more database connections (`usage.durable_connections`) once an application charges for its usage.
 
@@ -23,6 +23,8 @@ An instance opens up to nine more database connections (`usage.durable_connectio
 - `cost_status` of a request, `exact`, `estimated` or `unknown`, in the usage log, the CLI and the console, and `estimated_cost` and `unknown_requests` in usage summaries.
 - The ward role `weir.usage.read` (`ward.usage_roles`) reads the usage of its own application, and the cost of its requests by trace ID, from `/weir/v1/app/usage` and `/weir/v1/app/costs/{trace_id}`, and nothing else.
 - `credential.out_of_credit` alerts, at most once a day for each credential and model, when a vendor answers 402: the account has no credit left, or no billing for the model. `weir_cooldowns_total` and `weir_targets_cooling` have the reason `out_of_credit`, the usage log and the routing history name it, and `WeirOutOfCredit` in the Prometheus rules fires on it.
+
+- `/weir/v1/admin/audit` takes `actor` (a member's ID or name), `action`, `resource`, `from` and `to`; without them it lists the whole log as before. `weir admin audit -query 'actor=alice&action=delete'` passes them on.
 
 ### Changed
 
