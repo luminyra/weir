@@ -25,7 +25,7 @@ An instance opens up to nine more database connections (`usage.durable_connectio
 
 ### Changed
 
-- **Breaking**, for those who read ward's events from NATS: weir reads `ward.events.*.user.>`, as a ward that puts the app in its subjects publishes them, through a new durable consumer. Let the old weir handle what waits, then replace ward and weir, and delete the old durable, whose filter is `ward.events.user.>`. Webhooks go on with either.
+- **Breaking**, for those who read ward's events from NATS: weir reads `ward.events.*.user.>`, as a ward that puts the app in its subjects publishes them, through a new durable consumer. To miss none of its events: replace ward first; wait until ward has sent all it had staged before (`SELECT count(*) FROM event_outbox WHERE sent IS NULL AND dead IS NULL` in ward's database was 0 once since the new ward started); let the old weir handle what waits on its old durable; and replace weir then, within the time that ward's stream keeps events, 7 days by default. The new durable begins at the start of the stream. Delete the old one, whose filter is `ward.events.user.>`, afterwards. Webhooks go on with either.
 - The web console is teal until another color is picked, so that one sees which console it is. The crumbs stand in the top bar.
 
 ### Fixed
