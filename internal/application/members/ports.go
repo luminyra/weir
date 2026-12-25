@@ -17,6 +17,10 @@ type Repository interface {
 	MemberByName(ctx context.Context, name string) (access.Member, error)
 	MembersPage(ctx context.Context, q page.Query) (page.Page[access.Member], error)
 	CreateMember(ctx context.Context, m *access.Member) error
+	// LockMember returns a member as it is now and holds off every other
+	// change of it until the transaction ends. UpdateMember writes all of m,
+	// which must come from it.
+	LockMember(ctx context.Context, id uuid.UUID) (access.Member, error)
 	UpdateMember(ctx context.Context, m *access.Member) error
 	// UpdateProfile writes a member's name, email and picture without
 	// ending their console sessions.

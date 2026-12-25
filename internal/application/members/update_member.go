@@ -40,6 +40,10 @@ func (h updateMember) Handle(ctx context.Context, c UpdateMember) (access.Member
 	if err != nil {
 		return m, err
 	}
+	// What ward's events change meanwhile must not be written over.
+	if m, err = h.repo.LockMember(ctx, m.ID); err != nil {
+		return m, err
+	}
 	id, created, app, user, role := m.ID, m.CreatedAt, m.WardAppID, m.WardUserID, m.Role
 	if err := c.Edit(&m); err != nil {
 		return m, err

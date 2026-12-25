@@ -216,8 +216,16 @@ func (s *Store) WriteKey(ctx context.Context, action, id string, apply func(cont
 			}
 			key = row.domain()
 		}
+		before := key
 		if apply != nil {
 			if err := apply(ctx, &key); err != nil {
+				return err
+			}
+		}
+		if action == "update" && (key.MemberID != before.MemberID || before.RevokedAt != nil && key.RevokedAt == nil) {
+			// It would give a member who is turned off a key that works once
+			// they are turned on.
+			if err := s.memberOn(ctx, key.MemberID); err != nil {
 				return err
 			}
 		}

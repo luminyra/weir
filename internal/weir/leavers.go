@@ -78,13 +78,16 @@ func DeleteUsers(ctx context.Context, args []string, o Options, stdout io.Writer
 	}
 	describe := func(ctx context.Context, id string) (string, error) {
 		m, err := store.MemberByWard(ctx, app, id)
-		if errors.Is(err, domain.ErrNotFound) || err == nil && m.Disabled {
+		if errors.Is(err, domain.ErrNotFound) {
 			return "", leavers.ErrUnknown
 		}
 		if err != nil {
 			return "", err
 		}
 		n, err := store.UsableKeys(ctx, m.ID)
+		if err == nil && m.Disabled && n == 0 {
+			err = leavers.ErrUnknown
+		}
 		return fmt.Sprintf("the access of member %q, keys to revoke: %d", m.Name, n), err
 	}
 	err = leavers.Sweep{

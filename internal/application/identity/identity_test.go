@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 	"uuid"
 
 	"github.com/luminyra/weir/internal/application/inference"
@@ -17,55 +16,100 @@ import (
 
 type fakeRepo struct {
 	members  []access.Member
+	deleted  []string
 	keys     map[uuid.UUID][]string
 	audits   []audit.Entry
 	failNext error
+	// before runs once, before the next write of a sign-in.
+	before func()
 }
 
-func (r *fakeRepo) MemberByWard(_ context.Context, appID, userID string) (access.Member, error) {
+func (r *fakeRepo) find(app, user string) *access.Member {
+	for i, m := range r.members {
+		if m.WardAppID == app && m.WardUserID == user {
+			return &r.members[i]
+		}
+	}
+	return nil
+}
+
+func (r *fakeRepo) WardMember(_ context.Context, app, user string) (access.Member, error) {
 	if err := r.failNext; err != nil {
 		r.failNext = nil
 		return access.Member{}, err
 	}
-	for _, m := range r.members {
-		if m.WardAppID == appID && m.WardUserID == userID {
-			return m, nil
-		}
+	if slices.Contains(r.deleted, app+"/"+user) {
+		return access.Member{}, access.ErrDeleted
+	}
+	if m := r.find(app, user); m != nil {
+		return *m, nil
 	}
 	return access.Member{}, domain.ErrNotFound
 }
 
-func (r *fakeRepo) CreateMember(_ context.Context, m *access.Member) error {
+func (r *fakeRepo) CreateWardMember(ctx context.Context, m access.Member) (access.Member, bool, error) {
+	if made, err := r.WardMember(ctx, m.WardAppID, m.WardUserID); !errors.Is(err, domain.ErrNotFound) {
+		return made, false, err
+	}
 	for _, o := range r.members {
 		if strings.EqualFold(o.Name, m.Name) {
-			return domain.ErrConflict
+			return m, false, domain.ErrConflict
 		}
 	}
-	r.members = append(r.members, *m)
-	return nil
+	m.ID = uuid.NewV7()
+	r.members = append(r.members, m)
+	return m, true, nil
 }
 
-func (r *fakeRepo) UpdateMember(_ context.Context, m *access.Member) error {
-	for i, o := range r.members {
-		if o.ID == m.ID {
-			r.members[i] = *m
+func (r *fakeRepo) SetSignIn(_ context.Context, id uuid.UUID, role access.Role, email string) error {
+	if f := r.before; f != nil {
+		r.before = nil
+		f()
+	}
+	for i, m := range r.members {
+		if m.ID == id && !m.Disabled {
+			r.members[i].Role, r.members[i].Email = role, email
 			return nil
 		}
 	}
 	return domain.ErrNotFound
 }
 
-func (r *fakeRepo) DisableMember(_ context.Context, id uuid.UUID, _ time.Time, e audit.Entry) ([]string, error) {
-	for i, o := range r.members {
-		if o.ID == id {
-			r.members[i].Disabled = true
-			r.audits = append(r.audits, e)
-			k := r.keys[id]
-			delete(r.keys, id)
-			return k, nil
-		}
+func (r *fakeRepo) SetWardEmail(_ context.Context, app, user, email string) error {
+	if err := r.failNext; err != nil {
+		r.failNext = nil
+		return err
 	}
-	return nil, domain.ErrNotFound
+	if m := r.find(app, user); m != nil && !m.Disabled {
+		m.Email = email
+	}
+	return nil
+}
+
+func (r *fakeRepo) DemoteWardUser(_ context.Context, app, user string) error {
+	if err := r.failNext; err != nil {
+		r.failNext = nil
+		return err
+	}
+	if m := r.find(app, user); m != nil {
+		m.Role = access.RoleMember
+	}
+	return nil
+}
+
+func (r *fakeRepo) EndWardUser(_ context.Context, app, user string, deleted bool, entry func(access.Member) audit.Entry) (access.Member, []string, error) {
+	if deleted {
+		r.deleted = append(r.deleted, app+"/"+user)
+	}
+	m := r.find(app, user)
+	if m == nil || m.Disabled && len(r.keys[m.ID]) == 0 {
+		return access.Member{}, nil, nil
+	}
+	m.Disabled = true
+	r.audits = append(r.audits, entry(*m))
+	k := r.keys[m.ID]
+	delete(r.keys, m.ID)
+	return *m, k, nil
 }
 
 func identity(user string, roles ...string) access.Identity {
@@ -208,6 +252,56 @@ func TestAdminOnlyApps(t *testing.T) {
 	}
 }
 
+// What is written while a user signs in or an event is handled is not undone,
+// and a user that ward deleted comes back by nothing that ward or their token
+// says.
+func TestDeletedStaysDeleted(t *testing.T) {
+	ctx := t.Context()
+	repo := &fakeRepo{keys: map[uuid.UUID][]string{}}
+	s := &Service{Repository: repo, Apps: []string{"app"}, AdminRoles: []string{"weir.admin"}}
+	gone := access.ExternalUser{AppID: "app", UserID: "cy", Deleted: true}
+	if _, err := s.SignIn(ctx, identity("cy")); err != nil {
+		t.Fatal(err)
+	}
+	repo.before = func() {
+		if err := s.UserChanged(ctx, gone); err != nil {
+			t.Error(err)
+		}
+	}
+	if m, err := s.SignIn(ctx, identity("cy", "weir.admin")); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "deleted") {
+		t.Errorf("deleted during a sign-in: %+v, %v", m, err)
+	}
+	if err := s.UserChanged(ctx, access.ExternalUser{AppID: "app", UserID: "cy", Email: "late@example.com"}); err != nil {
+		t.Error(err)
+	}
+	if m := repo.members[0]; !m.Disabled || m.Email == "late@example.com" || m.Role != access.RoleMember {
+		t.Errorf("after a late event: %+v", m)
+	}
+	// Turned off while signing in, and deleted before the first call.
+	if _, err := s.SignIn(ctx, identity("di")); err != nil {
+		t.Fatal(err)
+	}
+	repo.before = func() { repo.members[1].Disabled = true }
+	if _, err := s.SignIn(ctx, identity("di", "weir.admin")); !errors.Is(err, ErrForbidden) {
+		t.Errorf("disabled during a sign-in: %v", err)
+	}
+	for _, app := range []string{"app", "another"} {
+		if err := s.UserChanged(ctx, access.ExternalUser{AppID: app, UserID: "ed", Deleted: true}); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := s.SignIn(ctx, identity("ed")); !errors.Is(err, ErrForbidden) || len(repo.members) != 2 {
+		t.Errorf("a deleted user without a member: %v, %d members", err, len(repo.members))
+	}
+	if !slices.Equal(repo.deleted, []string{"app/cy", "app/ed"}) {
+		t.Errorf("remembered %v", repo.deleted)
+	}
+	s.UsageRoles, s.Tokens = []string{"reads"}, tokenOf(identity("ed", "reads"))
+	if _, err := s.Authenticate(ctx, "token"); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a deleted reader of usage: %v", err)
+	}
+}
+
 func TestUserChanged(t *testing.T) {
 	ctx := context.Background()
 	repo := &fakeRepo{keys: map[uuid.UUID][]string{}}
@@ -238,7 +332,7 @@ func TestUserChanged(t *testing.T) {
 		t.Fatalf("second disable: %v, %d audits", err, len(repo.audits))
 	}
 	repo.failNext = errors.New("db down")
-	if err := s.UserChanged(ctx, access.ExternalUser{AppID: "app", UserID: "cy"}); err == nil {
+	if err := s.UserChanged(ctx, access.ExternalUser{AppID: "app", UserID: "cy", Email: "x@example.com"}); err == nil {
 		t.Fatal("db error swallowed")
 	}
 }
