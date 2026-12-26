@@ -3,9 +3,9 @@ module github.com/luminyra/weir/sdk/meter
 go 1.27
 
 require (
-	github.com/luminyra/till/sdk v0.8.1-0.20261225142800-7a27d7371368
+	github.com/luminyra/till/sdk v0.9.0
 	github.com/luminyra/toll v0.5.0
-	github.com/luminyra/weir/sdk v0.0.0-20261225135527-96ab1c90e631
+	github.com/luminyra/weir/sdk v0.1.0
 )
 
 require (
@@ -14,14 +14,14 @@ require (
 	github.com/luminyra/conc v0.5.0 // indirect
 	github.com/luminyra/disc v0.6.0 // indirect
 	github.com/luminyra/dove v0.6.0 // indirect
-	github.com/luminyra/dove/envelope v0.1.0 // indirect
+	github.com/luminyra/dove/envelope v0.2.0 // indirect
 	github.com/luminyra/errs v0.2.0 // indirect
 	github.com/luminyra/fp v0.3.0 // indirect
 	github.com/luminyra/hail v0.10.0 // indirect
 	github.com/luminyra/resil v0.8.0 // indirect
 	github.com/luminyra/rx v0.3.1 // indirect
-	github.com/luminyra/till/api v0.6.1-0.20261224054338-f0337be58a26 // indirect
-	github.com/luminyra/till/event v0.2.0 // indirect
+	github.com/luminyra/till/api v0.7.0 // indirect
+	github.com/luminyra/till/event v0.3.0 // indirect
 	github.com/luminyra/trans v0.8.0 // indirect
 	github.com/luminyra/trans/proto v0.3.4 // indirect
 	github.com/luminyra/trans/rest v0.7.0 // indirect
