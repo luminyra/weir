@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.33.0, sdk/meter 0.1.0] - 2026-12-27
+
+Released as `v0.33.0`, `sdk/meter/v0.1.0`.
+
 The schema changes: `0002_cost_status.sql` and `0003_usage_pending.sql` add `usage_logs.cost_status` and `cost_may_be_low`, `applications.durable_usage` and the table `usage_pending`. weir migrates at startup, or `weir migrate` does. The first fills in the status of the requests logged before and locks `usage_logs` meanwhile, for reads and writes, about 5 seconds per million rows; requests go on, and their usage is written afterwards. `0005_ward_deletions.sql` adds the table `ward_deletions`, filled from the audit log. The migrations start from the schema of v0.32.0: a database of v0.29.0 to v0.31.0 first takes the statements given under v0.32.0. v0.32.0 runs on the new schema, so going back to it needs no change to the database, but it stores no usage before an answer ends and refuses no model without a price: charge nobody by usage while it runs. `0004_audit_filters.sql` adds three indexes to `audit_log`, and holds back changes made through the admin API while it builds them.
 
 An instance opens up to nine more database connections (`usage.durable_connections`) once an application charges for its usage.
