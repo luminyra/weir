@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,6 +105,56 @@ func TestCheck(t *testing.T) {
 	env, _, _ := testEnv(t, nil)
 	if err := run(t.Context(), []string{"check", "-h"}, env); !errors.Is(err, flag.ErrHelp) {
 		t.Errorf("check -h: %v", err)
+	}
+}
+
+// weir check has a key that only reads pass, and no other, names the app of one
+// that is wrong, and does not take a ward that is away for a wrong key.
+func TestCheckAsksWardAboutItsKeys(t *testing.T) {
+	ward := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer rk_shop":
+			_, _ = io.WriteString(w, `{"appId":"shop","readOnly":true}`)
+		case "Bearer rk_blog":
+			_, _ = io.WriteString(w, `{"appId":"blog","readOnly":true}`)
+		case "Bearer rk_full":
+			_, _ = io.WriteString(w, `{"appId":"shop"}`)
+		case "Bearer rk_ill":
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer ward.Close()
+	const away = "http://127.0.0.1:1"
+	for _, tc := range []struct{ at, key, want string }{
+		{ward.URL, "rk_shop", ""},
+		{away, "", ""}, // without a key ward is not asked.
+		{ward.URL, "rk_blog", `"shop"`},
+		{ward.URL, "rk_made_up", `"shop"`},
+		{ward.URL, "rk_full", `"shop"`},
+		{ward.URL, "rk_ill", "is not known"},
+		{away, "rk_shop", "is not known"},
+	} {
+		vars := map[string]string{"WEIR_DATABASE_URL": "postgres://127.0.0.1:1/weir", "WEIR_SECRETS_KEY": safe.GenerateKey(), "WEIR_WARD_ISSUER": tc.at, "WEIR_WARD_APPS": "blog,shop"}
+		if tc.key != "" {
+			vars["WEIR_WARD_ADDRESS"] = "127.0.0.1:1"
+			vars["WEIR_CONFIG"] = writeFile(t, "[ward.secret_keys]\nblog = \"rk_blog\"\nshop = \""+tc.key+"\"\n")
+		}
+		env, out, errOut := testEnv(t, vars)
+		err := run(t.Context(), []string{"check"}, env)
+		if tc.want == "" {
+			if err != nil || out.String() != "configuration ok\n" {
+				t.Errorf("%q at %s: %v %q", tc.key, tc.at, err, out)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(out.String(), "ok") {
+			t.Errorf("%q at %s: %v %q, want %s", tc.key, tc.at, err, out, tc.want)
+		}
+		if strings.Contains(fmt.Sprint(err, out, errOut), tc.key) {
+			t.Errorf("shows the key: %v %q %q", err, out, errOut)
+		}
 	}
 }
 

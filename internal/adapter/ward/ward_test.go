@@ -3,6 +3,7 @@ package ward
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	machinev1 "github.com/luminyra/ward/api/gen/go/ward/machine/v1"
 	userv1 "github.com/luminyra/ward/api/gen/go/ward/user/v1"
 	wardsdk "github.com/luminyra/ward/sdk"
+	"github.com/luminyra/ward/sdk/apps"
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -157,8 +159,26 @@ func TestDirectory(t *testing.T) {
 	machinev1.RegisterMachineServiceServer(gs, machines{})
 	go func() { _ = gs.Serve(listener) }()
 	t.Cleanup(gs.Stop)
+	// What ward says of a key: odd has that of good, and bad one that it never made.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		is, ok := map[string]string{
+			"Bearer rk_good": `{"appId":"good","readOnly":true}`, "Bearer rk_odd": `{"appId":"good","readOnly":true}`, "Bearer rk_full": `{"appId":"full"}`,
+		}[r.Header.Get("Authorization")]
+		switch {
+		case r.URL.Path != "/v1/access/key":
+			t.Errorf("asked for %s", r.URL.Path)
+		case ok:
+			_, _ = io.WriteString(w, is)
+		case r.Header.Get("Authorization") == "Bearer rk_down":
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	t.Cleanup(ts.Close)
 	d, err := Connect("https://ward.test/", wardsdk.ClientConfig{Address: listener.Addr().String(), Insecure: true,
-		SecretKeys: map[string]string{"good": "rk_good", "bad": "rk_bad", "odd": "rk_odd", "down": "rk_down"}}, rpc.ClientOptions{TrustStatus: true})
+		SecretKeys: map[string]string{"good": "rk_good", "bad": "rk_bad", "odd": "rk_odd", "down": "rk_down", "full": "rk_full"}}, rpc.ClientOptions{TrustStatus: true},
+		&apps.Directory{URL: ts.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,9 +187,11 @@ func TestDirectory(t *testing.T) {
 	if err := d.VerifyApp(ctx, "https://ward.test", "good"); err != nil {
 		t.Errorf("good app: %v", err)
 	}
-	for _, c := range []struct{ issuer, app string }{{"https://other.test", "good"}, {"https://ward.test", "missing"}, {"https://ward.test", "bad"}, {"https://ward.test", "odd"}} {
+	for _, c := range []struct{ issuer, app string }{{"https://other.test", "good"}, {"https://ward.test", "missing"}, {"https://ward.test", "bad"}, {"https://ward.test", "odd"}, {"https://ward.test", "full"}} {
 		if err := d.VerifyApp(ctx, c.issuer, c.app); !errors.Is(err, ErrUnknownApp) {
 			t.Errorf("%s %s: %v", c.issuer, c.app, err)
+		} else if strings.Contains(err.Error(), "rk_") {
+			t.Errorf("shows a key: %v", err)
 		}
 	}
 	if err := d.VerifyApp(ctx, "https://ward.test", "down"); !errors.Is(err, ErrUnavailable) {

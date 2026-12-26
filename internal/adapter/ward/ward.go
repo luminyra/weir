@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"uuid"
 
 	"github.com/luminyra/seal"
 	"github.com/luminyra/trans/rpc"
@@ -18,6 +17,7 @@ import (
 	userv1 "github.com/luminyra/ward/api/gen/go/ward/user/v1"
 	"github.com/luminyra/ward/event"
 	wardsdk "github.com/luminyra/ward/sdk"
+	"github.com/luminyra/ward/sdk/apps"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -86,16 +86,19 @@ func identityOf(issuer string, id wardsdk.Identity) access.Identity {
 type Directory struct {
 	issuer string
 	client *wardsdk.Client
+	keys   map[string]string // by app
+	apps   *apps.Directory
 }
 
 // Connect returns a directory of the ward at issuer, reached at cfg.Address
-// over a connection with opts.
-func Connect(issuer string, cfg wardsdk.ClientConfig, opts rpc.ClientOptions) (*Directory, error) {
+// over a connection with opts. http is where the same ward serves HTTP, and
+// says what the keys of cfg are.
+func Connect(issuer string, cfg wardsdk.ClientConfig, opts rpc.ClientOptions, http *apps.Directory) (*Directory, error) {
 	c, err := wardsdk.Connect(cfg, opts)
 	if err != nil {
 		return nil, err
 	}
-	return &Directory{issuer: strings.TrimSuffix(issuer, "/"), client: c}, nil
+	return &Directory{issuer: strings.TrimSuffix(issuer, "/"), client: c, keys: cfg.SecretKeys, apps: http}, nil
 }
 
 // Close closes the connection to ward.
@@ -106,27 +109,24 @@ func (d *Directory) Close() error { return d.client.Close() }
 // It matches domain.ErrInvalid.
 var ErrUnknownApp = fmt.Errorf("%w: unknown ward app", domain.ErrInvalid)
 
-// VerifyApp checks that appID is an app of the ward at issuer that weir
-// holds a working secret key of, by looking up a user who does not exist:
-// ward answers NotFound only to its app's own key.
+// VerifyApp checks that appID is an app of the ward at issuer and that the key
+// weir has for it is, by ward's own word, that app's, and only reads. With the
+// key of another app weir would look its users up in the wrong place.
 func (d *Directory) VerifyApp(ctx context.Context, issuer, appID string) error {
 	if strings.TrimSuffix(issuer, "/") != d.issuer {
 		return fmt.Errorf("%w: weir trusts the ward at %s, not %s", ErrUnknownApp, d.issuer, issuer)
 	}
-	app, err := d.client.App(appID)
-	if err != nil {
+	key := d.keys[appID]
+	if key == "" {
 		return fmt.Errorf("%w: add the app's secret key to ward.secret_keys", ErrUnknownApp)
 	}
-	_, err = app.Users.GetUser(ctx, &userv1.GetUserRequest{UserId: uuid.NewV7().String()})
-	switch status.Code(err) {
-	case codes.NotFound:
-		return nil
-	case codes.Unauthenticated, codes.PermissionDenied, codes.InvalidArgument:
-		return fmt.Errorf("%w: ward refused the app's secret key: %s", ErrUnknownApp, status.Convert(err).Message())
-	case codes.OK:
-		return fmt.Errorf("%w: ward answered a lookup it should not have", ErrUnknownApp)
+	switch ok, err := d.apps.CheckReader(ctx, appID, key); {
+	case err != nil:
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	case !ok:
+		return fmt.Errorf("%w: ward does not take the key in ward.secret_keys as one of this app's that only read", ErrUnknownApp)
 	}
-	return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	return nil
 }
 
 // UserState returns what ward says of a user or a machine of the app appID.
