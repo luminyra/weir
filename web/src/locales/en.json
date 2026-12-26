@@ -855,6 +855,10 @@
     },
     "disabled": "Disabled",
     "active": "Active",
+    "wardDeleted": "Deleted in ward",
+    "readmit": "Let in again",
+    "readmitTitle": "Let {{name}} in again?",
+    "readmitConfirm": "Only for a deletion that was a mistake, such as one made while ward ran on an old backup. weir first asks ward whether it still has the user, then forgets the deletion and enables the member. They can sign in and create keys again, and a token from before the deletion that has not expired works again. Revoked keys stay revoked.",
     "makeMember": "Make member",
     "makeAdmin": "Make admin",
     "deleteConfirm": "Delete {{name}}? Their keys stop working; their usage stays in the log.",
@@ -1097,6 +1101,7 @@
       "revoke": "Revoke tools",
       "sync": "Sync",
       "update": "Update",
+      "readmit": "Let in again",
       "update_profile": "Edit profile"
     },
     "resources": {

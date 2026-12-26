@@ -4,6 +4,7 @@ package admin_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -41,6 +42,16 @@ func (t tokens) Verify(_ context.Context, token string) (access.Identity, error)
 // TestWardMembers signs members in with ward tokens: the first call makes
 // the member, ward's roles make admins, members make and revoke their own
 // keys, and a user ward deletes loses access and keys.
+// users is a ward that has every user, while it answers.
+type users func() bool
+
+func (up users) HasUser(context.Context, string, string) (bool, error) {
+	if !up() {
+		return false, errors.New("connection refused")
+	}
+	return true, nil
+}
+
 func TestWardMembers(t *testing.T) {
 	ctx := t.Context()
 	_, st := dbtest.Store(t)
@@ -54,7 +65,8 @@ func TestWardMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	services := compose.NewServices(compose.Deps{Store: st, Ward: true, Logger: logger}).Bind(gw, nil)
+	up := false // whether ward answers
+	services := compose.NewServices(compose.Deps{Store: st, Ward: true, WardUsers: users(func() bool { return up }), Logger: logger}).Bind(gw, nil)
 	issuer := "https://ward.test"
 	toks := tokens{
 		"boss.t.k":  {Issuer: issuer, AppID: "tools", UserID: "u-boss", Email: "boss@example.com", Name: "boss", Roles: []string{"weir.admin"}},
@@ -135,6 +147,24 @@ func TestWardMembers(t *testing.T) {
 	h.must(200, h.call("boss.t.k", "PATCH", "/weir/v1/admin/members/ann", `{"disabled":false}`))
 	h.must(201, h.call("boss.t.k", "POST", "/weir/v1/admin/keys", `{"name":"kept","member":"ann"}`))
 	h.must(403, h.call("ann.t.k", "GET", "/weir/v1/me", ""))
+	// She is let in again by a step of its own, which asks ward.
+	if r := h.must(200, h.call("boss.t.k", "GET", "/weir/v1/admin/members", "")); strings.Count(r.body, `"ward_deleted":true`) != 1 {
+		t.Errorf("members: %s", r.body)
+	}
+	const readmit = "/weir/v1/admin/members/ann/readmit"
+	h.must(400, h.call("boss.t.k", "POST", readmit, `{}`))
+	h.must(403, h.call("ann.t.k", "POST", readmit, `{"confirm":true}`))
+	if r := h.call("boss.t.k", "POST", readmit, `{"confirm":true}`); r.status != 503 || !strings.Contains(r.body, "nothing was changed") {
+		t.Errorf("while ward is away: %d %s", r.status, r.body)
+	}
+	h.must(403, h.call("ann.t.k", "GET", "/weir/v1/me", ""))
+	up = true
+	h.must(200, h.call("boss.t.k", "POST", readmit, `{"confirm":true}`))
+	if r := h.must(200, h.call("boss.t.k", "GET", "/weir/v1/admin/members/ann", "")); !strings.Contains(r.body, `"ward_deleted":false`) {
+		t.Errorf("ann: %s", r.body)
+	}
+	h.must(200, h.call("ann.t.k", "GET", "/weir/v1/me", ""))
+	h.must(401, h.call(second.v["key"].(string), "GET", "/weir/v1/me", ""))
 	audit := h.must(200, h.call("boss.t.k", "GET", "/weir/v1/admin/audit", ""))
 	if !strings.Contains(audit.body, "ward user deleted") {
 		t.Errorf("audit: %s", audit.body)

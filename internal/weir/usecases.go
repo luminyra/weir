@@ -56,7 +56,7 @@ func registerUseCases(root *ioc.Container) {
 			deps.Notifier = n.Notifier
 		}
 		if d := c.Need[directory](); d.Directory != nil {
-			deps.Wards = d.Directory
+			deps.Wards, deps.WardUsers = d.Directory, d.Directory
 		}
 		return compose.NewServices(deps), nil
 	})

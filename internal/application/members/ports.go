@@ -2,6 +2,7 @@ package members
 
 import (
 	"context"
+	"time"
 	"uuid"
 
 	"github.com/luminyra/writ"
@@ -26,6 +27,13 @@ type Repository interface {
 	// ending their console sessions.
 	UpdateProfile(ctx context.Context, m *access.Member) error
 	DeleteMember(ctx context.Context, id uuid.UUID) error
+	// WardDeletion returns when ward deleted a user, and domain.ErrNotFound for
+	// one it did not. ForgetWardDeletion forgets the deletion of that time, and
+	// is domain.ErrNotFound when there is another by now or none. WardDeleted
+	// returns those members whose users ward deleted.
+	WardDeletion(ctx context.Context, appID, userID string) (time.Time, error)
+	ForgetWardDeletion(ctx context.Context, appID, userID string, at time.Time) error
+	WardDeleted(ctx context.Context, members []uuid.UUID) ([]uuid.UUID, error)
 	CountAdmins(ctx context.Context) (int64, error)
 
 	Project(ctx context.Context, id uuid.UUID) (access.Project, error)

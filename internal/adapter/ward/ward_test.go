@@ -159,6 +159,18 @@ func TestDirectory(t *testing.T) {
 	if err := d.VerifyApp(ctx, "https://ward.test", "down"); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("down: %v", err)
 	}
+	for _, c := range []struct {
+		app, user string
+		there     bool
+		err       error
+	}{
+		{"odd", "u-1", true, nil}, {"good", "u-1", false, nil}, {"good", "machine_1", false, ErrUnavailable}, // which has no machines
+		{"down", "u-1", false, ErrUnavailable}, {"bad", "u-1", false, ErrUnknownApp}, {"missing", "u-1", false, ErrUnknownApp},
+	} {
+		if there, err := d.HasUser(ctx, c.app, c.user); there != c.there || !errors.Is(err, c.err) || c.err == nil && err != nil {
+			t.Errorf("%s of %s: %v, %v", c.user, c.app, there, err)
+		}
+	}
 }
 
 type sink struct{ got []access.ExternalUser }

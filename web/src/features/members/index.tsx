@@ -17,7 +17,7 @@ import { Input } from "@luminyra/console/ui/input";
 import { Clip, When } from "@luminyra/console/when";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Ban, ChartColumn, Download, Ellipsis, Pencil, KeyRound, List, LockKeyhole, Plus, Power, Shield, Trash2, User } from "lucide-react";
+import { Ban, ChartColumn, Download, Ellipsis, Pencil, KeyRound, List, LockKeyhole, Plus, Power, Shield, Trash2, Undo2, User } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -42,6 +42,7 @@ export function Members() {
   const [setting, setSetting] = useState<Member | null>(null);
   const [removing, setRemoving] = useState<Member | null>(null);
   const [editing, setEditing] = useState<Member | null>(null);
+  const [readmitting, setReadmitting] = useState<Member | null>(null);
   const [deleting, setDeleting] = useState<Member[] | null>(null);
   const bulk = useMutation({ mutationFn: ({ items, body }: { items: Member[]; body: Partial<Member> }) => runAll(items, (m) => api.patch(`/weir/v1/admin/members/${enc(m.id)}`, body)) });
   const exportCSV = () => download(`weir-members-${toDay(new Date())}.csv`, csv(["id", "name", "email", "role", "disabled", "max_concurrency", "created_at"], (list.data ?? []).map((m) => [m.id, m.name, m.email ?? "", m.role, m.disabled ? "yes" : "", m.max_concurrency ?? 0, m.created_at])));
@@ -59,6 +60,7 @@ export function Members() {
             </Link>
             {m.id === me.member.id && <Badge variant="outline">{t("members.you")}</Badge>}
             {m.ward_user_id && <Badge variant="secondary">ward</Badge>}
+            {m.ward_deleted && <Badge variant="outline">{t("members.wardDeleted")}</Badge>}
           </span>
           {m.email && <span className="block text-xs text-muted-foreground sm:hidden">{m.email}</span>}
         </>
@@ -119,6 +121,10 @@ export function Members() {
                   {m.disabled ? <Power /> : <Ban />}
                   {m.disabled ? t("common.enable") : t("common.disable")}
                 </DropdownMenuItem>
+                {m.ward_deleted && <DropdownMenuItem onClick={() => setReadmitting(m)}>
+                  <Undo2 />
+                  {t("members.readmit")}
+                </DropdownMenuItem>}
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
@@ -162,6 +168,14 @@ export function Members() {
         description={t("bulk.deleteMembers", { count: deleting?.length ?? 0 })}
         confirmLabel={t("common.delete")}
         onConfirm={() => runAll(deleting ?? [], (m) => api.del(`/weir/v1/admin/members/${enc(m.id)}`))}
+      />
+      <ConfirmDialog
+        open={readmitting !== null}
+        onOpenChange={(next) => !next && setReadmitting(null)}
+        title={t("members.readmitTitle", { name: readmitting?.name ?? "" })}
+        description={t("members.readmitConfirm")}
+        confirmLabel={t("members.readmit")}
+        onConfirm={() => api.post(`/weir/v1/admin/members/${enc(readmitting?.id ?? "")}/readmit`, { confirm: true })}
       />
       <ConfirmDialog
         open={removing !== null}

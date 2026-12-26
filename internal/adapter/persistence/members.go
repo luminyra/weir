@@ -87,6 +87,37 @@ func (s *Store) wardDeleted(ctx context.Context, appID, userID string) (bool, er
 	return s.db.Get[bool](ctx, "SELECT EXISTS (SELECT 1 FROM ward_deletions WHERE ward_app_id = @app AND ward_user_id = @user)", cask.Args{"app": appID, "user": userID})
 }
 
+// WardDeletion returns when ward last told of the deletion of a user, or
+// domain.ErrNotFound.
+func (s *Store) WardDeletion(ctx context.Context, appID, userID string) (time.Time, error) {
+	at, err := s.db.Get[time.Time](ctx, "SELECT deleted_at FROM ward_deletions WHERE ward_app_id = @app AND ward_user_id = @user", cask.Args{"app": appID, "user": userID})
+	return at, mapErr(err)
+}
+
+// ForgetWardDeletion forgets that ward deleted a user, as it told at that time.
+// It is domain.ErrNotFound when ward told of it again since, or nobody did.
+func (s *Store) ForgetWardDeletion(ctx context.Context, appID, userID string, at time.Time) error {
+	return s.Tx(ctx, func(ctx context.Context) error {
+		if err := s.lockWardUser(ctx, appID, userID); err != nil {
+			return err
+		}
+		res, err := s.db.Exec(ctx, "DELETE FROM ward_deletions WHERE ward_app_id = @app AND ward_user_id = @user AND deleted_at = @at", cask.Args{"app": appID, "user": userID, "at": at})
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return cmp.Or(err, domain.ErrNotFound)
+		}
+		return nil
+	})
+}
+
+// WardDeleted returns those of members whose users ward deleted.
+func (s *Store) WardDeleted(ctx context.Context, members []uuid.UUID) ([]uuid.UUID, error) {
+	return s.db.List[uuid.UUID](ctx, `SELECT m.id FROM members m JOIN ward_deletions d ON d.ward_app_id = m.ward_app_id AND d.ward_user_id = m.ward_user_id
+		WHERE m.id IN (@ids)`, cask.Args{"ids": members})
+}
+
 // lockWardUser puts what makes the member of a ward user and what ends it one
 // after the other, also while there is no member to lock.
 func (s *Store) lockWardUser(ctx context.Context, appID, userID string) error {
@@ -161,7 +192,7 @@ func (s *Store) EndWardUser(ctx context.Context, appID, userID string, deleted b
 		}
 		args := cask.Args{"app": appID, "user": userID, "t": s.stamp()}
 		if deleted {
-			if _, err := s.db.Exec(ctx, "INSERT INTO ward_deletions (ward_app_id, ward_user_id, deleted_at) VALUES (@app, @user, @t) ON CONFLICT DO NOTHING", args); err != nil {
+			if _, err := s.db.Exec(ctx, "INSERT INTO ward_deletions (ward_app_id, ward_user_id, deleted_at) VALUES (@app, @user, @t) ON CONFLICT (ward_app_id, ward_user_id) DO UPDATE SET deleted_at = excluded.deleted_at", args); err != nil {
 				return err
 			}
 		}

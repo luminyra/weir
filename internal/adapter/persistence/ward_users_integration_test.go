@@ -211,3 +211,88 @@ func TestDeletionsFromTheAuditLog(t *testing.T) {
 		t.Errorf("%v, %v", got, err)
 	}
 }
+
+// wards answers for ward whether it has a user, and does something first.
+type wards func() (bool, error)
+
+func (w wards) HasUser(context.Context, string, string) (bool, error) { return w() }
+
+// An admin lets a user in again whom weir takes for deleted by mistake, by
+// ward's word alone, and not over a deletion that ward tells of meanwhile.
+func TestReadmitMember(t *testing.T) {
+	db, st := dbtest.Store(t)
+	ctx := t.Context()
+	id := &identity.Service{Repository: st, Logger: slog.New(slog.DiscardHandler)}
+	deleted := func() {
+		t.Helper()
+		if err := id.UserChanged(ctx, access.ExternalUser{AppID: "app", UserID: "u", Deleted: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	token := access.Identity{AppID: "app", UserID: "u", Name: "u"}
+	m, err := id.SignIn(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := newKey(m)
+	if err := st.CreateKey(ctx, k); err != nil {
+		t.Fatal(err)
+	}
+	admins := &members.Service{Repo: st, Changes: &changes.Service{Store: st}, Ward: true}
+	by := access.Actor{Admin: true, Name: "boss"}
+	there := wards(func() (bool, error) { return true, nil })
+	refused := func(what string, w members.Wards, want error) {
+		t.Helper()
+		admins.Wards = w
+		if _, err := admins.ReadmitMember(ctx, by, "u"); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", what, err, want)
+		}
+		if _, err := id.SignIn(ctx, token); !errors.Is(err, identity.ErrForbidden) && what != "not deleted" {
+			t.Errorf("%s: signed in: %v", what, err)
+		}
+	}
+	refused("not deleted", there, domain.ErrInvalid)
+	deleted()
+	if gone, err := admins.WardDeleted(ctx, m.ID); err != nil || !gone[m.ID] {
+		t.Errorf("shown as deleted: %v, %v", gone, err)
+	}
+	refused("no address of ward", nil, domain.ErrInvalid)
+	refused("ward is away", wards(func() (bool, error) { return false, errors.New("connection refused") }), members.ErrWardSilent)
+	refused("ward does not have them", wards(func() (bool, error) { return false, nil }), domain.ErrInvalid)
+	refused("ward deletes them meanwhile", wards(func() (bool, error) { deleted(); return true, nil }), domain.ErrInvalid)
+	admins.Wards = there
+	if _, err := admins.ReadmitMember(ctx, access.Actor{}, "u"); err == nil {
+		t.Error("readmitted by nobody")
+	}
+
+	// Turning the member on alone forgets nothing.
+	if _, err := admins.UpdateMember(ctx, by, "u", func(m *access.Member) error { m.Disabled = false; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := id.SignIn(ctx, token); !errors.Is(err, identity.ErrForbidden) {
+		t.Errorf("signed in after being turned on alone: %v", err)
+	}
+	if got, err := admins.ReadmitMember(ctx, by, "u"); err != nil || got.Disabled {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	if got, err := id.SignIn(ctx, token); err != nil || got.ID != m.ID {
+		t.Errorf("signed in as %+v, %v", got, err)
+	}
+	if got, err := st.Key(ctx, k.ID); err != nil || got.RevokedAt == nil {
+		t.Errorf("the old key: %+v, %v", got, err)
+	}
+	if err := st.CreateKey(ctx, newKey(m)); err != nil {
+		t.Error(err)
+	}
+	if n, err := db.Get[int](ctx, "SELECT count(*) FROM audit_log WHERE action = 'readmit' AND resource_id = @id AND detail->>'ward_user_id' = 'u'", cask.Args{"id": m.ID.String()}); err != nil || n != 1 {
+		t.Errorf("%d entries in the audit log, %v", n, err)
+	}
+	if gone, err := admins.WardDeleted(ctx, m.ID); err != nil || gone[m.ID] {
+		t.Errorf("still shown as deleted: %v, %v", gone, err)
+	}
+	// A deletion after that ends them as any other.
+	deleted()
+	if _, err := id.SignIn(ctx, token); !errors.Is(err, identity.ErrForbidden) {
+		t.Errorf("signed in after another deletion: %v", err)
+	}
+}
