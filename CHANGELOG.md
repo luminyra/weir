@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Web console: a provider, a route, a model and an application open in a dialog over the list, each with an address of its own. The list keeps its filters and its place.
+
 ## [0.33.0, sdk/meter 0.1.0] - 2026-12-27
 
 Released as `v0.33.0`, `sdk/meter/v0.1.0`.
