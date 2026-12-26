@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Web console: applications are called callers, so that they are not taken for the apps of ward. Their addresses and the API keep their names.
 - Web console: a provider, a route, a model and an application open in a dialog over the list, each with an address of its own. The list keeps its filters and its place.
 
 ## [0.33.0, sdk/meter 0.1.0] - 2026-12-27
