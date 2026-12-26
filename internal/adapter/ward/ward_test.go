@@ -18,6 +18,7 @@ import (
 	"github.com/luminyra/hail"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/trans/rpc"
+	machinev1 "github.com/luminyra/ward/api/gen/go/ward/machine/v1"
 	userv1 "github.com/luminyra/ward/api/gen/go/ward/user/v1"
 	wardsdk "github.com/luminyra/ward/sdk"
 	"github.com/nats-io/nats-server/v2/server"
@@ -119,12 +120,26 @@ type users struct {
 	userv1.UnimplementedUserServiceServer
 }
 
-func (users) GetUser(ctx context.Context, _ *userv1.GetUserRequest) (*userv1.User, error) {
+type machines struct {
+	machinev1.UnimplementedMachineServiceServer
+}
+
+func (machines) GetMachine(_ context.Context, r *machinev1.GetMachineRequest) (*machinev1.Machine, error) {
+	switch r.GetMachineId() {
+	case "machine_gone":
+		return nil, status.Error(codes.NotFound, "no such machine")
+	case "machine_down":
+		return nil, status.Error(codes.Unavailable, "down")
+	}
+	return &machinev1.Machine{Disabled: r.GetMachineId() == "machine_off"}, nil
+}
+
+func (users) GetUser(ctx context.Context, r *userv1.GetUserRequest) (*userv1.User, error) {
 	switch auth := strings.Join(metadataOf(ctx), ""); auth {
 	case "Bearer rk_good":
 		return nil, status.Error(codes.NotFound, "no such user")
 	case "Bearer rk_odd":
-		return &userv1.User{}, nil
+		return &userv1.User{Disabled: r.GetUserId() == "off"}, nil
 	case "Bearer rk_down":
 		return nil, status.Error(codes.Unavailable, "down")
 	}
@@ -139,6 +154,7 @@ func TestDirectory(t *testing.T) {
 	}
 	gs := grpc.NewServer()
 	userv1.RegisterUserServiceServer(gs, users{})
+	machinev1.RegisterMachineServiceServer(gs, machines{})
 	go func() { _ = gs.Serve(listener) }()
 	t.Cleanup(gs.Stop)
 	d, err := Connect("https://ward.test/", wardsdk.ClientConfig{Address: listener.Addr().String(), Insecure: true,
@@ -161,14 +177,16 @@ func TestDirectory(t *testing.T) {
 	}
 	for _, c := range []struct {
 		app, user string
-		there     bool
+		state     access.WardState
 		err       error
 	}{
-		{"odd", "u-1", true, nil}, {"good", "u-1", false, nil}, {"good", "machine_1", false, ErrUnavailable}, // which has no machines
-		{"down", "u-1", false, ErrUnavailable}, {"bad", "u-1", false, ErrUnknownApp}, {"missing", "u-1", false, ErrUnknownApp},
+		{"odd", "u-1", access.WardActive, nil}, {"odd", "off", access.WardDisabled, nil}, {"good", "u-1", access.WardGone, nil},
+		{"good", "machine_on", access.WardActive, nil}, {"good", "machine_off", access.WardDisabled, nil}, {"good", "machine_gone", access.WardGone, nil},
+		{"good", "machine_down", access.WardGone, ErrUnavailable}, {"down", "u-1", access.WardGone, ErrUnavailable},
+		{"bad", "u-1", access.WardGone, ErrUnknownApp}, {"missing", "u-1", access.WardGone, ErrUnknownApp},
 	} {
-		if there, err := d.HasUser(ctx, c.app, c.user); there != c.there || !errors.Is(err, c.err) || c.err == nil && err != nil {
-			t.Errorf("%s of %s: %v, %v", c.user, c.app, there, err)
+		if state, err := d.UserState(ctx, c.app, c.user); state != c.state || !errors.Is(err, c.err) || c.err == nil && err != nil {
+			t.Errorf("%s of %s: %v, %v", c.user, c.app, state, err)
 		}
 	}
 }

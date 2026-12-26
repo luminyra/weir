@@ -45,6 +45,18 @@ type Member struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
+// WardState is what ward says of a user or a machine.
+type WardState int
+
+const (
+	// WardGone is one that ward does not have.
+	WardGone WardState = iota
+	// WardDisabled is one that ward has and has disabled.
+	WardDisabled
+	// WardActive is one that ward has and lets in.
+	WardActive
+)
+
 // Linked reports whether the member stands for a ward user.
 func (m *Member) Linked() bool { return m.WardUserID != "" }
 
