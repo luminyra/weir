@@ -42,7 +42,7 @@ require (
 	github.com/luminyra/veto v0.4.1-0.20261223173957-de404e9efe86
 	github.com/luminyra/ward/api v0.8.1-0.20261225132453-ebb39f879226
 	github.com/luminyra/ward/event v0.4.1-0.20261225145814-eff957b56131
-	github.com/luminyra/ward/sdk v0.10.1-0.20261225185754-4e021c6e6840
+	github.com/luminyra/ward/sdk v0.10.1-0.20261226002736-e59a15a0a09e
 	github.com/luminyra/writ v0.5.0
 	github.com/luminyra/writ/otelwrit v0.3.0
 	github.com/nats-io/nats-server/v2 v2.15.4

@@ -21,11 +21,12 @@ import (
 func wardOf(t *testing.T, app, key, here string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /oauth2/revoke", func(w http.ResponseWriter, r *http.Request) {
-		if r.PostFormValue("client_id") != app || r.PostFormValue("client_secret") != key {
+	mux.HandleFunc("GET /v1/access/key", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+key {
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
+			return
 		}
+		_, _ = fmt.Fprintf(w, `{"appId":%q,"readOnly":true}`, app)
 	})
 	mux.HandleFunc("GET /v1/{kind}/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("id") != here {
@@ -44,11 +45,11 @@ func wardOf(t *testing.T, app, key, here string) *httptest.Server {
 func TestDeleteUsers(t *testing.T) {
 	id := func(n int) string { return fmt.Sprintf("0193c3b0-0000-7000-8000-%012d", n) }
 	here, gone, agent, off := id(1), id(2), "machine_"+id(3), id(4)
-	ward := wardOf(t, "tools", "sk_1", here)
+	ward := wardOf(t, "tools", "rk_1", here)
 	url := dbtest.URL(t)
 	env, out, _ := testEnv(t, map[string]string{
 		"WEIR_DATABASE_URL": url, "WEIR_SECRETS_KEY": safe.GenerateKey(), "WEIR_WARD_ISSUER": ward.URL, "WEIR_WARD_APPS": "tools,other",
-		"WEIR_WARD_ADDRESS": "127.0.0.1:1", "WEIR_WARD_INSECURE": "true", "WEIR_CONFIG": writeFile(t, "[ward.secret_keys]\ntools = \"sk_1\"\n"),
+		"WEIR_WARD_ADDRESS": "127.0.0.1:1", "WEIR_WARD_INSECURE": "true", "WEIR_CONFIG": writeFile(t, "[ward.secret_keys]\ntools = \"rk_1\"\n"),
 	})
 	if err := run(t.Context(), []string{"migrate"}, env); err != nil {
 		t.Fatal(err)
