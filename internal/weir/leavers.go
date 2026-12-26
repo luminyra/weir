@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -72,10 +71,6 @@ func DeleteUsers(ctx context.Context, args []string, o Options, stdout io.Writer
 	if err != nil {
 		return err
 	}
-	var client *http.Client
-	if place.identity != nil {
-		client = place.identity.HTTPClient("ward")
-	}
 	describe := func(ctx context.Context, id string) (string, error) {
 		m, err := store.MemberByWard(ctx, app, id)
 		if errors.Is(err, domain.ErrNotFound) {
@@ -91,7 +86,7 @@ func DeleteUsers(ctx context.Context, args []string, o Options, stdout io.Writer
 		return fmt.Sprintf("the access of member %q, keys to revoke: %d", m.Name, n), err
 	}
 	err = leavers.Sweep{
-		Ward: wardHTTP(cfg.Ward), App: app, Key: key, Client: client, IDs: ids, Yes: yes, Out: stdout,
+		Ward: wardHTTP(cfg.Ward), App: app, Key: key, Client: wardClient(place.identity), IDs: ids, Yes: yes, Out: stdout,
 		Known:    func(ctx context.Context) ([]string, error) { return store.WardUsers(ctx, app) },
 		Describe: describe,
 		Delete: func(ctx context.Context, id string) (string, error) {

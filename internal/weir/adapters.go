@@ -24,6 +24,7 @@ import (
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll/budget"
 	wardsdk "github.com/luminyra/ward/sdk"
+	"github.com/luminyra/ward/sdk/apps"
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -276,7 +277,8 @@ func registerAdapters(c *ioc.Container) {
 			Name: "ward", Discoverer: c.Need[membership]().discoverer, Metrics: c.Need[*otelresil.Metrics](),
 			Identity: c.Need[membership]().identity,
 		})
-		d, err := ward.Connect(cfg.Issuer, wardsdk.ClientConfig{Address: cfg.Address, SecretKeys: cfg.SecretKeys, Insecure: cfg.Insecure}, opts)
+		d, err := ward.Connect(cfg.Issuer, wardsdk.ClientConfig{Address: cfg.Address, SecretKeys: cfg.SecretKeys, Insecure: cfg.Insecure}, opts,
+			&apps.Directory{URL: wardHTTP(cfg), Client: wardClient(c.Need[membership]().identity), Timeout: 2500 * time.Millisecond})
 		if err != nil {
 			return directory{}, srv.UsageError(fmt.Errorf("ward: %w", err))
 		}

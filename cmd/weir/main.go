@@ -50,7 +50,7 @@ func run(ctx context.Context, args []string, env cli.Env) error {
 	case "serve":
 		return weir.Run(ctx, args, weir.Options{Version: srv.Version(), Lookup: env.Lookup, Log: env.Stderr})
 	case "check":
-		err = check(args, env)
+		err = weir.Check(ctx, args, weir.Options{Version: srv.Version(), Lookup: env.Lookup, Log: env.Stderr}, env.Stdout)
 	case "migrate":
 		err = migrate(ctx, args, env)
 	case "keygen":
@@ -101,20 +101,6 @@ const help = `usage: weir <command> [flags]
 
 Run a command with -h for its flags.
 `
-
-// check validates the configuration and connects to nothing. The sealing key
-// is read as well, without which weir does not start.
-func check(args []string, env cli.Env) error {
-	cfg, err := config.Load(args, env.Lookup, env.Stdout)
-	if err != nil {
-		return err
-	}
-	if _, err := cfg.Secrets.Keyring(); err != nil {
-		return srv.UsageError(err)
-	}
-	_, err = fmt.Fprintln(env.Stdout, "configuration ok")
-	return err
-}
 
 func migrate(ctx context.Context, args []string, env cli.Env) error {
 	cfg, err := config.Load(args, env.Lookup, env.Stderr)
