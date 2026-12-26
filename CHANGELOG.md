@@ -56,6 +56,14 @@ An instance opens up to nine more database connections (`usage.durable_connectio
 - **Breaking:** `telemetry.otlp_endpoint` must be `host:port` or a gRPC target such as `dns:///collector:4317`; one with `http://`, `https://` or a password is refused at the start, without quoting it. A `ward.events.url` needs a scheme or a port, as in `nats://nats` or `nats:4222`: a password in its place was looked up as the name of a server, and the log told it.
 - `weir check -config weir.toml` validates the configuration and the key of `secrets`, and exits, as the other services do. It finds a malformed `ward.events.url`, such as a host name alone, and a wrong `telemetry.otlp_endpoint`; so does the start, before it connects to anything.
 
+## [sdk 0.1.0] - 2026-12-27
+
+Released as `sdk/v0.1.0`.
+
+### Added
+
+- sdk: the module `github.com/luminyra/weir/sdk`: `Transport` gives model calls a trace of the application's own, and `Client.Costs` reads what they cost.
+
 ## [0.32.0] - 2026-12-24
 
 Released as `v0.32.0`.
