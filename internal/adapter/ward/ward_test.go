@@ -121,11 +121,11 @@ type users struct {
 
 func (users) GetUser(ctx context.Context, _ *userv1.GetUserRequest) (*userv1.User, error) {
 	switch auth := strings.Join(metadataOf(ctx), ""); auth {
-	case "Bearer sk_good":
+	case "Bearer rk_good":
 		return nil, status.Error(codes.NotFound, "no such user")
-	case "Bearer sk_odd":
+	case "Bearer rk_odd":
 		return &userv1.User{}, nil
-	case "Bearer sk_down":
+	case "Bearer rk_down":
 		return nil, status.Error(codes.Unavailable, "down")
 	}
 	return nil, status.Error(codes.Unauthenticated, "bad key")
@@ -142,7 +142,7 @@ func TestDirectory(t *testing.T) {
 	go func() { _ = gs.Serve(listener) }()
 	t.Cleanup(gs.Stop)
 	d, err := Connect("https://ward.test/", wardsdk.ClientConfig{Address: listener.Addr().String(), Insecure: true,
-		SecretKeys: map[string]string{"good": "sk_good", "bad": "sk_bad", "odd": "sk_odd", "down": "sk_down"}}, rpc.ClientOptions{TrustStatus: true})
+		SecretKeys: map[string]string{"good": "rk_good", "bad": "rk_bad", "odd": "rk_odd", "down": "rk_down"}}, rpc.ClientOptions{TrustStatus: true})
 	if err != nil {
 		t.Fatal(err)
 	}
