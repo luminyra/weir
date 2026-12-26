@@ -28,8 +28,10 @@ type Repository interface {
 	UpdateProfile(ctx context.Context, m *access.Member) error
 	DeleteMember(ctx context.Context, id uuid.UUID) error
 	// WardDeletion returns when ward deleted a user, and domain.ErrNotFound for
-	// one it did not. ForgetWardDeletion forgets the deletion of that time, and
-	// is domain.ErrNotFound when there is another by now or none. WardDeleted
+	// one it did not. The time is another one each time that ward tells of the
+	// user's deletion, or that it disabled them. ForgetWardDeletion forgets the
+	// deletion of that time, and is domain.ErrNotFound when it is another by now
+	// or there is none. WardDeleted
 	// returns those members whose users ward deleted.
 	WardDeletion(ctx context.Context, appID, userID string) (time.Time, error)
 	ForgetWardDeletion(ctx context.Context, appID, userID string, at time.Time) error

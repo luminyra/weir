@@ -129,26 +129,34 @@ func (d *Directory) VerifyApp(ctx context.Context, issuer, appID string) error {
 	return fmt.Errorf("%w: %w", ErrUnavailable, err)
 }
 
-// HasUser reports whether ward has a user or a machine of the app appID. Only
-// ward's own answer counts: any other is an error matching ErrUnavailable, or
-// ErrUnknownApp when weir has no key of the app that ward takes.
-func (d *Directory) HasUser(ctx context.Context, appID, userID string) (bool, error) {
+// UserState returns what ward says of a user or a machine of the app appID.
+// Only ward's own answer counts: any other is an error matching
+// ErrUnavailable, or ErrUnknownApp when weir has no key of the app that ward
+// takes.
+func (d *Directory) UserState(ctx context.Context, appID, userID string) (access.WardState, error) {
 	app, err := d.client.App(appID)
 	if err != nil {
-		return false, fmt.Errorf("%w: add the app's secret key to ward.secret_keys", ErrUnknownApp)
+		return access.WardGone, fmt.Errorf("%w: add the app's secret key to ward.secret_keys", ErrUnknownApp)
 	}
+	var disabled bool
 	if event.IsMachine(userID) {
-		_, err = app.Machines.GetMachine(ctx, &machinev1.GetMachineRequest{MachineId: userID})
+		var m *machinev1.Machine
+		m, err = app.Machines.GetMachine(ctx, &machinev1.GetMachineRequest{MachineId: userID})
+		disabled = m.GetDisabled()
 	} else {
-		_, err = app.Users.GetUser(ctx, &userv1.GetUserRequest{UserId: userID})
+		var u *userv1.User
+		u, err = app.Users.GetUser(ctx, &userv1.GetUserRequest{UserId: userID})
+		disabled = u.GetDisabled()
 	}
-	switch status.Code(err) {
-	case codes.OK:
-		return true, nil
-	case codes.NotFound:
-		return false, nil
-	case codes.Unauthenticated, codes.PermissionDenied:
-		return false, fmt.Errorf("%w: ward refused the app's secret key: %s", ErrUnknownApp, status.Convert(err).Message())
+	switch code := status.Code(err); {
+	case code == codes.OK && disabled:
+		return access.WardDisabled, nil
+	case code == codes.OK:
+		return access.WardActive, nil
+	case code == codes.NotFound:
+		return access.WardGone, nil
+	case code == codes.Unauthenticated, code == codes.PermissionDenied:
+		return access.WardGone, fmt.Errorf("%w: ward refused the app's secret key: %s", ErrUnknownApp, status.Convert(err).Message())
 	}
-	return false, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	return access.WardGone, fmt.Errorf("%w: %w", ErrUnavailable, err)
 }

@@ -38,7 +38,7 @@ type Service struct {
 	// Ward is set when ward signs members in: they appear on their first
 	// call instead of being created here, and ward says their role.
 	Ward bool
-	// Wards says whether ward has a user, for ReadmitMember; nil refuses it.
+	// Wards says whether ward has a user and lets them in, for ReadmitMember; nil refuses it.
 	Wards Wards
 	// Layers are the outermost layers of every command, such as
 	// otelwrit's middleware and writ.Log; nil adds none.

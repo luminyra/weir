@@ -88,14 +88,16 @@ func (s *Store) wardDeleted(ctx context.Context, appID, userID string) (bool, er
 }
 
 // WardDeletion returns when ward last told of the deletion of a user, or
-// domain.ErrNotFound.
+// domain.ErrNotFound. It is never the same after another word of ward's that it
+// deleted or disabled the user.
 func (s *Store) WardDeletion(ctx context.Context, appID, userID string) (time.Time, error) {
 	at, err := s.db.Get[time.Time](ctx, "SELECT deleted_at FROM ward_deletions WHERE ward_app_id = @app AND ward_user_id = @user", cask.Args{"app": appID, "user": userID})
 	return at, mapErr(err)
 }
 
 // ForgetWardDeletion forgets that ward deleted a user, as it told at that time.
-// It is domain.ErrNotFound when ward told of it again since, or nobody did.
+// It is domain.ErrNotFound when ward told since that it deleted or disabled
+// them, or never did.
 func (s *Store) ForgetWardDeletion(ctx context.Context, appID, userID string, at time.Time) error {
 	return s.Tx(ctx, func(ctx context.Context) error {
 		if err := s.lockWardUser(ctx, appID, userID); err != nil {
@@ -179,7 +181,8 @@ func (s *Store) DemoteWardUser(ctx context.Context, appID, userID string) error 
 
 // EndWardUser turns the member of a ward user off and revokes all their keys,
 // those of a member that was turned off before included, and with deleted
-// notes that ward deleted the user, for good. It writes the audit entry that
+// notes that ward deleted the user, for good. Whoever is about to forget that
+// ward deleted them, by WardDeletion of before, no longer can. It writes the audit entry that
 // entry makes of the member, with a new revision, and returns the member and
 // the keys. When there is nothing to end, the member has no ID.
 func (s *Store) EndWardUser(ctx context.Context, appID, userID string, deleted bool, entry func(access.Member) audit.Entry) (access.Member, []string, error) {
@@ -191,10 +194,17 @@ func (s *Store) EndWardUser(ctx context.Context, appID, userID string, deleted b
 			return err
 		}
 		args := cask.Args{"app": appID, "user": userID, "t": s.stamp()}
+		// The record of a deletion is another one from here on, also when ward
+		// only disabled the user and the member is off already: who asked ward
+		// before, to forget the deletion, must not find it. By a microsecond, the
+		// least that the database tells apart, so that the time stays true.
+		note := "UPDATE ward_deletions SET deleted_at = deleted_at + interval '1 microsecond' WHERE ward_app_id = @app AND ward_user_id = @user"
 		if deleted {
-			if _, err := s.db.Exec(ctx, "INSERT INTO ward_deletions (ward_app_id, ward_user_id, deleted_at) VALUES (@app, @user, @t) ON CONFLICT (ward_app_id, ward_user_id) DO UPDATE SET deleted_at = excluded.deleted_at", args); err != nil {
-				return err
-			}
+			note = `INSERT INTO ward_deletions AS d (ward_app_id, ward_user_id, deleted_at) VALUES (@app, @user, @t)
+				ON CONFLICT (ward_app_id, ward_user_id) DO UPDATE SET deleted_at = greatest(excluded.deleted_at, d.deleted_at + interval '1 microsecond')`
+		}
+		if _, err := s.db.Exec(ctx, note, args); err != nil {
+			return err
 		}
 		if open, err := s.db.Get[bool](ctx, `SELECT EXISTS (SELECT 1 FROM members m WHERE ward_app_id = @app AND ward_user_id = @user AND ward_user_id <> ''
 			AND (NOT disabled OR EXISTS (SELECT 1 FROM keys WHERE member_id = m.id AND revoked_at IS NULL)))`, args); err != nil || !open {

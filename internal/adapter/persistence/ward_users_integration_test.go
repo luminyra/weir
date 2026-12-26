@@ -8,8 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	mrand "math/rand/v2"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/luminyra/cask"
 
@@ -212,10 +215,10 @@ func TestDeletionsFromTheAuditLog(t *testing.T) {
 	}
 }
 
-// wards answers for ward whether it has a user, and does something first.
-type wards func() (bool, error)
+// wards answers for ward about a user, and does something first.
+type wards func() (access.WardState, error)
 
-func (w wards) HasUser(context.Context, string, string) (bool, error) { return w() }
+func (w wards) UserState(context.Context, string, string) (access.WardState, error) { return w() }
 
 // An admin lets a user in again whom weir takes for deleted by mistake, by
 // ward's word alone, and not over a deletion that ward tells of meanwhile.
@@ -240,7 +243,7 @@ func TestReadmitMember(t *testing.T) {
 	}
 	admins := &members.Service{Repo: st, Changes: &changes.Service{Store: st}, Ward: true}
 	by := access.Actor{Admin: true, Name: "boss"}
-	there := wards(func() (bool, error) { return true, nil })
+	there := wards(func() (access.WardState, error) { return access.WardActive, nil })
 	refused := func(what string, w members.Wards, want error) {
 		t.Helper()
 		admins.Wards = w
@@ -257,9 +260,33 @@ func TestReadmitMember(t *testing.T) {
 		t.Errorf("shown as deleted: %v, %v", gone, err)
 	}
 	refused("no address of ward", nil, domain.ErrInvalid)
-	refused("ward is away", wards(func() (bool, error) { return false, errors.New("connection refused") }), members.ErrWardSilent)
-	refused("ward does not have them", wards(func() (bool, error) { return false, nil }), domain.ErrInvalid)
-	refused("ward deletes them meanwhile", wards(func() (bool, error) { deleted(); return true, nil }), domain.ErrInvalid)
+	refused("ward is away", wards(func() (access.WardState, error) { return access.WardActive, errors.New("connection refused") }), members.ErrWardSilent)
+	refused("ward does not have them", wards(func() (access.WardState, error) { return access.WardGone, nil }), domain.ErrInvalid)
+	refused("ward has disabled them", wards(func() (access.WardState, error) { return access.WardDisabled, nil }), domain.ErrInvalid)
+	refused("ward deletes them meanwhile", wards(func() (access.WardState, error) { deleted(); return access.WardActive, nil }), domain.ErrInvalid)
+	// The member is off already, so that the event has nothing else to change.
+	disabled := func() {
+		t.Helper()
+		if err := id.UserChanged(ctx, access.ExternalUser{AppID: "app", UserID: "u", Disabled: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused("ward disables them meanwhile", wards(func() (access.WardState, error) { disabled(); return access.WardActive, nil }), domain.ErrInvalid)
+	// It is asked again then, to say which it is.
+	asked := 0
+	admins.Wards = wards(func() (access.WardState, error) {
+		if asked++; asked > 1 {
+			return access.WardDisabled, nil
+		}
+		disabled()
+		return access.WardActive, nil
+	})
+	if _, err := admins.ReadmitMember(ctx, by, "u"); err == nil || !strings.Contains(err.Error(), "ward has disabled this account") || asked != 2 {
+		t.Errorf("asked %d times: %v", asked, err)
+	}
+	if n, err := db.Get[int](ctx, "SELECT count(*) FROM members WHERE NOT disabled", cask.Args{}); err != nil || n != 0 {
+		t.Errorf("%d members are on after refusals, %v", n, err)
+	}
 	admins.Wards = there
 	if _, err := admins.ReadmitMember(ctx, access.Actor{}, "u"); err == nil {
 		t.Error("readmitted by nobody")
@@ -290,9 +317,146 @@ func TestReadmitMember(t *testing.T) {
 	if gone, err := admins.WardDeleted(ctx, m.ID); err != nil || gone[m.ID] {
 		t.Errorf("still shown as deleted: %v, %v", gone, err)
 	}
-	// A deletion after that ends them as any other.
-	deleted()
-	if _, err := id.SignIn(ctx, token); !errors.Is(err, identity.ErrForbidden) {
-		t.Errorf("signed in after another deletion: %v", err)
+	// What ward tells after that ends them as any other, and all their keys.
+	for _, end := range []func(){disabled, deleted} {
+		if _, err := admins.UpdateMember(ctx, by, "u", func(m *access.Member) error { m.Disabled = false; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.CreateKey(ctx, newKey(m)); err != nil {
+			t.Fatal(err)
+		}
+		end()
+		if _, err := id.SignIn(ctx, token); !errors.Is(err, identity.ErrForbidden) {
+			t.Errorf("signed in after ward ended them: %v", err)
+		}
+		if n, err := st.UsableKeys(ctx, m.ID); err != nil || n != 0 {
+			t.Errorf("%d keys work after ward ended them, %v", n, err)
+		}
 	}
+}
+
+// slowWard has the users of a test. Its answers take a while to come, as those
+// of the real one: what they say may be over by then.
+type slowWard struct {
+	mu    sync.Mutex
+	state map[string]access.WardState
+}
+
+func (w *slowWard) set(user string, s access.WardState) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.state[user] = s
+}
+
+func (w *slowWard) UserState(_ context.Context, _, user string) (access.WardState, error) {
+	w.mu.Lock()
+	s := w.state[user]
+	w.mu.Unlock()
+	time.Sleep(mrand.N(4 * time.Millisecond))
+	return s, nil
+}
+
+// ward disables or deletes a user, or a machine, while admins let them in again
+// after a deletion that was a mistake, and they sign in and make keys: they end
+// turned off, with no key that works, whatever comes late or twice.
+func TestWardWinsOverReadmission(t *testing.T) {
+	db, st := dbtest.Store(t)
+	ward := &slowWard{state: map[string]access.WardState{}}
+	id := &identity.Service{Repository: st, Apps: []string{"app"}, Logger: slog.New(slog.DiscardHandler)}
+	admins := &members.Service{Repo: st, Changes: &changes.Service{Store: st}, Ward: true, Wards: ward}
+	by := access.Actor{Admin: true}
+	const rounds = 240
+	readmitted := 0
+	for round := range rounds {
+		ctx, user := t.Context(), fmt.Sprintf("u-%d", round)
+		if round%2 == 1 {
+			user = fmt.Sprintf("machine_%d", round)
+		}
+		ward.set(user, access.WardActive)
+		token := access.Identity{AppID: "app", UserID: user, Name: user}
+		tell := func(u access.ExternalUser) func() error {
+			u.AppID, u.UserID = "app", user
+			return func() error { return id.UserChanged(ctx, u) }
+		}
+		disabled, deleted := tell(access.ExternalUser{Disabled: true}), tell(access.ExternalUser{Deleted: true})
+		m, err := id.SignIn(ctx, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(st.CreateKey(ctx, newKey(m)), deleted()); err != nil {
+			t.Fatal(err)
+		}
+		// ward changes first, and tells of it after that.
+		end := func(state access.WardState, event func() error) func() error {
+			return func() error {
+				time.Sleep(mrand.N(4 * time.Millisecond))
+				ward.set(user, state)
+				time.Sleep(mrand.N(2 * time.Millisecond))
+				return event()
+			}
+		}
+		readmit := func() error { _, err := admins.ReadmitMember(ctx, by, user); return err }
+		signIn := func() error { _, err := id.SignIn(ctx, token); return err }
+		key := func() error {
+			if err := signIn(); err != nil {
+				return err
+			}
+			return st.CreateKey(ctx, newKey(m))
+		}
+		update := tell(access.ExternalUser{Email: "late@example.com"})
+		work := []func() error{readmit, readmit, signIn, key, key, update}
+		switch round / 2 % 3 {
+		case 0:
+			work = append(work, end(access.WardDisabled, disabled))
+		case 1:
+			work = append(work, end(access.WardGone, deleted))
+		case 2:
+			work = append(work, func() error {
+				return errors.Join(end(access.WardDisabled, disabled)(), end(access.WardGone, deleted)())
+			})
+		}
+		allowed := func(err error) bool {
+			return err == nil || errors.Is(err, identity.ErrForbidden) || errors.Is(err, domain.ErrInvalid)
+		}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i, f := range work {
+			wg.Go(func() {
+				<-start
+				if err := f(); !allowed(err) {
+					t.Errorf("round %d, %d: %v", round, i, err)
+				}
+			})
+		}
+		close(start)
+		wg.Wait()
+		type state struct {
+			On         int `db:"on"`
+			Usable     int `db:"usable"`
+			Readmitted int `db:"readmitted"`
+		}
+		ended := func(when string) state {
+			got, err := db.Get[state](ctx, `SELECT (SELECT count(*) FROM members WHERE id = @id AND NOT disabled) AS on,
+				(SELECT count(*) FROM keys WHERE member_id = @id AND revoked_at IS NULL) AS usable,
+				(SELECT count(*) FROM audit_log WHERE action = 'readmit' AND resource_id = @id::text) AS readmitted`, cask.Args{"id": m.ID})
+			if err != nil || got.On != 0 || got.Usable != 0 {
+				t.Errorf("round %d, %s, %s: %+v, %v", round, user, when, got, err)
+			}
+			return got
+		}
+		// Before anything comes late, which would hide what went wrong.
+		got := ended("at once")
+		for i, f := range []func() error{update, readmit, key, disabled, readmit, key} {
+			if err := f(); !allowed(err) || err == nil && (i == 1 || i == 2 || i > 3) {
+				t.Errorf("round %d, late %d: %v", round, i, err)
+			}
+			ended(fmt.Sprintf("after late %d", i))
+		}
+		readmitted += got.Readmitted
+	}
+	// Else the rounds would show nothing: some are let in before ward's word.
+	if readmitted == 0 || readmitted == rounds {
+		t.Errorf("%d of %d rounds let somebody in", readmitted, rounds)
+	}
+	t.Logf("%d of %d rounds let somebody in first", readmitted, rounds)
 }

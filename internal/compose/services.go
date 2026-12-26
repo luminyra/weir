@@ -39,7 +39,7 @@ type Deps struct {
 	// Wards checks the ward apps that applications link to; nil refuses
 	// links.
 	Wards apps.Wards
-	// WardUsers says whether ward has a user, to let one in again whom weir takes
+	// WardUsers says whether ward has a user and lets them in, to let one in again whom weir takes
 	// for deleted; nil refuses that.
 	WardUsers members.Wards
 	// Ward is set when ward signs members in.

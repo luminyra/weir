@@ -42,14 +42,15 @@ func (t tokens) Verify(_ context.Context, token string) (access.Identity, error)
 // TestWardMembers signs members in with ward tokens: the first call makes
 // the member, ward's roles make admins, members make and revoke their own
 // keys, and a user ward deletes loses access and keys.
-// users is a ward that has every user, while it answers.
-type users func() bool
+// users is a ward that says the same of every user, or nothing.
+type users func() (access.WardState, bool)
 
-func (up users) HasUser(context.Context, string, string) (bool, error) {
-	if !up() {
-		return false, errors.New("connection refused")
+func (f users) UserState(context.Context, string, string) (access.WardState, error) {
+	state, up := f()
+	if !up {
+		return state, errors.New("connection refused")
 	}
-	return true, nil
+	return state, nil
 }
 
 func TestWardMembers(t *testing.T) {
@@ -65,8 +66,8 @@ func TestWardMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	up := false // whether ward answers
-	services := compose.NewServices(compose.Deps{Store: st, Ward: true, WardUsers: users(func() bool { return up }), Logger: logger}).Bind(gw, nil)
+	state, up := access.WardDisabled, false // what ward answers, and whether
+	services := compose.NewServices(compose.Deps{Store: st, Ward: true, WardUsers: users(func() (access.WardState, bool) { return state, up }), Logger: logger}).Bind(gw, nil)
 	issuer := "https://ward.test"
 	toks := tokens{
 		"boss.t.k":  {Issuer: issuer, AppID: "tools", UserID: "u-boss", Email: "boss@example.com", Name: "boss", Roles: []string{"weir.admin"}},
@@ -159,6 +160,17 @@ func TestWardMembers(t *testing.T) {
 	}
 	h.must(403, h.call("ann.t.k", "GET", "/weir/v1/me", ""))
 	up = true
+	for _, x := range []struct {
+		state access.WardState
+		says  string
+	}{{access.WardDisabled, "ward has disabled this account"}, {access.WardGone, "ward does not have this account"}} {
+		state = x.state
+		if r := h.call("boss.t.k", "POST", readmit, `{"confirm":true}`); r.status != 400 || !strings.Contains(r.body, x.says) || !strings.Contains(r.body, "nothing was changed") {
+			t.Errorf("ward's state %d: %d %s", x.state, r.status, r.body)
+		}
+		h.must(403, h.call("ann.t.k", "GET", "/weir/v1/me", ""))
+	}
+	state = access.WardActive
 	h.must(200, h.call("boss.t.k", "POST", readmit, `{"confirm":true}`))
 	if r := h.must(200, h.call("boss.t.k", "GET", "/weir/v1/admin/members/ann", "")); !strings.Contains(r.body, `"ward_deleted":false`) {
 		t.Errorf("ann: %s", r.body)
