@@ -22,7 +22,7 @@ listen = "127.0.0.1:0"
 internal.address = "127.0.0.1:0"
 database.url = "postgres://weir:hunter2@127.0.0.1:1/weir"
 secrets = { key = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=", previous.0 = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=" }
-ward = { issuer = "https://ward.test", address = "127.0.0.1:1", apps = ["weir"], secret_keys.weir = "rk_1", webhook = { secrets = ["whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"], app_secrets.weir = ["whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"] }, events.url = "nats://nats:hunter2@127.0.0.1:1" }
+ward = { issuer = "https://ward.test", address = "127.0.0.1:1", apps = ["weir"], secret_keys.weir = "sk_1", webhook = { secrets = ["whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"], app_secrets.weir = ["whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"] }, events.url = "nats://nats:hunter2@127.0.0.1:1" }
 safety.moderation = { enabled = true, url = "https://moderation.test/v1", key = "sk-1", on_failure = "open" }
 alerts = { enabled = true, endpoints = [{ name = "ops", enabled = true, format = "standard", url = "https://user:hunter2@ops.test/hook", secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw" }] }
 `,

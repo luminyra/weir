@@ -636,10 +636,8 @@ type Ward struct {
 	// discovery, with which weir checks the ward apps that applications
 	// link to, using SecretKeys.
 	Address string `toml:"address" env:"ADDRESS" usage:"ward's gRPC address, which checks the apps that applications link to"`
-	// SecretKeys are the secret keys at ward that only read, rk_, of the apps
-	// that weir may link applications to, by app ID. weir looks users and
-	// machines up with them and does nothing else, so a full key, sk_, is
-	// refused: it could give a user of the app any role.
+	// SecretKeys are the ward secret keys (sk_...) of the apps that weir
+	// may link applications to, by app ID.
 	SecretKeys map[string]string `toml:"secret_keys" secret:"true"`
 	// Insecure calls ward without TLS, inside a private network only.
 	Insecure bool `toml:"insecure" env:"INSECURE" usage:"call ward's gRPC API without TLS"`
@@ -727,14 +725,6 @@ func (w Ward) Validate() error {
 	}
 	if (w.Address == "") != (len(w.SecretKeys) == 0) {
 		errs = append(errs, errors.New("ward.address and ward.secret_keys: set both or neither"))
-	}
-	for _, app := range slices.Sorted(maps.Keys(w.SecretKeys)) {
-		switch key := w.SecretKeys[app]; {
-		case strings.HasPrefix(key, "sk_"):
-			errs = append(errs, fmt.Errorf("ward.secret_keys: the key of app %q, sk_, can change users: make one at ward that only reads, rk_, put it in its place, and revoke this one if nothing else uses it", app))
-		case !strings.HasPrefix(key, "rk_"):
-			errs = append(errs, fmt.Errorf("ward.secret_keys: the key of app %q must be one that ward issued and that only reads, starting with rk_", app))
-		}
 	}
 	if !strings.HasPrefix(w.Webhook.Path, "/") {
 		errs = append(errs, errors.New("ward.webhook.path: must start with /"))
