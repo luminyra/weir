@@ -9,7 +9,7 @@ import type { Alert, Application, AuditEntry, Budget, CredentialCapacity, Key, K
 // The cookie "look" shows the console's other states: empty, error, slow, or
 // partial, where the allowances never come and the routes per day cannot be
 // read; member, who sees their own account alone, as viewer does, which is what
-// bridge calls it; and denied.
+// deck calls it; and denied.
 
 const at = (days: number, hours = 0) => new Date(Date.now() - (days * 24 + hours) * 3_600_000).toISOString();
 const date = (days: number) => at(days).slice(0, 10);
@@ -209,7 +209,7 @@ const json = (res: ServerResponse, v: unknown, status = 200) => {
 };
 
 // api is weir's admin API alone. A state other than the usual is in the
-// address, as /look-error/weir/v1/me. bridge's preview has it too.
+// address, as /look-error/weir/v1/me. deck's preview has it too.
 export const api: Connect.NextHandleFunction = (req, res, next) => {
   const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
   const [, picked, path] = /^(?:\/look-(\w+))?(\/weir\/v1\/.*)$/.exec(url.pathname) ?? [];
