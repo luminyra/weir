@@ -1,6 +1,6 @@
 // The words of weir's audit log, for its filters. An entry may have others, as
 // from a newer weir.
-export const actions = ["create", "update", "put", "delete", "disable", "grant", "revoke", "update_profile", "password", "sync"];
+export const actions = ["create", "update", "put", "delete", "disable", "readmit", "grant", "revoke", "update_profile", "password", "sync"];
 export const resources = ["provider", "credential", "proxy", "route", "model", "catalog", "application", "project", "member", "key", "budget", "safety_policy", "mcp_server", "alert"];
 
 // Changes is what an entry's detail says: the fields that were set without

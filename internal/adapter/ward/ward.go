@@ -14,7 +14,9 @@ import (
 
 	"github.com/luminyra/seal"
 	"github.com/luminyra/trans/rpc"
+	machinev1 "github.com/luminyra/ward/api/gen/go/ward/machine/v1"
 	userv1 "github.com/luminyra/ward/api/gen/go/ward/user/v1"
+	"github.com/luminyra/ward/event"
 	wardsdk "github.com/luminyra/ward/sdk"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -125,4 +127,28 @@ func (d *Directory) VerifyApp(ctx context.Context, issuer, appID string) error {
 		return fmt.Errorf("%w: ward answered a lookup it should not have", ErrUnknownApp)
 	}
 	return fmt.Errorf("%w: %w", ErrUnavailable, err)
+}
+
+// HasUser reports whether ward has a user or a machine of the app appID. Only
+// ward's own answer counts: any other is an error matching ErrUnavailable, or
+// ErrUnknownApp when weir has no key of the app that ward takes.
+func (d *Directory) HasUser(ctx context.Context, appID, userID string) (bool, error) {
+	app, err := d.client.App(appID)
+	if err != nil {
+		return false, fmt.Errorf("%w: add the app's secret key to ward.secret_keys", ErrUnknownApp)
+	}
+	if event.IsMachine(userID) {
+		_, err = app.Machines.GetMachine(ctx, &machinev1.GetMachineRequest{MachineId: userID})
+	} else {
+		_, err = app.Users.GetUser(ctx, &userv1.GetUserRequest{UserId: userID})
+	}
+	switch status.Code(err) {
+	case codes.OK:
+		return true, nil
+	case codes.NotFound:
+		return false, nil
+	case codes.Unauthenticated, codes.PermissionDenied:
+		return false, fmt.Errorf("%w: ward refused the app's secret key: %s", ErrUnknownApp, status.Convert(err).Message())
+	}
+	return false, fmt.Errorf("%w: %w", ErrUnavailable, err)
 }

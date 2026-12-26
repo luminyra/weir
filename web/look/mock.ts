@@ -14,7 +14,7 @@ const date = (days: number) => at(days).slice(0, 10);
 const members: Member[] = [
   { id: "m-lin", name: "林夏", role: "admin", disabled: false, email: "linxia@example.com", created_at: at(200) },
   { id: "m-tomas", name: "Tomás Ortega", role: "member", disabled: false, email: "tomas@example.com", max_concurrency: 4, created_at: at(120) },
-  { id: "m-ines", name: "Inês Carvalho", role: "member", disabled: true, email: "ines@example.com", created_at: at(90) },
+  { id: "m-ines", name: "Inês Carvalho", role: "member", disabled: true, ward_user_id: "u-ines", ward_deleted: true, email: "ines@example.com", created_at: at(90) },
   { id: "m-aki", name: "秋山 結衣", role: "member", disabled: false, created_at: at(40) },
 ];
 // ward's word on its apps: the first has an icon, and that of the second

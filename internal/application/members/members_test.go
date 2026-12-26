@@ -3,8 +3,10 @@ package members
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/luminyra/writ"
@@ -22,6 +24,7 @@ type memory struct {
 	members  map[uuid.UUID]access.Member
 	projects map[uuid.UUID]access.Project
 	keys     []access.Key
+	deleted  map[string]time.Time // by ward user
 	changes  []string
 	spread   int
 	forgot   int
@@ -44,6 +47,25 @@ func (m *memory) Member(_ context.Context, id uuid.UUID) (access.Member, error) 
 
 func (m *memory) LockMember(ctx context.Context, id uuid.UUID) (access.Member, error) {
 	return m.Member(ctx, id)
+}
+
+func (m *memory) WardDeletion(_ context.Context, _, user string) (time.Time, error) {
+	if at, ok := m.deleted[user]; ok {
+		return at, nil
+	}
+	return time.Time{}, domain.ErrNotFound
+}
+
+func (m *memory) ForgetWardDeletion(_ context.Context, _, user string, at time.Time) error {
+	if got, ok := m.deleted[user]; !ok || !got.Equal(at) {
+		return domain.ErrNotFound
+	}
+	delete(m.deleted, user)
+	return nil
+}
+
+func (m *memory) WardDeleted(_ context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
+	return slices.DeleteFunc(slices.Clone(ids), func(id uuid.UUID) bool { _, gone := m.deleted[m.members[id].WardUserID]; return !gone }), m.fail
 }
 
 func (m *memory) MemberByName(_ context.Context, name string) (access.Member, error) {

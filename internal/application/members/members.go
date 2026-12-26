@@ -38,6 +38,8 @@ type Service struct {
 	// Ward is set when ward signs members in: they appear on their first
 	// call instead of being created here, and ward says their role.
 	Ward bool
+	// Wards says whether ward has a user, for ReadmitMember; nil refuses it.
+	Wards Wards
 	// Layers are the outermost layers of every command, such as
 	// otelwrit's middleware and writ.Log; nil adds none.
 	Layers []writ.Layer
@@ -51,6 +53,7 @@ type commands struct {
 	updateMember  writ.Command[UpdateMember, access.Member]
 	updateProfile writ.Command[UpdateProfile, access.Member]
 	deleteMember  writ.Command[DeleteMember, struct{}]
+	readmitMember writ.Command[ReadmitMember, access.Member]
 	createProject writ.Command[CreateProject, access.Project]
 	updateProject writ.Command[UpdateProject, access.Project]
 	deleteProject writ.Command[DeleteProject, struct{}]
@@ -76,6 +79,7 @@ func (s *Service) commands() *commands {
 			// Anyone signed in may edit their own profile.
 			updateProfile: writ.NewCommand("members.UpdateProfile", updateProfile{s.Repo}, chain(false, forget)...),
 			deleteMember:  writ.NewCommand("members.DeleteMember", deleteMember{s.Repo}, layers(forget)...),
+			readmitMember: writ.NewCommand("members.ReadmitMember", readmitMember{s.Repo}, layers(forget)...),
 			createProject: writ.NewCommand("members.CreateProject", createProject{s.Repo}, layers()...),
 			updateProject: writ.NewCommand("members.UpdateProject", updateProject{s.Repo}, layers()...),
 			deleteProject: writ.NewCommand("members.DeleteProject", deleteProject{s.Repo}, layers(forget)...),

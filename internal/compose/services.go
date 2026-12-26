@@ -39,6 +39,9 @@ type Deps struct {
 	// Wards checks the ward apps that applications link to; nil refuses
 	// links.
 	Wards apps.Wards
+	// WardUsers says whether ward has a user, to let one in again whom weir takes
+	// for deleted; nil refuses that.
+	WardUsers members.Wards
 	// Ward is set when ward signs members in.
 	Ward       bool
 	DefaultRPM int
@@ -108,7 +111,7 @@ func NewServices(d Deps) *Services {
 	sender := &alerting.Sender{Notifier: d.Notifier, Logger: d.Logger}
 	s := &Services{Changes: &changes.Service{Store: st, Reload: d.Reload, Logger: d.Logger}}
 	layers := commandLayers(d)
-	s.Members = &members.Service{Repo: st, Changes: s.Changes, Prefix: gateway.KeyPrefix, Ward: d.Ward, Layers: layers}
+	s.Members = &members.Service{Repo: st, Changes: s.Changes, Prefix: gateway.KeyPrefix, Ward: d.Ward, Wards: d.WardUsers, Layers: layers}
 	s.AppCommands = &apps.Commands{Repository: st, Wards: d.Wards, Changes: s.Changes, Layers: layers}
 	s.AppQueries = apps.Queries{Reader: st}
 	s.Keys = &apps.Keys{DefaultRPM: d.DefaultRPM, DefaultTPM: d.DefaultTPM, Repository: st, Directory: s.Members, Prefix: gateway.KeyPrefix, Ward: d.Ward,

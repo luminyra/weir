@@ -168,6 +168,9 @@ export async function me(value: string): Promise<Me> {
 
 export interface Member {
   ward_user_id?: string;
+  // ward_deleted members cannot sign in, enabled or not: ward deleted their
+  // user, as far as weir knows.
+  ward_deleted?: boolean; // absent from an older weir
   id: string;
   max_concurrency?: number;
   name: string;

@@ -50,8 +50,9 @@ var (
 // adminCommands are the commands of each resource. adminVerb tells how the
 // two-word ones are written.
 var adminCommands = map[string][]command{
-	"apps":     crud,
-	"members":  crud,
+	"apps": crud,
+	"members": append(crud[:len(crud):len(crud)],
+		command{verb: "readmit", usage: "<id> confirm=true", method: http.MethodPost, path: "/*/readmit", body: data, flags: bodyFlags}),
 	"projects": crud,
 	"keys": append(withOnce(crud, "key"),
 		command{verb: "revoke", usage: "<id>", method: http.MethodPatch, path: "/*", body: always(`{"revoked":true}`)}),

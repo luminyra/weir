@@ -78,6 +78,7 @@ func TestAdminCommands(t *testing.T) {
 		{[]string{"members", "list", "-query", "x=1"}, "GET", "/weir/v1/admin/members", ""},
 		{[]string{"members", "get", "alice"}, "GET", "/weir/v1/admin/members/alice", ""},
 		{[]string{"members", "create", "name=alice", "role=admin"}, "POST", "/weir/v1/admin/members", `{"name":"alice","role":"admin"}`},
+		{[]string{"members", "readmit", "alice", "confirm=true"}, "POST", "/weir/v1/admin/members/alice/readmit", `{"confirm":true}`},
 		{[]string{"members", "update", "alice", "disabled=true"}, "PATCH", "/weir/v1/admin/members/alice", `{"disabled":true}`},
 		{[]string{"members", "delete", "alice"}, "DELETE", "/weir/v1/admin/members/alice", ""},
 		{[]string{"keys", "create", "member=alice", "rpm=60", `allowed=["claude-*"]`}, "POST", "/weir/v1/admin/keys", `{"member":"alice","rpm":60,"allowed":["claude-*"]}`},

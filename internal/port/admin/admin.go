@@ -174,6 +174,7 @@ func New(o Options) *API {
 	admin("GET /weir/v1/admin/members/{id}", a.getMember)
 	admin("PATCH /weir/v1/admin/members/{id}", a.updateMember)
 	admin("DELETE /weir/v1/admin/members/{id}", a.deleteMember)
+	admin("POST /weir/v1/admin/members/{id}/readmit", a.readmitMember)
 
 	admin("GET /weir/v1/admin/projects", a.listProjects)
 	admin("POST /weir/v1/admin/projects", a.createProject)
