@@ -42,7 +42,7 @@ vet: ## Run static analysis, integration tests included
 fix: ## Fail if go fix would change a file in any module (the CI gate)
 	@status=0; for mod in $$(find . -name go.mod -not -path './.git/*' | sort); do \
 		dir=$$(dirname "$$mod"); work="$$GOWORK"; [ "$$dir" != ./$(SDK_TESTS) ] || work=off; \
-		out=$$(cd "$$dir" && GOWORK="$$work" $(GO) fix -diff ./...); \
+		out=$$(cd "$$dir" && GOWORK="$$work" $(GO) fix -diff ./...) || status=1; \
 		if [ -n "$$out" ]; then printf '%s\n' "$$out"; status=1; fi; \
 	done; exit $$status
 
