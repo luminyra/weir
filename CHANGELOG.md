@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-27
+
+Released as `v0.34.0`.
+
 ### Changed
 
 - Web console: applications are called callers, so that they are not taken for the apps of ward. Their addresses and the API keep their names.
