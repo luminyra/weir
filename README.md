@@ -17,7 +17,7 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 - opt-in [content safety](#content-safety) policies per application or route that log, mask or block listed words, personal data and secrets in requests and answers, streamed ones included;
 - an opt-in [MCP gateway](#mcp-gateway): one Model Context Protocol endpoint with the tools of the MCP servers granted to an application, their credentials kept in weir, with allow lists, rate limits and a call log;
 - a usage log of every request with tokens, cost and latency, by the application's own [end users](#end-users) too, and Prometheus metrics;
-- an admin HTTP/JSON API, a command line and a [web console](#web-console), with weir's own members and admin keys or with [ward](https://github.com/luminyra/ward) signing members in.
+- an admin HTTP/JSON API, a command line and a [web console](#web-console) in Deck with [ward](https://github.com/luminyra/ward) sign-in.
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/weir/cover-v4.webp" alt="Water spills over a stone weir as a red leaf floats downstream." width="640"></p>
 
@@ -100,13 +100,13 @@ Commands that call the API read `WEIR_SERVER` (default `http://localhost:8080`) 
 
 ## Web console
 
-The web console is a single-page application in [web/](web), built and deployed on its own: any static host, a CDN, or the nginx image that [web/Dockerfile](web/Dockerfile) builds. weir serves no pages. Sign in [at ward](#members-and-ward), with a local member name and password, or with a weir key or a ward access token. For first setup, sign in with the bootstrap admin key and choose **Members → … → Set password** on your own row. An admin can set or reset a password for each local member. Ward manages its own users. There is no public registration.
+[Deck](https://github.com/luminyra/deck) serves the gateway pages at `#/weir` in English and Chinese. Set `WEIR_SERVER` in Deck to weir's service root and enable [Ward](#members-and-ward) on weir. For a shared operator app, include its ID in both `ward.apps` and `ward.admin_only_apps` so that only administrators get access. For a dedicated member app, set `WEIR_APP` on Deck to its ID.
 
-Password login requires a same-origin HTTPS console and API. Each client address may try 20 logins a minute, and 6 for one name; an IPv6 client counts by its /64. There is no limit across clients, so failed logins from elsewhere never lock an admin out; at most two password checks run at once. Behind a reverse proxy, list it in `trusted_proxies` so that the limits count the client rather than the proxy. Changing one's own password allows 6 tries of the current one a minute. A secure HttpOnly cookie holds a random session identifier. Sessions last up to 12 hours, or 30 days with Remember enabled. Signing out revokes the current session. Resetting the password or editing the member invalidates previous sessions. Keep using scoped keys for model API calls.
+Deck uses Ward access tokens. Clients of weir's own password login API need same-origin HTTPS. Each client address may try 20 logins a minute, and 6 for one name; an IPv6 client counts by its /64. There is no limit across clients, so failed logins from elsewhere never lock an admin out; at most two password checks run at once. Behind a reverse proxy, list it in `trusted_proxies` so that the limits count the client rather than the proxy. Changing one's own password allows 6 tries of the current one a minute. A secure HttpOnly cookie holds a random session identifier. Sessions last up to 12 hours, or 30 days with Remember enabled. Signing out revokes the current session. Resetting the password or editing the member invalidates previous sessions. Keep using scoped keys for model API calls.
 
-An admin key manages the whole gateway: an overview of the last 7, 30 or 90 days with requests, cost, failures and median duration, what needs doing, a flow of requests from applications through routes to the providers that served them, and the busiest routes; usage by any dimension charted by day, with trends of failures, cost, latency and the cache and the recent requests; providers and their credential pools, quotas, traffic and test requests, routes with their live status and traffic, capacity and routing events, the built-in models and your prices, members, keys, applications, projects, budgets, content policies, MCP servers with their grants and calls, alert endpoints and the audit log. Any other member sees their own keys, budgets and usage, and makes keys for themselves unless they signed in with a key. The token stays in the tab's session storage unless you ask the console to remember it on that device.
+Administrators see an overview of the last 7, 30 or 90 days with requests, cost, failures and median duration, what needs doing, a flow of requests from applications through routes to the providers that served them, and the busiest routes; usage by any dimension charted by day, with trends of failures, cost, latency and the cache and the recent requests; providers and their credential pools, quotas, traffic and test requests, routes with their live status and traffic, capacity and routing events, the built-in models and your prices, members, keys, applications, projects, budgets, content policies, MCP servers with their grants and calls, alert endpoints and the audit log. Members of an app open to non-administrators can see their own keys, budgets and usage at `#/weir/me` and make keys for themselves.
 
-For key and Ward login the console calls the [admin API](#admin-api) with the credential in the `Authorization` header. Settings without a form of their own are edited as JSON. `config.json` beside its `index.html` names the weir it calls, `{"server": "https://weir.example.com"}`; without it the console calls its own origin, as when one reverse proxy serves the console and weir's `/weir/v1/`. A console on another origin needs that origin in `admin.cors_origins`. [web/README.md](web/README.md) covers building, configuring and the headers to serve it with. It is in English and Chinese, follows the system's light or dark scheme unless you pick one from the user menu, has a search (Ctrl K or ⌘K) that jumps to any page, provider or route, and works with a keyboard and a screen reader. It is built from open-source parts: [shadcn/ui](https://ui.shadcn.com) components on [Base UI](https://base-ui.com) in a [shadcn-admin](https://github.com/satnaing/shadcn-admin) layout with its own palette from weir's cover and IBM Plex Sans, [TanStack](https://tanstack.com) Router, Query and Table, forms in react-hook-form and zod, text in i18next, and charts on [Recharts](https://recharts.org) with a color palette checked for color-vision deficiency in both schemes.
+Deck calls the [admin API](#admin-api) with the Ward token in the `Authorization` header. For direct cross-origin calls, add Deck's origin to `admin.cors_origins`. See [Deck deployment](https://github.com/luminyra/deck#deploy) for the same-origin proxy. Local passwords and API keys continue to work with clients of the corresponding weir APIs.
 
 ## Configuration
 
@@ -186,7 +186,7 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `proxy.check_interval` | `30s` | how often the instance holding the proxy check lease tests each pool proxy; at least `5s` (see [Proxies](#proxies)) |
 | `ward.issuer` | | ward's issuer URL; set, ward signs weir's members in (see [Members and ward](#members-and-ward)); empty runs weir standalone |
 | `ward.apps` | | the ward apps whose access tokens weir takes, the `aud` of the tokens |
-| `ward.console_app` | the first of `ward.apps` | the ward app that the web console signs members in with |
+| `ward.console_app` | the first of `ward.apps` | the ward app advertised by `GET /weir/v1/auth/methods` |
 | `ward.admin_roles` | `[weir.admin]` | ward app roles that make a user a weir admin |
 | `ward.usage_roles` | `[weir.usage.read]` | ward app roles that only read the usage of [their own application](#usage-of-an-application) |
 | `ward.member_roles` | | ward app roles a user needs at all; empty lets every user of `ward.apps` in as a member |
@@ -1052,7 +1052,7 @@ So, **after ward was restored from an old backup** and `-yes` turned off members
 
 **Deletions that weir missed**, as when ward could not reach its webhook for three days or weir is newer than the deletion, `weir user delete APP -config weir.toml` finds. It asks ward about every member of the app who is not turned off or still has a key that works, with the app's read-only key in `ward.secret_keys`, which goes with `ward.address`, and lists those whom ward deleted; with `-yes` it does what the event would have done, also while weir serves. IDs after the app limit it to those. It asks ward's HTTP side beside `ward.jwks_url`, when that ends with `/.well-known/jwks.json`, else at `ward.issuer`. bell, till, coffer and mast share [the rules](https://github.com/luminyra/ward/tree/main/sdk#users-deleted-unheard): whoever ward gives no clear answer about is left alone, and **do not use `-yes` after ward was restored from a backup** before you compared the lines. It ends with 0 when all was listed or turned off, 1 when somebody was left unsettled, and 2 for a mistake in the arguments or the configuration.
 
-**The web console** sends members straight to ward's login page when `ward.issuer` is set; its own sign-in page, with a password or a key, is at `#/sign-in`. It is an OpenID Connect public client of the app `ward.console_app` with PKCE. It learns the issuer and the app from `GET /weir/v1/auth/methods`. The tokens stay in the tab's session storage, are renewed before they expire, and signing out goes through ward. The app needs the console's address, such as `https://console.example.com/`, as a redirect URI and a post-logout redirect URI, and its origin among the allowed origins:
+**Deck** uses OpenID Connect with PKCE and the Ward app configured for weir in Deck. The app needs Deck's address as a redirect URI and a post-logout redirect URI, and its origin among the allowed origins.
 
 ```sh
 curl "${admin[@]}" "$ward/v1/apps/${app}:setRedirectURIs" \
@@ -1072,7 +1072,7 @@ When the operators of several services sign in through one ward app, name it in 
 [ward]
 issuer = "https://auth.example.com"
 apps = ["people", "operators"]
-console_app = "people"              # where weir's own console signs members in
+console_app = "people"              # the member app advertised by /weir/v1/auth/methods
 admin_only_apps = ["operators"]     # only weir.admin gets in from here
 ```
 
@@ -1373,7 +1373,6 @@ weir is a modular Go monolith over one PostgreSQL schema, laid out in hexagonal 
 | `internal/compose` | the application services built over the adapters, for the composition root and the admin API's tests |
 | `internal/weir` | the composition root: an [ioc](https://github.com/luminyra/ioc) container of adapters, use cases and the process, run by [srv](https://github.com/luminyra/srv) |
 | `sdk`, `sdk/meter` | the Go SDK of applications that charge their users, and the meter for till, modules of their own that weir itself does not use |
-| `web` | the web console, a static site that calls the admin API; not part of the Go module's build |
 
 Dependencies point inward: ports and adapters depend on the application and the domain, never the reverse, and only the composition root wires concrete types together. The gateway reaches providers, prices, the catalog and quota sources only through the interfaces of `inference`, which `internal/weir` fills with the adapters. `TestLayers` in `internal/weir` fails the build when a port, the application or the domain imports an adapter, or the application or the domain a port, directly or through another package.
 
@@ -1390,15 +1389,13 @@ make test          # unit tests
 make integration   # unit and integration tests against a disposable PostgreSQL in Docker
 make sdk-cover     # the SDK's modules, also under OpenAI's and Anthropic's SDKs
 make check         # formatting, tidiness, vet and coverage of every module, integration tests included
-make web          # build the web console into web/dist
-make web-check    # lint, type check, test and build the web console
 ```
 
 The repository holds three modules that are released: weir itself, with `vX.Y.Z` tags, [`sdk`](sdk), with `sdk/vX.Y.Z`, and [`sdk/meter`](sdk/meter), with `sdk/meter/vX.Y.Z`. `sdk/meter` requires `sdk` by version, so release `sdk` first. `sdk/integration` holds tests alone and is never released.
 
 weir needs Go 1.27 and builds against the other Luminyra modules through the workspace's `go.work`, which the Makefile finds by itself; it has to list `./weir`, `./weir/sdk` and `./weir/sdk/meter`, but not `./weir/sdk/integration`, whose `go.mod` names the SDK beside it. A standalone checkout, such as CI, uses the versions in each `go.mod`; `GOWORK=off make check` does the same.
 
-The console needs Node.js 24 and pnpm 12. For live reloading, run `pnpm dev` in `web` against a running weir: `WEIR_SERVER=http://127.0.0.1:8080 pnpm dev` proxies the admin API, so no CORS setting is needed.
+For live reloading, use [Deck's development server](https://github.com/luminyra/deck#develop) with `WEIR_SERVER=http://127.0.0.1:8080 pnpm dev` and weir configured at `/api/weir/` in Deck's `public/config.json`.
 
 Set `WEIR_TEST_DATABASE_URL` to use an existing database instead of Docker; each test gets its own schema.
 
