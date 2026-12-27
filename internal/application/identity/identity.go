@@ -46,6 +46,14 @@ type Repository interface {
 	// remembers that ward deleted the user. It returns the member, without
 	// an ID when there was nothing to end, and the keys it revoked.
 	EndWardUser(ctx context.Context, appID, userID string, deleted bool, entry func(access.Member) audit.Entry) (access.Member, []string, error)
+	// EndWardApp turns off the applications linked to a ward app, but for the
+	// default one, each with the audit entry that entry makes of its ID and
+	// name, and with deleted remembers that ward deleted the app: none of its
+	// users gets a member any more. It returns the names of the applications.
+	EndWardApp(ctx context.Context, appID string, deleted bool, entry func(id uuid.UUID, name string) audit.Entry) ([]string, error)
+	// WardUsers returns the ward users and machines of an app who have a member
+	// that is not turned off, or that has keys which are not revoked.
+	WardUsers(ctx context.Context, appID string) ([]string, error)
 }
 
 // Tokens verifies ward access tokens. The ward adapter's *Verifier
@@ -258,5 +266,31 @@ func (s *Service) UserChanged(ctx context.Context, u access.ExternalUser) error 
 		s.KeysRevoked(ctx, revoked)
 	}
 	s.logger().InfoContext(ctx, "member disabled: ward user "+why, slog.String("member", m.Name), slog.Int("keys_revoked", len(revoked)))
+	return nil
+}
+
+// AppDeleted follows ward's deletion of an app: the applications linked to it are
+// turned off, so that no key of theirs works, and so are the members of all of its
+// users, with their keys, as UserChanged does one by one. What they used stays.
+func (s *Service) AppDeleted(ctx context.Context, appID string) error {
+	remember := len(s.Apps) == 0 || slices.Contains(s.Apps, appID)
+	names, err := s.Repository.EndWardApp(ctx, appID, remember, func(id uuid.UUID, name string) audit.Entry {
+		return audit.Entry{Action: "disable", Resource: "application", ResourceID: id.String(), Detail: map[string]any{"name": name, "reason": "ward app deleted", "ward_app_id": appID}}
+	})
+	if err != nil {
+		return err
+	}
+	if len(names) > 0 {
+		s.logger().InfoContext(ctx, "applications disabled: ward app deleted", slog.String("app", appID), slog.Any("applications", names))
+	}
+	users, err := s.Repository.WardUsers(ctx, appID)
+	if err != nil {
+		return err
+	}
+	for _, id := range users {
+		if err := s.UserChanged(ctx, access.ExternalUser{AppID: appID, UserID: id, Deleted: true}); err != nil {
+			return err
+		}
+	}
 	return nil
 }

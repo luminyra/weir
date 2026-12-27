@@ -22,10 +22,13 @@ type UserSink interface {
 	UserChanged(ctx context.Context, u access.ExternalUser) error
 }
 
-// events hands ward's user and machine events to sink. A machine signs in as a
-// user does, and may have a member and keys.
-func events(sink UserSink) wardsdk.Events {
-	return wardsdk.Events{Machine: func(ctx context.Context, m event.Message[event.MachineData]) error {
+// AppGone handles ward's event of a deleted app.
+type AppGone func(ctx context.Context, m event.Message[event.AppData]) error
+
+// events hands ward's user and machine events to sink, and those of deleted apps
+// to gone. A machine signs in as a user does, and may have a member and keys.
+func events(sink UserSink, gone AppGone) wardsdk.Events {
+	return wardsdk.Events{App: gone, Machine: func(ctx context.Context, m event.Message[event.MachineData]) error {
 		d := m.Data.Machine
 		if d.MachineID == "" {
 			return nil
@@ -57,9 +60,9 @@ type WebhookConfig struct {
 }
 
 // Webhook returns the handler of ward's webhooks, which hands the user and
-// machine events to sink.
-func Webhook(cfg WebhookConfig, sink UserSink, logger *slog.Logger) (http.Handler, error) {
-	return wardsdk.Webhook{Events: events(sink), Secrets: cfg.Secrets, AppSecrets: cfg.AppSecrets, Logger: logger}.Handler()
+// machine events to sink and those of deleted apps to gone.
+func Webhook(cfg WebhookConfig, sink UserSink, gone AppGone, logger *slog.Logger) (http.Handler, error) {
+	return wardsdk.Webhook{Events: events(sink, gone), Secrets: cfg.Secrets, AppSecrets: cfg.AppSecrets, Logger: logger}.Handler()
 }
 
 // EventsConfig is where ward publishes its events on NATS.
@@ -70,26 +73,32 @@ type EventsConfig struct {
 }
 
 // NewConsumers returns the consumers that hand ward's user and machine events,
-// from NATS, to sink, once across replicas. They wait for ward's stream, which ward
+// from NATS, to sink, and those of deleted apps to gone, once across replicas. They wait for ward's stream, which ward
 // creates when it first starts with NATS, and subscribe again when the
 // stream was made anew. The middleware wraps the handling of each event,
 // outermost first.
-func NewConsumers(js jetstream.JetStream, cfg EventsConfig, sink UserSink, logger *slog.Logger, middleware ...dove.Middleware) (users, machines *dove.Consumer, err error) {
-	if users, err = newConsumer(js, cfg, "user.>", cfg.Group, sink, logger, middleware); err != nil {
-		return nil, nil, err
+func NewConsumers(js jetstream.JetStream, cfg EventsConfig, sink UserSink, gone AppGone, logger *slog.Logger, middleware ...dove.Middleware) (users, machines, deleted *dove.Consumer, err error) {
+	if users, err = newConsumer(js, cfg, "user.>", cfg.Group, events(sink, nil), logger, middleware); err != nil {
+		return nil, nil, nil, err
 	}
-	machines, err = newConsumer(js, cfg, "machine.>", cfg.Group+"-machines", sink, logger, middleware)
-	return users, machines, err
+	if machines, err = newConsumer(js, cfg, "machine.>", cfg.Group+"-machines", events(sink, nil), logger, middleware); err != nil {
+		return nil, nil, nil, err
+	}
+	deleted, err = newConsumer(js, cfg, "app.>", cfg.Group+"-apps", events(sink, gone), logger, middleware)
+	return users, machines, deleted, err
 }
 
-func newConsumer(js jetstream.JetStream, cfg EventsConfig, types, group string, sink UserSink, logger *slog.Logger, middleware []dove.Middleware) (*dove.Consumer, error) {
+func newConsumer(js jetstream.JetStream, cfg EventsConfig, types, group string, told wardsdk.Events, logger *slog.Logger, middleware []dove.Middleware) (*dove.Consumer, error) {
 	src, err := dovenats.NewSubscriber(dovenats.Config{JS: js, Stream: cfg.Stream},
 		dovenats.Subscription{Topic: event.Filter(cfg.SubjectPrefix, "", types), Group: group}, dovenats.SubscriberOptions{Logger: logger})
 	if err != nil {
 		return nil, err
 	}
-	return wardsdk.NewConsumer(src, events(sink), dove.ConsumerConfig{
-		Concurrency: 4, Middleware: middleware, Logger: logger,
+	return wardsdk.NewConsumer(src, told, dove.ConsumerConfig{
+		// The many members of an app take a while. What a timeout cuts short goes
+		// on with the next delivery.
+		HandlerTimeout: 5 * time.Minute,
+		Concurrency:    4, Middleware: middleware, Logger: logger,
 		// An event is never given up while its handling fails, such as
 		// through an outage of the database: a lost one would leave the keys
 		// of a disabled user working. One that does not decode is dropped.

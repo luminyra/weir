@@ -97,6 +97,23 @@ func (r *fakeRepo) DemoteWardUser(_ context.Context, app, user string) error {
 	return nil
 }
 
+func (r *fakeRepo) EndWardApp(_ context.Context, app string, deleted bool, _ func(uuid.UUID, string) audit.Entry) ([]string, error) {
+	if deleted {
+		r.deleted = append(r.deleted, app+"/")
+	}
+	return nil, nil
+}
+
+func (r *fakeRepo) WardUsers(_ context.Context, app string) ([]string, error) {
+	var out []string
+	for _, m := range r.members {
+		if m.WardAppID == app && !m.Disabled {
+			out = append(out, m.WardUserID)
+		}
+	}
+	return out, nil
+}
+
 func (r *fakeRepo) EndWardUser(_ context.Context, app, user string, deleted bool, entry func(access.Member) audit.Entry) (access.Member, []string, error) {
 	if deleted {
 		r.deleted = append(r.deleted, app+"/"+user)

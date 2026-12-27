@@ -21,6 +21,7 @@ import (
 	"github.com/luminyra/trans/rpc"
 	machinev1 "github.com/luminyra/ward/api/gen/go/ward/machine/v1"
 	userv1 "github.com/luminyra/ward/api/gen/go/ward/user/v1"
+	"github.com/luminyra/ward/event"
 	wardsdk "github.com/luminyra/ward/sdk"
 	"github.com/luminyra/ward/sdk/apps"
 	"github.com/nats-io/nats-server/v2/server"
@@ -220,10 +221,15 @@ func (s *sink) UserChanged(_ context.Context, u access.ExternalUser) error {
 	return nil
 }
 
+func (s *sink) gone(_ context.Context, m event.Message[event.AppData]) error {
+	s.got = append(s.got, access.ExternalUser{AppID: m.Data.AppID, Deleted: true})
+	return nil
+}
+
 func TestWebhook(t *testing.T) {
 	secret := hail.NewSecret()
 	s := &sink{}
-	h, err := Webhook(WebhookConfig{Secrets: []string{secret.Encode()}}, s, slog.Default())
+	h, err := Webhook(WebhookConfig{Secrets: []string{secret.Encode()}}, s, s.gone, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,6 +240,7 @@ func TestWebhook(t *testing.T) {
 		`{"type":"machine.deleted","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools","machine":{"machineId":"machine_1","displayName":"Helper"}}}`,
 		`{"type":"machine.updated","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools","machine":{"machineId":"machine_2","disabled":true}}}`,
 		`{"type":"machine.updated","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools","machine":{}}}`,
+		`{"type":"app.deleted","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools"}}`,
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/hooks/ward", strings.NewReader(body))
 		at, id := time.Now(), "msg_"+strconv.Itoa(i)
@@ -251,6 +258,7 @@ func TestWebhook(t *testing.T) {
 		{AppID: "tools", UserID: "u-2", Email: "bo@example.com", Name: "bo@example.com", Deleted: true},
 		{AppID: "tools", UserID: "machine_1", Name: "Helper", Deleted: true},
 		{AppID: "tools", UserID: "machine_2", Disabled: true},
+		{AppID: "tools", Deleted: true},
 	}
 	if !slices.Equal(s.got, want) {
 		t.Errorf("got %+v", s.got)
@@ -285,17 +293,22 @@ type channelSink chan access.ExternalUser
 
 func (s channelSink) UserChanged(_ context.Context, u access.ExternalUser) error { s <- u; return nil }
 
+func (s channelSink) gone(_ context.Context, m event.Message[event.AppData]) error {
+	s <- access.ExternalUser{AppID: m.Data.AppID, UserID: "everybody", Deleted: true}
+	return nil
+}
+
 // The consumers start before ward has made its stream, hand over the user and
 // machine events of the stream from its beginning, and drop one that does not
 // decode instead of holding on to it.
 func TestConsumers(t *testing.T) {
 	js := startNATS(t)
 	got := make(channelSink, 1)
-	users, machines, err := NewConsumers(js, EventsConfig{Stream: "WARD_EVENTS", SubjectPrefix: "ward.events", Group: "weir"}, got, slog.New(slog.DiscardHandler))
+	users, machines, deleted, err := NewConsumers(js, EventsConfig{Stream: "WARD_EVENTS", SubjectPrefix: "ward.events", Group: "weir"}, got, got.gone, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []*dove.Consumer{users, machines} {
+	for _, c := range []*dove.Consumer{users, machines, deleted} {
 		if err := c.Start(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -307,13 +320,14 @@ func TestConsumers(t *testing.T) {
 		{"user.updated", `{"type":"user.updated","data":"not a user"}`},
 		{"user.updated", `{"type":"user.updated","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools","user":{"userId":"u-1","email":"ann@example.com","disabled":true}}}`},
 		{"machine.deleted", `{"type":"machine.deleted","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools","machine":{"machineId":"machine_1"}}}`},
+		{"app.deleted", `{"type":"app.deleted","timestamp":"2026-12-15T00:00:00Z","data":{"appId":"tools"}}`},
 	} {
 		if err := pub.Publish(t.Context(), dove.Message{ID: "evt_" + strconv.Itoa(i), Topic: "ward.events.tools." + m.typ, Payload: []byte(m.body)}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	heard := map[string]access.ExternalUser{}
-	for range 2 {
+	for range 3 {
 		select {
 		case u := <-got:
 			heard[u.UserID] = u
@@ -321,12 +335,12 @@ func TestConsumers(t *testing.T) {
 			t.Fatalf("events missing, got %+v", heard)
 		}
 	}
-	if !heard["u-1"].Disabled || !heard["machine_1"].Deleted {
+	if !heard["u-1"].Disabled || !heard["machine_1"].Deleted || heard["everybody"].AppID != "tools" {
 		t.Errorf("got %+v", heard)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	for _, c := range []*dove.Consumer{users, machines} {
+	for _, c := range []*dove.Consumer{users, machines, deleted} {
 		if err := c.Shutdown(ctx); err != nil {
 			t.Fatal(err)
 		}

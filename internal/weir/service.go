@@ -220,14 +220,14 @@ func registerService(c *ioc.Container) {
 		serve := srv.Serve("public", servers["public"])
 		if id := c.Need[*identity.Service](); id != nil && cfg.Ward.Events.URL != "" {
 			e := cfg.Ward.Events
-			users, machines, err := ward.NewConsumers(c.Need[jetstream.JetStream](), ward.EventsConfig{Stream: e.Stream, SubjectPrefix: e.SubjectPrefix, Group: e.Group},
-				id, logger, oteldove.Middleware(c.Need[*telemetry.Instruments]()))
+			users, machines, deleted, err := ward.NewConsumers(c.Need[jetstream.JetStream](), ward.EventsConfig{Stream: e.Stream, SubjectPrefix: e.SubjectPrefix, Group: e.Group},
+				id, newAppGone(c, id), logger, oteldove.Middleware(c.Need[*telemetry.Instruments]()))
 			if err != nil {
 				return nil, srv.UsageError(fmt.Errorf("ward.events: %w", err))
 			}
 			// Stopped at once, so that an event under way takes no time from
 			// the requests that finish.
-			serve = srv.Together(serve, srv.Serve("ward-user-events", users), srv.Serve("ward-machine-events", machines))
+			serve = srv.Together(serve, srv.Serve("ward-user-events", users), srv.Serve("ward-machine-events", machines), srv.Serve("ward-app-events", deleted))
 		}
 		lifecycle.Add(serve)
 		if announcer != nil {
@@ -291,7 +291,7 @@ func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 		opts.Tokens = id
 		opts.Ward = &admin.WardSignIn{Issuer: strings.TrimSuffix(cfg.Ward.Issuer, "/"), ClientID: cfg.Ward.SignInApp()}
 		if w := cfg.Ward.Webhook; w.Configured() {
-			h, err := ward.Webhook(ward.WebhookConfig{Secrets: w.Secrets, AppSecrets: w.AppSecrets}, id, logger)
+			h, err := ward.Webhook(ward.WebhookConfig{Secrets: w.Secrets, AppSecrets: w.AppSecrets}, id, newAppGone(c, id), logger)
 			if err != nil {
 				return nil, fmt.Errorf("ward.webhook: %w", err)
 			}

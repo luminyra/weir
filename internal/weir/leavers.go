@@ -15,9 +15,11 @@ import (
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
+	"github.com/luminyra/ward/sdk/apps"
 	"github.com/luminyra/ward/sdk/leavers"
 
 	"github.com/luminyra/weir/internal/adapter/persistence"
+	"github.com/luminyra/weir/internal/adapter/ward"
 	"github.com/luminyra/weir/internal/application/identity"
 	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/domain"
@@ -115,4 +117,11 @@ func wardHTTP(w config.Ward) string {
 		return origin
 	}
 	return w.Issuer
+}
+
+// newAppGone turns off what weir has of an app, once ward says itself that it is
+// gone.
+func newAppGone(c *ioc.Container, id *identity.Service) ward.AppGone {
+	directory := &apps.Directory{URL: wardHTTP(c.Need[*config.Config]().Ward), Client: wardClient(c.Need[membership]().identity)}
+	return directory.WhenDeleted(id.AppDeleted, c.Need[*slog.Logger]())
 }

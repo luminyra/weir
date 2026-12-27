@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **When ward deletes an app, weir turns off what it has of it**: the callers linked to it, and the members of its users with their keys. The usage stays. It hears of it over NATS with `ward.events`, through a new durable consumer, `<ward.events.group>-apps` on `ward.events.*.app.>`, or by a webhook of ward's configuration, and needs a ward that sends `app.deleted`. NATS permissions that name weir's consumers need the new one. There is nothing to configure and no database change; apps deleted before are not found by it.
+
 ## [0.34.0] - 2026-12-27
 
 Released as `v0.34.0`.

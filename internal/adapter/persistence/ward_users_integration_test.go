@@ -460,3 +460,57 @@ func TestWardWinsOverReadmission(t *testing.T) {
 	}
 	t.Logf("%d of %d rounds let somebody in first", readmitted, rounds)
 }
+
+// With an app that ward deleted go the applications linked to it and the members
+// of its users, and no token from before makes another; those of another app stay.
+func TestWardAppDeleted(t *testing.T) {
+	db, st := dbtest.Store(t)
+	ctx := t.Context()
+	id := &identity.Service{Repository: st, Apps: []string{"app", "blog"}, Logger: slog.New(slog.DiscardHandler)}
+	var forgotten []string
+	id.KeysRevoked = func(_ context.Context, ids []string) { forgotten = append(forgotten, ids...) }
+	for _, who := range []string{"app/ann", "app/machine_1", "blog/bob"} {
+		at, user, _ := strings.Cut(who, "/")
+		m, err := id.SignIn(ctx, access.Identity{AppID: at, UserID: user, Name: user})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.CreateKey(ctx, newKey(m)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, at := range map[string]string{"shop": "app", "news": "blog"} {
+		if _, err := db.Exec(ctx, "INSERT INTO applications (id, name, ward_issuer, ward_app_id) VALUES (gen_random_uuid(), @name, 'https://ward.test', @app)", cask.Args{"name": name, "app": at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 { // told again, it changes nothing.
+		if err := id.AppDeleted(ctx, "app"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(forgotten) != 2 {
+		t.Errorf("%d keys are forgotten, want 2", len(forgotten))
+	}
+	for what, query := range map[string]string{
+		"applications": "SELECT coalesce(string_agg(name, ' ' ORDER BY name), '') FROM applications WHERE NOT disabled",
+		"members":      "SELECT coalesce(string_agg(name, ' ' ORDER BY name), '') FROM members WHERE NOT disabled",
+		"keys":         "SELECT coalesce(string_agg(m.name, ' ' ORDER BY m.name), '') FROM keys k JOIN members m ON m.id = k.member_id WHERE k.revoked_at IS NULL",
+	} {
+		want := map[string]string{"applications": "default news", "members": "bob", "keys": "bob"}[what]
+		if got, err := db.Get[string](ctx, query); err != nil || got != want {
+			t.Errorf("%s that are on: %q, %v; want %q", what, got, err, want)
+		}
+	}
+	for _, user := range []string{"ann", "new"} {
+		if _, err := id.SignIn(ctx, access.Identity{AppID: "app", UserID: user, Name: user}); !errors.Is(err, identity.ErrForbidden) {
+			t.Errorf("%s with a token from before: %v", user, err)
+		}
+	}
+	if _, err := id.SignIn(ctx, access.Identity{AppID: "blog", UserID: "cid", Name: "cid"}); err != nil {
+		t.Errorf("a user of another app: %v", err)
+	}
+	if n, err := db.Get[int](ctx, "SELECT count(*) FROM audit_log WHERE action = 'disable' AND detail->>'reason' = 'ward app deleted'"); err != nil || n != 1 {
+		t.Errorf("%d records of applications, %v", n, err)
+	}
+}

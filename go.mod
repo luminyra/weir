@@ -41,8 +41,8 @@ require (
 	github.com/luminyra/trans/sse v0.3.1
 	github.com/luminyra/veto v0.4.1
 	github.com/luminyra/ward/api v0.9.0
-	github.com/luminyra/ward/event v0.5.0
-	github.com/luminyra/ward/sdk v0.11.0
+	github.com/luminyra/ward/event v0.5.1-0.20261227060217-ff65448634e4
+	github.com/luminyra/ward/sdk v0.11.1-0.20261227060332-4ef11d00e872
 	github.com/luminyra/writ v0.5.0
 	github.com/luminyra/writ/otelwrit v0.3.0
 	github.com/nats-io/nats-server/v2 v2.15.4

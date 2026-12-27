@@ -11,6 +11,7 @@ import (
 
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/access"
+	"github.com/luminyra/weir/internal/domain/app"
 	"github.com/luminyra/weir/internal/domain/audit"
 )
 
@@ -83,8 +84,12 @@ func (s *Store) WardMember(ctx context.Context, appID, userID string) (access.Me
 	return s.MemberByWard(ctx, appID, userID)
 }
 
+// everybody is the user ID in ward_deletions that stands for a whole app that ward
+// deleted.
+const everybody = ""
+
 func (s *Store) wardDeleted(ctx context.Context, appID, userID string) (bool, error) {
-	return s.db.Get[bool](ctx, "SELECT EXISTS (SELECT 1 FROM ward_deletions WHERE ward_app_id = @app AND ward_user_id = @user)", cask.Args{"app": appID, "user": userID})
+	return s.db.Get[bool](ctx, "SELECT EXISTS (SELECT 1 FROM ward_deletions WHERE ward_app_id = @app AND ward_user_id IN (@user, ''))", cask.Args{"app": appID, "user": userID})
 }
 
 // WardDeletion returns when ward last told of the deletion of a user, or
@@ -123,15 +128,21 @@ func (s *Store) WardDeleted(ctx context.Context, members []uuid.UUID) ([]uuid.UU
 // lockWardUser puts what makes the member of a ward user and what ends it one
 // after the other, also while there is no member to lock.
 func (s *Store) lockWardUser(ctx context.Context, appID, userID string) error {
-	_, err := s.db.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(@key, 0))", cask.Args{"key": "weir/ward/" + appID + "/" + userID})
+	_, err := s.db.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(@key, 0))", cask.Args{"key": wardKey(appID, userID)})
 	return err
 }
+
+func wardKey(appID, userID string) string { return "weir/ward/" + appID + "/" + userID }
 
 // CreateWardMember inserts m, the member of a ward user, and reports true. It
 // returns the member there is when another call made one meanwhile, and
 // access.ErrDeleted when ward deleted the user.
 func (s *Store) CreateWardMember(ctx context.Context, m access.Member) (made access.Member, created bool, err error) {
 	err = s.Tx(ctx, func(ctx context.Context) error {
+		// The app first, as whoever deletes it waits for the members being made.
+		if _, err := s.db.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(hashtextextended(@key, 0))", cask.Args{"key": wardKey(m.WardAppID, everybody)}); err != nil {
+			return err
+		}
 		if err := s.lockWardUser(ctx, m.WardAppID, m.WardUserID); err != nil {
 			return err
 		}
@@ -177,6 +188,55 @@ func (s *Store) DemoteWardUser(ctx context.Context, appID, userID string) error 
 		WHERE ward_app_id = @app AND ward_user_id = @user AND ward_user_id <> '' AND role = 'admin'`,
 		cask.Args{"app": appID, "user": userID, "t": s.stamp()})
 	return mapErr(err)
+}
+
+// EndWardApp implements identity.Repository.
+func (s *Store) EndWardApp(ctx context.Context, appID string, deleted bool, entry func(id uuid.UUID, name string) audit.Entry) ([]string, error) {
+	var names []string
+	err := s.Tx(ctx, func(ctx context.Context) error {
+		names = nil // a retried transaction starts over
+		if appID == "" {
+			return nil
+		}
+		if err := s.lockWardUser(ctx, appID, everybody); err != nil {
+			return err
+		}
+		args := cask.Args{"app": appID, "default": app.DefaultID, "t": s.stamp()}
+		if deleted {
+			if _, err := s.db.Exec(ctx, "INSERT INTO ward_deletions (ward_app_id, ward_user_id, deleted_at) VALUES (@app, '', @t) ON CONFLICT DO NOTHING", args); err != nil {
+				return err
+			}
+		}
+		const open = "ward_app_id = @app AND NOT disabled AND id <> @default"
+		if some, err := s.db.Get[bool](ctx, "SELECT EXISTS (SELECT 1 FROM applications WHERE "+open+")", args); err != nil || !some {
+			return err
+		}
+		rev, err := s.revise(ctx)
+		if err != nil {
+			return err
+		}
+		args["revision"] = rev
+		rows, err := s.db.List[struct {
+			ID   uuid.UUID `db:"id"`
+			Name string    `db:"name"`
+		}](ctx, "UPDATE applications SET disabled = true, revision = @revision, updated_at = @t WHERE "+open+" RETURNING id, name", args)
+		if err != nil {
+			return err
+		}
+		for _, a := range rows {
+			e := entry(a.ID, a.Name)
+			if e.Detail == nil {
+				e.Detail = map[string]any{}
+			}
+			e.Detail["revision"] = rev
+			if err := s.Audit(ctx, e); err != nil {
+				return err
+			}
+			names = append(names, a.Name)
+		}
+		return nil
+	})
+	return names, mapErr(err)
 }
 
 // EndWardUser turns the member of a ward user off and revokes all their keys,
