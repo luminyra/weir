@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 	"uuid"
 
@@ -39,6 +40,7 @@ import (
 	appmcp "github.com/luminyra/weir/internal/application/mcp"
 	"github.com/luminyra/weir/internal/config"
 	"github.com/luminyra/weir/internal/domain/alert"
+	"github.com/luminyra/weir/internal/domain/spend"
 )
 
 // tracker enforces budgets; its Tracker is nil when budgets are off.
@@ -51,18 +53,30 @@ func (t tracker) Close() error {
 	return t.Tracker.Close()
 }
 
+// scopedStore keeps only checked windows for end-user resource budgets.
+// Toll also charges an hourly history for reports that never expires.
+// Reports on these high-cardinality subjects use the usage log instead.
+type scopedStore struct{ budget.Store }
+
+func (s scopedStore) Reserve(ctx context.Context, r budget.Reservation) (budget.ReserveResult, *budget.Refusal, error) {
+	r.Charge = slices.DeleteFunc(r.Charge, func(c budget.Counter) bool {
+		return spend.IsResource(c.Subject) && !slices.Contains(r.Reserve, c)
+	})
+	return s.Store.Reserve(ctx, r)
+}
+
 // budgetStore returns toll's store on db, whose statements are traced and
 // measured as cask's are: under the span of their request or job, and so
 // sampled with it.
-func budgetStore(db *cask.DB, ins *telemetry.Instruments) (*budget.PostgresStore, error) {
+func budgetStore(db *cask.DB, ins *telemetry.Instruments) (budget.Store, error) {
 	s, err := budget.NewPostgresStore(db.Pool())
 	if err != nil {
 		return nil, err
 	}
 	hook := otelcask.Hook(ins)
-	return s.WithHook(func(ctx context.Context, st budget.SQLStatement) (context.Context, func(error)) {
+	return scopedStore{s.WithHook(func(ctx context.Context, st budget.SQLStatement) (context.Context, func(error)) {
 		return hook(ctx, cask.Statement{System: "postgresql", Op: st.Op, Table: st.Table, SQL: st.SQL})
-	}), nil
+	})}, nil
 }
 
 // notifier sends alerts; its Notifier is nil when alerts are off.

@@ -131,11 +131,13 @@ func (s *Store) WriteApplication(ctx context.Context, action string, a *app.Appl
 			err = s.applications.Update(ctx, &po, &po.Name, &po.Disabled, &po.Allowed, &po.AllowedProviders, &po.MaxConcurrency, &po.DurableUsage, &po.WardIssuer, &po.WardAppID, &po.SafetyPolicy, &po.Revision, &po.UpdatedAt)
 			err = policyErr(err)
 		case "delete":
-			if _, e := s.Budget(ctx, spend.Subject(spend.SubjectApplication, a.ID.String())); !errors.Is(e, domain.ErrNotFound) {
-				if e != nil {
-					return e
+			for _, kind := range []string{spend.SubjectApplication, spend.SubjectResources} {
+				if _, e := s.Budget(ctx, spend.Subject(kind, a.ID.String())); !errors.Is(e, domain.ErrNotFound) {
+					if e != nil {
+						return e
+					}
+					return domain.Invalid("application", "remove the application budget first")
 				}
-				return domain.Invalid("application", "remove the application budget first")
 			}
 			err = s.applications.Delete(ctx, a.ID)
 			if isForeignKey(err) {
@@ -172,7 +174,7 @@ func (s *Store) Access(ctx context.Context, id string) (inference.Principal, err
     a.allowed AS grants, a.allowed_providers, a.safety_policy, a.durable_usage, a.revision, m.max_concurrency AS member_concurrency, a.max_concurrency AS app_concurrency,
     COALESCE((SELECT jsonb_object_agg(subject, limits) FROM budgets
         WHERE subject IN ('key:' || k.id, 'member:' || k.member_id::text,
-            'project:' || k.project_id::text, 'application:' || a.id::text)), '{}'::jsonb) AS limits
+            'project:' || k.project_id::text, 'application:' || a.id::text, 'resources:' || a.id::text)), '{}'::jsonb) AS limits
  FROM keys k JOIN members m ON m.id=k.member_id
  JOIN applications a ON a.id=k.application_id
  WHERE k.id=@id AND NOT m.disabled AND NOT a.disabled`, cask.Args{"id": id})

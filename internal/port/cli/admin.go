@@ -59,7 +59,7 @@ const adminUsage = `usage: weir admin <resource> <command> [flags]
 
   An <id> is an ID or a name. [data] is -data JSON, -f file ("-" for standard
   input), or field=value pairs whose values are JSON or else strings. A budget
-  subject is key:<id>, member:<id or name>, application:<id or name> or project:<id or name>; a window is
+  subject is key:<id>, member:<id or name>, application:<id or name>, resources:<id or name> or project:<id or name>; a window is
   day, week, month or a duration such as 5h.
 `
 

@@ -17,6 +17,7 @@ import (
 	"github.com/luminyra/cask"
 
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
+	"github.com/luminyra/weir/internal/adapter/persistence/migrations"
 	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/application/identity"
 	"github.com/luminyra/weir/internal/application/members"
@@ -202,12 +203,16 @@ func TestDeletionsFromTheAuditLog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, q := range []string{"DROP TABLE ward_deletions", "DELETE FROM cask_migrations WHERE version = 5"} {
-		if _, err := db.Exec(ctx, q); err != nil {
-			t.Fatal(err)
-		}
+	// Replay only the backfill under test. The schema already has all
+	// subsequent migrations, so its migration ledger must stay intact.
+	backfill, err := migrations.FS.ReadFile("0005_ward_deletions.sql")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := st.Migrate(ctx); err != nil {
+	if _, err := db.Exec(ctx, "DROP TABLE ward_deletions"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, string(backfill)); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := db.List[string](ctx, "SELECT ward_app_id || '/' || ward_user_id FROM ward_deletions"); err != nil || len(got) != 1 || got[0] != "app/gone" {

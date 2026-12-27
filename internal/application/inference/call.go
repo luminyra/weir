@@ -2,6 +2,8 @@ package inference
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"runtime/debug"
@@ -13,6 +15,7 @@ import (
 	"github.com/luminyra/toll"
 	"github.com/luminyra/toll/budget"
 
+	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/usage"
 )
 
@@ -49,6 +52,25 @@ func Begin(p *Principal, rec *usage.Record) *Call {
 		call.Budgets = append(call.Budgets, budget.Budget{Subject: sub, Limits: p.Limits[sub]})
 	}
 	return call
+}
+
+// ResourceLimits returns the application's template for one end user's
+// resource. These are never the application's shared limits.
+func (p *Principal) ResourceLimits() []budget.Limit {
+	return p.Limits[spend.Subject(spend.SubjectResources, p.Key.ApplicationID.String())]
+}
+
+// NameResource records a validated application resource after the caller
+// has named an end user. The budget follows that pair across key rotations
+// and sessions. Keep raw application IDs out of tracker keys and alerts.
+func (c *Call) NameResource(resource string) {
+	c.Record.Resource = resource
+	if limits := c.Caller.ResourceLimits(); len(limits) > 0 {
+		// Neither identifier can contain a space.
+		id := sha256.Sum256([]byte(c.Caller.Key.ApplicationID.String() + " " + c.Record.EndUser + " " + resource))
+		subject := spend.Subject(spend.SubjectResources, hex.EncodeToString(id[:]))
+		c.Budgets = append(c.Budgets, budget.Budget{Subject: subject, Limits: limits})
+	}
 }
 
 // Reserve holds an estimate on the budgets. A call that holds less, because

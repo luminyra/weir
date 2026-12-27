@@ -15,6 +15,10 @@ import (
 // does not send it upstream.
 const EndUserHeader = "X-Weir-End-User"
 
+// ResourceHeader names one resource of an end user across client sessions.
+// Like EndUserHeader it is private to the gateway.
+const ResourceHeader = "X-Weir-Resource"
+
 // nameEndUser records which of its users an application's request is for:
 // the one [EndUserHeader] names, or else the client API's own field, which
 // field reads. It answers the client when the header is no end user's ID.
@@ -36,9 +40,17 @@ func (g *Gateway) nameEndUser(w http.ResponseWriter, r *http.Request, d translat
 			return false
 		}
 		call.Record.EndUser = named[0]
-		return true
+	} else {
+		call.Record.EndUser = field()
 	}
-	call.Record.EndUser = field()
+	if named := r.Header.Values(ResourceHeader); len(named) > 0 {
+		if len(named) != 1 || endUserID(named[0]) == "" || call.Record.EndUser == "" {
+			call.Record.Status = g.fail(w, d, translate.KindInvalidRequest, http.StatusBadRequest,
+				ResourceHeader+" requires an end user and one resource ID of 1 to 128 visible ASCII characters without spaces", 0)
+			return false
+		}
+		call.NameResource(named[0])
+	}
 	return true
 }
 

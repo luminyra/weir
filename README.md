@@ -1131,7 +1131,11 @@ The fields go to the provider exactly as they did before; use the header to keep
 
 **Privacy.** The ID is the application's own opaque string, which weir neither reads nor resolves. Do not put e-mail addresses, names or phone numbers there: use a random ID or a keyed hash of yours. It is stored in the usage log alone, for as long as `usage.retention` keeps that, and is in no log line, span or metric label.
 
-There are no spending limits per end user. A [budget](#budgets) keeps the hourly spending of each of its subjects for good, which is right for keys and members but would grow without end with the users of an application. An application can hold its users to a limit by the usage it reads here; its own budget holds in any case.
+**Resources.** A backend may send `X-Weir-Resource` alongside the end user to name a stable resource, such as a workspace, across client sessions. Supply both IDs on the server after checking access. Resource IDs follow the end-user ID format and privacy rules. Weir keeps the header private. On an application key, an invalid resource or one without an end user gets 400.
+
+Pass both `end_user` and `resource` to `GET /weir/v1/me/end-users/usage` for the usage of that pair. The response echoes `resource` even with zero rows. Require that echo before using the result because earlier servers ignore the filter. Older requests without the header are excluded.
+
+An admin may set a [budget](#budgets) template with `weir admin budgets set resources:editor day=2`. Each distinct end-user and resource pair in that application gets its own windows across all keys and sessions. Only requests naming both IDs use the template. Shared budgets still apply to every request. The response above includes `daily_limit` in US dollars when a daily resource limit is enforced. Resource counters use a digest of the three IDs and expire with the budget windows and hold retention. They have no permanent hourly series or team alerts. The usage log follows `usage.retention`.
 
 ## Budgets
 
@@ -1141,7 +1145,7 @@ Before a request goes upstream, weir reserves its most expensive outcome: its es
 
 ## Usage and prices
 
-Every request is logged in `usage_logs`, partitioned by month: application, member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), the application's [end user](#end-users), provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, audio tokens, seconds of audio and characters spoken, image tokens and images, web searches, cost and its status, time to first byte, duration and the W3C trace ID. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, a record the database refuses is dropped alone, and shutdown writes what is left.
+Every request is logged in `usage_logs`, partitioned by month: application, member, key, project, route, the client's session (`X-Session-Id`, `Session_id` or `X-Claude-Code-Session-Id`, at most 128 characters), the application's [end user](#end-users) and resource, provider, the label of the credential that served it, upstream model, dialects, status, error kind, attempts, input, cache and output tokens, audio tokens, seconds of audio and characters spoken, image tokens and images, web searches, cost and its status, time to first byte, duration and the W3C trace ID. The writer is asynchronous and batched; a full buffer drops records rather than slow requests, a record the database refuses is dropped alone, and shutdown writes what is left.
 
 A model's price comes from the database (`weir admin models set NAME -data '{"price":{...}}'`), then `pricing.catalog_file`, then the built-in models of the provider's own preset, then the synced LiteLLM catalog, then the built-in models of other presets, then `pricing.litellm_file`, trying `model` and then `preset/model`. The built-in prices are checked against each vendor's pricing page, so they win over the synced list for that vendor's models; the synced list fills in the rest. Prices are toll prices: rates in dollars per million tokens by meter, with tiers and service tiers. `pricing.fallback` prices the models no source prices. A model with neither is refused, with a 403 in the client's API, to keys whose application, key, member or project has budget limits; keys without limits are served and the request is logged with `unpriced` set. `weir admin models unpriced` lists the routed models without a full price, and weir logs a warning for each at startup and on every reload.
 
@@ -1216,7 +1220,7 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | --- | --- |
 | `/auth/methods` | GET, without a credential: how members sign in besides keys, `password` and `ward` (`issuer` and `client_id`, or null) |
 | `/weir/v1/me`, `/me/keys`, `/me/usage`, `/me/budgets` | GET: the caller's member, keys, usage and budgets; `/me/usage` takes `by`, `from`, `to` and `session` like `/admin/usage`; with a ward token, `/me` shows the ward identity, and keys and usage span every application |
-| `/me/end-users/usage` | GET `?by=end_user\|day\|model&split=&from=&to=&end_user=&limit=&after=`: what the end users of the caller's application used, for the application's own keys (see [End users](#end-users)) |
+| `/me/end-users/usage` | GET `?by=end_user\|day\|model&split=&from=&to=&end_user=&resource=&limit=&after=`: what the end users of the caller's application used, for the application's own keys (see [End users](#end-users)) |
 | `/me/keys` POST | with a ward token or a console session: `{"name", "application", "project", "allowed", "rpm", "tpm", "expires_at"}` makes a key for the caller, never an admin key, and returns it once |
 | `/me/key-options` | GET: what a key the caller makes may have: `models`, the routes the default application grants, and `default_rpm` and `default_tpm`, zero for none |
 | `/me/keys/{id}` DELETE | revokes a key of the caller's and returns it |

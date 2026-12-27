@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/luminyra/errs"
+	"github.com/luminyra/toll/budget"
 	"github.com/luminyra/trans"
 
 	"github.com/luminyra/weir/internal/application/inference"
@@ -142,9 +143,23 @@ func (a *API) endUserUsage(w http.ResponseWriter, r *http.Request, p *inference.
 	if err != nil {
 		return err
 	}
+	q := r.URL.Query()
+	if v, ok := q["resource"]; ok {
+		if len(v) != 1 || v[0] == "" || len(q["end_user"]) != 1 {
+			return badRequest("name one end user and one resource")
+		}
+		req.Resource = v[0]
+	}
 	sum, err := a.svc.Reports.EndUserSummary(r.Context(), p.Key.ApplicationID, req)
 	if err != nil {
 		return fail(err)
+	}
+	if sum.Resource != "" && a.svc.Budgets.Enabled() {
+		for _, l := range p.ResourceLimits() {
+			if l.Window == budget.Day && (sum.DailyLimit == 0 || l.Max < sum.DailyLimit) {
+				sum.DailyLimit = l.Max
+			}
+		}
 	}
 	return reply(w, http.StatusOK, sum)
 }

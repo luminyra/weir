@@ -11,6 +11,7 @@ import (
 	"github.com/luminyra/toll/budget"
 
 	"github.com/luminyra/weir/internal/domain/alert"
+	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
@@ -65,7 +66,8 @@ func (w *Watch) Spent(ctx context.Context, budgets []budget.Budget) {
 	}
 	now := w.now()
 	for _, b := range budgets {
-		if len(b.Limits) == 0 || !w.due(b.Subject, now) {
+		// Team alerts never name or track individual end-user resources.
+		if len(b.Limits) == 0 || spend.IsResource(b.Subject) || !w.due(b.Subject, now) {
 			continue
 		}
 		for _, l := range b.Limits {

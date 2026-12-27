@@ -58,6 +58,7 @@ type UsageQuery struct {
 	// Application.
 	EndUsers bool
 	EndUser  string
+	Resource string
 	// Limit and After page a summary by end user: at most Limit rows
 	// after After.
 	Limit int

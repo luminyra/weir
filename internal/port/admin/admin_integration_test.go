@@ -816,6 +816,7 @@ func TestEndUserUsage(t *testing.T) {
 		for j, endUser := range []string{"u-1", "u-2", "u-2", ""} {
 			// Of members other than the key's: they are the application's.
 			rows = append(rows, persistence.Usage{ID: uuid.NewV7(), CreatedAt: now, MemberID: &h.root.ID, ApplicationID: &app, EndUser: endUser,
+				Resource: []string{"r1", "r1", "r2", ""}[j], InputTokens: int64(10 * j),
 				UpstreamModel: "m" + strconv.Itoa(j), Status: 200, Cost: toll.Amount(1000 * (i*10 + 1))})
 		}
 	}
@@ -824,6 +825,19 @@ func TestEndUserUsage(t *testing.T) {
 	}
 	const path = "/weir/v1/me/end-users/usage"
 	notes := owners["notes"]
+	h.must(200, h.call(h.admin, "PUT", "/weir/v1/admin/budgets/application:notes", `{"limits":[{"window":"day","max":"8"}]}`))
+	h.must(200, h.call(h.admin, "PUT", "/weir/v1/admin/budgets/resources:notes", `{"limits":[{"window":"day","max":"0.25"},{"window":"week","max":"1.20"}]}`))
+	for _, bad := range []string{"resource=r1", "resource=&end_user=u-2", "resource=a%20b&end_user=u-2", "resource=r1&resource=r2&end_user=u-2", "resource=r1&end_user=u-1&end_user=u-2"} {
+		h.must(400, h.call(notes.own, "GET", path+"?"+bad, ""))
+	}
+	filtered := h.must(200, h.call(notes.own, "GET", path+"?end_user=u-2&resource=r1", ""))
+	if rows := list(filtered.v, "rows"); len(rows) != 1 || str(rows[0], "group") != "u-2" || rows[0].(map[string]any)["input_tokens"] != float64(10) || str(filtered.v, "resource") != "r1" || str(filtered.v, "daily_limit") != "0.25" || str(filtered.v, "total_cost") != "0.000001" || filtered.v["total_requests"] != float64(1) {
+		t.Errorf("per-resource usage: %s", filtered.body)
+	}
+	empty := h.must(200, h.call(notes.own, "GET", path+"?end_user=u-1&resource=r2", ""))
+	if str(empty.v, "resource") != "r2" || empty.v["total_requests"] != float64(0) {
+		t.Errorf("absent resource: %s", empty.body)
+	}
 	r := h.must(200, h.call(notes.own, "GET", path+"?limit=1&application=maps", ""))
 	if rows := list(r.v, "rows"); len(rows) != 1 || str(rows[0], "group") != "u-1" || r.v["total_cost"] != "0.000001" || str(r.v, "next") == "" {
 		t.Errorf("first page: %s", r.body)

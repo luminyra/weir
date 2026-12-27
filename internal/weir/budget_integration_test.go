@@ -5,6 +5,7 @@ package weir
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/toll/budget"
@@ -13,6 +14,36 @@ import (
 
 	"github.com/luminyra/weir/internal/adapter/persistence/dbtest"
 )
+
+func TestResourceBudgetKeepsWindowsOnly(t *testing.T) {
+	db, _ := dbtest.Store(t)
+	store, err := budgetStore(db, telemetry.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := budget.New(store, budget.Config{SweepInterval: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	now := time.Now()
+	const resource = "resources:test"
+	limits := []budget.Limit{{Window: budget.Day, Max: 20}}
+	h, err := tr.Reserve(t.Context(), "r", []budget.Budget{{Subject: resource, Limits: limits}, {Subject: "member:m", Limits: limits}}, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Settle(t.Context(), 13); err != nil {
+		t.Fatal(err)
+	}
+	if actual, err := tr.Spent(t.Context(), resource, budget.Day); err != nil || actual.Spent != 13 || actual.Reserved != 0 {
+		t.Fatalf("resource window %+v, %v", actual, err)
+	}
+	history, err := tr.Report(t.Context(), now.Add(-time.Hour), now.Add(time.Hour), "")
+	if err != nil || len(history) != 1 || history[0].Subject != "member:m" || history[0].Spent != 13 {
+		t.Fatalf("hourly history %+v, %v", history, err)
+	}
+}
 
 // The statements of a budgeted request are spans of its trace, a fixed
 // number however many budgets it has, and none when it is not sampled.

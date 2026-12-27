@@ -16,14 +16,23 @@ import (
 // Subject kinds of budgets.
 const (
 	SubjectApplication = "application"
-	SubjectKey         = "key"
-	SubjectMember      = "member"
-	SubjectProject     = "project"
+	// SubjectResources is an application template enforced independently
+	// for each pair of end user and resource.
+	SubjectResources = "resources"
+	SubjectKey       = "key"
+	SubjectMember    = "member"
+	SubjectProject   = "project"
 )
 
 // Subject returns the budget subject of a kind and ID, such as
 // "member:0193...".
 func Subject(kind, id string) string { return kind + ":" + id }
+
+// IsResource reports whether the subject is specific to an end user's
+// resource or its application template.
+func IsResource(subject string) bool {
+	return strings.HasPrefix(subject, SubjectResources+":")
+}
 
 // Limit caps spending over a window. Window is "day", "week", "month" or a
 // rolling duration such as "5h".
@@ -59,8 +68,8 @@ type Budget struct {
 // Validate checks the budget's fields.
 func (b *Budget) Validate() error {
 	kind, id, ok := strings.Cut(b.Subject, ":")
-	if !ok || id == "" || (kind != SubjectKey && kind != SubjectMember && kind != SubjectProject && kind != SubjectApplication) {
-		return domain.Invalid("subject", `must be "key:<id>", "member:<id>", "application:<id>" or "project:<id>"`)
+	if !ok || id == "" || (kind != SubjectKey && kind != SubjectMember && kind != SubjectProject && kind != SubjectApplication && kind != SubjectResources) {
+		return domain.Invalid("subject", `must be "key:<id>", "member:<id>", "application:<id>", "resources:<id>" or "project:<id>"`)
 	}
 	for i, l := range b.Limits {
 		if _, err := l.BudgetWindow(); err != nil {

@@ -75,10 +75,10 @@ func (s *Service) Enabled() bool { return s.Tracker != nil }
 func (s *Service) Subject(ctx context.Context, ref string) (string, string, error) {
 	kind, id, ok := strings.Cut(ref, ":")
 	if !ok || id == "" {
-		return "", "", domain.Invalid("subject", `must be "key:<id>", "member:<id or name>" "application:<id or name>" or "project:<id or name>"`)
+		return "", "", domain.Invalid("subject", `must be "key:<id>", "member:<id or name>", "application:<id or name>", "resources:<id or name>" or "project:<id or name>"`)
 	}
 	switch kind {
-	case spend.SubjectApplication:
+	case spend.SubjectApplication, spend.SubjectResources:
 		a, err := s.Repo.Application(ctx, id)
 		if err != nil {
 			return "", "", err
@@ -119,7 +119,7 @@ func (s *Service) view(ctx context.Context, subject string) (View, error) {
 	v.UpdatedAt = b.UpdatedAt
 	for _, l := range b.Limits {
 		lv := LimitView{Limit: l}
-		if s.Tracker != nil {
+		if s.Tracker != nil && !spend.IsResource(subject) {
 			if w, err := l.BudgetWindow(); err == nil {
 				if sp, err := s.Tracker.Spent(ctx, subject, w); err == nil {
 					lv.Spent, lv.Reserved = &sp.Spent, &sp.Reserved

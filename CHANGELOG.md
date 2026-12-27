@@ -6,8 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-27
+
+Released as `v0.35.0`.
+
 ### Added
 
+- Applications with end-user tracking can send `X-Weir-Resource` alongside `X-Weir-End-User`. Filter `/weir/v1/me/end-users/usage` by both to see usage across keys and sessions. Migration `0006_usage_resource.sql` adds the resource to usage logs. Older records have no resource.
+- An optional `resources:<application>` budget gives each end user a separate allowance for each resource. The usage endpoint reports the resource's daily limit when configured.
 - **When ward deletes an app, weir turns off what it has of it**: the callers linked to it, and the members of its users with their keys. The usage stays. It hears of it over NATS with `ward.events`, through a new durable consumer, `<ward.events.group>-apps` on `ward.events.*.app.>`, or by a webhook of ward's configuration, and needs a ward that sends `app.deleted`. NATS permissions that name weir's consumers need the new one. There is nothing to configure and no database change; apps deleted before are not found by it.
 
 ## [0.34.0] - 2026-12-27

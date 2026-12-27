@@ -44,6 +44,8 @@ type SummaryRequest struct {
 	Session     string
 	// EndUser is the ID of an end user of Application, in its own terms.
 	EndUser string
+	// Resource selects one end user's resource within the application.
+	Resource string
 	// Page is the page of a summary by end user, which is the one that
 	// comes in pages.
 	Page page.Query
@@ -58,6 +60,10 @@ type Summary struct {
 	TotalCost     toll.Amount `json:"total_cost"`
 	TotalRequests int64       `json:"total_requests"`
 	Next          string      `json:"next,omitempty"`
+	// Resource confirms that the resource filter was applied, even without rows.
+	Resource string `json:"resource,omitempty"`
+	// DailyLimit is the per-resource cap, absent when none is enforced.
+	DailyLimit toll.Amount `json:"daily_limit,omitzero"`
 }
 
 // Summary totals the usage req selects, by member unless it says
@@ -92,7 +98,15 @@ func (s *Service) Summary(ctx context.Context, req SummaryRequest) (Summary, err
 // as well, of one end user or all. Requests that name none are left out;
 // req's member, application, project and session are ignored.
 func (s *Service) EndUserSummary(ctx context.Context, application uuid.UUID, req SummaryRequest) (Summary, error) {
-	q := UsageQuery{From: req.From, To: req.To, By: req.By, Split: req.Split, Application: &application, EndUsers: true, EndUser: req.EndUser}
+	q := UsageQuery{From: req.From, To: req.To, By: req.By, Split: req.Split, Application: &application, EndUsers: true, EndUser: req.EndUser, Resource: req.Resource}
+	if q.Resource != "" {
+		if err := domain.ValidateEndUser("resource", q.Resource); err != nil {
+			return Summary{}, err
+		}
+		if q.EndUser == "" {
+			return Summary{}, domain.Invalid("end_user", "is required with resource")
+		}
+	}
 	if q.By == "" {
 		q.By = ByEndUser
 	}
@@ -161,7 +175,7 @@ func (s *Service) summarize(ctx context.Context, q UsageQuery, project string, p
 	}
 	s.name(rows, q.By, func(r *UsageRow) (string, *string) { return r.Group, &r.Name })
 	s.name(rows, q.Split, func(r *UsageRow) (string, *string) { return r.Split, &r.SplitName })
-	out := Summary{From: q.From, To: q.To, Rows: rows, Next: next}
+	out := Summary{From: q.From, To: q.To, Rows: rows, Next: next, Resource: q.Resource}
 	for _, row := range rows {
 		out.TotalCost += row.Cost
 		out.TotalRequests += row.Requests

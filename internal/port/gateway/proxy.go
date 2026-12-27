@@ -531,6 +531,8 @@ func budgetMessage(e *budget.Exceeded, st *inference.State) string {
 			}
 		case spend.SubjectKey:
 			who = "this key"
+		case spend.SubjectResources:
+			who = "this resource"
 		}
 	}
 	return fmt.Sprintf("the %s spending limit of %s ($%s) is reached", e.Limit.Window, who, e.Limit.Max)

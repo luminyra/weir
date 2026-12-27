@@ -22,6 +22,36 @@ type records []usage.Record
 
 func (s *records) Record(r usage.Record) { *s = append(*s, r) }
 
+func TestResourceLimits(t *testing.T) {
+	tracker, err := budget.New(&budget.MemoryStore{}, budget.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tracker.Close()
+	id := uuid.NewV7()
+	p := &Principal{Key: &access.Key{ID: "key", EndUsers: true, ApplicationID: id}, Application: app.Application{ID: id},
+		Limits: map[string][]budget.Limit{spend.Subject(spend.SubjectResources, id.String()): {{Window: budget.Day, Max: 10}}}}
+	var sink records
+	spendFor := func(user, resource, session string) error {
+		c := Begin(p, &usage.Record{ID: uuid.NewV7(), CreatedAt: time.Now(), Status: 200, EndUser: user, Session: session, Cost: 7})
+		c.NameResource(resource)
+		if err := c.Reserve(t.Context(), tracker, 7); err != nil {
+			return err
+		}
+		_, err := c.Finish(t.Context(), time.Now(), &sink, nil)
+		return err
+	}
+	for _, pair := range [][2]string{{"u1", "r1"}, {"u1", "r2"}, {"u2", "r1"}} {
+		if err := spendFor(pair[0], pair[1], "s1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.Key.ID = "rotated"
+	if err := spendFor("u1", "r1", "s2"); !errors.As(err, new(*budget.Exceeded)) {
+		t.Fatalf("expected the same limit across keys and sessions, got %v", err)
+	}
+}
+
 func TestOneSettlementPerAdmission(t *testing.T) {
 	tracker, err := budget.New(&budget.MemoryStore{}, budget.Config{})
 	if err != nil {

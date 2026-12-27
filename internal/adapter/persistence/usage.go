@@ -36,6 +36,7 @@ type usageColumns struct {
 	Credential        string               `db:"credential"`
 	Session           string               `db:"session"`
 	EndUser           string               `db:"end_user"`
+	Resource          string               `db:"resource"`
 	TraceID           string               `db:"trace_id"`
 	UpstreamModel     string               `db:"upstream_model"`
 	ClientDialect     string               `db:"client_dialect"`
@@ -110,7 +111,7 @@ const maxRoute = 512
 // stores: a value the driver cannot encode fails the whole batch.
 func cleanUsage(u Usage) Usage {
 	u.Route = u.Route[:min(len(u.Route), maxRoute)]
-	for _, s := range []*string{&u.RequestID, &u.KeyID, &u.Route, &u.Provider, &u.Credential, &u.Session, &u.EndUser, &u.TraceID,
+	for _, s := range []*string{&u.RequestID, &u.KeyID, &u.Route, &u.Provider, &u.Credential, &u.Session, &u.EndUser, &u.Resource, &u.TraceID,
 		&u.UpstreamModel, &u.ClientDialect, &u.UpstreamDialect, &u.ErrorKind, &u.ClientIP, &u.UserAgent} {
 		*s = cleanText(*s)
 	}
@@ -253,6 +254,10 @@ func (s *Store) SummarizeUsage(ctx context.Context, q reports.UsageQuery) ([]rep
 	if q.EndUser != "" {
 		query += " AND end_user = @end_user"
 		args["end_user"] = q.EndUser
+	}
+	if q.Resource != "" {
+		query += " AND resource = @resource"
+		args["resource"] = q.Resource
 	}
 	if q.By != reports.ByEndUser {
 		query += " GROUP BY " + group + " ORDER BY cost DESC, requests DESC, " + group

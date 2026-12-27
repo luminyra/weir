@@ -71,7 +71,7 @@ func TestEndUserOnEveryAPI(t *testing.T) {
 			}
 			want := c.field
 			if named != "" {
-				h[EndUserHeader], want = named, named
+				h[EndUserHeader], h[ResourceHeader], h["X-Session-Id"], want = named, "r-1", "s-1", named
 			}
 			if r := e.do(http.MethodPost, c.path, c.body, h); r.status != 200 {
 				t.Errorf("%s: %d %s", c.path, r.status, r.body)
@@ -82,7 +82,10 @@ func TestEndUserOnEveryAPI(t *testing.T) {
 			}
 			// The header stays here, the field goes where it went before.
 			req, _ := up.request()
-			if req.Header.Get(EndUserHeader) != "" {
+			if rec := e.rec.last(t); named != "" && (rec.Resource != "r-1" || rec.Session != "s-1") {
+				t.Errorf("%s: resource %q, session %q", c.path, rec.Resource, rec.Session)
+			}
+			if req.Header.Get(EndUserHeader) != "" || req.Header.Get(ResourceHeader) != "" {
 				t.Errorf("%s: the upstream got the header", c.path)
 			}
 			if sent := string(up.body); strings.Contains(sent, "u-1") || strings.Contains(sent, "field") != (c.field != "") {
@@ -146,6 +149,15 @@ func TestEndUserHeaderIsChecked(t *testing.T) {
 	if resp.StatusCode != 400 {
 		t.Errorf("two headers: %d", resp.StatusCode)
 	}
+	for _, headers := range []map[string]string{
+		{ResourceHeader: "r-1"}, {EndUserHeader: "u-1", ResourceHeader: "invalid id"},
+	} {
+		headers["Authorization"] = "Bearer " + e.key
+		r := e.do(http.MethodPost, "/v1/chat/completions", `{"model":"chat","messages":[{"role":"user","content":"hi"}]}`, headers)
+		if r.status != 400 || !strings.Contains(r.body, ResourceHeader) {
+			t.Errorf("resource: %d %s", r.status, r.body)
+		}
+	}
 	if n := up.calls.Load(); n != 0 {
 		t.Errorf("%d refused requests went upstream", n)
 	}
@@ -156,8 +168,8 @@ func TestMemberKeysNameNoEndUser(t *testing.T) {
 	e, _ := endUserEnv(t)
 	for _, header := range []string{"u-1", "not an ID"} {
 		r := e.do(http.MethodPost, "/v1/chat/completions", `{"model":"chat","user":"field","messages":[{"role":"user","content":"hi"}]}`,
-			map[string]string{"Authorization": "Bearer " + e.key, EndUserHeader: header})
-		if rec := e.rec.last(t); r.status != 200 || rec.EndUser != "" {
+			map[string]string{"Authorization": "Bearer " + e.key, EndUserHeader: header, ResourceHeader: "r-1"})
+		if rec := e.rec.last(t); r.status != 200 || rec.EndUser != "" || rec.Resource != "" {
 			t.Errorf("header %q: %d, end user %q", header, r.status, rec.EndUser)
 		}
 	}

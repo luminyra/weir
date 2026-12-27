@@ -233,7 +233,7 @@ func TestSpent(t *testing.T) {
 		Now: func() time.Time { return now }}
 	b := budget.Budget{Subject: "member:x", Limits: []budget.Limit{{Window: budget.Day, Max: 10}, {Window: budget.Week, Max: 0}}}
 	w.spent = 9
-	watch.Spent(t.Context(), []budget.Budget{b, {Subject: "none"}})
+	watch.Spent(t.Context(), []budget.Budget{b, {Subject: "none"}, {Subject: "resources:x", Limits: b.Limits}})
 	if len(w.events) != 1 || !strings.Contains(w.events[0].Text, "80%") {
 		t.Fatalf("events %+v", w.events)
 	}
