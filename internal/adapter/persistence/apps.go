@@ -50,13 +50,18 @@ func (s *Store) Application(ctx context.Context, ref string) (app.Application, e
 // LinkedApplication returns the one application linked to a ward app,
 // whose issuer it may write with or without a slash at the end.
 func (s *Store) LinkedApplication(ctx context.Context, issuer, appID string) (app.Application, error) {
-	rows, err := s.db.List[applicationPO](ctx, "SELECT * FROM applications WHERE ward_app_id = @app AND rtrim(ward_issuer, '/') = rtrim(@issuer, '/')",
+	rows, err := s.db.List[applicationPO](ctx, "SELECT * FROM applications WHERE ward_issuer <> '' AND ward_app_id = @app AND rtrim(ward_issuer, '/') = rtrim(@issuer, '/') LIMIT 2",
 		cask.Args{"issuer": issuer, "app": appID})
 	if err != nil {
 		return app.Application{}, err
 	}
-	if len(rows) != 1 || appID == "" {
+	if len(rows) == 0 || appID == "" {
 		return app.Application{}, domain.ErrNotFound
+	}
+	// The unique index covers stored issuers. Older rows may differ only by
+	// a trailing slash and refer to the same Ward registration.
+	if len(rows) > 1 {
+		return app.Application{}, domain.ErrConflict
 	}
 	return rows[0].domain(), nil
 }

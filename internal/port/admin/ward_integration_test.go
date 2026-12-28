@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -193,6 +194,35 @@ func TestWardMembers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Run("exact Ward registration lookup", func(t *testing.T) {
+		const endpoint = "/weir/v1/admin/apps?"
+		query := func(issuer, id string) string {
+			return url.Values{"ward_issuer": {issuer}, "ward_app_id": {id}}.Encode()
+		}
+		exact := endpoint + query(issuer, "tools")
+		h.must(403, h.call("bill.t.k", "GET", exact, ""))
+		r := h.must(200, h.call("boss.t.k", "GET", exact, ""))
+		items := r.v["apps"].([]any)
+		if len(items) != 1 || items[0].(map[string]any)["id"] != own.ID.String() || r.v["next"] != nil {
+			t.Fatal(r.body)
+		}
+		for _, q := range []string{query("https://another.test", "tools"), query(issuer, "TOOLS"), query(issuer, "foreign")} {
+			r := h.must(200, h.call("boss.t.k", "GET", endpoint+q, ""))
+			if items, ok := r.v["apps"].([]any); !ok || len(items) != 0 || r.v["next"] != nil {
+				t.Fatal(r.body)
+			}
+		}
+		for _, q := range []string{"ward_issuer=x", "ward_app_id=tools", query(issuer, ""), query("not-a-url", "tools"), query(issuer, " tools "), query(issuer, "tools") + "&limit=1", query(issuer, "tools") + "&after=", query(issuer, "tools") + "&ward_app_id=second"} {
+			h.must(400, h.call("boss.t.k", "GET", endpoint+q, ""))
+		}
+		for name, stored := range map[string]string{"first-link": issuer, "second-link": issuer + "/"} {
+			duplicate := app.Application{ID: uuid.NewV7(), Name: name, Allowed: []string{}, WardIssuer: stored, WardAppID: "other"}
+			if err := st.WriteApplication(ctx, "create", &duplicate); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h.must(409, h.call("boss.t.k", "GET", endpoint+query(issuer, "other"), ""))
+	})
 	const trace, others = "4bf92f3577b34da6a3ce929d0e0e4736", "00000000000000000000000000000bad"
 	if err := st.InsertUsage(ctx, []usage.Record{
 		{ID: uuid.NewV7(), CreatedAt: time.Now(), ApplicationID: &own.ID, TraceID: trace, Status: 499, Route: "chat", Provider: "hush", Credential: "hush", ClientIP: "10.9.8.7", UserAgent: "hush", Cost: 8, CostStatus: usage.CostEstimated},
@@ -233,7 +263,7 @@ func TestWardMembers(t *testing.T) {
 	}
 	h.must(403, h.call("bill.t.k", "POST", "/weir/v1/me/keys", `{"name":"x"}`))
 	h.must(403, h.call("bill.t.k", "PATCH", "/weir/v1/admin/apps/tools", `{"durable_usage":true}`))
-	h.must(403, h.call("lone.t.k", "GET", "/weir/v1/app/usage", "")) // no application is linked
+	h.must(403, h.call("lone.t.k", "GET", "/weir/v1/app/usage", "")) // the link is ambiguous
 	h.must(403, h.call("guest.t.k", "GET", "/weir/v1/app/costs/"+trace, ""))
 	if r := h.must(200, h.call("boss.t.k", "GET", "/weir/v1/admin/members", "")); strings.Contains(r.body, "u-bill") {
 		t.Errorf("a member was made: %s", r.body)

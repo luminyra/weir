@@ -25,7 +25,7 @@ type Repository interface {
 	// Application returns an application by ID or name.
 	Application(ctx context.Context, ref string) (app.Application, error)
 	// LinkedApplication returns the application linked to a ward app, or
-	// domain.ErrNotFound unless there is exactly one.
+	// domain.ErrNotFound for none and domain.ErrConflict for ambiguous links.
 	LinkedApplication(ctx context.Context, issuer, appID string) (app.Application, error)
 	// TraceUsage totals the requests of a trace of an application, those
 	// under way included, and lists the first limit of them.

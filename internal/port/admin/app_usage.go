@@ -36,7 +36,7 @@ func (a *API) readableApp(r *http.Request, p *inference.Principal) (uuid.UUID, e
 		return uuid.UUID{}, badRequest("the application is that of the token; leave the application parameter out")
 	}
 	app, err := a.svc.Reports.LinkedApplication(r.Context(), p.Ward.Issuer, p.Ward.AppID)
-	if errors.Is(err, domain.ErrNotFound) {
+	if errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrConflict) {
 		return uuid.UUID{}, errs.Wrap(err, "linked application", trans.Status(trans.PermissionDenied),
 			errs.Public.Attr("no weir application is linked to the ward app of this token"))
 	}

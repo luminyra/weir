@@ -46,14 +46,8 @@ func (a Application) Validate() error {
 	if _, err := uuid.Parse(a.Name); err == nil || strings.Contains(a.Name, "/") || strings.TrimSpace(a.Name) != a.Name || a.Name == "." || a.Name == ".." {
 		return domain.Invalid("name", "use a distinct application name without slashes or surrounding spaces")
 	}
-	if (a.WardIssuer == "") != (a.WardAppID == "") {
-		return domain.Invalid("ward_app_id", "set or clear both Ward fields")
-	}
-	if a.WardIssuer != "" {
-		u, err := url.Parse(a.WardIssuer)
-		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || veto.HTTPS(veto.Loopback, veto.Localhost)(a.WardIssuer) != nil {
-			return domain.Invalid("ward_issuer", "expected an HTTPS issuer or HTTP on loopback")
-		}
+	if err := ValidateWardLink(a.WardIssuer, a.WardAppID); err != nil {
+		return err
 	}
 	seen := map[string]bool{}
 	for _, alias := range a.Allowed {
@@ -73,6 +67,20 @@ func (a Application) Validate() error {
 			return domain.Invalid("allowed_providers", "use distinct provider UUIDs or a single *")
 		}
 		providers[id] = true
+	}
+	return nil
+}
+
+// ValidateWardLink checks a Ward registration or a cleared pair on an application.
+func ValidateWardLink(issuer, appID string) error {
+	if (issuer == "") != (appID == "") {
+		return domain.Invalid("ward_app_id", "set or clear both Ward fields")
+	}
+	if issuer != "" {
+		u, err := url.Parse(issuer)
+		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || veto.HTTPS(veto.Loopback, veto.Localhost)(issuer) != nil {
+			return domain.Invalid("ward_issuer", "expected an HTTPS issuer or HTTP on loopback")
+		}
 	}
 	return nil
 }

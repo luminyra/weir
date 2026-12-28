@@ -940,6 +940,8 @@ New applications start with no grants. Use exact public names or a single `"*"` 
 
 An application may record the ward app it serves: `weir admin apps update editor ward_issuer=https://ward.example ward_app_id=editor`, and clearing both fields unlinks it. weir checks the link with ward before it saves it, with the app's read-only key from `ward.secret_keys`: ward must say that the key is this app's and only reads. Otherwise the application stays as it is. weir asks ward's HTTP side beside `ward.jwks_url`, when that ends with `/.well-known/jwks.json`, else at `ward.issuer`. Without `ward.address` weir refuses links. A link grants no model access and does not turn a ward token into an inference key; keys, grants and usage stay weir's, so unlinking changes no key ID or budget.
 
+An administrator can look up the linked application with `GET /weir/v1/admin/apps?ward_issuer=…&ward_app_id=…`. URL-encode both values. The response contains an `apps` array with one application or an empty array. The Ward app ID is case-sensitive, and the issuer may have a trailing slash. Conflicting stored links that differ only by a trailing slash return HTTP 409. This lookup takes no pagination parameters. Omit both Ward parameters to use the paginated application list.
+
 ### Charging your users
 
 An application that charges its users for what their requests cost needs every request accounted for. Usage is normally written about a second after a request, so a weir that is killed loses the last ones. Turn on `durable_usage` for the application to store it first:
