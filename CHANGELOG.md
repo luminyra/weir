@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-29
+
+Released as `v0.37.0`.
+
+- Resolve a linked application by Ward issuer and app ID in the administration API.
+
 ## [0.36.0] - 2026-12-28
 
 Released as `v0.36.0`.
