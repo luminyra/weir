@@ -397,7 +397,7 @@ func decodeMistral(raw []byte) (*Answer, error) {
 			return
 		}
 		seenURL[u] = true
-		srcs = append(srcs, source{Source: loom.Source{URL: u, Title: title}})
+		srcs = append(srcs, source{URL: u, Title: title})
 	}
 
 	for _, out := range body.Outputs {
