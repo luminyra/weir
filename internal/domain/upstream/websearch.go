@@ -63,6 +63,12 @@ const (
 	// SearchDeepSeek is DeepSeek's search API, called by weir for the
 	// searches the model asks for through a function tool.
 	SearchDeepSeek = "deepseek"
+	// SearchGemini is Google Gemini's google_search grounding tool.
+	SearchGemini = "gemini"
+	// SearchPerplexity is Perplexity's Sonar web-grounded Chat Completions API.
+	SearchPerplexity = "perplexity"
+	// SearchMistral is Mistral's Conversations API web_search connector.
+	SearchMistral = "mistral"
 )
 
 // SearchAdapters lists the adapters, with the endpoint each needs.
@@ -71,7 +77,7 @@ var SearchAdapters = map[string]string{
 	SearchAnthropic: DialectAnthropic,
 	SearchOpenAI:    DialectOpenAI, SearchDashScope: DialectOpenAI, SearchZhipu: DialectOpenAI, SearchSpark: DialectOpenAI,
 	SearchTokenHub: DialectOpenAI, SearchQianfan: DialectOpenAI, SearchKimi: DialectOpenAI, SearchKimiTools: DialectOpenAI,
-	SearchDeepSeek: DialectOpenAI,
+	SearchDeepSeek: DialectOpenAI, SearchGemini: DialectGemini, SearchPerplexity: DialectOpenAI, SearchMistral: DialectOpenAI,
 }
 
 // WebSearch is how a provider serves requests that ask to search the web.
