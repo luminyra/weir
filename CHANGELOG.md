@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-29
+
+Released as `v0.39.0`.
+
 ### Added
 
 - Web search with sources and citations for Gemini, Perplexity Sonar and Mistral Conversations.
