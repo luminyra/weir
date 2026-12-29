@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 	"uuid"
@@ -86,10 +87,21 @@ func registerService(c *ioc.Container) {
 		cfg, logger, st := c.Need[*config.Config](), c.Need[*slog.Logger](), c.Need[*persistence.Store]()
 		ins, services := c.Need[*telemetry.Instruments](), c.Need[*compose.Services]()
 		wire := c.Need[*provider.Wire]()
-		a := &runtime{cfg: cfg, store: st, prices: c.Need[*pricing.Prices](), clients: c.Need[*clients](), logger: logger,
+		a := &runtime{mode: cmp.Or(c.Need[Options]().Mode, "serve"), cfg: cfg, store: st, prices: c.Need[*pricing.Prices](), clients: c.Need[*clients](), logger: logger,
 			tracer: ins.TracerProvider().Tracer(gateway.Instrumentation), counters: c.Need[*resil.SQLCounterStore](),
 			services: services, mcp: c.Need[mcpCatalog]().Catalog, catalog: c.Need[*catalog.Catalog](), router: c.Need[*inference.Router](), wire: wire,
 			poller: c.Need[*inference.QuotaPoller]()}
+		if a.mode == "gateway" {
+			id := cfg.Gateway.NodeID
+			if id == "" {
+				host, err := os.Hostname()
+				if err != nil {
+					return nil, fmt.Errorf("gateway hostname: %w", err)
+				}
+				id = host + "@" + cfg.Listen
+			}
+			a.node = &gatewayNode{id: id, owner: string(c.Need[instance]()), version: c.Need[Options]().Version}
+		}
 		metrics, err := gateway.NewMetrics(ins.MeterProvider())
 		if err != nil {
 			return nil, err
@@ -182,6 +194,12 @@ func registerService(c *ioc.Container) {
 		lifecycle.Add(srv.Hook("database", func(ctx context.Context) error { return setUp(ctx, cfg, db, a) }, nil))
 		// Before the servers, so that it stops after them and writes what
 		// they recorded while they drained.
+		if a.node != nil {
+			lifecycle.Check("gateway", a.node.ready)
+			lifecycle.Add(srv.Hook("gateway-owner", nil, func(ctx context.Context) error {
+				return a.store.LeaveGateway(ctx, a.node.id, a.node.owner)
+			}), srv.Worker("gateway-heartbeat", a.heartbeat))
+		}
 		lifecycle.Add(srv.Worker("usage", c.Need[*persistence.UsageWriter]().Run))
 		lifecycle.Add(srv.Worker("usage-ledger", c.Need[*persistence.UsageLedger]().Run))
 		if a.mcp != nil {
@@ -218,7 +236,7 @@ func registerService(c *ioc.Container) {
 		server.RegisterOnShutdown(a.gw.StopLingering)
 		servers["public"] = srv.HTTP(cfg.Listen, server)
 		serve := srv.Serve("public", servers["public"])
-		if id := c.Need[*identity.Service](); id != nil && cfg.Ward.Events.URL != "" {
+		if id := c.Need[*identity.Service](); a.node == nil && id != nil && cfg.Ward.Events.URL != "" {
 			e := cfg.Ward.Events
 			users, machines, deleted, err := ward.NewConsumers(c.Need[jetstream.JetStream](), ward.EventsConfig{Stream: e.Stream, SubjectPrefix: e.SubjectPrefix, Group: e.Group},
 				id, newAppGone(c, id), logger, oteldove.Middleware(c.Need[*telemetry.Instruments]()))
@@ -261,6 +279,9 @@ func setUp(ctx context.Context, cfg *config.Config, db *cask.DB, a *runtime) err
 	if err := db.Ping(ctx); err != nil {
 		return fmt.Errorf("database: %w", err)
 	}
+	if a.node != nil {
+		return a.reload(ctx)
+	}
 	if cfg.Migrate {
 		if err := persistence.MigrateAll(ctx, db, a.store); err != nil {
 			return err
@@ -278,32 +299,18 @@ func setUp(ctx context.Context, cfg *config.Config, db *cask.DB, a *runtime) err
 // spans.
 func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 	cfg, logger := c.Need[*config.Config](), c.Need[*slog.Logger]()
-	opts := admin.Options{Services: a.services.Admin(), Auth: a.gw}
-	if g := cfg.Gateway; g.ClaudeClientID != "" {
-		opts.Claude = claude.New(g.ClaudeClientID, g.ClaudeClientSecret)
-	}
-	if cfg.Gateway.ChatGPTPlan {
-		opts.ChatGPT = &chatgpt.Flow{}
-	}
-	opts.Grok = grokFlow{a}
 	mux := http.NewServeMux()
-	if id := c.Need[*identity.Service](); id != nil {
-		opts.Tokens = id
-		opts.Ward = &admin.WardSignIn{Issuer: strings.TrimSuffix(cfg.Ward.Issuer, "/"), ClientID: cfg.Ward.SignInApp()}
-		if w := cfg.Ward.Webhook; w.Configured() {
-			h, err := ward.Webhook(ward.WebhookConfig{Secrets: w.Secrets, AppSecrets: w.AppSecrets}, id, newAppGone(c, id), logger)
-			if err != nil {
-				return nil, fmt.Errorf("ward.webhook: %w", err)
-			}
-			mux.Handle("POST "+w.Path, h)
+	if a.node != nil {
+		mux.Handle(admin.Prefix, http.NotFoundHandler())
+		mux.Handle("/", a.node.admit(a.gw))
+	} else {
+		if err := mountAdmin(c, a, mux); err != nil {
+			return nil, err
+		}
+		if a.mode != "control" {
+			mux.Handle("/", a.gw)
 		}
 	}
-	var api http.Handler = admin.New(opts)
-	if len(cfg.Admin.CORSOrigins) > 0 {
-		api = trans.CORS(cfg.Admin.CORS())(api)
-	}
-	mux.Handle(admin.Prefix, api)
-	mux.Handle("/", a.gw)
 	var handler http.Handler = mux
 	if cfg.AccessLog {
 		// Gemini's API has the key in the query. An end user's ID is an
@@ -316,6 +323,36 @@ func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 	// Outermost, so that the access log records the server span, which
 	// continues a trace the client sent in traceparent.
 	return c.Need[*telemetry.Instruments]().HTTP(handler), nil
+}
+
+func mountAdmin(c *ioc.Container, a *runtime, mux *http.ServeMux) error {
+	cfg, logger := a.cfg, a.logger
+	opts := admin.Options{Mode: a.mode, Services: a.services.Admin(), Auth: a.gw}
+	if g := cfg.Gateway; g.ClaudeClientID != "" {
+		opts.Claude = claude.New(g.ClaudeClientID, g.ClaudeClientSecret)
+	}
+	if cfg.Gateway.ChatGPTPlan {
+		opts.ChatGPT = &chatgpt.Flow{}
+	}
+	opts.Grok = grokFlow{a}
+
+	if id := c.Need[*identity.Service](); id != nil {
+		opts.Tokens = id
+		opts.Ward = &admin.WardSignIn{Issuer: strings.TrimSuffix(cfg.Ward.Issuer, "/"), ClientID: cfg.Ward.SignInApp()}
+		if w := cfg.Ward.Webhook; w.Configured() {
+			h, err := ward.Webhook(ward.WebhookConfig{Secrets: w.Secrets, AppSecrets: w.AppSecrets}, id, newAppGone(c, id), logger)
+			if err != nil {
+				return fmt.Errorf("ward.webhook: %w", err)
+			}
+			mux.Handle("POST "+w.Path, h)
+		}
+	}
+	var api http.Handler = admin.New(opts)
+	if len(cfg.Admin.CORSOrigins) > 0 {
+		api = trans.CORS(cfg.Admin.CORS())(api)
+	}
+	mux.Handle(admin.Prefix, api)
+	return nil
 }
 
 // addWorkers adds the background work: the configuration's notifications
@@ -362,6 +399,9 @@ func newJobs(c *ioc.Container, a *runtime) *tick.Scheduler {
 		add("config.reload", tick.Every(cfg.ReloadInterval), a.refresh)
 	}
 	add("spend-caps", atStart(inference.SpendCapInterval), c.Need[*inference.SpendCaps]().Round)
+	if a.node != nil {
+		return s
+	}
 	if !cfg.Quota.Disabled {
 		add("quota.refresh", atStart(a.poller.Interval()), a.poller.Poll)
 	}

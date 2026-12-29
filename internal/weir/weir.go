@@ -28,6 +28,8 @@ import (
 
 // Options are the parts of Run that a test or a main function chooses.
 type Options struct {
+	// Mode selects serve (default), control or gateway.
+	Mode string
 	// Version is reported in telemetry and the upstream User-Agent.
 	Version string
 	// Log receives the log; nil means standard error.
@@ -41,6 +43,13 @@ type Options struct {
 
 // Run serves until ctx ends. args are the command-line arguments.
 func Run(ctx context.Context, args []string, o Options) (err error) {
+	switch o.Mode {
+	case "":
+		o.Mode = "serve"
+	case "serve", "control", "gateway":
+	default:
+		return srv.UsageError(errors.New("mode must be serve, control or gateway"))
+	}
 	out := o.Log
 	if out == nil {
 		out = os.Stderr

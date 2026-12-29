@@ -413,6 +413,7 @@ func (s Secrets) Keyring() (*safe.Keyring, error) {
 
 // Gateway tunes request handling.
 type Gateway struct {
+	NodeID             string        `toml:"node_id" env:"NODE_ID" usage:"stable unique name of this standalone gateway, defaults to hostname and listen address"`
 	ClaudeClientID     string        `toml:"claude_client_id" env:"CLAUDE_CLIENT_ID" usage:"Claude Platform OAuth client ID"`
 	ClaudeClientSecret string        `toml:"claude_client_secret" env:"CLAUDE_CLIENT_SECRET" secret:"true"`
 	ChatGPTPlan        bool          `toml:"chatgpt_plan" env:"CHATGPT_PLAN" usage:"enable browser linking for personal self-hosted ChatGPT Plan authorization"`
@@ -441,6 +442,9 @@ type Gateway struct {
 
 // Validate checks the settings.
 func (g Gateway) Validate() error {
+	if len(g.NodeID) > 128 || strings.IndexFunc(g.NodeID, func(r rune) bool { return r < '!' || r > '~' }) >= 0 {
+		return errors.New("gateway.node_id: use at most 128 printable ASCII characters without spaces")
+	}
 	if (g.ClaudeClientID == "") != (g.ClaudeClientSecret == "") {
 		return errors.New("configure both Claude client ID and secret")
 	}

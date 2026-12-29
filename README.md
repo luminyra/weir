@@ -81,9 +81,11 @@ bin/weir connect claude-code -undo               # puts back what it changed
 
 | Command | Does |
 | --- | --- |
-| `weir serve -config weir.toml` | serves; `serve` is the default command |
+| `weir serve -config weir.toml` | serves the admin and model APIs together, using live configuration (default) |
+| `weir control -config weir.toml` | serves the admin and member APIs, runs maintenance and publishes gateway releases |
+| `weir gateway -config weir.toml` | serves inference from published releases, without admin or member endpoints |
 | `weir check -config weir.toml` | validates the configuration and the key of `secrets`, asks ward whether each key in `ward.secret_keys` is its app's and only reads, if there are any, and exits. It connects to nothing else. While ward does not answer it fails, and says that the keys are not known |
-| `weir migrate` | applies the database schema, weir's and the budget tables; `serve` does it too unless `migrate = false` |
+| `weir migrate` | applies the database schema, weir's and the budget tables; `serve` and `control` do it too unless `migrate = false` |
 | `weir user delete APP [ID...] [-yes]` | finds the members whose ward user was deleted without weir hearing of it, and with `-yes` turns them off; see [Members and ward](#members-and-ward) |
 | `weir keygen` | prints a new key for `secrets.key` |
 | `weir admin bootstrap [-name ops] [-email ...]` | creates the first admin member and an admin key, straight in the database; refuses when an admin exists |
@@ -97,6 +99,54 @@ bin/weir connect claude-code -undo               # puts back what it changed
 `weir admin` refuses arguments and flags that a command does not use. Its lists come in pages: `-limit` sets the page size, `-after` continues from the cursor a page printed, and `-all` fetches every page. `-o table|json` picks the output of `weir admin` and `weir usage`: tables on a terminal, JSON otherwise.
 
 Commands that call the API read `WEIR_SERVER` (default `http://localhost:8080`) and `WEIR_KEY`, or `-server` and `-key`. When ward signs members in, `WEIR_TOKEN` or `-token` passes a ward access token instead of a key. Bodies are `-data JSON`, `-f file` (`-` for standard input) or `field=value` pairs whose values are parsed as JSON when they can be, so `rpm=60` is a number and `allowed=["claude-*"]` a list.
+
+## Separate control and gateway processes
+
+`serve` needs no release. It continues to apply edits on reload. To stage routing changes, point Deck and the admin CLI at `control` and send client inference to one or more `gateway` processes. A `serve` instance can also administer these gateways, but its own forwarding always uses the draft. Keep it out of the gateway load balancer.
+
+Use the same PostgreSQL schema, sealing keyring and compatible settings for every process. Use separate listener addresses on a shared host and distinct discovery names for the two roles. Start `control` first to run migrations, or run `weir migrate` before starting either process. Gateways skip migrations and resealing. Keep a control process running for maintenance, probes, quota polling and identity events. A control process may contact providers for these jobs and admin tests. The split isolates public HTTP surfaces, not database privileges.
+
+```sh
+# In separate terminals with WEIR_DATABASE_URL and WEIR_SECRETS_KEY set
+WEIR_LISTEN=127.0.0.1:8080 WEIR_INTERNAL_ADDRESS=127.0.0.1:9902 bin/weir control
+WEIR_LISTEN=127.0.0.1:8081 WEIR_INTERNAL_ADDRESS=127.0.0.1:9903 WEIR_GATEWAY_NODE_ID=edge-a bin/weir gateway
+```
+
+### Publish or roll back
+
+After configuring providers and routes, use Deck or call the admin-only endpoints below. The first publication enables inference. Check the changed names in `changes.routes` and `changes.providers` against the live draft before posting its opaque `draft` token and current `revision`. Revision zero means nothing has been published yet.
+
+```sh
+api="$WEIR_SERVER/weir/v1/admin/gateways"
+auth="Authorization: Bearer $WEIR_KEY"
+state=$(curl -fsS -H "$auth" "$api")
+echo "$state" | jq '{mode,revision,changes,releases,nodes}'
+# Once reviewed, publish exactly that draft
+curl -fsS -H "$auth" --json "$(echo "$state" | jq '{revision,draft}')" "$api/publish"
+# Example after two publications, issue revision 3 from revision 1
+curl -fsS -H "$auth" --json '{"revision":2,"source":1}' "$api/rollback"
+```
+
+A stale revision or draft returns 409. Rollback copies an earlier release into a new revision and leaves the editable draft untouched. The API lists the latest 50 releases. A `source` of zero identifies a publication. A positive value names the original revision copied by a rollback. Each write returns `{"ok":true}` after the database commit. It can take another reload and heartbeat for all nodes to acknowledge the revision. Compare each node's `revision` and `error` with the desired state. The audit log records `publish` and `rollback` on `gateway_release`.
+
+Releases capture routes, provider model lists, rewrites and web search settings. A digest binds the provider to its preset, endpoints, headers, options and proxy destination. The snapshot does not copy provider credentials, headers or endpoint URLs. Keep secret values out of route descriptions and rewrite rules. Changing a bound destination or replacing a provider makes that provider unavailable on the old release at reload. Rollback to an incompatible binding returns 409. For uninterrupted cutovers, add a separate provider and publish the new target before removing the old provider.
+
+Credential rotation, disablement, current route safety policy assignments, membership and access limits stay live. A rollback cannot restore a revoked API key or a retired provider secret. Use an access change for revocation. Editing a route alone stages a change until publication. Reloads use PostgreSQL notifications and the configured refresh interval.
+
+### Drain and resume
+
+```sh
+curl -fsS -H "$auth" --json '{"id":"edge-a","draining":true}' "$api/drain"
+curl -fsS -H "$auth" "$api" | jq '.nodes'
+# Once the node should accept traffic again
+curl -fsS -H "$auth" --json '{"id":"edge-a","draining":false}' "$api/drain"
+```
+
+Use a unique stable `gateway.node_id` per replica, especially with ephemeral hostnames. A gateway renews its exclusive lease every two seconds. The same name can be reused after a clean exit or 15 seconds without a heartbeat. A duplicate live owner fails startup. The desired drain survives restarts under the same name. Only online nodes can be changed. The list shows nodes seen within a day. The audit log records `drain` and `resume` on `gateway_node`.
+
+Wait for an online node to report `draining=true`, `applied_drain=true` and `inflight=0` before stopping it. Existing requests can finish. While drained, before the first publication, after a failed reload or when the heartbeat expires, the gateway returns 503 for new requests and for internal `/readyz`. A partially usable configuration can report `error=true` while healthy targets continue serving. `requests` counts HTTP requests admitted by this process since startup, including requests subsequently rejected by authentication. Use the usage ledger for billing.
+
+All instances share PostgreSQL key RPM and TPM counters, caller and credential concurrency slots, credential pacing, persisted cooldowns and budget holds. TPM counts completed usage. In-flight requests can exceed that limit and rate counter read errors allow admission. Queue depth, latency observations and local caches are per process. Automatic sticky sessions can be shared with `gateway.share_sessions`. The control process's local queue does not aggregate gateway queues.
 
 ## Web console
 
@@ -114,7 +164,8 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `listen` | `:8080` | the model APIs and the admin API |
+| `listen` | `:8080` | public HTTP listener for the selected process role |
+| `gateway.node_id` | `hostname@listen` | stable standalone gateway name, up to 128 printable ASCII characters without spaces |
 | `trusted_proxies` | none | CIDR prefixes of the reverse proxies in front of weir, such as `["10.0.0.0/8"]`; a request from one is attributed to the rightmost `X-Forwarded-For` address outside them, for the usage log's `client_ip` and the access log |
 | `admin.cors_origins` | none | origins of web pages, such as the [web console](#web-console)'s, that may call the admin API |
 | `internal.address` | `127.0.0.1:9902` | `/livez`, `/readyz` and `/metrics`; `internal.disabled` turns it off |
@@ -1035,7 +1086,7 @@ bin/weir me keys create name=laptop            # an inference key for yourself, 
 bin/weir me keys revoke <id>
 ```
 
-Ordinary members can issue keys only for `default`. Their RPM may inherit the default or be lower, and so may their TPM; when `gateway.default_tpm` is unlimited they may set any. When the default is unlimited, self-service keys must inherit it. Administrators can choose other applications and rates. Each key ID has its own bucket at its current RPM. Each instance keeps up to 100,000 buckets, evicting the least recently used at capacity and reclaiming buckets idle for five minutes on the next access. Store errors are logged at most once per minute.
+Ordinary members can issue keys only for `default`. Their RPM may inherit the default or be lower, and so may their TPM; when `gateway.default_tpm` is unlimited they may set any. When the default is unlimited, self-service keys must inherit it. Administrators can choose other applications and rates. Each key ID has its own RPM and TPM counters in PostgreSQL, shared by all instances.
 
 Model calls keep using weir keys, which only the members of ward users get in this mode: a member makes and revokes their own keys under `/weir/v1/me/keys`, and an admin may issue them as before. Members are not made by hand, nor bootstrapped. A project with `ward_organization_id` stands for that ward organization: a key a member makes while their token acts for the organization goes to the project, and a member who is not an admin may name no other project.
 

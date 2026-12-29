@@ -34,21 +34,24 @@ import (
 // notification and on a timer, and does the maintenance that the
 // instances share.
 type runtime struct {
-	cfg      *config.Config
-	store    *persistence.Store
-	gw       *gateway.Gateway
-	router   *inference.Router
-	wire     inference.Resolver
-	poller   *inference.QuotaPoller
-	prices   *pricing.Prices
-	clients  *clients
-	logger   *slog.Logger
-	tracer   trace.Tracer
-	counters *resil.SQLCounterStore
-	services *compose.Services
-	mcp      *appmcp.Catalog // nil when the MCP gateway is off
-	catalog  *catalog.Catalog
-	grok     grok.Flow // links and refreshes Grok subscriptions
+	mode            string
+	node            *gatewayNode // only in gateway mode
+	pendingRevision int64        // protected by mu until the router accepts the snapshot
+	cfg             *config.Config
+	store           *persistence.Store
+	gw              *gateway.Gateway
+	router          *inference.Router
+	wire            inference.Resolver
+	poller          *inference.QuotaPoller
+	prices          *pricing.Prices
+	clients         *clients
+	logger          *slog.Logger
+	tracer          trace.Tracer
+	counters        *resil.SQLCounterStore
+	services        *compose.Services
+	mcp             *appmcp.Catalog // nil when the MCP gateway is off
+	catalog         *catalog.Catalog
+	grok            grok.Flow // links and refreshes Grok subscriptions
 
 	catalogAt time.Time // when the loaded catalog was synced
 
@@ -111,10 +114,14 @@ func (a *runtime) data(ctx context.Context) (inference.Data, error) {
 	if d.Projects, err = a.store.Projects(ctx); err != nil {
 		return d, err
 	}
-	if d.Providers, err = a.store.Providers(ctx); err != nil {
+	if a.node != nil {
+		a.pendingRevision, d.Routes, d.Providers, err = a.store.PublishedGateway(ctx)
+		if err != nil {
+			return d, err
+		}
+	} else if d.Providers, err = a.store.Providers(ctx); err != nil {
 		return d, err
-	}
-	if d.Routes, err = a.store.Routes(ctx); err != nil {
+	} else if d.Routes, err = a.store.Routes(ctx); err != nil {
 		return d, err
 	}
 	if d.Models, err = a.store.Models(ctx); err != nil {
@@ -133,6 +140,9 @@ func (a *runtime) reload(ctx context.Context) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	defer a.gw.ForgetKeys()
+	if a.node != nil {
+		defer func() { a.node.failed.Store(a.lastError != "") }()
+	}
 	d, err := a.data(ctx)
 	if err != nil {
 		a.lastError = err.Error()
@@ -156,6 +166,10 @@ func (a *runtime) reload(ctx context.Context) error {
 	a.router.Apply(st)
 	a.router.ApplyCooldowns(cools...)
 	a.router.ApplyQuotas(quotas...)
+	if a.node != nil {
+		a.node.revision.Store(a.pendingRevision)
+		a.node.degraded.Store(len(st.Problems) > 0)
+	}
 	a.lastError = ""
 	a.report(ctx, st)
 	return nil
@@ -273,6 +287,9 @@ func (a *runtime) maintain(ctx context.Context) {
 		if _, err := a.store.SweepMCPCalls(ctx, time.Now().Add(-keep)); err != nil {
 			a.logger.ErrorContext(ctx, "cannot delete old MCP calls", slog.Any("error", err))
 		}
+	}
+	if err := a.store.SweepGateways(ctx); err != nil {
+		a.logger.WarnContext(ctx, "cannot sweep offline gateways", slog.Any("error", err))
 	}
 	if _, err := a.store.SweepCooldowns(ctx); err != nil {
 		a.logger.WarnContext(ctx, "cannot sweep cooldowns", slog.Any("error", err))

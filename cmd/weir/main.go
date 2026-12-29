@@ -47,10 +47,10 @@ func run(ctx context.Context, args []string, env cli.Env) error {
 	}
 	var err error
 	switch command {
-	case "serve":
-		return weir.Run(ctx, args, weir.Options{Version: srv.Version(), Lookup: env.Lookup, Log: env.Stderr})
+	case "serve", "gateway", "control":
+		return weir.Run(ctx, args, weir.Options{Mode: command, Version: srv.Version(), Lookup: env.Lookup, Log: env.Stderr})
 	case "check":
-		err = weir.Check(ctx, args, weir.Options{Version: srv.Version(), Lookup: env.Lookup, Log: env.Stderr}, env.Stdout)
+		err = weir.Check(ctx, args, weir.Options{Mode: command, Version: srv.Version(), Lookup: env.Lookup, Log: env.Stderr}, env.Stdout)
 	case "migrate":
 		err = migrate(ctx, args, env)
 	case "keygen":
@@ -65,7 +65,7 @@ func run(ctx context.Context, args []string, env cli.Env) error {
 		if len(args) == 0 || args[0] != "delete" {
 			return srv.UsageError(errors.New("usage: weir user delete APP [ID...] [-yes] [-config weir.toml]"))
 		}
-		return weir.DeleteUsers(ctx, args[1:], weir.Options{Version: srv.Version(), Lookup: env.Lookup, Log: env.Stderr}, env.Stdout)
+		return weir.DeleteUsers(ctx, args[1:], weir.Options{Mode: command, Version: srv.Version(), Lookup: env.Lookup, Log: env.Stderr}, env.Stdout)
 	case "usage":
 		err = cli.Usage(ctx, args, env)
 	case "me":
@@ -89,6 +89,8 @@ func run(ctx context.Context, args []string, env cli.Env) error {
 const help = `usage: weir <command> [flags]
 
   serve      serve the model and admin APIs (the default)
+  control    serve the admin API and manage gateway releases
+  gateway    serve the model APIs from the latest gateway release
   check      validate the configuration and exit
   migrate    apply the database schema
   keygen     print a new key for secrets.key
