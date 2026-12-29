@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-30
+
+Released as `v0.40.0`.
+
+### Added
+
+- Separate control and gateway processes, publish versioned routing snapshots and track gateway state. Keep live draft reloads in standalone mode.
+
 ## [0.39.0] - 2026-12-29
 
 Released as `v0.39.0`.
