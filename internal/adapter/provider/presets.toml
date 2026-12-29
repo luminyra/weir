@@ -56,6 +56,7 @@ endpoints.responses = "https://api.openai.com/v1"
 id = "gemini"
 name = "Google Gemini (AI Studio)"
 endpoints.gemini = "https://generativelanguage.googleapis.com/v1beta"
+web_search.gemini = "gemini"
 
 [[presets]]
 id = "deepseek"
@@ -173,6 +174,13 @@ quota = "grok"
 id = "mistral"
 name = "Mistral AI"
 endpoints.openai = "https://api.mistral.ai/v1"
+web_search.openai = "mistral"
+
+[[presets]]
+id = "perplexity"
+name = "Perplexity (Sonar)"
+endpoints.openai = "https://api.perplexity.ai"
+web_search.openai = "perplexity"
 
 [[presets]]
 id = "groq"
@@ -226,6 +234,7 @@ options = ["region", "project"]
 endpoints.anthropic = "https://{vertex_host}/v1/projects/{project}/locations/{region}/publishers/anthropic"
 endpoints.gemini = "https://{vertex_host}/v1/projects/{project}/locations/{region}/publishers/google"
 web_search.anthropic = "anthropic"
+web_search.gemini = "gemini"
 
 # Amazon Bedrock: the credential is ACCESS_KEY_ID:SECRET_ACCESS_KEY, with
 # :SESSION_TOKEN for temporary credentials, or a Bedrock API key.
