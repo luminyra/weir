@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.38.0, sdk/meter 0.1.1] - 2026-12-29
+
+Released as `v0.38.0`, `sdk/meter/v0.1.1`.
+
+### Dependencies
+
+- [`weir`](https://github.com/luminyra/weir/compare/v0.37.0...v0.38.0) updates its Go module dependencies, including `memo v0.9.4`, `obs/otelcask v0.1.6`, `obs/oteldove v0.4.0`, `seal v0.11.0`.
+- [`sdk/meter`](https://github.com/luminyra/weir/compare/sdk/meter/v0.1.0...sdk/meter/v0.1.1) updates its Go module dependencies, including `codec v0.7.1`, `conc v0.6.0`, `resil v0.8.1`.
+
 ### Removed
 
 - **Breaking: signing in with a password and console sessions.** Members sign in at [ward](https://github.com/luminyra/ward), or use an API key. `POST /weir/v1/auth/login`, `POST /weir/v1/auth/logout`, `PUT /weir/v1/me/password` and `PUT /weir/v1/admin/members/{id}/password` answer 404, the `__Host-weir` cookie and the `X-Weir-Console` header mean nothing, and `GET /weir/v1/me` no longer has `password`. `GET /weir/v1/auth/methods` stays and always says `"password": false`. Before upgrading a weir without ward, make sure that an admin has an admin key: one who only has a password is locked out afterwards, and `weir admin bootstrap` refuses when an admin exists. `weir admin keys create member=NAME name=admin admin=true` makes one.
