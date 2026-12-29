@@ -42,8 +42,8 @@ type Config struct {
 	// Listen is the address of the model APIs and the admin API.
 	Listen string `toml:"listen" env:"LISTEN" default:":8080" reload:"restart" usage:"address of the model and admin APIs"`
 	// TrustedProxies are the reverse proxies in front of weir, whose
-	// X-Forwarded-For names the client: the console's login limits and
-	// the usage log's client_ip see that client instead of the proxy.
+	// X-Forwarded-For names the client: the usage log's client_ip
+	// and the access log see that client instead of the proxy.
 	TrustedProxies []netip.Prefix `toml:"trusted_proxies" env:"TRUSTED_PROXIES" reload:"restart" usage:"CIDR prefixes of reverse proxies whose X-Forwarded-For names the client"`
 	// Internal is the address of the probes and the metrics.
 	Internal  Internal         `toml:"internal" env:"INTERNAL" reload:"restart"`

@@ -102,11 +102,11 @@ Commands that call the API read `WEIR_SERVER` (default `http://localhost:8080`) 
 
 [Deck](https://github.com/luminyra/deck) serves the gateway pages at `#/weir` in English and Chinese. Set `WEIR_SERVER` in Deck to weir's service root and enable [Ward](#members-and-ward) on weir. For a shared operator app, include its ID in both `ward.apps` and `ward.admin_only_apps` so that only administrators get access. For a dedicated member app, set `WEIR_APP` on Deck to its ID.
 
-Deck uses Ward access tokens. Clients of weir's own password login API need same-origin HTTPS. Each client address may try 20 logins a minute, and 6 for one name; an IPv6 client counts by its /64. There is no limit across clients, so failed logins from elsewhere never lock an admin out; at most two password checks run at once. Behind a reverse proxy, list it in `trusted_proxies` so that the limits count the client rather than the proxy. Changing one's own password allows 6 tries of the current one a minute. A secure HttpOnly cookie holds a random session identifier. Sessions last up to 12 hours, or 30 days with Remember enabled. Signing out revokes the current session. Resetting the password or editing the member invalidates previous sessions. Keep using scoped keys for model API calls.
+Deck uses Ward access tokens. weir has no sign-in with a password and no sessions of its own: without ward, use an admin key with the CLI and the admin API. Keep using scoped keys for model API calls.
 
 Administrators see an overview of the last 7, 30 or 90 days with requests, cost, failures and median duration, what needs doing, a flow of requests from applications through routes to the providers that served them, and the busiest routes; usage by any dimension charted by day, with trends of failures, cost, latency and the cache and the recent requests; providers and their credential pools, quotas, traffic and test requests, routes with their live status and traffic, capacity and routing events, the built-in models and your prices, members, keys, applications, projects, budgets, content policies, MCP servers with their grants and calls, alert endpoints and the audit log. Members of an app open to non-administrators can see their own keys, budgets and usage at `#/weir/me` and make keys for themselves.
 
-Deck calls the [admin API](#admin-api) with the Ward token in the `Authorization` header. For direct cross-origin calls, add Deck's origin to `admin.cors_origins`. See [Deck deployment](https://github.com/luminyra/deck#deploy) for the same-origin proxy. Local passwords and API keys continue to work with clients of the corresponding weir APIs.
+Deck calls the [admin API](#admin-api) with the Ward token in the `Authorization` header. For direct cross-origin calls, add Deck's origin to `admin.cors_origins`. See [Deck deployment](https://github.com/luminyra/deck#deploy) for the same-origin proxy. API keys work with other clients of the admin API.
 
 ## Configuration
 
@@ -115,7 +115,7 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `listen` | `:8080` | the model APIs and the admin API |
-| `trusted_proxies` | none | CIDR prefixes of the reverse proxies in front of weir, such as `["10.0.0.0/8"]`; a request from one is attributed to the rightmost `X-Forwarded-For` address outside them, for the console's login limits, the usage log's `client_ip` and the access log |
+| `trusted_proxies` | none | CIDR prefixes of the reverse proxies in front of weir, such as `["10.0.0.0/8"]`; a request from one is attributed to the rightmost `X-Forwarded-For` address outside them, for the usage log's `client_ip` and the access log |
 | `admin.cors_origins` | none | origins of web pages, such as the [web console](#web-console)'s, that may call the admin API |
 | `internal.address` | `127.0.0.1:9902` | `/livez`, `/readyz` and `/metrics`; `internal.disabled` turns it off |
 | `database.url` | required | PostgreSQL connection URL; `database.password` adds the password to it; pool sizes as in cask |
@@ -1062,7 +1062,7 @@ curl "${admin[@]}" "$ward/v1/apps/${app}:setRedirectURIs" \
 curl "${admin[@]}" "$ward/v1/apps/${app}:setAllowedOrigins" -d '{"allowedOrigins":["https://console.example.com"]}'
 ```
 
-A member who belongs to ward organizations picks the one that a new key is for. The role of a ward user is changed in ward; weir refuses to change it. Passwords of local members and keys keep working beside ward.
+A member who belongs to ward organizations picks the one that a new key is for. The role of a ward user is changed in ward; weir refuses to change it. Keys keep working beside ward.
 
 Members and keys that existed before ward was configured keep working, and admins manage them as before.
 
@@ -1220,10 +1220,10 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 
 | Path | Methods |
 | --- | --- |
-| `/auth/methods` | GET, without a credential: how members sign in besides keys, `password` and `ward` (`issuer` and `client_id`, or null) |
+| `/auth/methods` | GET, without a credential: how members sign in besides keys, `ward` (`issuer` and `client_id`, or null); `password` is always false |
 | `/weir/v1/me`, `/me/keys`, `/me/usage`, `/me/budgets` | GET: the caller's member, keys, usage and budgets; `/me/usage` takes `by`, `from`, `to` and `session` like `/admin/usage`; with a ward token, `/me` shows the ward identity, and keys and usage span every application |
 | `/me/end-users/usage` | GET `?by=end_user\|day\|model&split=&from=&to=&end_user=&resource=&limit=&after=`: what the end users of the caller's application used, for the application's own keys (see [End users](#end-users)) |
-| `/me/keys` POST | with a ward token or a console session: `{"name", "application", "project", "allowed", "rpm", "tpm", "expires_at"}` makes a key for the caller, never an admin key, and returns it once |
+| `/me/keys` POST | with a ward token: `{"name", "application", "project", "allowed", "rpm", "tpm", "expires_at"}` makes a key for the caller, never an admin key, and returns it once |
 | `/me/key-options` | GET: what a key the caller makes may have: `models`, the routes the default application grants, and `default_rpm` and `default_tpm`, zero for none |
 | `/me/keys/{id}` DELETE | revokes a key of the caller's and returns it |
 | `/admin/apps`, `/admin/members`, `/admin/projects`, `/admin/keys`, `/admin/providers`, `/admin/routes` | GET, POST; `/{id}` GET, PATCH, DELETE; `{id}` is an ID or a name |

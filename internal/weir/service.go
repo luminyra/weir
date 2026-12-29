@@ -278,7 +278,7 @@ func setUp(ctx context.Context, cfg *config.Config, db *cask.DB, a *runtime) err
 // spans.
 func publicHandler(c *ioc.Container, a *runtime) (http.Handler, error) {
 	cfg, logger := c.Need[*config.Config](), c.Need[*slog.Logger]()
-	opts := admin.Options{Console: a.store, Services: a.services.Admin(), Auth: a.gw}
+	opts := admin.Options{Services: a.services.Admin(), Auth: a.gw}
 	if g := cfg.Gateway; g.ClaudeClientID != "" {
 		opts.Claude = claude.New(g.ClaudeClientID, g.ClaudeClientSecret)
 	}

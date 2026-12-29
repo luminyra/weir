@@ -82,26 +82,18 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request, _ *inference.Princi
 
 // --- self service ---
 
-// me says who the request comes from, and whether they have a console
-// password of their own.
+// me says who the request comes from.
 func (a *API) me(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {
 	// A key's principal is cached and carries no picture: read the member
 	// afresh, so that their own edits show at once.
 	member := p.Member
-	if !p.Console {
-		if m, err := a.svc.Members.Member(r.Context(), member.ID.String()); err == nil {
-			member = m
-		}
+	if m, err := a.svc.Members.Member(r.Context(), member.ID.String()); err == nil {
+		member = m
 	}
 	body := map[string]any{"member": member}
-	if a.console.ConsoleStore != nil {
-		body["password"] = p.Console || a.console.hasPassword(r.Context(), member)
-	}
-	switch {
-	case p.Console:
-	case p.Ward != nil:
+	if p.Ward != nil {
 		body["ward"] = p.Ward
-	default:
+	} else {
 		body["key"], body["application"] = p.Key, map[string]any{"id": p.Application.ID, "name": p.Application.Name}
 	}
 	return reply(w, http.StatusOK, body)

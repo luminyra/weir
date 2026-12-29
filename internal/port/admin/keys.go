@@ -116,7 +116,7 @@ func (a *API) myKeys(w http.ResponseWriter, r *http.Request, p *inference.Princi
 		return err
 	}
 	list, err := a.svc.Keys.Own(r.Context(), p.Member.ID, p.Key.ApplicationID, q)
-	if p.Ward != nil || p.Console {
+	if p.Ward != nil {
 		list, err = a.svc.Keys.Mine(r.Context(), p.Member.ID, q)
 	}
 	if err != nil {
@@ -150,21 +150,17 @@ func (a *API) myKeyOptions(w http.ResponseWriter, r *http.Request, _ *inference.
 	return reply(w, http.StatusOK, map[string]any{"models": models, "default_rpm": a.svc.Keys.DefaultRPM, "default_tpm": a.svc.Keys.DefaultTPM})
 }
 
-// createMyKey makes a key for the member signed in to the console.
+// createMyKey makes a key for the member signed in at ward.
 func (a *API) createMyKey(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {
-	if p.Ward == nil && !p.Console {
-		return errs.New("not signed in to the console", trans.Status(trans.PermissionDenied), errs.Public.Attr("sign in with a password or Ward to make keys for yourself"))
+	if p.Ward == nil {
+		return errs.New("not signed in at ward", trans.Status(trans.PermissionDenied), errs.Public.Attr("sign in with ward to make keys for yourself"))
 	}
 	var req ownKeyRequest
 	if err := decode(r, &req); err != nil {
 		return err
 	}
 	in := apps.Issue{Application: req.Application, Project: req.Project, Name: req.Name, Allowed: req.Allowed, RPM: req.RPM, TPM: req.TPM, ExpiresAt: req.ExpiresAt}
-	org := ""
-	if p.Ward != nil {
-		org = p.Ward.OrganizationID
-	}
-	raw, k, err := a.svc.Keys.IssueOwn(r.Context(), actorOf(p), p.Member, org, in)
+	raw, k, err := a.svc.Keys.IssueOwn(r.Context(), actorOf(p), p.Member, p.Ward.OrganizationID, in)
 	if err != nil {
 		return fail(err)
 	}

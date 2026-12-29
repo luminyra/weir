@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking: signing in with a password and console sessions.** Members sign in at [ward](https://github.com/luminyra/ward), or use an API key. `POST /weir/v1/auth/login`, `POST /weir/v1/auth/logout`, `PUT /weir/v1/me/password` and `PUT /weir/v1/admin/members/{id}/password` answer 404, the `__Host-weir` cookie and the `X-Weir-Console` header mean nothing, and `GET /weir/v1/me` no longer has `password`. `GET /weir/v1/auth/methods` stays and always says `"password": false`. Before upgrading a weir without ward, make sure that an admin has an admin key: one who only has a password is locked out afterwards, and `weir admin bootstrap` refuses when an admin exists. `weir admin keys create member=NAME name=admin admin=true` makes one.
+
+  The configuration does not change, `ward.console_app` included. Neither does the database: the tables `console_passwords` and `console_sessions` stay, unused, so that v0.37.0 runs on it again after going back. A later release drops them.
+
 ## [0.37.0] - 2026-12-29
 
 Released as `v0.37.0`.

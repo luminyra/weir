@@ -23,8 +23,7 @@ type Repository interface {
 	// which must come from it.
 	LockMember(ctx context.Context, id uuid.UUID) (access.Member, error)
 	UpdateMember(ctx context.Context, m *access.Member) error
-	// UpdateProfile writes a member's name, email and picture without
-	// ending their console sessions.
+	// UpdateProfile writes a member's name, email and picture.
 	UpdateProfile(ctx context.Context, m *access.Member) error
 	DeleteMember(ctx context.Context, id uuid.UUID) error
 	// WardDeletion returns when ward deleted a user, and domain.ErrNotFound for

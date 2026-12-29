@@ -5,6 +5,7 @@ package weir
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -219,7 +220,7 @@ func TestServe(t *testing.T) {
 		return status == 200
 	})
 
-	testConsoleLogin(t, public, adminKey, root)
+	testNoPasswords(t, st, public, adminKey, root)
 	testMCP(t, public, internal, adminKey, log)
 
 	// The console, deployed elsewhere, may call the admin API from its
@@ -603,76 +604,57 @@ func testMCP(t *testing.T, base, internal, key string, log *syncBuffer) {
 	}
 }
 
-func testConsoleLogin(t *testing.T, base, key string, root access.Member) {
+// testNoPasswords checks that a key or ward is the only way in: weir has no
+// password sign-in, and a session of an earlier weir's, whose tables remain,
+// opens nothing.
+func testNoPasswords(t *testing.T, st *persistence.Store, base, key string, root access.Member) {
 	t.Helper()
-	password := `{"password":"a test password"}`
-	set := func() {
-		if code, body := call(t, key, "PUT", base+"/weir/v1/admin/members/"+root.ID.String()+"/password", password); code != 204 {
-			t.Fatalf("set password: %d %s", code, body)
+	const me = "/weir/v1/me"
+	if code, body := call(t, "", "GET", base+"/weir/v1/auth/methods", ""); code != 200 || !strings.Contains(body, `"password":false`) || !strings.Contains(body, `"ward":null`) {
+		t.Fatalf("sign-in methods: %d %s", code, body)
+	}
+	for _, gone := range []string{"POST /weir/v1/auth/login", "POST /weir/v1/auth/logout", "PUT /weir/v1/me/password", "PUT /weir/v1/admin/members/" + root.ID.String() + "/password"} {
+		method, path, _ := strings.Cut(gone, " ")
+		if code, body := call(t, key, method, base+path, `{"name":"root","password":"a test password"}`); code != 404 {
+			t.Errorf("%s: %d %s", gone, code, body)
 		}
 	}
-	do := func(method, path, body string, cookie *http.Cookie, want int) *http.Cookie {
-		t.Helper()
-		req, _ := http.NewRequest(method, base+path, strings.NewReader(body))
-		req.Header.Set("X-Weir-Console", "1")
-		req.Header.Set("Content-Type", "application/json")
-		if cookie != nil {
-			req.AddCookie(cookie)
+
+	token := "a session of an earlier weir"
+	digest := sha256.Sum256([]byte(token))
+	for _, stmt := range []string{
+		"INSERT INTO console_passwords(member_id, salt, digest) VALUES (@id, 'salt', 'digest')",
+		"INSERT INTO console_sessions(digest, member_id, member_version, expires_at) SELECT @digest, id, updated_at, now() + interval '1 hour' FROM members WHERE id = @id",
+	} {
+		if _, err := st.DB().Exec(t.Context(), stmt, cask.Args{"id": root.ID, "digest": digest[:]}); err != nil {
+			t.Fatal(err)
 		}
+	}
+	for _, path := range []string{me, "/weir/v1/admin/members", "/v1/models"} {
+		req, _ := http.NewRequest("GET", base+path, nil)
+		req.Header.Set("X-Weir-Console", "1")
+		req.AddCookie(&http.Cookie{Name: "__Host-weir", Value: token})
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer res.Body.Close()
-		if res.StatusCode != want {
-			data, _ := io.ReadAll(res.Body)
-			t.Fatalf("console %s: %d %s", path, res.StatusCode, data)
+		res.Body.Close()
+		if res.StatusCode != 401 {
+			t.Errorf("%s with a session's cookie: %d", path, res.StatusCode)
 		}
-		if len(res.Cookies()) > 0 {
-			return res.Cookies()[0]
-		}
-		return nil
 	}
-	set()
-	const login = "/weir/v1/auth/login"
-	const me = "/weir/v1/me"
-	const credentials = `{"name":"Root","password":"a test password","remember":true}`
-	do("POST", login, `{"name":"root","password":"wrong"}`, nil, 401)
-	cookie := do("POST", login, credentials, nil, 204)
-	if cookie == nil || !cookie.Secure || !cookie.HttpOnly || cookie.MaxAge <= 0 || cookie.SameSite != http.SameSiteStrictMode {
-		t.Fatal("session cookie flags")
-	}
-	do("GET", me, "", cookie, 200)
-	do("GET", "/weir/v1/admin/members", "", cookie, 200)
-	do("GET", "/v1/models", "", cookie, 401)
-	do("POST", "/weir/v1/auth/logout", "{}", cookie, 204)
-	do("GET", me, "", cookie, 401)
-	cookie = do("POST", login, credentials, nil, 204)
-	set()
-	do("GET", me, "", cookie, 401)
 
-	// Members change their own profile and password. A profile change
-	// keeps the session; a password change ends the others and starts
-	// the asking one again.
-	cookie = do("POST", login, credentials, nil, 204)
-	other := do("POST", login, credentials, nil, 204)
-	do("PATCH", me, `{"email":"root@example.com","avatar":"data:image/png;base64,iVBORw0KGgo="}`, cookie, 200)
-	do("PATCH", me, `{"avatar":"javascript:alert(1)"}`, cookie, 400)
-	do("PATCH", me, `{"role":"member"}`, cookie, 400)
-	do("GET", me, "", cookie, 200)
-	const change = "/weir/v1/me/password"
-	do("PUT", change, `{"current":"wrong password","password":"another test password"}`, cookie, 400)
-	do("PUT", change, `{"current":"a test password","password":"short"}`, cookie, 400)
-	renewed := do("PUT", change, `{"current":"a test password","password":"another test password"}`, cookie, 204)
-	if renewed == nil {
-		t.Fatal("password change set no cookie")
+	// Members change their own profile, but not their role.
+	for body, want := range map[string]int{
+		`{"email":"root@example.com","avatar":"data:image/png;base64,iVBORw0KGgo="}`: 200,
+		`{"avatar":"javascript:alert(1)"}`:                                           400,
+		`{"role":"member"}`:                                                          400,
+	} {
+		if code, got := call(t, key, "PATCH", base+me, body); code != want {
+			t.Errorf("profile %s: %d %s", body, code, got)
+		}
 	}
-	do("GET", me, "", renewed, 200)
-	do("GET", me, "", cookie, 401)
-	do("GET", me, "", other, 401)
-	// The old password is no longer the current one.
-	do("PUT", change, `{"current":"a test password","password":"a third test password"}`, renewed, 400)
-	if code, body := call(t, key, "GET", base+me, ""); code != 200 || !strings.Contains(body, `"password":true`) || !strings.Contains(body, `"avatar":"data:image/png`) {
+	if code, body := call(t, key, "GET", base+me, ""); code != 200 || strings.Contains(body, `"password"`) || !strings.Contains(body, `"avatar":"data:image/png`) {
 		t.Fatalf("me: %d %s", code, body)
 	}
 }

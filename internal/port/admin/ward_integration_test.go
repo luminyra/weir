@@ -88,7 +88,7 @@ func TestWardMembers(t *testing.T) {
 	t.Cleanup(srv.Close)
 	h := &harness{t: t, st: st, gw: gw, srv: srv}
 
-	if r := h.must(200, h.call("", "GET", "/weir/v1/auth/methods", "")); !strings.Contains(r.body, `"client_id":"tools"`) || !strings.Contains(r.body, issuer) {
+	if r := h.must(200, h.call("", "GET", "/weir/v1/auth/methods", "")); !strings.Contains(r.body, `"password":false`) || !strings.Contains(r.body, `"client_id":"tools"`) || !strings.Contains(r.body, issuer) {
 		t.Fatalf("sign-in methods: %s", r.body)
 	}
 	me := h.must(200, h.call("ann.t.k", "GET", "/weir/v1/me", ""))

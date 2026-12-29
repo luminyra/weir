@@ -329,9 +329,7 @@ func (s *Store) UpdateMember(ctx context.Context, m *access.Member) error {
 }
 
 // UpdateProfile writes what a member may change of their own: name,
-// email and picture. It leaves updated_at alone, which console sessions
-// are bound to, so that editing one's profile does not sign one out;
-// changes of role or state go through UpdateMember, which ends them.
+// email and picture. Changes of role or state go through UpdateMember.
 func (s *Store) UpdateProfile(ctx context.Context, m *access.Member) error {
 	if err := m.Validate(); err != nil {
 		return err

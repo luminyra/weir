@@ -20,8 +20,7 @@ type Principal struct {
 	Application app.Application
 	// Ward is who signed in with a ward access token instead of a key;
 	// Key is then a stand-in with the member's admin right alone.
-	Ward    *access.Identity
-	Console bool
+	Ward *access.Identity
 	// ReadsUsage lets a ward identity read the usage of the application
 	// linked to its app. One that may do nothing else has no Member.
 	ReadsUsage bool

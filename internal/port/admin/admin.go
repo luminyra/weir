@@ -40,7 +40,6 @@ const Prefix = "/weir/v1/"
 
 // API serves the management API.
 type API struct {
-	console console
 	claude  ClaudeFlow
 	chatGPT ChatGPTFlow
 	grok    GrokFlow
@@ -85,7 +84,6 @@ type Services struct {
 
 // Options configure an [API].
 type Options struct {
-	Console ConsoleStore
 	Services
 	Auth Authenticator
 	// Tokens, when set, takes ward access tokens besides keys.
@@ -129,10 +127,6 @@ func New(o Options) *API {
 	admin := func(pattern string, h handler) { m.Handle(pattern, a.wrap(h, asAdmin)) }
 	self := func(pattern string, h handler) { m.Handle(pattern, a.wrap(h, asMember)) }
 
-	if o.Console != nil {
-		a.console.ConsoleStore = o.Console
-		a.console.routes(m, admin, self)
-	}
 	m.Handle("GET /weir/v1/auth/methods", trans.HandlerFunc(a.signInMethods))
 	self("GET /weir/v1/me", a.me)
 	self("PATCH /weir/v1/me", a.updateMe)
@@ -260,10 +254,11 @@ func New(o Options) *API {
 }
 
 // signInMethods tells the console, before anyone has signed in, how weir
-// signs members in besides keys.
+// signs members in besides keys. weir has no passwords; the standalone
+// console offers a password form unless password is false.
 func (a *API) signInMethods(w http.ResponseWriter, _ *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
-	return reply(w, http.StatusOK, map[string]any{"password": a.console.ConsoleStore != nil, "ward": a.ward})
+	return reply(w, http.StatusOK, map[string]any{"password": false, "ward": a.ward})
 }
 
 // ServeHTTP serves the API.
@@ -319,9 +314,6 @@ func (a *API) wrap(h handler, lacks func(*inference.Principal) string) http.Hand
 // authenticate checks the request's key, or its ward access token when
 // ward signs members in: a bearer token that is a JWT.
 func (a *API) authenticate(r *http.Request) (*inference.Principal, error) {
-	if a.console.ConsoleStore != nil && r.Header.Get("X-Weir-Console") == "1" && r.Header.Get("Authorization") == "" {
-		return a.console.principal(r)
-	}
 	if a.tokens != nil {
 		if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && strings.Count(token, ".") == 2 {
 			return a.tokens.Authenticate(r.Context(), strings.TrimSpace(token))
