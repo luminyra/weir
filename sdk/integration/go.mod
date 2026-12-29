@@ -6,7 +6,7 @@ replace github.com/luminyra/weir/sdk => ../
 
 require (
 	github.com/anthropics/anthropic-sdk-go v1.84.0
-	github.com/luminyra/weir/sdk v0.0.0
+	github.com/luminyra/weir/sdk v0.1.0
 	github.com/openai/openai-go/v3 v3.111.0
 )
 
