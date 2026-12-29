@@ -22,6 +22,7 @@ import (
 	"github.com/luminyra/weir/internal/application/alerting"
 	"github.com/luminyra/weir/internal/application/apps"
 	"github.com/luminyra/weir/internal/application/budgets"
+	"github.com/luminyra/weir/internal/application/gateways"
 	"github.com/luminyra/weir/internal/application/identity"
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/application/mcp"
@@ -40,6 +41,7 @@ const Prefix = "/weir/v1/"
 
 // API serves the management API.
 type API struct {
+	mode    string
 	claude  ClaudeFlow
 	chatGPT ChatGPTFlow
 	grok    GrokFlow
@@ -69,6 +71,7 @@ type Tokens interface {
 
 // Services are the application services the API calls.
 type Services struct {
+	Gateways    *gateways.Service
 	AppCommands *apps.Commands
 	AppQueries  apps.Queries
 	Keys        *apps.Keys
@@ -84,6 +87,7 @@ type Services struct {
 
 // Options configure an [API].
 type Options struct {
+	Mode string
 	Services
 	Auth Authenticator
 	// Tokens, when set, takes ward access tokens besides keys.
@@ -121,7 +125,7 @@ type ChatGPTFlow interface {
 
 // New returns the API.
 func New(o Options) *API {
-	a := &API{svc: o.Services, auth: o.Auth, tokens: o.Tokens, now: time.Now, claude: o.Claude, chatGPT: o.ChatGPT, grok: o.Grok, ward: o.Ward}
+	a := &API{mode: o.Mode, svc: o.Services, auth: o.Auth, tokens: o.Tokens, now: time.Now, claude: o.Claude, chatGPT: o.ChatGPT, grok: o.Grok, ward: o.Ward}
 	m := http.NewServeMux()
 	a.mux = m
 	admin := func(pattern string, h handler) { m.Handle(pattern, a.wrap(h, asAdmin)) }
@@ -148,6 +152,10 @@ func New(o Options) *API {
 		admin(method+" /weir/v1/admin/apps/{id}", a.applications)
 	}
 	admin("GET /weir/v1/admin/status", a.status)
+	admin("GET /weir/v1/admin/gateways", a.gatewayStatus)
+	admin("POST /weir/v1/admin/gateways/publish", a.publishGateway)
+	admin("POST /weir/v1/admin/gateways/rollback", a.rollbackGateway)
+	admin("POST /weir/v1/admin/gateways/drain", a.drainGateway)
 	admin("GET /weir/v1/admin/keys", a.listKeys)
 	admin("POST /weir/v1/admin/keys", a.createKey)
 	admin("GET /weir/v1/admin/keys/{id}", a.getKey)

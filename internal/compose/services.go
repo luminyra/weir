@@ -22,6 +22,7 @@ import (
 	"github.com/luminyra/weir/internal/application/apps"
 	"github.com/luminyra/weir/internal/application/budgets"
 	"github.com/luminyra/weir/internal/application/changes"
+	"github.com/luminyra/weir/internal/application/gateways"
 	"github.com/luminyra/weir/internal/application/mcp"
 	"github.com/luminyra/weir/internal/application/members"
 	"github.com/luminyra/weir/internal/application/providers"
@@ -89,6 +90,7 @@ type AlertSettings struct {
 
 // Services are weir's application services.
 type Services struct {
+	Gateways    *gateways.Service
 	Changes     *changes.Service
 	Members     *members.Service
 	AppCommands *apps.Commands
@@ -111,6 +113,7 @@ func NewServices(d Deps) *Services {
 	sender := &alerting.Sender{Notifier: d.Notifier, Logger: d.Logger}
 	s := &Services{Changes: &changes.Service{Store: st, Reload: d.Reload, Logger: d.Logger}}
 	layers := commandLayers(d)
+	s.Gateways = gateways.New(st, s.Changes, layers)
 	s.Members = &members.Service{Repo: st, Changes: s.Changes, Prefix: gateway.KeyPrefix, Ward: d.Ward, Wards: d.WardUsers, Layers: layers}
 	s.AppCommands = &apps.Commands{Repository: st, Wards: d.Wards, Changes: s.Changes, Layers: layers}
 	s.AppQueries = apps.Queries{Reader: st}
@@ -165,6 +168,6 @@ func (s *Services) Bind(gw *gateway.Gateway, quota providers.QuotaReader) *Servi
 
 // Admin returns the services the admin API calls.
 func (s *Services) Admin() admin.Services {
-	return admin.Services{AppCommands: s.AppCommands, AppQueries: s.AppQueries, Keys: s.Keys, Members: s.Members,
+	return admin.Services{Gateways: s.Gateways, AppCommands: s.AppCommands, AppQueries: s.AppQueries, Keys: s.Keys, Members: s.Members,
 		Providers: s.Providers, Routes: s.Routes, Budgets: s.Budgets, Alerts: s.Alerts, Safety: s.Safety, MCP: s.MCP, Reports: s.Reports}
 }
