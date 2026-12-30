@@ -253,9 +253,9 @@ func link(ctx context.Context, c *client, env Env, format, path string, payload 
 		Interval  int    `json:"interval"`
 	}
 	if err := json.Unmarshal(out, &d); err != nil || d.URL == "" {
-		return fmt.Errorf("unexpected response: %s", out)
+		return fmt.Errorf("unexpected response: %s", plain(string(out)))
 	}
-	_, _ = fmt.Fprintf(env.Stderr, "Open %s and approve (code %s); waiting up to %ds.\n", d.URL, d.Code, d.ExpiresIn)
+	_, _ = fmt.Fprintf(env.Stderr, "Open %s and approve (code %s); waiting up to %ds.\n", plain(d.URL), plain(d.Code), d.ExpiresIn)
 	deadline := time.Now().Add(time.Duration(d.ExpiresIn) * time.Second)
 	wait := time.Duration(max(d.Interval, 2)) * time.Second
 	if payload == nil {

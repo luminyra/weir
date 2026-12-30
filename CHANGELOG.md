@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The estimate for an interrupted answer counts the input of custom tools and the choices beyond the first.
 - Usage of other models or tools that a provider reports beside the answer's marks the request `unpriced`.
 - Reading a request takes time in proportion to its size, and its web search is looked at only after the key's rate limits.
+- The CLI's tables and messages show control characters escaped, as `\x1b`, and never send them to the terminal. `-o json` is as before.
 
 ## [sdk/kotlin 0.2.0] - 2026-12-31
 

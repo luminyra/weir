@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -119,4 +120,44 @@ func TestCells(t *testing.T) {
 	if err := printOutput(Env{Stdout: &b}, formatTable, []byte(`{"a":[1],"b":[2]}`)); err != nil || !strings.Contains(b.String(), "a  [1]") {
 		t.Errorf("two lists %q", b.String())
 	}
+}
+
+// What a caller of weir chose, such as the model of a request, does not reach the
+// terminal as more than text.
+func TestTablesShowControlCharacters(t *testing.T) {
+	a := newAPI(t)
+	const evil = `gpt\u001b]52;c;aGk=\u0007\u009b2K\n2026\tforged\u202e\u007f`
+	const shown = `gpt\x1b]52;c;aGk=\a\u009b2K\n2026\tforged\u202e\x7f`
+	a.reply = func(r *http.Request) (int, string) {
+		if strings.HasSuffix(r.URL.Path, "/usage/recent") {
+			return 200, `{"requests":[{"route":"` + evil + `","provider":"模型 é"}],"next":"` + evil + `"}`
+		}
+		return 200, `{"rows":[{"group":"` + evil + `"},{"group":"g","name":"` + evil + `"}],"total_cost":"0","next":"` + evil + `"}`
+	}
+	env, out, errOut := testEnv(t, map[string]string{"WEIR_SERVER": a.srv.URL, "WEIR_KEY": "k"})
+	env.IsTerminal = true
+	check := func(what string, err error, times int) {
+		t.Helper()
+		s := out.String() + errOut.String()
+		if err != nil {
+			s += err.Error()
+		}
+		if strings.ContainsFunc(s, func(r rune) bool { return r != '\n' && !strconv.IsPrint(r) }) || strings.Count(s, shown) != times {
+			t.Errorf("%s:\n%q", what, s)
+		}
+		out.Reset()
+		errOut.Reset()
+	}
+	check("requests", Admin(t.Context(), []string{"usage", "recent"}, env), 2)
+	check("usage", Usage(t.Context(), nil, env), 3)
+	check("tools", printTools(env, []byte(`{"tools":[{"name":"`+evil+`"}],"skipped":[{"name":"`+evil+`","reason":"`+evil+`"}],"error":"`+evil+`"}`)), 4)
+	check("an object", printOutput(env, formatTable, []byte(`{"`+evil+`":"`+evil+`"}`)), 2)
+	check("a name", printOutput(env, formatTable, []byte(`{"requests":[{"provider":"模型 é"}]}`)), 0)
+	if err := printOutput(env, formatTable, []byte(`{"requests":[{"provider":"模型 é"}]}`)); err != nil || !strings.Contains(out.String(), "模型 é") {
+		t.Errorf("text is shown as it is: %s, %v", out, err)
+	}
+	out.Reset()
+	// JSON escapes what it carries, but not the controls after 0x7e.
+	check("nested", printOutput(env, formatTable, []byte("{\"things\":[{\"a\":{\"k\":\"\u009b2J\"}}]}")), 0)
+	check("a refusal", &APIError{Status: 400, Message: "no \x1b[2J"}, 0)
 }

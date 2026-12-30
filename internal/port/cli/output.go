@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 )
@@ -88,7 +89,7 @@ func printOutput(env Env, format string, data []byte) error {
 	}
 	var next string
 	if v, ok := obj["next"]; ok && json.Unmarshal(v, &next) == nil && next != "" {
-		_, _ = fmt.Fprintf(env.Stderr, "More: -after %s, or -all\n", next)
+		_, _ = fmt.Fprintf(env.Stderr, "More: -after %s, or -all\n", plain(next))
 	}
 	return nil
 }
@@ -112,10 +113,10 @@ func printTools(env Env, data []byte) error {
 		return err
 	}
 	for _, s := range out.Skipped {
-		_, _ = fmt.Fprintf(env.Stderr, "Left out: %s: %s\n", s.Name, s.Reason)
+		_, _ = fmt.Fprintf(env.Stderr, "Left out: %s: %s\n", plain(s.Name), plain(s.Reason))
 	}
 	if out.Error != "" {
-		_, _ = fmt.Fprintf(env.Stderr, "The last read failed: %s\n", out.Error)
+		_, _ = fmt.Fprintf(env.Stderr, "The last read failed: %s\n", plain(out.Error))
 	} else if out.ReadAt == "" {
 		_, _ = fmt.Fprintln(env.Stderr, "Not read yet: weir admin mcp-servers refresh <id>")
 	}
@@ -156,7 +157,7 @@ func printRows(w io.Writer, name string, items []map[string]jsontext.Value) erro
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	head := make([]string, len(cols))
 	for i, c := range cols {
-		head[i] = strings.ToUpper(strings.ReplaceAll(c, "_", " "))
+		head[i] = plain(strings.ToUpper(strings.ReplaceAll(c, "_", " ")))
 	}
 	fmt.Fprintln(tw, strings.Join(head, "\t"))
 	for _, it := range items {
@@ -196,15 +197,36 @@ func printObject(w io.Writer, data []byte) error {
 	slices.Sort(keys)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	for _, k := range keys {
-		fmt.Fprintf(tw, "%s\t%s\n", k, cell(obj[k]))
+		fmt.Fprintf(tw, "%s\t%s\n", plain(k), cell(obj[k]))
 	}
 	return tw.Flush()
 }
 
-// cell renders a value for a table: strings bare, null and absent as "-",
-// a route's targets as provider/model or route:name, other lists and objects as compact
-// JSON.
-func cell(v jsontext.Value) string {
+// plain makes text that weir answered with, some of which its callers choose,
+// safe to show: a control character, such as one that starts a terminal's escape
+// sequence, a line break or a tab, and any other that does not print is written
+// as Go escapes it.
+func plain(s string) string {
+	if !strings.ContainsFunc(s, func(r rune) bool { return !strconv.IsPrint(r) }) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if strconv.IsPrint(r) {
+			b.WriteRune(r)
+			continue
+		}
+		b.WriteString(strings.Trim(strconv.QuoteRune(r), "'"))
+	}
+	return b.String()
+}
+
+// cell renders a value for a table, with nothing in it that does not print.
+func cell(v jsontext.Value) string { return plain(text(v)) }
+
+// text renders a value: strings bare, null and absent as "-", a route's targets
+// as provider/model or route:name, other lists and objects as compact JSON.
+func text(v jsontext.Value) string {
 	if len(v) == 0 {
 		return "-"
 	}

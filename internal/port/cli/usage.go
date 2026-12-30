@@ -117,7 +117,7 @@ func Usage(ctx context.Context, args []string, env Env) error {
 		if g == "" {
 			g = "-"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t", g, r.Requests, r.Errors, r.InputTokens, r.CacheRead, r.CacheWrite, r.OutputTokens)
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t", plain(g), r.Requests, r.Errors, r.InputTokens, r.CacheRead, r.CacheWrite, r.OutputTokens)
 		if speech {
 			_, _ = fmt.Fprintf(tw, "%d\t%d\t%d\t", r.AudioTokens, r.AudioSeconds, r.Characters)
 		}
@@ -131,7 +131,7 @@ func Usage(ctx context.Context, args []string, env Env) error {
 		return err
 	}
 	if rep.Next != "" {
-		_, _ = fmt.Fprintf(env.Stderr, "More: -after %s\n", rep.Next)
+		_, _ = fmt.Fprintf(env.Stderr, "More: -after %s\n", plain(rep.Next))
 	}
 	return nil
 }

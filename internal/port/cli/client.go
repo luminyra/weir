@@ -94,7 +94,7 @@ type APIError struct {
 	Message string
 }
 
-func (e *APIError) Error() string { return fmt.Sprintf("%d: %s", e.Status, e.Message) }
+func (e *APIError) Error() string { return fmt.Sprintf("%d: %s", e.Status, plain(e.Message)) }
 
 // do sends a request and returns the response body.
 func (c *client) do(ctx context.Context, method, path string, body []byte) ([]byte, error) {
