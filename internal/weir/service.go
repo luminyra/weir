@@ -114,7 +114,7 @@ func registerService(c *ioc.Container) {
 			TracerProvider: ins.TracerProvider(), Logger: logger, Version: c.Need[Options]().Version,
 			MaxBodyBytes: g.MaxBodyBytes, MaxAttempts: g.MaxAttempts, DefaultMaxTokens: g.DefaultMaxTokens, MaxOutputTokens: g.MaxOutputTokens,
 			StreamIdleTimeout: g.StreamIdleTimeout, DefaultRPM: g.DefaultRPM, DefaultTPM: g.DefaultTPM, AutoCache: g.AutoCache, OverloadCooldown: g.OverloadCooldown, RateLimitCooldown: g.RateLimitCooldown,
-			MaxCooldown: g.MaxCooldown, AllowDirect: g.AllowDirect, KeyCacheTTL: g.KeyCacheTTL,
+			MaxCooldown: g.MaxCooldown, AllowDirect: g.AllowDirect, HostedTools: g.HostedTools, KeyCacheTTL: g.KeyCacheTTL,
 			Cooldowns: st, CredentialSlots: st, CredentialPacer: st, CallerSlots: st, CacheTTL: g.CacheTTL, Counters: a.counters,
 			Disabler: services.Providers, LimiterConfig: c.Need[*otelresil.Metrics]().SharedLimiterConfig,
 			SaveQuota: st.SaveQuota, QuotaRead: services.Watch.QuotaRead,

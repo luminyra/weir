@@ -78,8 +78,8 @@ const (
 // week: DeepSeek's off-peak price, SiliconFlow's daytime one.
 var vendors = []vendor{
 	{preset: "anthropic", md: "anthropic", currency: "USD", source: "https://platform.claude.com/docs/en/about-claude/pricing", models: []pick{
-		{id: "claude-fable-5-2", route: "claude-fable"},
-		{id: "claude-opus-5-5", route: "claude-opus"},
+		{id: "claude-fable-5-2", route: "claude-fable", fix: `{"service_tiers":{"fast":{"rates":{"input_tokens":"16","output_tokens":"80","cache_read_tokens":"0.4","cache_write_5m_tokens":"20","cache_write_1h_tokens":"32"}}}}`},
+		{id: "claude-opus-5-5", route: "claude-opus", fix: `{"service_tiers":{"fast":{"rates":{"input_tokens":"8","output_tokens":"40","cache_read_tokens":"0.4","cache_write_5m_tokens":"10","cache_write_1h_tokens":"16"}}}}`},
 		{id: "claude-sonnet-5-5", route: "claude-sonnet"},
 		{id: "claude-haiku-5-5", route: "claude-haiku"},
 	}},

@@ -138,7 +138,7 @@ func (g *Gateway) image(edit bool) http.HandlerFunc {
 		x := &exchange{g: g, w: w, r: r, span: span, call: call, st: adm.st, route: adm.rt, start: rec.CreatedAt, begin: begin, model: req.model,
 			dialect: d, raw: true, op: api.op, opName: operation(api.name), stream: req.stream,
 			cands: adm.cands, strategy: adm.rt.Strategy, seed: g.sticky(adm.rt, call.Caller, r, nil, false).seed,
-			estimate: func(price toll.Price, found bool) toll.Amount {
+			estimate: func(_ inference.Candidate, price toll.Price, found bool, _ demand) toll.Amount {
 				u, _ := hold.meter(price)
 				return inference.EstimateUsage(price, found, u)
 			},

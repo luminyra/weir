@@ -2,6 +2,7 @@ package inference
 
 import (
 	"errors"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -27,19 +28,53 @@ func Meter(u usage.Tokens) toll.Usage {
 	}
 }
 
-// Cost charges usage at a price. unpriced reports usage that the price
-// does not cover, such as a model with no price at all.
-func Cost(price toll.Price, found bool, u usage.Tokens) (cost toll.Amount, unpriced bool) {
+// Cost charges usage at a price, for the service tier that served it, as
+// the provider names it. unpriced reports usage that the price does not
+// cover, such as a model with no price at all, or a tier it does not list,
+// which is charged as the standard one.
+func Cost(price toll.Price, found bool, u usage.Tokens, tier string) (cost toll.Amount, unpriced bool) {
 	if !found {
 		return 0, !u.IsZero()
 	}
-	return Charge(price, true, Meter(u))
+	cost, unpriced = charge(price, true, Meter(u), tier)
+	return cost, unpriced || !u.IsZero() && !TierPriced(price, tier)
+}
+
+// PriceTier is the service tier of a price that a request or an answer names,
+// empty for the standard price, which providers call by several names. The
+// tiers that cost less, or were paid for in advance, are the standard one
+// where a price does not list them.
+func PriceTier(price toll.Price, name string) string {
+	name = strings.ToLower(name)
+	name = strings.TrimPrefix(name, "service_tier_") // Gemini's enum
+	if _, ok := price.ServiceTiers[name]; ok {
+		return name
+	}
+	if _, ok := price.ServiceTiers["priority"]; ok && name == "fast" {
+		return "priority" // OpenAI's newer name of it
+	}
+	switch name {
+	case "auto", "default", "standard", "standard_only", "on_demand", "unspecified", "flex", "batch", "scale":
+		return ""
+	}
+	return name
+}
+
+// TierPriced reports whether a price covers a service tier.
+func TierPriced(price toll.Price, name string) bool {
+	tier := PriceTier(price, name)
+	_, ok := price.ServiceTiers[tier]
+	return ok || tier == ""
 }
 
 // Charge charges metered usage at a price, as [Cost] does: unpriced
 // reports a quantity of a meter the price has no rate for, apart from
 // requests and reasoning tokens, which only describe a call.
 func Charge(price toll.Price, found bool, u toll.Usage) (cost toll.Amount, unpriced bool) {
+	return charge(price, found, u, "")
+}
+
+func charge(price toll.Price, found bool, u toll.Usage, tier string) (cost toll.Amount, unpriced bool) {
 	if !found {
 		for m, q := range u {
 			if q > 0 && m != toll.Requests {
@@ -48,7 +83,8 @@ func Charge(price toll.Price, found bool, u toll.Usage) (cost toll.Amount, unpri
 		}
 		return 0, false
 	}
-	b, err := price.Charge(u, "")
+	tier = PriceTier(price, tier)
+	b, err := price.Charge(atTier(price, u, tier), tier)
 	if err != nil {
 		return 0, true
 	}
@@ -60,24 +96,40 @@ func Charge(price toll.Price, found bool, u toll.Usage) (cost toll.Amount, unpri
 	return b.Total, unpriced
 }
 
-// Estimate is what a request may cost at most, for a budget reservation:
-// its estimated input tokens at the input rate, its output limit at the
-// output rate, and the web searches it may run at the search rate.
-func Estimate(price toll.Price, found bool, inputTokens, maxTokens, searches int) toll.Amount {
-	if !found {
-		return 0
+// atTier is the usage to charge in a service tier. A tier dearer than the
+// model's reasoning rate that lists none of its own charges reasoning as other
+// output, not at the standard rate.
+func atTier(price toll.Price, u toll.Usage, tier string) toll.Usage {
+	st := price.ServiceTiers[tier]
+	if _, own := st.Rates[toll.ReasoningTokens]; own || st.Rates[toll.OutputTokens] <= price.Rates[toll.ReasoningTokens] {
+		return u
 	}
-	return EstimateUsage(price, found, Meter(usage.Tokens{Input: int64(inputTokens), Output: int64(maxTokens), WebSearches: int64(searches)}))
+	u = maps.Clone(u)
+	delete(u, toll.ReasoningTokens)
+	return u
+}
+
+// Estimate is what usage that a request may reach costs in a service tier,
+// for a budget reservation: its estimated input tokens, its output limit and
+// the web searches it may run. The provider may serve it at the standard
+// price instead, if that is more.
+func Estimate(price toll.Price, found bool, u usage.Tokens, tier string) toll.Amount {
+	return max(estimate(price, found, Meter(u), tier), estimate(price, found, Meter(u), ""))
 }
 
 // EstimateUsage is what usage that a request may reach costs, for a
 // budget reservation. A cost that no Amount can hold is the largest one,
 // which every budget refuses.
 func EstimateUsage(price toll.Price, found bool, u toll.Usage) toll.Amount {
+	return estimate(price, found, u, "")
+}
+
+func estimate(price toll.Price, found bool, u toll.Usage, tier string) toll.Amount {
 	if !found {
 		return 0
 	}
-	b, err := price.Charge(u, "")
+	tier = PriceTier(price, tier)
+	b, err := price.Charge(atTier(price, u, tier), tier)
 	if errors.Is(err, toll.ErrOverflow) {
 		return math.MaxInt64
 	}

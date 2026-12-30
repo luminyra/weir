@@ -1,0 +1,416 @@
+package gateway
+
+import (
+	"cmp"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/luminyra/toll"
+	"github.com/luminyra/toll/budget"
+
+	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/domain/rewrite"
+	"github.com/luminyra/weir/internal/domain/upstream"
+)
+
+// unpricedFeature is the error kind of a request refused for a feature that
+// weir can neither price nor hold to the key's models.
+const unpricedFeature = "unpriced_feature"
+
+// demand is what a request, as the upstream gets it, asks for that decides
+// what it may cost.
+type demand struct {
+	// tier is the service tier or speed, as the request names it.
+	tier string
+	// answers is how many answers it asks for, at least one, and limit the
+	// most tokens of each, zero when it does not say.
+	answers, limit int64
+	// background asks for an answer that is written after the response.
+	background bool
+
+	// extras are the features weir has no price for.
+	extras []extra
+	// members are the names of the body's members.
+	members []string
+}
+
+// extra is a feature of a request that costs more than the tokens of its
+// model, or has another model answer.
+type extra struct {
+	// member is the body's member that asks for it.
+	member string
+	// tool is the type of a hosted tool; what names any other feature.
+	tool, what string
+	// models are the models it names.
+	models []string
+	// never says that no key or setting allows it.
+	never bool
+}
+
+// routed are the members with which gateways and vendors let a request choose
+// other models, providers or plugins than the target's.
+var routed = []string{"models", "fallbacks", "context_window_fallbacks", "content_policy_fallbacks", "route", "preset", "plugins",
+	"provider", "providerOptions", "provider_options"}
+
+// read are the members weir reads. A server that ignores the case of names
+// would take one written otherwise, which weir does not see.
+var read = append([]string{"model", "stream", "n", "max_tokens", "max_completion_tokens", "max_output_tokens", "service_tier", "speed",
+	"inference_geo", "background", "tools", "input", "web_search_options", "enable_search", "search_parameters", "web_search", "enable_enhancement",
+	"force_search_enhancement"}, routed...)
+
+// freeTools are the types of tools that cost no more than their tokens, or
+// whose calls weir counts and prices, by dialect and without the date of
+// their version. A client runs most of them itself.
+var freeTools = map[string][]string{
+	upstream.DialectOpenAI: {"", "function", "custom", "web_search", "web_search_preview"},
+	upstream.DialectResponses: {"function", "custom", "local_shell", "apply_patch", "computer", "computer_use", "computer_use_preview",
+		"mcp", "tool_search", "programmatic_tool_calling", "web_search", "web_search_preview"},
+	upstream.DialectAnthropic: {"", "custom", "bash", "text_editor", "computer", "memory", "web_search", "web_fetch",
+		"tool_search_tool_regex", "tool_search_tool_bm25", "mcp_toolset"},
+	upstream.DialectGemini: {"functiondeclarations", "googlesearch", "urlcontext", "codeexecution", "computeruse"},
+}
+
+// readDemand reads what a body of an upstream dialect asks for.
+func readDemand(dialect string, body []byte) (demand, error) {
+	d := demand{answers: 1}
+	var err error
+	if dialect == upstream.DialectGemini {
+		err = rewrite.Each(body, d.gemini)
+	} else {
+		err = rewrite.Each(body, func(name string, v jsontext.Value) { d.member(dialect, name, v) })
+	}
+	if err == nil && !slices.Contains(d.members, "messages") {
+		// The vendors' search APIs take the settings of a chat in an object
+		// of their own.
+		for _, name := range []string{"parameters", "completion_args"} {
+			if slices.Contains(d.members, name) {
+				err = rewrite.Each(body, func(n string, v jsontext.Value) {
+					if n == name {
+						_ = rewrite.Each(v, func(n string, v jsontext.Value) { d.member(dialect, n, v) })
+					}
+				})
+			}
+		}
+	}
+	return d, err
+}
+
+// member reads one member of a request in any dialect but Gemini's.
+func (d *demand) member(dialect, name string, v jsontext.Value) {
+	d.members = append(d.members, name)
+	add := func(e extra) {
+		e.member = name
+		d.extras = append(d.extras, e)
+	}
+	if unset(v) {
+		return
+	}
+	switch name {
+	case "n":
+		if dialect == upstream.DialectOpenAI {
+			d.answers = max(d.answers, count(v))
+		}
+	case "max_tokens", "max_completion_tokens":
+		if dialect == upstream.DialectOpenAI || name == "max_tokens" && dialect == upstream.DialectAnthropic {
+			d.limit = max(d.limit, count(v))
+		}
+	case "max_output_tokens":
+		if dialect == upstream.DialectResponses {
+			d.limit = max(d.limit, count(v))
+		}
+	case "service_tier":
+		// Anthropic's only chooses whether to use capacity paid for in
+		// advance.
+		if dialect != upstream.DialectAnthropic {
+			d.at(name, str(v), add)
+		}
+	case "speed":
+		d.at(name, str(v), add)
+	case "inference_geo":
+		if geo := str(v); geo != "global" && geo != "not_available" {
+			add(extra{what: "inference_geo"})
+		}
+	case "background":
+		d.background = true
+		add(extra{what: "background", never: true})
+	case "tools":
+		d.tools(dialect, name, v)
+	case "input":
+		// Items may bring more tools along.
+		if dialect == upstream.DialectResponses && v.Kind() == '[' {
+			var items []struct {
+				Tools jsontext.Value `json:"tools"`
+			}
+			if json.Unmarshal(v, &items) == nil {
+				for _, it := range items {
+					d.tools(dialect, name, it.Tools)
+				}
+			}
+		}
+	default:
+		if slices.Contains(routed, name) {
+			add(extra{what: name, models: modelsIn(v)})
+			return
+		}
+		if i := slices.IndexFunc(read, func(r string) bool { return strings.EqualFold(r, name) }); i >= 0 && !slices.Contains(read, name) {
+			add(extra{what: name, never: true})
+		}
+	}
+}
+
+// at notes a service tier or speed. A request names one that is not the
+// standard at most.
+func (d *demand) at(name, tier string, add func(extra)) {
+	switch {
+	case inference.PriceTier(toll.Price{}, tier) == "":
+	case d.tier != "" && !strings.EqualFold(d.tier, tier):
+		add(extra{what: name + " beside another tier"})
+	default:
+		d.tier = tier
+	}
+}
+
+// tools reads the hosted tools among a request's tools.
+func (d *demand) tools(dialect, member string, v jsontext.Value) {
+	if v.Kind() != '[' {
+		return
+	}
+	var tools []struct {
+		Type        jsontext.Value `json:"type"`
+		Model       jsontext.Value `json:"model"`
+		Tools       jsontext.Value `json:"tools"`
+		Environment jsontext.Value `json:"environment"`
+		Function    jsontext.Value `json:"function"`
+	}
+	if json.Unmarshal(v, &tools) != nil {
+		return // no API takes it
+	}
+	for _, t := range tools {
+		typ := toolType(str(t.Type))
+		free := slices.Contains(freeTools[dialect], typ)
+		var in struct {
+			Type jsontext.Value `json:"type"`
+			Name jsontext.Value `json:"name"`
+		}
+		switch typ {
+		case "namespace":
+			if dialect == upstream.DialectResponses {
+				d.tools(dialect, member, t.Tools)
+				continue
+			}
+		case "shell":
+			_ = json.Unmarshal(t.Environment, &in)
+			free = dialect == upstream.DialectResponses && str(in.Type) == "local"
+		case "builtin_function":
+			_ = json.Unmarshal(t.Function, &in)
+			free = dialect == upstream.DialectOpenAI && str(in.Name) == "$web_search"
+		}
+		models := modelsIn(t.Model)
+		if !free {
+			d.extras = append(d.extras, extra{member: member, tool: cmp.Or(typ, "unnamed"), models: models})
+		}
+	}
+}
+
+// gemini reads one member of a Gemini request, whose names the API takes in
+// camel and in snake case.
+func (d *demand) gemini(name string, v jsontext.Value) {
+	d.members = append(d.members, name)
+	add := func(e extra) {
+		e.member = name
+		d.extras = append(d.extras, e)
+	}
+	if unset(v) {
+		return
+	}
+	switch fold(name) {
+	case "servicetier":
+		d.at(name, str(v), add)
+	case "generationconfig":
+		_ = rewrite.Each(v, func(name string, v jsontext.Value) {
+			switch fold(name) {
+			case "candidatecount":
+				d.answers = max(d.answers, count(v))
+			case "maxoutputtokens":
+				d.limit = max(d.limit, count(v))
+			}
+		})
+	case "tools":
+		tools := []jsontext.Value{v} // a single one stands for a list
+		if v.Kind() == '[' {
+			tools, _ = elements(v)
+		}
+		for _, t := range tools {
+			_ = rewrite.Each(t, func(tool string, v jsontext.Value) {
+				if !unset(v) && !slices.Contains(freeTools[upstream.DialectGemini], fold(tool)) {
+					add(extra{tool: tool})
+				}
+			})
+		}
+	}
+}
+
+func fold(name string) string { return strings.ToLower(strings.ReplaceAll(name, "_", "")) }
+
+// unset reports a member that asks for nothing: null, false, "" or an empty
+// list. An empty object turns a feature on.
+func unset(v jsontext.Value) bool {
+	switch v.Kind() {
+	case 0, 'n', 'f':
+		return true
+	case '"':
+		return str(v) == ""
+	case '[':
+		items, err := elements(v)
+		return err == nil && len(items) == 0
+	}
+	return false
+}
+
+func str(v jsontext.Value) string {
+	if v.Kind() != '"' {
+		return ""
+	}
+	var s string
+	_ = json.Unmarshal(v, &s)
+	return s
+}
+
+// count reads a positive number, also one in a string, as some servers do.
+func count(v jsontext.Value) int64 {
+	s := string(v)
+	if v.Kind() == '"' {
+		s = strings.TrimSpace(str(v))
+	}
+	n, err := strconv.ParseFloat(s, 64)
+	if err != nil && !errors.Is(err, strconv.ErrRange) || !(n > 0) {
+		return 0
+	}
+	return int64(min(math.Ceil(n), math.MaxInt32))
+}
+
+// toolType is a tool's type without the date of its version, as in
+// web_search_20250305 and web_search_2025_08_26.
+func toolType(typ string) string {
+	for {
+		i := strings.LastIndexByte(typ, '_')
+		if i < 0 || i == len(typ)-1 || strings.Trim(typ[i+1:], "0123456789") != "" {
+			return typ
+		}
+		typ = typ[:i]
+	}
+}
+
+// modelsIn reads the models a value names: a name, a list of names, or
+// objects with a model.
+func modelsIn(v jsontext.Value) []string {
+	switch v.Kind() {
+	case '"':
+		return []string{str(v)}
+	case '{':
+		var o struct {
+			Model jsontext.Value `json:"model"`
+		}
+		_ = json.Unmarshal(v, &o)
+		return modelsIn(o.Model)
+	case '[':
+		items, _ := elements(v)
+		var out []string
+		for _, it := range items {
+			out = append(out, modelsIn(it)...)
+		}
+		return out
+	}
+	return nil
+}
+
+// errRefused is why a target cannot take a request, for the client to read.
+type errRefused struct{ msg string }
+
+func (e *errRefused) Error() string { return e.msg }
+
+// demand reads what the request sent to c asks for, and refuses what weir can
+// neither price nor hold to the key's models. sent is the request before the
+// rewrite rules of plan: what only they put there is the admin's choice.
+func (x *exchange) demand(c inference.Candidate, plan rewrite.Plan, sent, body []byte, price toll.Price, found bool) (demand, error) {
+	switch x.op {
+	case upstream.OpGenerate, upstream.OpEmbed, upstream.OpRerank, upstream.OpDecide:
+	default:
+		return demand{answers: 1}, nil // the audio and image APIs price their own
+	}
+	dialect := x.errorDialect(c).Name() // a search adapter may speak another than the endpoint
+	d, err := readDemand(dialect, body)
+	if err != nil {
+		return d, err
+	}
+	unlisted := found && !inference.TierPriced(price, d.tier)
+	if len(d.extras) == 0 && !unlisted {
+		return d, nil
+	}
+	before, err := readDemand(dialect, sent)
+	if err != nil {
+		return d, err
+	}
+	ruled := func(member string) bool { return plan.Sets(member) || !slices.Contains(before.members, member) }
+	p := x.call.Caller
+	for _, e := range d.extras {
+		what := e.what
+		if e.tool != "" {
+			what = "the hosted tool " + strconvQuote(e.tool)
+		}
+		if ruled(e.member) {
+			continue
+		}
+		for _, m := range e.models {
+			if !p.Allows(m) {
+				return d, &errRefused{"this key may not use model " + strconvQuote(m) + ", which " + what + " names"}
+			}
+		}
+		if !e.never && (x.ownAccount || e.tool != "" && x.toolAllowed(e.tool)) {
+			continue
+		}
+		if e.tool != "" {
+			return d, &errRefused{what + " is billed apart from tokens, and weir has no price for it; leave it out, or ask an admin about gateway.hosted_tools"}
+		}
+		return d, &errRefused{strconvQuote(what) + " changes what the request costs or which model answers, and weir has no price for that; leave it out, or ask an admin to set it with a rewrite rule"}
+	}
+	if unlisted && !x.ownAccount && slices.ContainsFunc(before.tierMembers(), func(m string) bool { return !ruled(m) }) {
+		return d, &errRefused{"model " + strconvQuote(x.model) + " has no price for the service tier or speed " + strconvQuote(d.tier) + "; leave it out, or ask an admin to add it to the model's price"}
+	}
+	return d, nil
+}
+
+// tierMembers are the members that name a tier or speed.
+func (d demand) tierMembers() []string {
+	var out []string
+	for _, m := range d.members {
+		if f := fold(m); f == "servicetier" || f == "speed" {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// toolAllowed reports a hosted tool that the admin lets clients use without a
+// price. What it costs is not known, so a request whose cost has to be may
+// not.
+func (x *exchange) toolAllowed(tool string) bool {
+	return slices.ContainsFunc(x.g.o.HostedTools, func(t string) bool { return fold(t) == fold(tool) }) &&
+		!x.call.Durable(x.g.o.Ledger) &&
+		(x.g.o.Budget == nil || !slices.ContainsFunc(x.call.Budgets, func(b budget.Budget) bool { return len(b.Limits) > 0 }))
+}
+
+// outputLimit is the most tokens the answers to a request may have together:
+// its limit for each or, when it sets none, all that the model can write.
+func (g *Gateway) outputLimit(c inference.Candidate, d demand, input int) int64 {
+	limit := d.limit
+	if limit == 0 {
+		limit = int64(inference.MaxTokens(c, 0, input, g.o.DefaultMaxTokens, math.MaxInt32))
+	}
+	return max(d.answers, 1) * limit
+}

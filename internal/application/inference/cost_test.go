@@ -12,28 +12,28 @@ import (
 func TestCostAndEstimate(t *testing.T) {
 	price := toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: 3 * toll.DollarPerMillion, toll.OutputTokens: 15 * toll.DollarPerMillion}}
 	u := usage.Tokens{Input: 1000, Output: 100, Reasoning: 50}
-	cost, unpriced := Cost(price, true, u)
+	cost, unpriced := Cost(price, true, u, "")
 	if cost != 4_500_000 || unpriced {
 		t.Errorf("cost %v %v", cost, unpriced)
 	}
-	cost, unpriced = Cost(price, true, usage.Tokens{Input: 1, CacheRead: 10})
+	cost, unpriced = Cost(price, true, usage.Tokens{Input: 1, CacheRead: 10}, "")
 	if !unpriced {
 		t.Errorf("cache reads without a rate: %v %v", cost, unpriced)
 	}
-	if cost, unpriced := Cost(toll.Price{}, false, u); cost != 0 || !unpriced {
+	if cost, unpriced := Cost(toll.Price{}, false, u, ""); cost != 0 || !unpriced {
 		t.Errorf("no price: %v %v", cost, unpriced)
 	}
-	if cost, unpriced := Cost(toll.Price{}, false, usage.Tokens{}); cost != 0 || unpriced {
+	if cost, unpriced := Cost(toll.Price{}, false, usage.Tokens{}, ""); cost != 0 || unpriced {
 		t.Errorf("no usage: %v %v", cost, unpriced)
 	}
-	if got := Estimate(price, true, 1000, 100, 0); got != 4_500_000 {
+	if got := Estimate(price, true, usage.Tokens{Input: 1000, Output: 100}, ""); got != 4_500_000 {
 		t.Errorf("estimate %v", got)
 	}
-	if got := Estimate(price, false, 1000, 100, 0); got != 0 {
+	if got := Estimate(price, false, usage.Tokens{Input: 1000, Output: 100}, ""); got != 0 {
 		t.Errorf("estimate without price %v", got)
 	}
 	// A limit no budget can cover reserves all it can, rather than nothing.
-	if got := Estimate(price, true, 1000, math.MaxInt64, 0); got != math.MaxInt64 {
+	if got := Estimate(price, true, usage.Tokens{Input: 1000, Output: math.MaxInt64}, ""); got != math.MaxInt64 {
 		t.Errorf("huge estimate %v", got)
 	}
 	m := Meter(u)
@@ -44,14 +44,49 @@ func TestCostAndEstimate(t *testing.T) {
 	// Web searches are priced at web_search_calls; a price without that
 	// rate leaves them unpriced.
 	search := toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: 3 * toll.DollarPerMillion, toll.WebSearchCalls: 10_000 * toll.DollarPerMillion}}
-	if cost, unpriced := Cost(search, true, usage.Tokens{Input: 1000, WebSearches: 2}); cost != 23_000_000 || unpriced {
+	if cost, unpriced := Cost(search, true, usage.Tokens{Input: 1000, WebSearches: 2}, ""); cost != 23_000_000 || unpriced {
 		t.Errorf("searches %v %v", cost, unpriced)
 	}
-	if _, unpriced := Cost(price, true, usage.Tokens{Input: 1000, WebSearches: 1}); !unpriced {
+	if _, unpriced := Cost(price, true, usage.Tokens{Input: 1000, WebSearches: 1}, ""); !unpriced {
 		t.Error("searches without a rate are priced")
 	}
-	if got := Estimate(search, true, 1000, 0, 3); got != 33_000_000 {
+	if got := Estimate(search, true, usage.Tokens{Input: 1000, WebSearches: 3}, ""); got != 33_000_000 {
 		t.Errorf("estimate with searches %v", got)
+	}
+}
+
+// A service tier is charged at its own price, by any of the names providers
+// have for it; one that the price does not list is unpriced.
+func TestServiceTiers(t *testing.T) {
+	price := toll.Price{Rates: map[toll.Meter]toll.Rate{toll.InputTokens: 3 * toll.DollarPerMillion, toll.OutputTokens: 15 * toll.DollarPerMillion, toll.ReasoningTokens: 15 * toll.DollarPerMillion},
+		ServiceTiers: map[string]toll.ServiceTier{
+			"priority": {Rates: map[toll.Meter]toll.Rate{toll.InputTokens: 6 * toll.DollarPerMillion, toll.OutputTokens: 30 * toll.DollarPerMillion}},
+			"batch":    {Rates: map[toll.Meter]toll.Rate{toll.InputTokens: 1 * toll.DollarPerMillion, toll.OutputTokens: 5 * toll.DollarPerMillion}},
+		}}
+	u := usage.Tokens{Input: 1000, Output: 100, Reasoning: 50}
+	for _, tc := range []struct {
+		tier     string
+		cost     toll.Amount
+		unpriced bool
+	}{
+		{"", 4_500_000, false},
+		{"default", 4_500_000, false},
+		{"SERVICE_TIER_STANDARD", 4_500_000, false},
+		{"flex", 4_500_000, false}, // cheaper, and not listed
+		{"priority", 9_000_000, false},
+		{"SERVICE_TIER_PRIORITY", 9_000_000, false},
+		{"fast", 9_000_000, false},
+		{"ultrafast", 4_500_000, true},
+	} {
+		if cost, unpriced := Cost(price, true, u, tc.tier); cost != tc.cost || unpriced != tc.unpriced {
+			t.Errorf("%q: %v %v", tc.tier, cost, unpriced)
+		}
+	}
+	if got := Estimate(price, true, u, "priority"); got != 9_000_000 {
+		t.Errorf("estimate %v", got)
+	}
+	if got := Estimate(price, true, u, "batch"); got != 4_500_000 {
+		t.Errorf("a cheaper tier that may not be given is reserved as %v", got)
 	}
 }
 

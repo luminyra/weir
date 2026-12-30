@@ -147,7 +147,9 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 		x := &exchange{g: g, w: w, r: r, span: span, call: call, st: adm.st, route: adm.rt, start: rec.CreatedAt, begin: begin, model: model,
 			dialect: d, raw: true, op: api.op, opName: operation(api.name), stream: stream,
 			cands: adm.cands, strategy: adm.rt.Strategy, seed: g.sticky(adm.rt, call.Caller, r, nil, false).seed,
-			estimate:     func(price toll.Price, found bool) toll.Amount { return inference.EstimateUsage(price, found, hold) },
+			estimate: func(_ inference.Candidate, price toll.Price, found bool, _ demand) toll.Amount {
+				return inference.EstimateUsage(price, found, hold)
+			},
 			errorDialect: func(inference.Candidate) translate.Dialect { return errorDialect },
 		}
 		if f := up.value("response_format"); !stream && f != "" && !strings.HasSuffix(f, "json") {
@@ -270,7 +272,9 @@ func (g *Gateway) speech(w http.ResponseWriter, r *http.Request) {
 	x := &exchange{g: g, w: w, r: r, span: span, call: call, st: adm.st, route: adm.rt, start: rec.CreatedAt, begin: begin, model: model,
 		dialect: d, raw: true, op: speechAPI.op, opName: operation(speechAPI.name), stream: rec.Stream,
 		cands: adm.cands, strategy: adm.rt.Strategy, seed: g.sticky(adm.rt, call.Caller, r, nil, false).seed,
-		estimate:     func(price toll.Price, found bool) toll.Amount { return inference.EstimateUsage(price, found, hold) },
+		estimate: func(_ inference.Candidate, price toll.Price, found bool, _ demand) toll.Amount {
+			return inference.EstimateUsage(price, found, hold)
+		},
 		errorDialect: func(inference.Candidate) translate.Dialect { return errorDialect },
 	}
 	if !rec.Stream {

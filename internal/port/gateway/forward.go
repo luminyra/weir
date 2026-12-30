@@ -65,7 +65,9 @@ type exchange struct {
 	// input estimates the input tokens of a request priced by its tokens.
 	input int
 	// estimate is what a request reserves on the budgets at a price.
-	estimate func(price toll.Price, found bool) toll.Amount
+	estimate func(c inference.Candidate, price toll.Price, found bool, d demand) toll.Amount
+	// ownAccount says that the caller's own account pays for the request.
+	ownAccount bool
 	// body is the request for a target, or an error: errAnswered when the
 	// client was answered, another when the target cannot take it.
 	body func(c inference.Candidate) ([]byte, error)
@@ -142,6 +144,10 @@ type attemptState struct {
 	// failed is a 200 body that reported an error instead of an answer.
 	failed []byte
 	usage  translate.Usage
+	// demand is what the request asked for, and unfinished says that the
+	// provider still writes the answer.
+	demand     demand
+	unfinished bool
 	// estimated says that weir counted some of the usage itself.
 	estimated bool
 	// tally is what came of the answer, and unseen says that weir got
@@ -353,9 +359,47 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 				Provider: cand.Up.Name, Credential: cand.Label(), Model: cand.Target.Model, WaitMillis: int(waited.Milliseconds())})
 		}
 		price, found, fallback := g.router.Price(cand.Target.Model, cand.Up.Preset, x.start)
+		body, err := x.body(cand)
+		if errors.Is(err, errAnswered) {
+			release()
+			return nil, err
+		}
+		if err != nil {
+			release()
+			// This target's API cannot take the request; another may.
+			x.last = &failure{status: http.StatusBadRequest, kind: translate.KindInvalidRequest}
+			x.recordRouting(cand, "skip", "untranslatable", 0)
+			skipped(x.span, cand, "untranslatable")
+			g.o.Logger.InfoContext(ctx, "request cannot be translated for a target", slog.String("target", cand.TargetID()), slog.Any("error", err))
+			continue
+		}
+		plan := x.st.Rewrite(x.route, cand, g.o.AutoCache)
+		rw, err := g.rewrite(plan, cand, x.op, body)
+		if err != nil {
+			release()
+			x.last = &failure{status: http.StatusBadRequest, kind: translate.KindInvalidRequest}
+			x.recordRouting(cand, "skip", "unrewritable", 0)
+			skipped(x.span, cand, "unrewritable")
+			g.o.Logger.WarnContext(ctx, "request cannot be rewritten for a target", slog.String("target", cand.TargetID()), slog.Any("error", err))
+			continue
+		}
+		// The budgets hold what the request as it is sent may cost.
+		want, err := x.demand(cand, plan, body, rw.body, price, found)
+		if err != nil {
+			release()
+			if x.last == nil {
+				x.last = &failure{status: http.StatusBadRequest, kind: translate.KindInvalidRequest}
+				if refused, ok := errors.AsType[*errRefused](err); ok {
+					x.last.message = refused.msg
+				}
+			}
+			x.recordRouting(cand, "skip", unpricedFeature, 0)
+			skipped(x.span, cand, unpricedFeature)
+			continue
+		}
 		if g.o.Budget != nil && x.call.Reserved() {
 			// A failover to a dearer target must fit the budgets as well.
-			estimate := inference.Rated(x.estimate(price, found), cand.Cred)
+			estimate := inference.Rated(x.estimate(cand, price, found, want), cand.Cred)
 			err := x.call.Reserve(ctx, g.o.Budget, estimate)
 			if exceeded, ok := errors.AsType[*budget.Exceeded](err); ok {
 				release()
@@ -373,35 +417,12 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 		rec.Attempts = n
 		rec.Provider, rec.Credential, rec.UpstreamModel, rec.UpstreamDialect = cand.Up.Name, cand.Label(), cand.Target.Model, cand.Endpoint.Dialect
 		s := &attemptState{record: rec, cand: cand, errorDialect: x.errorDialect(cand), release: release,
-			price: price, found: found, fallback: fallback}
+			price: price, found: found, fallback: fallback, demand: want}
 		if !x.call.Reserved() && g.o.Budget != nil {
-			if !g.reserve(ctx, x.w, x.dialect, x.call, x.st, inference.Rated(x.estimate(s.price, s.found), cand.Cred)) {
+			if !g.reserve(ctx, x.w, x.dialect, x.call, x.st, inference.Rated(x.estimate(cand, s.price, s.found, want), cand.Cred)) {
 				release()
 				return nil, errAnswered
 			}
-		}
-		body, err := x.body(cand)
-		if errors.Is(err, errAnswered) {
-			release()
-			return nil, err
-		}
-		if err != nil {
-			release()
-			// This target's API cannot take the request; another may.
-			x.last = &failure{status: http.StatusBadRequest, kind: translate.KindInvalidRequest}
-			x.recordRouting(cand, "skip", "untranslatable", 0)
-			skipped(x.span, cand, "untranslatable")
-			g.o.Logger.InfoContext(ctx, "request cannot be translated for a target", slog.String("target", cand.TargetID()), slog.Any("error", err))
-			continue
-		}
-		rw, err := g.rewrite(x.st.Rewrite(x.route, cand, g.o.AutoCache), cand, x.op, body)
-		if err != nil {
-			release()
-			x.last = &failure{status: http.StatusBadRequest, kind: translate.KindInvalidRequest}
-			x.recordRouting(cand, "skip", "unrewritable", 0)
-			skipped(x.span, cand, "unrewritable")
-			g.o.Logger.WarnContext(ctx, "request cannot be rewritten for a target", slog.String("target", cand.TargetID()), slog.Any("error", err))
-			continue
 		}
 		s.reasoning = x.reasoning
 		if rw.rules > 0 {
@@ -662,6 +683,10 @@ func (s *attemptState) answered(data []byte, from translate.Dialect, usage trans
 		return
 	}
 	if r, err := translate.Decode(data, from); err == nil {
+		if translate.Unfinished(r) {
+			s.unfinished, s.errorKind = true, "background"
+			return
+		}
 		s.settle(translate.TallyOf(r), input)
 	}
 }
@@ -709,6 +734,12 @@ func (x *exchange) mayBeLow(s *attemptState) bool {
 // bill adds what an attempt used and cost to the record.
 func (x *exchange) bill(s *attemptState) {
 	rec, u := x.call.Record, s.usage
+	if s.unfinished || s.demand.background && !s.tally.Ended && (s.estimated || !s.metered()) {
+		// The provider goes on writing, and charging, after its response:
+		// the hold on the budgets stays.
+		rec.CostStatus = rec.CostStatus.Worse(usage.CostUnknown)
+		return
+	}
 	rec.InputTokens += u.Input
 	rec.CacheReadTokens += u.CacheRead
 	rec.CacheWrite5m += u.CacheWrite5m
@@ -721,17 +752,26 @@ func (x *exchange) bill(s *attemptState) {
 	if x.charge != nil {
 		cost, unpriced = x.charge(s)
 	} else {
-		cost, unpriced = inference.Cost(s.price, s.found, usage.Tokens(u))
+		// What the provider says of the tier wins: it may serve a request at
+		// another than the one asked for. Until it does, a cheaper one is not
+		// taken for granted.
+		tier := cmp.Or(u.ServiceTier, s.demand.tier)
+		cost, unpriced = inference.Cost(s.price, s.found, tokensOf(u), tier)
+		if u.ServiceTier == "" && tier != "" {
+			standard, _ := inference.Cost(s.price, s.found, tokensOf(u), "")
+			cost = max(cost, standard)
+		}
 		if unpriced && x.call.Durable(x.g.o.Ledger) {
 			// A price without cache rates still charges cached tokens, as
 			// other input.
-			plain := usage.Tokens(u)
+			plain := tokensOf(u)
 			plain.Input += u.CacheRead + u.CacheWrite5m + u.CacheWrite1h
 			plain.CacheRead, plain.CacheWrite5m, plain.CacheWrite1h = 0, 0, 0
-			if c, missing := inference.Cost(s.price, s.found, plain); !missing {
+			if c, missing := inference.Cost(s.price, s.found, plain, tier); !missing {
 				cost, unpriced, repriced = c, false, true
 			}
 		}
+		unpriced = unpriced || u.OtherCalls > 0
 	}
 	// The credential's price rate scales what the request cost.
 	rec.Cost += inference.Rated(cost, s.cand.Cred)
@@ -747,6 +787,12 @@ func (x *exchange) bill(s *attemptState) {
 	}
 	rec.CostStatus = rec.CostStatus.Worse(status)
 	rec.CostMayBeLow = rec.CostMayBeLow || x.mayBeLow(s)
+}
+
+// tokensOf are the counts of a usage.
+func tokensOf(u translate.Usage) usage.Tokens {
+	return usage.Tokens{Input: u.Input, CacheRead: u.CacheRead, CacheWrite5m: u.CacheWrite5m, CacheWrite1h: u.CacheWrite1h,
+		Output: u.Output, Reasoning: u.Reasoning, WebSearches: u.WebSearches}
 }
 
 // request builds the upstream request of an operation for c: its URL, its

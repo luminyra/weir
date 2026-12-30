@@ -41,6 +41,16 @@
                   "output_tokens": "20"
                 },
                 "factor": "0"
+              },
+              "fast": {
+                "rates": {
+                  "cache_read_tokens": "0.4",
+                  "cache_write_1h_tokens": "32",
+                  "cache_write_5m_tokens": "20",
+                  "input_tokens": "16",
+                  "output_tokens": "80"
+                },
+                "factor": "0"
               }
             }
           }
@@ -78,6 +88,16 @@
                   "cache_write_5m_tokens": "2.5",
                   "input_tokens": "2",
                   "output_tokens": "10"
+                },
+                "factor": "0"
+              },
+              "fast": {
+                "rates": {
+                  "cache_read_tokens": "0.4",
+                  "cache_write_1h_tokens": "16",
+                  "cache_write_5m_tokens": "10",
+                  "input_tokens": "8",
+                  "output_tokens": "40"
                 },
                 "factor": "0"
               }

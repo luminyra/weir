@@ -121,6 +121,9 @@ type failure struct {
 	body       []byte
 	dialect    translate.Dialect
 	kind       translate.Kind
+	// message says why weir did not send the request, when no upstream
+	// answered it.
+	message string
 	// retryAfter is the upstream's Retry-After header.
 	retryAfter string
 }
@@ -167,14 +170,6 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 	}
 	if !g.nameEndUser(w, r, c.dialect, call, func() string { return bodyEndUser(c.name, body) }) {
 		return
-	}
-	ask, body, err := websearch.Detect(body, c.dialect)
-	if err != nil {
-		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, err.Error(), 0)
-		return
-	}
-	if ask != nil {
-		ask.Raw = ask.Raw || rawRequested(r)
 	}
 	model, stream := info.Model, info.Stream
 	if m.streamOnly && !stream {
@@ -224,6 +219,14 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 		rec.ErrorKind = "key_token_limit"
 		return
 	}
+	ask, body, err := websearch.Detect(body, c.dialect)
+	if err != nil {
+		rec.Status = g.fail(w, c.dialect, translate.KindInvalidRequest, http.StatusBadRequest, err.Error(), 0)
+		return
+	}
+	if ask != nil {
+		ask.Raw = ask.Raw || rawRequested(r)
+	}
 	policies, ok := g.contentPolicies(w, c.dialect, st, p, rt, rec)
 	if !ok {
 		return
@@ -255,14 +258,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 		return
 	}
 
-	// The budget reserves the request's output limit, or the default.
 	// A limit beyond any model's is as good as MaxInt32, which adds up
 	// without overflowing; upstreams still get the client's own.
 	info.MaxTokens = min(info.MaxTokens, math.MaxInt32)
-	maxTokens := info.MaxTokens
-	if maxTokens <= 0 {
-		maxTokens = g.o.DefaultMaxTokens
-	}
 	input := estimateTokens(body)
 	g.router.Limits(st, cands)
 	if fit, largest := inference.Fitting(cands, input, info.MaxTokens); len(fit) == 0 {
@@ -294,8 +292,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 	x := &exchange{g: g, w: w, r: r, span: span, call: call, st: st, route: rt, start: start, begin: begin, model: model,
 		dialect: c.dialect, op: upstream.OpGenerate, opName: operation(c.name), stream: stream,
 		cands: cands, strategy: rt.Strategy, seed: stuck.seed, prefer: prefer, input: input, maxOutput: info.MaxTokens, reasoning: asksToReason(body),
-		estimate: func(price toll.Price, found bool) toll.Amount {
-			return inference.Estimate(price, found, input, maxTokens, searchEstimate(ask))
+		ownAccount: m.ownLogin || m.linked,
+		estimate: func(c inference.Candidate, price toll.Price, found bool, d demand) toll.Amount {
+			return inference.Estimate(price, found, usage.Tokens{Input: int64(input), Output: g.outputLimit(c, d, input), WebSearches: int64(searchEstimate(ask))}, d.tier)
 		},
 		errorDialect: func(cand inference.Candidate) translate.Dialect {
 			if pl := plans.of(cand); pl != nil && pl.ad != nil {
@@ -452,6 +451,9 @@ func (g *Gateway) giveUp(w http.ResponseWriter, d translate.Dialect, rec *usage.
 		if last.status == http.StatusPaymentRequired {
 			rec.ErrorKind = inference.OutOfCredit
 		}
+	case last != nil && last.message != "":
+		rec.Status = g.fail(w, d, last.kind, last.status, last.message, 0)
+		rec.ErrorKind = unpricedFeature
 	case last != nil && last.status > 0:
 		rec.Status = g.fail(w, d, last.kind, last.status, "no provider of model "+strconvQuote(model)+" can take this request", 0)
 		rec.ErrorKind = kindName(last.kind)

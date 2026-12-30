@@ -125,12 +125,16 @@ type Options struct {
 	MaxAttempts int
 	// DefaultMaxTokens is the output limit for an upstream that requires
 	// one when a request sets none and the model's output limit is
-	// unknown, and the output of budget estimates. Zero means 8192.
+	// unknown, and the output a budget reserves then. Zero means 8192.
 	DefaultMaxTokens int
 	// MaxOutputTokens caps the output limit weir asks for on a request's
 	// behalf: a model's known output limit, when the request sets none
 	// and the upstream requires one. Zero means 32768.
 	MaxOutputTokens int
+	// HostedTools are the types of hosted tools that clients may use though
+	// weir cannot price them, such as image_generation. A key under a
+	// spending limit and an application that charges for its usage may not.
+	HostedTools []string
 	// DefaultRPM caps each key's requests per minute when the key sets no
 	// limit. Zero means no limit.
 	DefaultRPM int
