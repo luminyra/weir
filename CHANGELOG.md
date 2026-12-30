@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-31
+
+Released as `v0.41.0`.
+
+### Dependencies
+
+- Require `dove v0.7.0`, `ward/api v0.11.1`, `ward/sdk v0.15.0`.
+
 ### Added
 
 - Gateway releases hold the connection of each provider (preset, endpoints, headers, options and proxy), sealed. Migration `0008_gateway_connections.sql` adds it. Publish once after upgrading: earlier releases hold none and work as before.
