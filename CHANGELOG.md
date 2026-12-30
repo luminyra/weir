@@ -24,6 +24,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - One provider credential that does not decrypt no longer keeps every provider from loading. weir leaves it out, reports it and keeps the stored value. When none decrypts, loading still fails.
 - clients: Kotlin refuses an enrollment key with a service prefix, such as `berth_enroll_`, as TypeScript and Swift do.
 
+## [sdk 0.2.0] - 2026-12-31
+
+Released as `sdk/v0.2.0`.
+
+### Added
+
+- sdk: `sdk/admin` manages weir from a trusted backend with an administrator credential of its own.
+- sdk: `NewMember` serves a member's own profile, keys, budgets and usage, `NewEndUsers` the usage of an end user, and `Client.Usage` an application's usage.
+
 ## [0.40.0] - 2026-12-30
 
 Released as `v0.40.0`.
