@@ -53,7 +53,7 @@ Coroutine cancellation cancels the underlying HTTP call. Catch `HttpError` for s
 
 ## Contract
 
-The [WeirApi](src/main/kotlin/dev/luminyra/weir/WeirApi.kt) and models are generated from the [contract](../../clients/openapi.json), which a Go test compares with the handlers. After editing it, regenerate from the repository root. One [generator](../typescript/tool/generate.mjs) writes all three clients.
+The [WeirApi](src/main/kotlin/dev/luminyra/weir/WeirApi.kt) and models are generated from the [contract](../../sdk/contract/openapi.json), which a Go test compares with the handlers. After editing it, regenerate from the repository root. One [generator](../typescript/tool/generate.mjs) writes all three clients.
 
 ```sh
 cd sdk/typescript

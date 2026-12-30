@@ -10,13 +10,13 @@
 //   - MemberClient reads and edits a member's profile, manages their keys
 //     and reads their usage and budgets with their credentials.
 //
-// The package weir/sdk/meter, a module of its own, makes a Client the meter
-// of till/sdk/usage, which holds and takes customers' credit.
+// The package weir/sdk/go/meter, a module of its own, makes a Client the meter
+// of till/sdk/go/usage, which holds and takes customers' credit.
 //
 // The models are called with the vendors' own SDKs; there is no client for
 // them here.
 //
-// The package is named weir and its path ends in sdk, so import it by name:
+// The package is named weir and its path ends in sdk/go, so import it by name:
 //
-//	import weir "github.com/luminyra/weir/sdk"
+//	import weir "github.com/luminyra/weir/sdk/go"
 package weir

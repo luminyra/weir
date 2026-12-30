@@ -1,4 +1,4 @@
-// Package meter makes weir the meter of till/sdk/usage, which charges
+// Package meter makes weir the meter of till/sdk/go/usage, which charges
 // customers' prepaid credit in till: it says what a charge's calls through
 // weir cost, by the trace ID that is the charge's Ref.
 //
@@ -14,9 +14,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/luminyra/till/sdk/usage"
+	"github.com/luminyra/till/sdk/go/usage"
 	"github.com/luminyra/toll"
-	weir "github.com/luminyra/weir/sdk"
+	weir "github.com/luminyra/weir/sdk/go"
 )
 
 // Price turns what weir says a charge's calls cost, more than 0 US dollars,

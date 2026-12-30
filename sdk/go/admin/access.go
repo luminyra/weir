@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"net/url"
 
-	weir "github.com/luminyra/weir/sdk"
+	weir "github.com/luminyra/weir/sdk/go"
 )
 
 func (c *Client) ListApplications(ctx context.Context, q PageQuery) (Page[Application], error) {

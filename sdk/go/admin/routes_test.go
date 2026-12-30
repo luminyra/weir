@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	weir "github.com/luminyra/weir/sdk"
-	"github.com/luminyra/weir/sdk/admin"
+	weir "github.com/luminyra/weir/sdk/go"
+	"github.com/luminyra/weir/sdk/go/admin"
 )
 
 type token struct{}

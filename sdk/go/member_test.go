@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/luminyra/toll"
-	weir "github.com/luminyra/weir/sdk"
+	weir "github.com/luminyra/weir/sdk/go"
 )
 
 func member(t *testing.T, tr roundTrip) *weir.MemberClient {

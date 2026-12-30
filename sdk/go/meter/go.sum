@@ -30,8 +30,8 @@ github.com/luminyra/till/api v0.7.0 h1:ZeDybiOeB10TwikN1R9J5mNErWX1REuK1HU0HSb6h
 github.com/luminyra/till/api v0.7.0/go.mod h1:eBxx12LN62ar0xxtddVLKqXTI9rj7jnm3DP9gLlfpGQ=
 github.com/luminyra/till/event v0.3.0 h1:gUFezVElr7ZpmAAQ46Pmc1/GJuBN0UjqLvRmXwS+IaY=
 github.com/luminyra/till/event v0.3.0/go.mod h1:0Pe7ytgnFENe86h1vll3VPnJVS1vR5aIziJnXJkRVSY=
-github.com/luminyra/till/sdk v0.9.0 h1:xgIDoZaFQ7nOEHQPipo21ARtvt9x9WWOMDuS/QMqe8I=
-github.com/luminyra/till/sdk v0.9.0/go.mod h1:HS+FxcuCuS6c6LReoFgPo3U7hpPKaRrc2h1sEZNzkUk=
+github.com/luminyra/till/sdk/go v0.9.0 h1:xgIDoZaFQ7nOEHQPipo21ARtvt9x9WWOMDuS/QMqe8I=
+github.com/luminyra/till/sdk/go v0.9.0/go.mod h1:HS+FxcuCuS6c6LReoFgPo3U7hpPKaRrc2h1sEZNzkUk=
 github.com/luminyra/toll v0.5.0 h1:pNy+Hw+b6JWPAACDUFlCl+SRvaC201iQKdpoCkXMM8A=
 github.com/luminyra/toll v0.5.0/go.mod h1:qHbArmqq+vFMVAm2FCxqFVnewW2AzhEu8pmKmiwC+Eo=
 github.com/luminyra/trans v0.8.1 h1:k+v8u6/ZnEqTG/fO7xrqup07p0NnG3F6/EDjGqjVGIc=
@@ -46,8 +46,8 @@ github.com/luminyra/trans/sse v0.3.1 h1:PpPPvnmBT8p3874O/H4OFplDxLDo4Oqbm2UXL4z2
 github.com/luminyra/trans/sse v0.3.1/go.mod h1:IQQBFwSmUteuf+BwFIvBDNqSixcO4XF8f+KOMKZs0kg=
 github.com/luminyra/veto v0.4.1 h1:ifhr9Ar+1y1u6xg4w1v+zon665iTJmlOzvVNVdbxkj4=
 github.com/luminyra/veto v0.4.1/go.mod h1:UxgxH91I5RA71iS5gjl9pBDPM7uspnmg0RaMX8IUkqk=
-github.com/luminyra/weir/sdk v0.1.0 h1:l0qarI0Z3q99vZ9/aJ9T3787mbrCfTbpNIIzT09xcrw=
-github.com/luminyra/weir/sdk v0.1.0/go.mod h1:8gUe7+E+bC3BIsqxTk/tVBUX4nI3jNtWQM6kmZOwZq8=
+github.com/luminyra/weir/sdk/go v0.1.0 h1:l0qarI0Z3q99vZ9/aJ9T3787mbrCfTbpNIIzT09xcrw=
+github.com/luminyra/weir/sdk/go v0.1.0/go.mod h1:8gUe7+E+bC3BIsqxTk/tVBUX4nI3jNtWQM6kmZOwZq8=
 golang.org/x/net v0.64.0 h1:53ifrhEzp+ONK30skBCpjs0ucZyn/eIpWUhqQQjrFNM=
 golang.org/x/net v0.64.0/go.mod h1:gOcQcV4PHo2QhD63hJ2d6hB5KrznRWNqYXmFsfIVSWc=
 golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	weir "github.com/luminyra/weir/sdk"
+	weir "github.com/luminyra/weir/sdk/go"
 )
 
 const users = "4bf92f3577b34da6a3ce929d0e0e4736" // a trace ID that a user sent

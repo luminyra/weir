@@ -15,8 +15,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	weir "github.com/luminyra/weir/sdk"
-	"github.com/luminyra/weir/sdk/internal/transport"
+	weir "github.com/luminyra/weir/sdk/go"
+	"github.com/luminyra/weir/sdk/go/internal/transport"
 )
 
 // Client is safe for concurrent use with a concurrent TokenSource.

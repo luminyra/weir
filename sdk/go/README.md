@@ -3,14 +3,14 @@
 Go clients for [weir](https://github.com/luminyra/weir) usage reports, member self-service, [administration](admin/README.md) and charging for model calls.
 
 ```sh
-go get github.com/luminyra/weir/sdk
-go get github.com/luminyra/weir/sdk/meter   # to charge with till
+go get github.com/luminyra/weir/sdk/go
+go get github.com/luminyra/weir/sdk/go/meter   # to charge with till
 ```
 
 The package is named `weir`:
 
 ```go
-import weir "github.com/luminyra/weir/sdk"
+import weir "github.com/luminyra/weir/sdk/go"
 ```
 
 | To | Use |
@@ -22,7 +22,7 @@ import weir "github.com/luminyra/weir/sdk"
 | Make model calls whose cost can be found | `NewTrace`, `WithTrace`, `Transport` |
 | Read what they cost | `New(ClientConfig)`, `Client.Costs` |
 | Check at startup that weir tells the app its costs | `Client.Check` |
-| Charge customers' credit in till | [`meter`](meter) with [`till/sdk/usage`](https://github.com/luminyra/till/tree/main/sdk/go#charging-for-usage) |
+| Charge customers' credit in till | [`meter`](meter) with [`till/sdk/go/usage`](https://github.com/luminyra/till/tree/main/sdk/go#charging-for-usage) |
 
 It does not call models: use the vendors' own SDKs. It requires [toll](https://github.com/luminyra/toll), for exact amounts of money, and the standard library. `meter` is a module of its own, since it requires till's SDK, and neither till nor weir requires it.
 

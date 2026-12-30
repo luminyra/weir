@@ -7,11 +7,11 @@ import (
 	"net/http"
 	"strings"
 
-	till "github.com/luminyra/till/sdk"
-	"github.com/luminyra/till/sdk/usage"
+	till "github.com/luminyra/till/sdk/go"
+	"github.com/luminyra/till/sdk/go/usage"
 	"github.com/luminyra/toll"
-	weir "github.com/luminyra/weir/sdk"
-	"github.com/luminyra/weir/sdk/meter"
+	weir "github.com/luminyra/weir/sdk/go"
+	"github.com/luminyra/weir/sdk/go/meter"
 )
 
 func Example() {

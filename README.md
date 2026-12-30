@@ -1029,7 +1029,7 @@ It costs each request two short transactions, on connections of their own: while
 
 ### Charging with the Go SDK
 
-A Go backend needs to write none of that. [`github.com/luminyra/weir/sdk`](sdk/go), package `weir`, gives each call a trace of its own and reads what it cost, and [`weir/sdk/meter`](sdk/go/meter), a module of its own, makes it the meter of till's [`usage`](https://github.com/luminyra/till/tree/main/sdk/go#charging-for-usage), which holds a customer's credit and takes what was used. Models are called with the vendors' own SDKs:
+A Go backend needs to write none of that. [`github.com/luminyra/weir/sdk/go`](sdk/go), package `weir`, gives each call a trace of its own and reads what it cost, and [`weir/sdk/go/meter`](sdk/go/meter), a module of its own, makes it the meter of till's [`usage`](https://github.com/luminyra/till/tree/main/sdk/go#charging-for-usage), which holds a customer's credit and takes what was used. Models are called with the vendors' own SDKs:
 
 ```go
 costs, err := weir.New(weir.ClientConfig{URL: "https://models.example.com", Tokens: machine}) // ward.NewMachineTokens
@@ -1438,7 +1438,7 @@ weir is a modular Go monolith over one PostgreSQL schema, laid out in hexagonal 
 | `internal/adapter/...` | outbound adapters: `persistence` (cask over PostgreSQL), `provider` (endpoints, request shapes and credentials, with `cloud` for Vertex AI tokens, AWS signatures and Bedrock event streams), `quota`, `catalog`, `pricing`, `alerts`, `moderation`, `mcpclient` (the client side of MCP) and `ward` (token verification, app checks and user events) |
 | `internal/compose` | the application services built over the adapters, for the composition root and the admin API's tests |
 | `internal/weir` | the composition root: an [ioc](https://github.com/luminyra/ioc) container of adapters, use cases and the process, run by [srv](https://github.com/luminyra/srv) |
-| `sdk`, `sdk/meter` | the Go SDK of applications that charge their users, and the meter for till, modules of their own that weir itself does not use |
+| `sdk/go`, `sdk/go/meter` | the Go SDK of applications that charge their users, and the meter for till, modules of their own that weir itself does not use |
 
 Dependencies point inward: ports and adapters depend on the application and the domain, never the reverse, and only the composition root wires concrete types together. The gateway reaches providers, prices, the catalog and quota sources only through the interfaces of `inference`, which `internal/weir` fills with the adapters. `TestLayers` in `internal/weir` fails the build when a port, the application or the domain imports an adapter, or the application or the domain a port, directly or through another package.
 
@@ -1457,7 +1457,7 @@ make sdk-cover     # the SDK's modules, also under OpenAI's and Anthropic's SDKs
 make check         # formatting, tidiness, vet and coverage of every module, integration tests included
 ```
 
-The repository holds three modules that are released: weir itself, with `vX.Y.Z` tags, [`sdk`](sdk/go), with `sdk/vX.Y.Z`, and [`sdk/meter`](sdk/go/meter), with `sdk/meter/vX.Y.Z`. `sdk/meter` requires `sdk` by version, so release `sdk` first. `sdk/go/integration` holds tests alone and is never released.
+The repository holds three modules that are released: weir itself, with `vX.Y.Z` tags, [`sdk/go`](sdk/go), with `sdk/go/vX.Y.Z`, and [`sdk/go/meter`](sdk/go/meter), with `sdk/go/meter/vX.Y.Z`. `sdk/go/meter` requires `sdk/go` by version, so release `sdk/go` first. `sdk/go/integration` holds tests alone and is never released.
 
 weir needs Go 1.27 and builds against the other Luminyra modules through the workspace's `go.work`, which the Makefile finds by itself; it has to list `./weir`, `./weir/sdk/go` and `./weir/sdk/go/meter`, but not `./weir/sdk/go/integration`, whose `go.mod` names the SDK beside it. A standalone checkout, such as CI, uses the versions in each `go.mod`; `GOWORK=off make check` does the same.
 

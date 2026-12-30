@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"time"
 
-	weir "github.com/luminyra/weir/sdk"
+	weir "github.com/luminyra/weir/sdk/go"
 )
 
 func (c *Client) Status(ctx context.Context) (Status, error) {

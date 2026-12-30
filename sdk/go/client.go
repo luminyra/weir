@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/luminyra/weir/sdk/internal/transport"
+	"github.com/luminyra/weir/sdk/go/internal/transport"
 )
 
 // What Client's errors are, for errors.Is. None of them says that a request

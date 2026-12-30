@@ -1,12 +1,12 @@
-module github.com/luminyra/weir/sdk/integration
+module github.com/luminyra/weir/sdk/go/integration
 
 go 1.27
 
-replace github.com/luminyra/weir/sdk => ../
+replace github.com/luminyra/weir/sdk/go => ../
 
 require (
 	github.com/anthropics/anthropic-sdk-go v1.84.0
-	github.com/luminyra/weir/sdk v0.1.0
+	github.com/luminyra/weir/sdk/go v0.1.0
 	github.com/openai/openai-go/v3 v3.111.0
 )
 

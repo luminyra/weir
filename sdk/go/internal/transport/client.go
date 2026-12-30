@@ -82,7 +82,7 @@ type ClientConfig struct {
 	// is sent in the clear.
 	Insecure bool `toml:"insecure" json:"insecure" env:"INSECURE" usage:"allow an http URL, inside a private network only"`
 	// Timeout bounds a call, including token lookup and any read retries.
-	// The default, 8 seconds, is less than till/sdk/usage gives a step.
+	// The default, 8 seconds, is less than till/sdk/go/usage gives a step.
 	Timeout time.Duration `toml:"timeout" json:"timeout,format:units" env:"TIMEOUT" usage:"how long a question may take, tries included; default 8s"`
 	// Tokens supplies the credential required by the chosen constructor.
 	Tokens TokenSource `toml:"-" json:"-"`

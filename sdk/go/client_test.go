@@ -16,7 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/luminyra/toll"
-	weir "github.com/luminyra/weir/sdk"
+	weir "github.com/luminyra/weir/sdk/go"
 )
 
 type token string

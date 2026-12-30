@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/luminyra/toll"
-	weir "github.com/luminyra/weir/sdk"
+	weir "github.com/luminyra/weir/sdk/go"
 )
 
 func config(tok token, tr roundTrip) weir.ClientConfig {

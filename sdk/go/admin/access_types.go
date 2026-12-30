@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/luminyra/toll"
-	weir "github.com/luminyra/weir/sdk"
+	weir "github.com/luminyra/weir/sdk/go"
 )
 
 type Application struct {

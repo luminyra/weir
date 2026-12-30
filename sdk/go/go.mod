@@ -1,4 +1,4 @@
-module github.com/luminyra/weir/sdk
+module github.com/luminyra/weir/sdk/go
 
 go 1.27
 

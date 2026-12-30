@@ -1,6 +1,6 @@
 # Weir administration for Go
 
-Use `github.com/luminyra/weir/sdk/admin` in a trusted backend to manage a Weir instance. The [main SDK](../README.md) covers member self-service, application usage and charging.
+Use `github.com/luminyra/weir/sdk/go/admin` in a trusted backend to manage a Weir instance. The [main SDK](../README.md) covers member self-service, application usage and charging.
 
 Weir checks each call under `/weir/v1/admin`. A Weir key must have its admin flag set and belong to a member who still has the admin role. An installation with Ward sign-in can also accept a Ward access token mapped to an administrator. A machine with only `weir.usage.read` cannot administer Weir. Keep this token source separate from model traffic and never forward an administrator credential to a browser.
 
@@ -10,8 +10,8 @@ Weir checks each call under `/weir/v1/admin`. A Weir key must have its admin fla
 import (
     "context"
 
-    weir "github.com/luminyra/weir/sdk"
-    "github.com/luminyra/weir/sdk/admin"
+    weir "github.com/luminyra/weir/sdk/go"
+    "github.com/luminyra/weir/sdk/go/admin"
 )
 
 func providerIDs(ctx context.Context, tokens weir.TokenSource) ([]string, error) {

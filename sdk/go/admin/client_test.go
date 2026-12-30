@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/luminyra/toll"
-	weir "github.com/luminyra/weir/sdk"
-	"github.com/luminyra/weir/sdk/admin"
+	weir "github.com/luminyra/weir/sdk/go"
+	"github.com/luminyra/weir/sdk/go/admin"
 )
 
 func checkBody(t *testing.T, r *http.Request, want string) {
