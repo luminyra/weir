@@ -19,6 +19,7 @@ import (
 	"github.com/luminyra/hail"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/trans/rpc"
+	accessv1 "github.com/luminyra/ward/api/gen/go/ward/access/v1"
 	machinev1 "github.com/luminyra/ward/api/gen/go/ward/machine/v1"
 	userv1 "github.com/luminyra/ward/api/gen/go/ward/user/v1"
 	"github.com/luminyra/ward/event"
@@ -134,7 +135,22 @@ func (machines) GetMachine(_ context.Context, r *machinev1.GetMachineRequest) (*
 	case "machine_down":
 		return nil, status.Error(codes.Unavailable, "down")
 	}
-	return &machinev1.Machine{Disabled: r.GetMachineId() == "machine_off"}, nil
+	owner, _ := strings.CutPrefix(r.GetMachineId(), "machine_of_")
+	if owner == r.GetMachineId() {
+		owner = ""
+	}
+	return &machinev1.Machine{Disabled: r.GetMachineId() == "machine_off", OwnerUserId: owner, Roles: []string{"runner"}}, nil
+}
+
+type grants struct {
+	accessv1.UnimplementedAccessServiceServer
+}
+
+func (grants) GetAccess(_ context.Context, r *accessv1.GetAccessRequest) (*accessv1.Access, error) {
+	if r.GetUserId() == "vanished" {
+		return nil, status.Error(codes.NotFound, "no such user")
+	}
+	return &accessv1.Access{Roles: []string{"weir.admin"}}, nil
 }
 
 func (users) GetUser(ctx context.Context, r *userv1.GetUserRequest) (*userv1.User, error) {
@@ -158,6 +174,7 @@ func TestDirectory(t *testing.T) {
 	gs := grpc.NewServer()
 	userv1.RegisterUserServiceServer(gs, users{})
 	machinev1.RegisterMachineServiceServer(gs, machines{})
+	accessv1.RegisterAccessServiceServer(gs, grants{})
 	go func() { _ = gs.Serve(listener) }()
 	t.Cleanup(gs.Stop)
 	// What ward says of a key: odd has that of good, and bad one that it never made.
@@ -207,10 +224,25 @@ func TestDirectory(t *testing.T) {
 		{"good", "machine_on", access.WardActive, nil}, {"good", "machine_off", access.WardDisabled, nil}, {"good", "machine_gone", access.WardGone, nil},
 		{"good", "machine_down", access.WardGone, ErrUnavailable}, {"down", "u-1", access.WardGone, ErrUnavailable},
 		{"bad", "u-1", access.WardGone, ErrUnknownApp}, {"missing", "u-1", access.WardGone, ErrUnknownApp},
+		{"odd", "machine_of_u-1", access.WardActive, nil}, {"odd", "machine_of_off", access.WardDisabled, nil}, {"good", "machine_of_u-1", access.WardGone, nil},
 	} {
 		if state, err := d.UserState(ctx, c.app, c.user); state != c.state || !errors.Is(err, c.err) || c.err == nil && err != nil {
 			t.Errorf("%s of %s: %v, %v", c.user, c.app, state, err)
 		}
+		if st, err := d.Standing(ctx, c.app, c.user); st.State != c.state || !errors.Is(err, c.err) || c.err == nil && err != nil {
+			t.Errorf("standing of %s of %s: %v, %v", c.user, c.app, st, err)
+		}
+	}
+	for _, c := range []struct{ app, user, role, owner string }{{"odd", "u-1", "weir.admin", ""}, {"odd", "machine_of_u-1", "runner", "u-1"}, {"good", "machine_on", "runner", ""}} {
+		if st, err := d.Standing(ctx, c.app, c.user); err != nil || !slices.Equal(st.Roles, []string{c.role}) || st.OwnerID != c.owner {
+			t.Errorf("standing of %s: %+v, %v", c.user, st, err)
+		}
+	}
+	if st, err := d.Standing(ctx, "odd", "vanished"); err != nil || st.State != access.WardGone {
+		t.Errorf("deleted in between: %+v, %v", st, err)
+	}
+	if access.MachinePrefix != event.MachinePrefix {
+		t.Errorf("weir knows machines by %q, ward by %q", access.MachinePrefix, event.MachinePrefix)
 	}
 }
 

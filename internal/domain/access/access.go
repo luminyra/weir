@@ -39,10 +39,13 @@ type Member struct {
 	MaxConcurrency int    `json:"max_concurrency,omitempty"`
 	// WardAppID and WardUserID name the ward user the member stands for,
 	// empty for a member weir keeps alone.
-	WardAppID  string    `json:"ward_app_id,omitempty"`
-	WardUserID string    `json:"ward_user_id,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	WardAppID  string `json:"ward_app_id,omitempty"`
+	WardUserID string `json:"ward_user_id,omitempty"`
+	// WardOwnerID is the ward user who owns the machine that the member stands
+	// for; empty for a user, and for a machine of the app's backend.
+	WardOwnerID string    `json:"-"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // WardState is what ward says of a user or a machine.
@@ -51,11 +54,24 @@ type WardState int
 const (
 	// WardGone is one that ward does not have.
 	WardGone WardState = iota
-	// WardDisabled is one that ward has and has disabled.
+	// WardDisabled is one that ward has and has disabled, or a machine whose
+	// owner it has.
 	WardDisabled
 	// WardActive is one that ward has and lets in.
 	WardActive
 )
+
+// WardStanding is what ward says of a user or a machine, and of their roles in
+// the app.
+type WardStanding struct {
+	State WardState
+	// Roles and OwnerID, of a machine, are known of one that is active.
+	Roles   []string
+	OwnerID string
+}
+
+// MachinePrefix starts the ward ID of every machine, and of no user.
+const MachinePrefix = "machine_"
 
 // Linked reports whether the member stands for a ward user.
 func (m *Member) Linked() bool { return m.WardUserID != "" }

@@ -22,6 +22,9 @@ type Identity struct {
 	// OrganizationRoles the user's roles in it; both empty outside one.
 	OrganizationID    string   `json:"organization_id,omitempty"`
 	OrganizationRoles []string `json:"organization_roles,omitempty"`
+	// OwnerID is the user who owns a machine; empty for a user, and for a
+	// machine of the app's backend.
+	OwnerID string `json:"-"`
 }
 
 // HasRole reports whether the identity holds one of roles in its app.

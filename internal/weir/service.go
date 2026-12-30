@@ -46,12 +46,13 @@ import (
 
 const readHeaderTimeout, idleTimeout = 10 * time.Second, 2 * time.Minute
 
-// The leases of the instance that probes, the one that reads quotas and the
-// one that checks the pool proxies.
+// The leases of the instance that probes, the one that reads quotas, the one
+// that checks the pool proxies and the one that asks ward about members.
 const (
 	probeLease = "probe"
 	quotaLease = "quota"
 	proxyLease = "proxy-check"
+	wardLease  = "ward-check"
 )
 
 // Service is the assembled weir process, which srv runs: the internal
@@ -362,7 +363,7 @@ func addWorkers(c *ioc.Container, lifecycle *srv.App, a *runtime) {
 	lifecycle.Add(
 		srv.Worker("listen", func(ctx context.Context) error { a.listen(ctx); return nil }),
 		srv.Hook("leases", nil, func(ctx context.Context) error {
-			for _, name := range []string{probeLease, quotaLease, proxyLease} {
+			for _, name := range []string{probeLease, quotaLease, proxyLease, wardLease} {
 				if err := (leases{st: st, name: name, instance: holder}).release(ctx); err != nil {
 					a.logger.WarnContext(ctx, "cannot release a lease; it lapses by itself", slog.String("lease", name), slog.Any("error", err))
 				}
@@ -384,7 +385,7 @@ func addWorkers(c *ioc.Container, lifecycle *srv.App, a *runtime) {
 
 // newJobs schedules the refresh of the configuration, maintenance, alerts on
 // keys about to expire, the spend caps, the sweep of budget holds, the catalog sync, the quota reads,
-// the prober and the proxy checks.
+// the prober, the proxy checks and the check of members at ward.
 func newJobs(c *ioc.Container, a *runtime) *tick.Scheduler {
 	cfg, st, ins := c.Need[*config.Config](), c.Need[*persistence.Store](), c.Need[*telemetry.Instruments]()
 	claim := func(name string) func(context.Context, time.Duration) (bool, error) {
@@ -419,6 +420,9 @@ func newJobs(c *ioc.Container, a *runtime) *tick.Scheduler {
 		oteltick.Job(ins, tick.Job{Name: "proxy.check", Schedule: tick.Every(cfg.Proxy.CheckInterval),
 			Run: a.checkProxies(cfg.Proxy.CheckInterval, claim(proxyLease))}),
 	)
+	if job := newWardCheck(c, claim(wardLease)); job != nil {
+		s.Add(oteltick.Job(ins, tick.Job{Name: "ward.check", Schedule: atStart(cfg.Ward.CheckInterval), Run: job}))
+	}
 	if t := c.Need[tracker](); t.Tracker != nil {
 		s.Add(oteltick.Job(ins, tick.Job{Name: "budgets.sweep", Schedule: tick.Every(time.Minute),
 			Run: func(ctx context.Context) error { _, err := t.Sweep(ctx); return err }}))

@@ -651,6 +651,10 @@ type Ward struct {
 	// machines up with them and does nothing else, so a full key, sk_, is
 	// refused: it could give a user of the app any role.
 	SecretKeys map[string]string `toml:"secret_keys" secret:"true"`
+	// CheckInterval is how often weir asks ward, at Address, for the roles and
+	// the state of its admins and machines, which ward tells of in no event;
+	// zero never asks.
+	CheckInterval time.Duration `toml:"check_interval" env:"CHECK_INTERVAL" default:"5m" usage:"how often the roles of admins and machines are read from ward.address; zero never"`
 	// Insecure calls ward without TLS, inside a private network only.
 	Insecure bool `toml:"insecure" env:"INSECURE" usage:"call ward's gRPC API without TLS"`
 	// Webhook receives ward's user events on the public listener.
@@ -739,6 +743,9 @@ func (w Ward) Validate() error {
 	}
 	if w.Leeway < 0 {
 		errs = append(errs, errors.New("ward.leeway: must not be negative"))
+	}
+	if w.CheckInterval != 0 && w.CheckInterval < 10*time.Second {
+		errs = append(errs, errors.New("ward.check_interval: must be zero or at least 10s"))
 	}
 	if (w.Address == "") != (len(w.SecretKeys) == 0) {
 		errs = append(errs, errors.New("ward.address and ward.secret_keys: set both or neither"))

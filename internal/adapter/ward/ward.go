@@ -13,6 +13,7 @@ import (
 
 	"github.com/luminyra/seal"
 	"github.com/luminyra/trans/rpc"
+	accessv1 "github.com/luminyra/ward/api/gen/go/ward/access/v1"
 	machinev1 "github.com/luminyra/ward/api/gen/go/ward/machine/v1"
 	userv1 "github.com/luminyra/ward/api/gen/go/ward/user/v1"
 	"github.com/luminyra/ward/event"
@@ -79,6 +80,7 @@ func identityOf(issuer string, id wardsdk.Identity) access.Identity {
 	return access.Identity{
 		Issuer: issuer, AppID: id.AppID, UserID: id.UserID, Email: id.Email, Name: name,
 		Roles: slices.Clone(id.Roles), OrganizationID: id.OrganizationID, OrganizationRoles: slices.Clone(id.OrganizationRoles),
+		OwnerID: id.OwnerID,
 	}
 }
 
@@ -129,25 +131,51 @@ func (d *Directory) VerifyApp(ctx context.Context, issuer, appID string) error {
 	return nil
 }
 
-// UserState returns what ward says of a user or a machine of the app appID.
-// Only ward's own answer counts: any other is an error matching
-// ErrUnavailable, or ErrUnknownApp when weir has no key of the app that ward
-// takes.
+// UserState returns what ward says of a user or a machine of the app appID. A
+// machine is no better than its owner, without whom ward gives it no token. Only
+// ward's own answer counts: any other is an error matching ErrUnavailable, or
+// ErrUnknownApp when weir has no key of the app that ward takes.
 func (d *Directory) UserState(ctx context.Context, appID, userID string) (access.WardState, error) {
+	st, err := d.standing(ctx, appID, userID, false)
+	return st.State, err
+}
+
+// Standing is UserState with the roles that they have in the app.
+func (d *Directory) Standing(ctx context.Context, appID, userID string) (access.WardStanding, error) {
+	return d.standing(ctx, appID, userID, true)
+}
+
+func (d *Directory) standing(ctx context.Context, appID, userID string, roles bool) (access.WardStanding, error) {
 	app, err := d.client.App(appID)
 	if err != nil {
-		return access.WardGone, fmt.Errorf("%w: add the app's secret key to ward.secret_keys", ErrUnknownApp)
+		return access.WardStanding{}, fmt.Errorf("%w: add the app's secret key to ward.secret_keys", ErrUnknownApp)
 	}
-	var disabled bool
+	var m *machinev1.Machine
 	if event.IsMachine(userID) {
-		var m *machinev1.Machine
 		m, err = app.Machines.GetMachine(ctx, &machinev1.GetMachineRequest{MachineId: userID})
-		disabled = m.GetDisabled()
-	} else {
-		var u *userv1.User
-		u, err = app.Users.GetUser(ctx, &userv1.GetUserRequest{UserId: userID})
-		disabled = u.GetDisabled()
+		if err != nil || m.GetDisabled() || m.GetOwnerUserId() == "" {
+			state, err := stateOf(m.GetDisabled(), err)
+			return access.WardStanding{State: state, Roles: m.GetRoles()}, err
+		}
+		userID = m.GetOwnerUserId()
 	}
+	u, err := app.Users.GetUser(ctx, &userv1.GetUserRequest{UserId: userID})
+	state, err := stateOf(u.GetDisabled(), err)
+	switch {
+	case err != nil || state != access.WardActive:
+		return access.WardStanding{State: state}, err
+	case m != nil:
+		return access.WardStanding{State: state, Roles: m.GetRoles(), OwnerID: userID}, nil
+	case !roles:
+		return access.WardStanding{State: state}, nil
+	}
+	a, err := app.Access.GetAccess(ctx, &accessv1.GetAccessRequest{UserId: userID})
+	state, err = stateOf(false, err)
+	return access.WardStanding{State: state, Roles: a.GetRoles()}, err
+}
+
+// stateOf reads ward's answer about a user or a machine.
+func stateOf(disabled bool, err error) (access.WardState, error) {
 	switch code := status.Code(err); {
 	case code == codes.OK && disabled:
 		return access.WardDisabled, nil

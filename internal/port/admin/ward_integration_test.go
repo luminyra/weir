@@ -54,6 +54,13 @@ func (f users) UserState(context.Context, string, string) (access.WardState, err
 	return state, nil
 }
 
+// standing is a ward that says the same of everybody.
+type standing access.WardStanding
+
+func (s standing) Standing(context.Context, string, string) (access.WardStanding, error) {
+	return access.WardStanding(s), nil
+}
+
 func TestWardMembers(t *testing.T) {
 	ctx := t.Context()
 	_, st := dbtest.Store(t)
@@ -322,6 +329,20 @@ func TestWardMembers(t *testing.T) {
 	}
 	h.must(201, h.call("olga.t.k", "POST", "/weir/v1/me/keys", `{"name":"own"}`))
 	id.AdminOnlyApps = []string{"ops"}
+	// The check asks ward about olga without her token: her admin key is none
+	// from then on.
+	says := standing{State: access.WardActive, Roles: []string{"weir.admin"}}
+	if err := id.Check(ctx, says, []string{"ops"}); err != nil {
+		t.Fatal(err)
+	}
+	h.must(200, h.call(adminKey, "GET", "/weir/v1/admin/members", ""))
+	says.Roles = nil
+	if err := id.Check(ctx, says, []string{"ops"}); err != nil {
+		t.Fatal(err)
+	}
+	h.must(403, h.call(adminKey, "GET", "/weir/v1/admin/members", ""))
+	h.must(200, h.call("olga.t.k", "GET", "/weir/v1/me", ""))
+	h.must(200, h.call(adminKey, "GET", "/weir/v1/admin/members", ""))
 	// Once ward says that olga is no admin, her admin key is none either.
 	toks["olga.t.k"] = access.Identity{Issuer: issuer, AppID: "ops", UserID: "u-olga", Name: "olga"}
 	h.must(403, h.call("olga.t.k", "GET", "/weir/v1/me", ""))

@@ -25,18 +25,19 @@ type memberPO struct {
 	MaxConcurrency int       `db:"max_concurrency"`
 	WardAppID      string    `db:"ward_app_id"`
 	WardUserID     string    `db:"ward_user_id"`
+	WardOwnerID    string    `db:"ward_owner_id"`
 	CreatedAt      time.Time `db:"created_at"`
 	UpdatedAt      time.Time `db:"updated_at"`
 }
 
 func (po memberPO) domain() access.Member {
 	return access.Member{ID: po.ID, Name: po.Name, Email: po.Email, Avatar: po.Avatar, Role: access.Role(po.Role), Disabled: po.Disabled, MaxConcurrency: po.MaxConcurrency,
-		WardAppID: po.WardAppID, WardUserID: po.WardUserID, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
+		WardAppID: po.WardAppID, WardUserID: po.WardUserID, WardOwnerID: po.WardOwnerID, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt}
 }
 
 func memberRow(m *access.Member) memberPO {
 	return memberPO{ID: m.ID, Name: m.Name, Email: m.Email, Avatar: m.Avatar, Role: string(m.Role), Disabled: m.Disabled, MaxConcurrency: m.MaxConcurrency,
-		WardAppID: m.WardAppID, WardUserID: m.WardUserID, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt}
+		WardAppID: m.WardAppID, WardUserID: m.WardUserID, WardOwnerID: m.WardOwnerID, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt}
 }
 
 // Members lists the members by name.
@@ -60,8 +61,31 @@ func (s *Store) MemberByName(ctx context.Context, name string) (access.Member, e
 // WardUsers returns the IDs of the ward users and machines of an app who have
 // a member that is not turned off, or that has keys which are not revoked.
 func (s *Store) WardUsers(ctx context.Context, appID string) ([]string, error) {
-	return s.db.List[string](ctx, `SELECT ward_user_id FROM members WHERE ward_app_id = @app AND ward_user_id <> ''
-		AND (NOT disabled OR EXISTS (SELECT 1 FROM keys WHERE member_id = members.id AND revoked_at IS NULL)) ORDER BY ward_user_id`, cask.Args{"app": appID})
+	return s.db.List[string](ctx, `SELECT ward_user_id FROM members WHERE ward_app_id = @app AND ward_user_id <> '' AND `+open+` ORDER BY ward_user_id`, cask.Args{"app": appID})
+}
+
+// open is a member that is not turned off, or that has keys which are not revoked.
+const open = `(NOT disabled OR EXISTS (SELECT 1 FROM keys WHERE member_id = members.id AND revoked_at IS NULL))`
+
+// WardMachines returns the IDs of the machines of an app that a ward user owns
+// and that have a member as WardUsers returns them.
+func (s *Store) WardMachines(ctx context.Context, appID, ownerID string) ([]string, error) {
+	return s.db.List[string](ctx, `SELECT ward_user_id FROM members WHERE ward_app_id = @app AND ward_owner_id = @owner AND ward_owner_id <> ''
+		AND `+open+` ORDER BY ward_user_id`, cask.Args{"app": appID, "owner": ownerID})
+}
+
+// WardAdminsAndMachines returns the admins and the machines among the members
+// whom WardUsers returns.
+func (s *Store) WardAdminsAndMachines(ctx context.Context, appID string) ([]access.Member, error) {
+	rows, err := s.db.List[memberPO](ctx, `SELECT * FROM members WHERE ward_app_id = @app AND ward_user_id <> ''
+		AND (role = 'admin' OR starts_with(ward_user_id, @machine)) AND `+open+` ORDER BY ward_user_id`, cask.Args{"app": appID, "machine": access.MachinePrefix})
+	return mapRows(rows, memberPO.domain), err
+}
+
+// SetWardOwner writes who owns the machine that a member stands for.
+func (s *Store) SetWardOwner(ctx context.Context, id uuid.UUID, ownerID string) error {
+	_, err := s.db.Exec(ctx, "UPDATE members SET ward_owner_id = @owner, updated_at = @t WHERE id = @id", cask.Args{"id": id, "owner": ownerID, "t": s.stamp()})
+	return mapErr(err)
 }
 
 // UsableKeys returns how many keys of a member are not revoked.
@@ -157,12 +181,12 @@ func (s *Store) CreateWardMember(ctx context.Context, m access.Member) (made acc
 	return made, created && err == nil, err
 }
 
-// SetSignIn writes the role and the email that a sign-in brought, and nothing
-// else. A member that was turned off or deleted meanwhile is
+// SetSignIn writes the role, the email and the owner that a sign-in brought, and
+// nothing else. A member that was turned off or deleted meanwhile is
 // domain.ErrNotFound, and stays as it is.
-func (s *Store) SetSignIn(ctx context.Context, id uuid.UUID, role access.Role, email string) error {
-	res, err := s.db.Exec(ctx, "UPDATE members SET role = @role, email = @email, updated_at = @t WHERE id = @id AND NOT disabled",
-		cask.Args{"id": id, "role": string(role), "email": email, "t": s.stamp()})
+func (s *Store) SetSignIn(ctx context.Context, id uuid.UUID, role access.Role, email, ownerID string) error {
+	res, err := s.db.Exec(ctx, "UPDATE members SET role = @role, email = @email, ward_owner_id = @owner, updated_at = @t WHERE id = @id AND NOT disabled",
+		cask.Args{"id": id, "role": string(role), "email": email, "owner": ownerID, "t": s.stamp()})
 	if err != nil {
 		return mapErr(err)
 	}
@@ -207,8 +231,8 @@ func (s *Store) EndWardApp(ctx context.Context, appID string, deleted bool, entr
 				return err
 			}
 		}
-		const open = "ward_app_id = @app AND NOT disabled AND id <> @default"
-		if some, err := s.db.Get[bool](ctx, "SELECT EXISTS (SELECT 1 FROM applications WHERE "+open+")", args); err != nil || !some {
+		const linked = "ward_app_id = @app AND NOT disabled AND id <> @default"
+		if some, err := s.db.Get[bool](ctx, "SELECT EXISTS (SELECT 1 FROM applications WHERE "+linked+")", args); err != nil || !some {
 			return err
 		}
 		rev, err := s.revise(ctx)
@@ -219,7 +243,7 @@ func (s *Store) EndWardApp(ctx context.Context, appID string, deleted bool, entr
 		rows, err := s.db.List[struct {
 			ID   uuid.UUID `db:"id"`
 			Name string    `db:"name"`
-		}](ctx, "UPDATE applications SET disabled = true, revision = @revision, updated_at = @t WHERE "+open+" RETURNING id, name", args)
+		}](ctx, "UPDATE applications SET disabled = true, revision = @revision, updated_at = @t WHERE "+linked+" RETURNING id, name", args)
 		if err != nil {
 			return err
 		}

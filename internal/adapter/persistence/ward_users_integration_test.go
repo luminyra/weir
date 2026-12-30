@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	mrand "math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -141,7 +142,7 @@ func TestStaleMemberIsNotWrittenBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	// m is as it was read before.
-	if err := st.SetSignIn(ctx, m.ID, access.RoleAdmin, "b@example.com"); !errors.Is(err, domain.ErrNotFound) {
+	if err := st.SetSignIn(ctx, m.ID, access.RoleAdmin, "b@example.com", ""); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("sign-in: %v", err)
 	}
 	if err := errors.Join(st.SetWardEmail(ctx, "app", "u", "b@example.com"), st.DemoteWardUser(ctx, "app", "u")); err != nil {
@@ -517,5 +518,64 @@ func TestWardAppDeleted(t *testing.T) {
 	}
 	if n, err := db.Get[int](ctx, "SELECT count(*) FROM audit_log WHERE action = 'disable' AND detail->>'reason' = 'ward app deleted'"); err != nil || n != 1 {
 		t.Errorf("%d records of applications, %v", n, err)
+	}
+}
+
+// The periodic check reads the admins and the machines of an app that still have
+// access, and a machine is found by its owner.
+func TestWardAdminsAndMachines(t *testing.T) {
+	_, st := dbtest.Store(t)
+	ctx := t.Context()
+	id := &identity.Service{Repository: st, AdminRoles: []string{"weir.admin"}, Logger: slog.New(slog.DiscardHandler)}
+	made := map[string]access.Member{}
+	for _, x := range []access.Identity{
+		{AppID: "app", UserID: "boss", Roles: []string{"weir.admin"}}, {AppID: "app", UserID: "plain"}, {AppID: "app", UserID: "machinery"},
+		{AppID: "app", UserID: "machine_1", OwnerID: "plain"}, {AppID: "app", UserID: "machine_2"}, {AppID: "other", UserID: "machine_3", OwnerID: "plain"},
+	} {
+		x.Name = x.UserID
+		m, err := id.SignIn(ctx, x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		made[x.UserID] = m
+	}
+	reads := func(want ...string) {
+		t.Helper()
+		list, err := st.WardAdminsAndMachines(ctx, "app")
+		var got []string
+		for _, m := range list {
+			got = append(got, m.WardUserID)
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("admins and machines %v, want %v, %v", got, want, err)
+		}
+	}
+	owned := func(owner string, want ...string) {
+		t.Helper()
+		if got, err := st.WardMachines(ctx, "app", owner); err != nil || !slices.Equal(got, want) {
+			t.Errorf("machines of %q: %v, want %v, %v", owner, got, want, err)
+		}
+	}
+	reads("boss", "machine_1", "machine_2")
+	owned("plain", "machine_1")
+	owned("")
+	if err := st.SetWardOwner(ctx, made["machine_2"].ID, "plain"); err != nil {
+		t.Fatal(err)
+	}
+	owned("plain", "machine_1", "machine_2")
+	k := newKey(made["machine_2"])
+	if err := st.CreateKey(ctx, k); err != nil {
+		t.Fatal(err)
+	}
+	if err := id.UserChanged(ctx, access.ExternalUser{AppID: "app", UserID: "plain", Disabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	reads("boss")
+	owned("plain")
+	if got, err := st.Key(ctx, k.ID); err != nil || got.RevokedAt == nil {
+		t.Errorf("the machine's key: %+v, %v", got, err)
+	}
+	if m, err := st.Member(ctx, made["machine_3"].ID); err != nil || m.Disabled || m.WardOwnerID != "plain" {
+		t.Errorf("the machine of another app: %+v, %v", m, err)
 	}
 }

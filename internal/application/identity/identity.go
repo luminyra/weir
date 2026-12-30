@@ -38,7 +38,7 @@ type Repository interface {
 	// SetSignIn, SetWardEmail and DemoteWardUser write what they name and
 	// nothing else, so that they undo no change made meanwhile. SetSignIn is
 	// domain.ErrNotFound for a member that is disabled or gone.
-	SetSignIn(ctx context.Context, id uuid.UUID, role access.Role, email string) error
+	SetSignIn(ctx context.Context, id uuid.UUID, role access.Role, email, ownerID string) error
 	SetWardEmail(ctx context.Context, appID, userID, email string) error
 	DemoteWardUser(ctx context.Context, appID, userID string) error
 	// EndWardUser turns the member of a ward user off and revokes all their
@@ -54,6 +54,20 @@ type Repository interface {
 	// WardUsers returns the ward users and machines of an app who have a member
 	// that is not turned off, or that has keys which are not revoked.
 	WardUsers(ctx context.Context, appID string) ([]string, error)
+	// WardMachines returns those of them that are machines of a user.
+	WardMachines(ctx context.Context, appID, ownerID string) ([]string, error)
+	// WardAdminsAndMachines returns the members of those of them who are
+	// admins or machines.
+	WardAdminsAndMachines(ctx context.Context, appID string) ([]access.Member, error)
+	// SetWardOwner writes who owns the machine of a member, and nothing else.
+	SetWardOwner(ctx context.Context, id uuid.UUID, ownerID string) error
+}
+
+// Directory asks ward about its users and machines. The ward adapter's
+// *Directory implements it.
+type Directory interface {
+	// Standing fails when ward did not say.
+	Standing(ctx context.Context, appID, userID string) (access.WardStanding, error)
 }
 
 // Tokens verifies ward access tokens. The ward adapter's *Verifier
@@ -157,6 +171,10 @@ func (s *Service) usageReader(ctx context.Context, id access.Identity) (*inferen
 		return nil, fmt.Errorf("%w: %w", inference.ErrUnavailable, err)
 	case m.Disabled:
 		return nil, errDisabled
+	case m.Role == access.RoleAdmin:
+		if err := s.demote(ctx, id); err != nil {
+			return nil, fmt.Errorf("%w: %w", inference.ErrUnavailable, err)
+		}
 	}
 	return &inference.Principal{Key: &access.Key{DenyAll: true}, Ward: &id, ReadsUsage: true}, nil
 }
@@ -168,10 +186,7 @@ func (s *Service) usageReader(ctx context.Context, id access.Identity) (*inferen
 func (s *Service) SignIn(ctx context.Context, id access.Identity) (access.Member, error) {
 	role, err := s.Role(id)
 	if err != nil {
-		if s.adminOnly(id) {
-			err = cmp.Or(s.demote(ctx, id), err)
-		}
-		return access.Member{}, err
+		return access.Member{}, cmp.Or(s.demote(ctx, id), err)
 	}
 	m, err := s.Repository.WardMember(ctx, id.AppID, id.UserID)
 	switch {
@@ -187,11 +202,11 @@ func (s *Service) SignIn(ctx context.Context, id access.Identity) (access.Member
 	if m.Disabled {
 		return access.Member{}, errDisabled
 	}
-	if m.Role == role && m.Email == id.Email {
+	if m.Role == role && m.Email == id.Email && m.WardOwnerID == id.OwnerID {
 		return m, nil
 	}
-	if err := s.Repository.SetSignIn(ctx, m.ID, role, id.Email); !errors.Is(err, domain.ErrNotFound) {
-		m.Role, m.Email = role, id.Email
+	if err := s.Repository.SetSignIn(ctx, m.ID, role, id.Email, id.OwnerID); !errors.Is(err, domain.ErrNotFound) {
+		m.Role, m.Email, m.WardOwnerID = role, id.Email, id.OwnerID
 		return m, err
 	}
 	// It was turned off or deleted since it was read.
@@ -209,8 +224,8 @@ var (
 	errDeleted  = fmt.Errorf("%w: ward deleted the user", ErrForbidden)
 )
 
-// demote takes the admin right from the member of a user who is no longer
-// let in, if weir keeps one: their admin keys would keep it otherwise.
+// demote takes the admin right from the member of a user who has it no more at
+// ward, if weir keeps one: their admin keys would keep it otherwise.
 func (s *Service) demote(ctx context.Context, id access.Identity) error {
 	return s.Repository.DemoteWardUser(ctx, id.AppID, id.UserID)
 }
@@ -218,7 +233,7 @@ func (s *Service) demote(ctx context.Context, id access.Identity) error {
 // create adds the member of a user's first call. Member names are unique,
 // so a name in use gets the start of the user's ID.
 func (s *Service) create(ctx context.Context, id access.Identity, role access.Role) (access.Member, error) {
-	m := access.Member{Name: id.Name, Email: id.Email, Role: role, WardAppID: id.AppID, WardUserID: id.UserID}
+	m := access.Member{Name: id.Name, Email: id.Email, Role: role, WardAppID: id.AppID, WardUserID: id.UserID, WardOwnerID: id.OwnerID}
 	if err := m.Validate(); err != nil {
 		m.Name = "ward-" + id.UserID
 	}
@@ -243,7 +258,8 @@ func (s *Service) create(ctx context.Context, id access.Identity, role access.Ro
 // member back on; no later event does, whatever order they come in, and a
 // deleted user signs in no more all the same. Otherwise the member's email
 // follows. A deleted user without a member is remembered too, since their
-// token would make one.
+// token would make one. The machines that the user owns end with them: ward gives
+// those no token either, and tells of the user alone.
 func (s *Service) UserChanged(ctx context.Context, u access.ExternalUser) error {
 	if !u.Disabled && !u.Deleted {
 		if u.Email == "" {
@@ -256,8 +272,27 @@ func (s *Service) UserChanged(ctx context.Context, u access.ExternalUser) error 
 		why = "deleted"
 	}
 	remember := u.Deleted && (len(s.Apps) == 0 || slices.Contains(s.Apps, u.AppID))
-	m, revoked, err := s.Repository.EndWardUser(ctx, u.AppID, u.UserID, remember, func(m access.Member) audit.Entry {
-		return audit.Entry{Action: "disable", Resource: "member", ResourceID: m.ID.String(), Detail: map[string]any{"name": m.Name, "reason": "ward user " + why, "ward_user_id": u.UserID}}
+	if err := s.end(ctx, u.AppID, u.UserID, remember, "ward user "+why); err != nil {
+		return err
+	}
+	machines, err := s.Repository.WardMachines(ctx, u.AppID, u.UserID)
+	if err != nil {
+		return err
+	}
+	for _, id := range machines {
+		// Of one that is deleted, ward tells itself.
+		if err := s.end(ctx, u.AppID, id, false, "ward user who owns the machine "+why); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// end turns the member of a user or a machine off, if there is one, and revokes
+// their keys, for reason.
+func (s *Service) end(ctx context.Context, appID, userID string, remember bool, reason string) error {
+	m, revoked, err := s.Repository.EndWardUser(ctx, appID, userID, remember, func(m access.Member) audit.Entry {
+		return audit.Entry{Action: "disable", Resource: "member", ResourceID: m.ID.String(), Detail: map[string]any{"name": m.Name, "reason": reason, "ward_user_id": userID}}
 	})
 	if err != nil || m.ID == (uuid.UUID{}) {
 		return err
@@ -265,7 +300,72 @@ func (s *Service) UserChanged(ctx context.Context, u access.ExternalUser) error 
 	if s.KeysRevoked != nil && len(revoked) > 0 {
 		s.KeysRevoked(ctx, revoked)
 	}
-	s.logger().InfoContext(ctx, "member disabled: ward user "+why, slog.String("member", m.Name), slog.Int("keys_revoked", len(revoked)))
+	s.logger().InfoContext(ctx, "member disabled: "+reason, slog.String("member", m.Name), slog.Int("keys_revoked", len(revoked)))
+	return nil
+}
+
+// maxSilent is after how many members in a row, of whom ward says nothing, Check
+// leaves an app for the next time.
+const maxSilent = 5
+
+// Check asks ward about the admins and the machines among the members of apps,
+// whose keys go on without a token of ward's. ward tells of no change of a role,
+// so an admin without one of AdminRoles is one no more, as if they had signed in.
+// One whom ward has disabled, or a machine whose owner it has, is turned off as
+// UserChanged does it. One that ward does not have is no admin either, and stays
+// a member all the same: a ward that runs on old data does not have them, and
+// DeleteUsers is for those that it deleted. Nothing changes for one of whom ward
+// says nothing.
+func (s *Service) Check(ctx context.Context, d Directory, apps []string) error {
+	var errs []error
+	for _, app := range apps {
+		members, err := s.Repository.WardAdminsAndMachines(ctx, app)
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		silent, gone := 0, 0
+		for _, m := range members {
+			st, err := d.Standing(ctx, app, m.WardUserID)
+			if ctx.Err() != nil {
+				return errors.Join(append(errs, ctx.Err())...)
+			}
+			if err != nil {
+				if silent == 0 {
+					errs = append(errs, fmt.Errorf("ask ward about member %q: %w", m.Name, err))
+				}
+				if silent++; silent == maxSilent {
+					break
+				}
+				continue
+			}
+			silent = 0
+			if st.State == access.WardGone {
+				gone++
+			}
+			errs = append(errs, s.follow(ctx, m, st))
+		}
+		if gone > 0 {
+			s.logger().WarnContext(ctx, "ward does not have some admins or machines that weir keeps as members; weir user delete looks for them", slog.String("app", app), slog.Int("members", gone))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// follow brings a member to how they stand at ward.
+func (s *Service) follow(ctx context.Context, m access.Member, st access.WardStanding) error {
+	if st.State == access.WardDisabled {
+		return s.UserChanged(ctx, access.ExternalUser{AppID: m.WardAppID, UserID: m.WardUserID, Disabled: true})
+	}
+	id := access.Identity{AppID: m.WardAppID, UserID: m.WardUserID, Roles: st.Roles}
+	if m.Role == access.RoleAdmin && !id.HasRole(s.AdminRoles...) {
+		if err := s.demote(ctx, id); err != nil {
+			return err
+		}
+		s.logger().InfoContext(ctx, "member is no admin any more: ward gives them none of ward.admin_roles", slog.String("member", m.Name), slog.String("ward_user", m.WardUserID))
+	}
+	if st.State == access.WardActive && m.WardOwnerID != st.OwnerID {
+		return s.Repository.SetWardOwner(ctx, m.ID, st.OwnerID)
+	}
 	return nil
 }
 

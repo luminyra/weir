@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -61,14 +62,14 @@ func (r *fakeRepo) CreateWardMember(ctx context.Context, m access.Member) (acces
 	return m, true, nil
 }
 
-func (r *fakeRepo) SetSignIn(_ context.Context, id uuid.UUID, role access.Role, email string) error {
+func (r *fakeRepo) SetSignIn(_ context.Context, id uuid.UUID, role access.Role, email, owner string) error {
 	if f := r.before; f != nil {
 		r.before = nil
 		f()
 	}
 	for i, m := range r.members {
 		if m.ID == id && !m.Disabled {
-			r.members[i].Role, r.members[i].Email = role, email
+			r.members[i].Role, r.members[i].Email, r.members[i].WardOwnerID = role, email, owner
 			return nil
 		}
 	}
@@ -112,6 +113,35 @@ func (r *fakeRepo) WardUsers(_ context.Context, app string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+func (r *fakeRepo) WardMachines(_ context.Context, app, owner string) ([]string, error) {
+	var out []string
+	for _, m := range r.members {
+		if m.WardAppID == app && m.WardOwnerID == owner && !m.Disabled {
+			out = append(out, m.WardUserID)
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeRepo) WardAdminsAndMachines(_ context.Context, app string) ([]access.Member, error) {
+	var out []access.Member
+	for _, m := range r.members {
+		if m.WardAppID == app && !m.Disabled && (m.Role == access.RoleAdmin || strings.HasPrefix(m.WardUserID, access.MachinePrefix)) {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeRepo) SetWardOwner(_ context.Context, id uuid.UUID, owner string) error {
+	for i := range r.members {
+		if r.members[i].ID == id {
+			r.members[i].WardOwnerID = owner
+		}
+	}
+	return nil
 }
 
 func (r *fakeRepo) EndWardUser(_ context.Context, app, user string, deleted bool, entry func(access.Member) audit.Entry) (access.Member, []string, error) {
@@ -351,5 +381,128 @@ func TestUserChanged(t *testing.T) {
 	repo.failNext = errors.New("db down")
 	if err := s.UserChanged(ctx, access.ExternalUser{AppID: "app", UserID: "cy", Email: "x@example.com"}); err == nil {
 		t.Fatal("db error swallowed")
+	}
+}
+
+// Who has the role of an admin no more is none, also when ward still lets them
+// in or refuses them for want of any role.
+func TestFormerAdmin(t *testing.T) {
+	const reads, admin, user = "weir.usage.read", "weir.admin", "weir.user"
+	for name, tt := range map[string]struct {
+		roles   []string
+		refused bool
+	}{
+		"a member":          {[]string{user}, false},
+		"a reader of usage": {[]string{reads}, false},
+		"no role":           {nil, true},
+	} {
+		repo := &fakeRepo{}
+		s := &Service{Repository: repo, Tokens: tokenOf(identity("eve", admin)), AdminRoles: []string{admin}, MemberRoles: []string{user}, UsageRoles: []string{reads}}
+		if p, err := s.Authenticate(t.Context(), "token"); err != nil || !p.IsAdmin() {
+			t.Fatalf("%s: %+v %v", name, p, err)
+		}
+		s.Tokens = tokenOf(identity("eve", tt.roles...))
+		if _, err := s.Authenticate(t.Context(), "token"); errors.Is(err, ErrForbidden) != tt.refused || repo.members[0].Role != access.RoleMember {
+			t.Errorf("%s: %v, %+v", name, err, repo.members[0])
+		}
+	}
+}
+
+// standings is a ward that says nothing of those whom it does not name.
+type standings struct {
+	says  map[string]access.WardStanding
+	asked int
+}
+
+func (d *standings) Standing(_ context.Context, app, user string) (access.WardStanding, error) {
+	d.asked++
+	if st, ok := d.says[app+"/"+user]; ok {
+		return st, nil
+	}
+	return access.WardStanding{}, errors.New("ward is away")
+}
+
+func TestCheck(t *testing.T) {
+	ctx := t.Context()
+	repo := &fakeRepo{keys: map[uuid.UUID][]string{}}
+	var revoked []string
+	s := &Service{Repository: repo, AdminRoles: []string{"weir.admin"}, Logger: slog.New(slog.DiscardHandler),
+		KeysRevoked: func(_ context.Context, ids []string) { revoked = append(revoked, ids...) }}
+	for _, user := range []string{"still", "former", "gone", "off", "silent", "machine_on", "machine_off"} {
+		m, err := s.SignIn(ctx, identity(user, "weir.admin"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo.keys[m.ID] = []string{"key of " + user}
+	}
+	if _, err := s.SignIn(ctx, identity("plain")); err != nil {
+		t.Fatal(err)
+	}
+	d := &standings{says: map[string]access.WardStanding{
+		"app/still":       {State: access.WardActive, Roles: []string{"weir.admin"}},
+		"app/former":      {State: access.WardActive, Roles: []string{"other"}},
+		"app/gone":        {},
+		"app/off":         {State: access.WardDisabled},
+		"app/machine_on":  {State: access.WardActive, Roles: []string{"weir.admin"}, OwnerID: "still"},
+		"app/machine_off": {State: access.WardDisabled},
+	}}
+	if err := s.Check(ctx, d, []string{"app"}); err == nil || !strings.Contains(err.Error(), `"silent"`) || d.asked != 7 {
+		t.Errorf("check: %v, asked %d times", err, d.asked)
+	}
+	for user, want := range map[string]struct {
+		admin, on bool
+		owner     string
+	}{
+		"still": {true, true, ""}, "former": {false, true, ""}, "gone": {false, true, ""}, "off": {true, false, ""}, "silent": {true, true, ""},
+		"machine_on": {true, true, "still"}, "machine_off": {true, false, ""}, "plain": {false, true, ""},
+	} {
+		if m := repo.find("app", user); (m.Role == access.RoleAdmin) != want.admin || m.Disabled == want.on || m.WardOwnerID != want.owner {
+			t.Errorf("%s: %+v", user, m)
+		}
+	}
+	if slices.Sort(revoked); !slices.Equal(revoked, []string{"key of machine_off", "key of off"}) {
+		t.Errorf("revoked %v", revoked)
+	}
+
+	// The machine ends with its owner, whom ward tells of alone.
+	revoked = nil
+	if err := s.UserChanged(ctx, access.ExternalUser{AppID: "app", UserID: "still", Disabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if m := repo.find("app", "machine_on"); !m.Disabled || !slices.Equal(revoked, []string{"key of still", "key of machine_on"}) {
+		t.Errorf("the owner's machine: %+v, revoked %v", m, revoked)
+	}
+}
+
+// A ward that is away is not asked about every member.
+func TestCheckGivesUp(t *testing.T) {
+	repo := &fakeRepo{}
+	s := &Service{Repository: repo, AdminRoles: []string{"weir.admin"}}
+	for i := range 3 * maxSilent {
+		if _, err := s.SignIn(t.Context(), identity(string(rune('a'+i)), "weir.admin")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := &standings{}
+	if err := s.Check(t.Context(), d, []string{"app"}); err == nil || d.asked != maxSilent {
+		t.Errorf("%v, asked %d times", err, d.asked)
+	}
+}
+
+// The owner of a machine comes with its token, for one that is a member already
+// too.
+func TestMachineOwner(t *testing.T) {
+	repo := &fakeRepo{}
+	s := &Service{Repository: repo}
+	id := identity("machine_1")
+	for _, owner := range []string{"", "ann"} {
+		id.OwnerID = owner
+		if m, err := s.SignIn(t.Context(), id); err != nil || m.WardOwnerID != owner || repo.members[0].WardOwnerID != owner {
+			t.Errorf("owner %q: %+v %v", owner, m, err)
+		}
+	}
+	// Its owner need not be a member.
+	if err := s.UserChanged(t.Context(), access.ExternalUser{AppID: "app", UserID: "ann", Deleted: true}); err != nil || !repo.members[0].Disabled {
+		t.Errorf("%+v %v", repo.members[0], err)
 	}
 }

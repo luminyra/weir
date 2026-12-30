@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `gateway.hosted_tools` lists hosted tools that clients may use though weir has no price for them. Their requests are logged `unpriced`; keys under a budget limit and charging applications may not use them.
 - `service_tier` and Anthropic's `speed` are charged at the price's `service_tiers`, by what the provider says it served. The built-in prices of Claude Fable 5.2 and Opus 5.5 have fast mode.
 - `ward.self_service_apps` names those of `ward.apps` whose members make model keys for themselves.
+- weir asks ward every `ward.check_interval`, 5 minutes by default, about the admins and the machines among its members. It takes the admin right from those who have none of `ward.admin_roles` any more, for their admin keys too, and turns off those whom ward has disabled. It needs `ward.address` and the key of each app in `ward.secret_keys`, and weir warns at the start about an app without one. See [Members and ward](README.md#members-and-ward).
 
 ### Changed
 
@@ -28,6 +29,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Usage of other models or tools that a provider reports beside the answer's marks the request `unpriced`.
 - Reading a request takes time in proportion to its size, and its web search is looked at only after the key's rate limits.
 - The CLI's tables and messages show control characters escaped, as `\x1b`, and never send them to the terminal. `-o json` is as before.
+- An admin whom ward no longer lets in, or only to read usage, loses the admin right for their admin keys as well, whichever of `ward.apps` they sign in from. Before, only an app of `ward.admin_only_apps` did this.
+- When ward disables or deletes a user, the machines they own that are members of weir are turned off too, with their keys. Migration `0009_ward_owners.sql` keeps the owner. That of a machine that is a member already comes with its next call or the next check.
 
 ## [sdk/kotlin 0.2.0] - 2026-12-31
 
