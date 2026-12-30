@@ -1,6 +1,7 @@
 package websearch
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -263,8 +264,8 @@ func (s *Session) Turn(raw []byte) ([]Query, *Answer, error) {
 	var queries []Query
 	for _, c := range calls {
 		if s.ad.tools == nil {
-			// Kimi searches itself; the call goes back as it came.
-			s.usage.WebSearches++
+			// Kimi searches itself, and loom counted the call, which goes
+			// back as it came.
 			s.parts = append(s.parts, searchPart(c.ID, kimiQuery(c.Function.Arguments), nil))
 			s.pending = append(s.pending, pending{call: c.ID, content: c.Function.Arguments})
 			continue
@@ -428,6 +429,6 @@ func addUsage(a, b loom.Usage) loom.Usage {
 	return loom.Usage{
 		Input: a.Input + b.Input, CacheRead: a.CacheRead + b.CacheRead, CacheWrite5m: a.CacheWrite5m + b.CacheWrite5m,
 		CacheWrite1h: a.CacheWrite1h + b.CacheWrite1h, Output: a.Output + b.Output, Reasoning: a.Reasoning + b.Reasoning,
-		WebSearches: a.WebSearches + b.WebSearches,
+		WebSearches: a.WebSearches + b.WebSearches, OtherCalls: a.OtherCalls + b.OtherCalls, ServiceTier: cmp.Or(b.ServiceTier, a.ServiceTier),
 	}
 }

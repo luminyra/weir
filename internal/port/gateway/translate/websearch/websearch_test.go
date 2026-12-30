@@ -13,6 +13,7 @@ import (
 
 	"github.com/luminyra/loom"
 	"github.com/luminyra/loom/anthropic"
+	"github.com/luminyra/loom/gemini"
 	"github.com/luminyra/loom/openai"
 	"github.com/luminyra/loom/responses"
 
@@ -263,6 +264,18 @@ func TestDetect(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct {
+		d    loom.Dialect
+		body string
+	}{
+		{openai.Dialect, `{"messages":[],"enable_search":true}`},
+		{openai.Dialect, `{"messages":[],"tools":[{"type":"builtin_function","function":{"name":"$web_search"}}]}`},
+		{gemini.Dialect, `{"contents":[],"tools":[{"google_search_retrieval":{}}]}`},
+	} {
+		if a, _, err := Detect([]byte(tc.body), tc.d); err != nil || a == nil || !a.Vendor {
+			t.Errorf("%s: %+v %v, want a vendor's search", tc.body, a, err)
+		}
+	}
 	stateful := `{"model":"m","previous_response_id":"resp_1","input":"q","tools":[{"type":"web_search"}]}`
 	if a, _, err := Detect([]byte(stateful), responses.Dialect); err != nil || a == nil || !a.Stateful {
 		t.Errorf("stateful search: %+v %v", a, err)
@@ -281,10 +294,13 @@ func TestStrip(t *testing.T) {
 	for _, tc := range []struct{ wire, in, want string }{
 		{"openai", `{"messages":[],"web_search_options":{}}`, `{"messages":[]}`},
 		{"responses", `{"input":"q","tools":[{"type":"web_search"}],"tool_choice":"required","max_tool_calls":2}`, `{"input":"q"}`},
-		{"responses", `{"tools":[{"type":"function","name":"f"},{"type":"web_search_preview"}],"tool_choice":{"type":"web_search_preview"}}`, `{"tools":[{"name":"f","type":"function"}]}`},
+		{"responses", `{"tools":[{"type":"function","name":"f"},{"type":"web_search_preview"}],"tool_choice":{"type":"web_search_preview"}}`, `{"tools":[{"type":"function","name":"f"}]}`},
 		{"anthropic", `{"tools":[{"type":"web_search_20250305","name":"web_search"},{"name":"f"}],"tool_choice":{"type":"tool","name":"web_search"}}`, `{"tools":[{"name":"f"}]}`},
 		{"gemini", `{"tools":[{"google_search":{}},{"functionDeclarations":[]}]}`, `{"tools":[{"functionDeclarations":[]}]}`},
 		{"gemini", `{"tools":[{"googleSearch":{}}]}`, `{}`},
+		{"gemini", `{"tools":[{"google_search":{},"codeExecution":{}},{"enterpriseWebSearch":{}}]}`, `{"tools":[{"codeExecution":{}}]}`},
+		{"openai", `{"messages":[],"enable_search":true,"search_parameters":{"mode":"on"},"force_search_enhancement":true}`, `{"messages":[]}`},
+		{"openai", `{"tools":[{"type":"web_search","web_search":{}},{"type":"function","function":{"name":"f"}}],"tool_choice":"auto"}`, `{"tool_choice":"auto","tools":[{"type":"function","function":{"name":"f"}}]}`},
 	} {
 		got, err := Strip([]byte(tc.in), tc.wire)
 		if err != nil || string(got) != tc.want {

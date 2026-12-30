@@ -214,6 +214,12 @@ func (p Plan) Headers() []Header {
 	return out
 }
 
+// Sets reports whether a rule writes a top-level member whole, so that its
+// value is the admin's, whatever the client sent.
+func (p Plan) Sets(member string) bool {
+	return slices.ContainsFunc(p.rules, func(r *Rule) bool { _, ok := r.Set[member]; return ok })
+}
+
 // Header is a header to set, or with an empty value to remove.
 type Header struct{ Name, Value string }
 
@@ -389,6 +395,33 @@ func Members(data []byte) (Object, error) {
 		return nil, fmt.Errorf("rewrite: data after the JSON object")
 	}
 	return ms, nil
+}
+
+// Each calls f with the members of a JSON object in order, without copying
+// them: a value is valid only during its call. It does nothing for another
+// JSON value.
+func Each(data []byte, f func(name string, v jsontext.Value)) error {
+	dec := jsontext.NewDecoder(bytes.NewReader(data))
+	if dec.PeekKind() != '{' {
+		return dec.SkipValue()
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	for dec.PeekKind() != '}' {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		name := tok.String()
+		v, err := dec.ReadValue()
+		if err != nil {
+			return err
+		}
+		f(name, v)
+	}
+	_, err := dec.ReadToken()
+	return err
 }
 
 func (o Object) index(name string) int {

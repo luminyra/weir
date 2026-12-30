@@ -53,6 +53,10 @@ type Ask struct {
 	AcceptDirect bool
 	// Extension reports that the request carried weir_web_search.
 	Extension bool
+	// Vendor reports a request that asked only with a vendor's own members
+	// or tools, such as Qwen's enable_search, which weir passes on as they
+	// are.
+	Vendor bool
 	// Stateful reports a Responses request that continues a stored
 	// response, which only its own API can serve.
 	Stateful bool
@@ -97,11 +101,12 @@ func (e *extension) validate() error {
 // Detect reads whether a request body of dialect client asks to search,
 // and removes the weir_web_search member from it. It returns a nil Ask
 // for a request that does not ask, and the body unchanged unless it held
-// the member. A body that client cannot read is left to the caller,
-// unless its extension is wrong.
+// the member. A body that is not JSON is left to the caller, unless its
+// extension is wrong.
 func Detect(body []byte, client loom.Dialect) (*Ask, []byte, error) {
 	hasExt := bytes.Contains(body, []byte(`"`+Member+`"`))
-	if !hasExt && !mentions(body) {
+	standard, vendor := asks(body, client.Name())
+	if !hasExt && !standard && !vendor {
 		return nil, body, nil
 	}
 	var ext *extension
@@ -139,22 +144,16 @@ func Detect(body []byte, client loom.Dialect) (*Ask, []byte, error) {
 			body = obj.Encode()
 		}
 	}
-	a := &Ask{Extension: ext != nil}
-	found := false
+	if !standard && !vendor && ext == nil {
+		return nil, body, nil
+	}
+	a := &Ask{Extension: ext != nil, Vendor: ext == nil && !standard}
 	req, err := client.DecodeRequest(body)
 	switch {
 	case errors.Is(err, loom.ErrStateful):
 		a.Stateful = true
-		found = statefulSearch(body)
-	case err != nil:
-		if ext == nil {
-			return nil, body, nil
-		}
-	case req.WebSearch != nil:
-		a.Search, found = *req.WebSearch, true
-	}
-	if !found && ext == nil {
-		return nil, body, nil
+	case err == nil && req.WebSearch != nil:
+		a.Search = *req.WebSearch
 	}
 	if ext != nil {
 		ext.apply(a)
@@ -187,32 +186,98 @@ func (e *extension) apply(a *Ask) {
 	a.MaxResults, a.Strategy, a.Freshness, a.Raw = e.MaxResults, e.Strategy, e.Freshness, e.Raw
 }
 
-// mentions reports a body that may hold a search tool of any API.
-func mentions(body []byte) bool {
-	for _, s := range [][]byte{[]byte("web_search"), []byte("google_search"), []byte("googleSearch")} {
-		if bytes.Contains(body, s) {
-			return true
+// vendorMembers are the members with which vendors' chat APIs turn on their
+// web search: Qwen's, xAI's, Baidu's and Hunyuan's.
+var vendorMembers = []string{"enable_search", "search_parameters", "web_search", "enable_enhancement", "force_search_enhancement"}
+
+// asks reads whether a request of a dialect asks to search the web: with the
+// standard tool or member of its API, or as a vendor of that API has it.
+func asks(body []byte, dialect string) (standard, vendor bool) {
+	_ = rewrite.Each(body, func(name string, v jsontext.Value) {
+		switch {
+		case name == "tools":
+			for _, t := range array(v) {
+				s, o := searchToolOf(t, dialect)
+				standard, vendor = standard || s, vendor || o
+			}
+		case dialect == "gemini":
+		case name == "web_search_options" && dialect == "openai":
+			standard = standard || v.Kind() != 'n'
+		case name == "web_search_options" || slices.Contains(vendorMembers, name):
+			vendor = vendor || turnsOn(v)
 		}
-	}
-	return false
+	})
+	return standard, vendor
 }
 
-// statefulSearch reports a Responses web_search tool in a request that
-// loom cannot decode because it continues a stored response.
-func statefulSearch(body []byte) bool {
-	var r struct {
-		Tools []struct {
-			Type string `json:"type"`
-		} `json:"tools"`
-	}
-	if json.Unmarshal(body, &r) != nil {
+// turnsOn reads a vendor's switch: true, or an object that does not say
+// otherwise.
+func turnsOn(v jsontext.Value) bool {
+	switch v.Kind() {
+	case 'n', 'f':
 		return false
+	case '{':
+		var o struct {
+			Enable jsontext.Value `json:"enable"`
+			Mode   jsontext.Value `json:"mode"`
+		}
+		_ = json.Unmarshal(v, &o)
+		return o.Enable.Kind() != 'f' && string(o.Mode) != `"off"`
 	}
-	return slices.ContainsFunc(r.Tools, func(t struct {
-		Type string `json:"type"`
-	}) bool {
-		return isResponsesSearch(t.Type)
-	})
+	return true
+}
+
+// array returns the elements of a JSON array, or none of another value.
+func array(v jsontext.Value) []jsontext.Value {
+	var out []jsontext.Value
+	if v.Kind() == '[' {
+		_ = json.Unmarshal(v, &out)
+	}
+	return out
+}
+
+// searchToolOf reports a tool of a dialect that searches the web, the
+// standard one or a vendor's.
+func searchToolOf(tool jsontext.Value, dialect string) (standard, vendor bool) {
+	if dialect == "gemini" {
+		_ = rewrite.Each(tool, func(name string, v jsontext.Value) {
+			s, o := geminiSearchTool(name)
+			standard, vendor = standard || s, vendor || o
+		})
+		return standard, vendor
+	}
+	var t struct {
+		Type     jsontext.Value `json:"type"`
+		Function jsontext.Value `json:"function"`
+	}
+	var fn struct {
+		Name jsontext.Value `json:"name"`
+	}
+	_ = json.Unmarshal(tool, &t)
+	_ = json.Unmarshal(t.Function, &fn)
+	var typ, name string
+	_ = json.Unmarshal(t.Type, &typ)
+	_ = json.Unmarshal(fn.Name, &name)
+	switch dialect {
+	case "responses":
+		return isResponsesSearch(typ), false
+	case "anthropic":
+		return isAnthropicSearch(typ), false
+	}
+	return false, strings.HasPrefix(typ, "web_search") || name == kimiBuiltin
+}
+
+// geminiSearchTool reports a member of a Gemini tool that searches the web:
+// Google Search, or one of its older and enterprise forms. The API takes its
+// name in camel and in snake case.
+func geminiSearchTool(name string) (standard, vendor bool) {
+	switch strings.ToLower(strings.ReplaceAll(name, "_", "")) {
+	case "googlesearch":
+		return true, false
+	case "googlesearchretrieval", "enterprisewebsearch":
+		return false, true
+	}
+	return false, false
 }
 
 func isResponsesSearch(t string) bool {
@@ -222,62 +287,63 @@ func isResponsesSearch(t string) bool {
 func isAnthropicSearch(t string) bool { return strings.HasPrefix(t, "web_search_") }
 
 // Strip removes a request's search from an upstream body of dialect
-// wire: the search tools, a tool choice that names one, and Chat
-// Completions' web_search_options. It serves a provider whose web search
-// is off.
+// wire: the search tools, a tool choice that names one, Chat Completions'
+// web_search_options and the vendors' switches. It serves a provider whose
+// web search is off.
 func Strip(body []byte, wire string) ([]byte, error) {
 	o, err := parse(body)
 	if err != nil {
 		return nil, err
 	}
-	switch wire {
-	case "openai":
+	if wire != "gemini" {
 		delete(o, "web_search_options")
-	case "responses", "anthropic":
-		isSearch := isResponsesSearch
-		if wire == "anthropic" {
-			isSearch = isAnthropicSearch
+		for _, name := range vendorMembers {
+			delete(o, name)
 		}
-		var tools []map[string]jsontext.Value
-		_ = o.get("tools", &tools)
-		kept := tools[:0]
-		for _, t := range tools {
-			var typ string
-			_ = json.Unmarshal(t["type"], &typ)
-			if !isSearch(typ) {
-				kept = append(kept, t)
+	}
+	var kept []jsontext.Value
+	names := map[string]bool{"web_search": true, kimiBuiltin: true} // what a tool choice may call the search
+	tools := array(o["tools"])
+	for _, t := range tools {
+		if s, v := searchToolOf(t, wire); !s && !v {
+			kept = append(kept, t)
+			continue
+		}
+		if wire == "gemini" {
+			// The tool may hold others beside.
+			var m map[string]jsontext.Value
+			_ = json.Unmarshal(t, &m)
+			for name := range m {
+				if s, v := geminiSearchTool(name); s || v {
+					delete(m, name)
+				}
+			}
+			if len(m) > 0 {
+				b, _ := json.Marshal(m, json.Deterministic(true))
+				kept = append(kept, b)
 			}
 		}
-		if len(kept) == 0 {
-			delete(o, "tools")
-			delete(o, "tool_choice")
-		} else {
-			o.set("tools", kept)
-			var choice struct {
-				Type string `json:"type"`
+	}
+	switch {
+	case len(tools) == 0 && wire != "responses":
+	case len(kept) == 0:
+		delete(o, "tools")
+		delete(o, "tool_choice")
+	case len(kept) < len(tools) || wire == "gemini":
+		o.set("tools", kept)
+		var choice struct {
+			Type     string `json:"type"`
+			Name     string `json:"name"`
+			Function struct {
 				Name string `json:"name"`
-			}
-			if json.Unmarshal(o["tool_choice"], &choice) == nil && (isSearch(choice.Type) || choice.Type == "tool" && choice.Name == "web_search") {
-				delete(o, "tool_choice")
-			}
+			} `json:"function"`
 		}
+		if json.Unmarshal(o["tool_choice"], &choice) == nil && (strings.HasPrefix(choice.Type, "web_search") || choice.Type == "tool" && names[choice.Name] || names[choice.Function.Name]) {
+			delete(o, "tool_choice")
+		}
+	}
+	if wire == "responses" || wire == "anthropic" {
 		delete(o, "max_tool_calls")
-	case "gemini":
-		var tools []map[string]jsontext.Value
-		_ = o.get("tools", &tools)
-		kept := tools[:0]
-		for _, t := range tools {
-			delete(t, "google_search")
-			delete(t, "googleSearch")
-			if len(t) > 0 {
-				kept = append(kept, t)
-			}
-		}
-		if len(kept) == 0 {
-			delete(o, "tools")
-		} else {
-			o.set("tools", kept)
-		}
 	}
 	return o.encode()
 }

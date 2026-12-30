@@ -71,6 +71,15 @@ func searchCandidates(st *inference.State, rt *routing.Route, client string, ask
 			return upstream.Endpoint{}, false
 		}
 		route, why := upstream.ResolveWebSearch(&up.Provider, up.Endpoints, client, t.Model, rt.WebSearch, ask.Stateful, ask.Extension)
+		if ask.Vendor && why != upstream.SearchRejected && route.Mode != upstream.WebSearchOff {
+			// The request already searches as its vendor does, and goes as it
+			// came to the endpoint it would go to anyway.
+			e, ok := upstream.Choose(up.Endpoints, client, t.Model, ask.Stateful)
+			if !ok {
+				return refuse(up, t, upstream.SearchNoAdapter)
+			}
+			route, why = upstream.SearchRoute{Endpoint: e}, ""
+		}
 		switch {
 		case why != "":
 			return refuse(up, t, why)
@@ -281,6 +290,7 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 		}
 		out, u, err := translate.Response(data, from, sr.client, sr.clientModel)
 		s.answered(data, from, u, sr.input, err)
+		sr.searched(s)
 		if err != nil {
 			s.broke = "upstream_response"
 			if _, reported := translate.UpstreamErrorOf(err); reported {
@@ -318,6 +328,7 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 	if !sr.wantReport() {
 		u, err := translate.Stream(s.ctx, relay, from, sr.guard.dialect(sr.client), relay, sr.clientModel, sr.includeUsage)
 		s.settle(u, sr.input)
+		sr.searched(s)
 		if err = sr.guard.ended(s, err); err != nil {
 			s.broke = "stream"
 		}
@@ -327,6 +338,7 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 	out := &websearch.HoldDone{W: relay}
 	u, err := translate.Stream(s.ctx, tee, from, sr.guard.dialect(sr.client), out, sr.clientModel, sr.includeUsage)
 	s.settle(u, sr.input)
+	sr.searched(s)
 	if err = sr.guard.ended(s, err); err != nil {
 		s.broke = "stream"
 		return err
@@ -342,6 +354,14 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 		}
 	}
 	return out.Close(sr.guard.report(s.ctx, rep))
+}
+
+// searched counts the search of an answer of OpenAI's search models, which
+// search for every request and do not say so.
+func (sr *searchRelay) searched(s *attemptState) {
+	if sr.pl.ad.Name == upstream.SearchOpenAI && s.usage != (translate.Usage{}) {
+		s.usage.WebSearches = max(s.usage.WebSearches, 1)
+	}
 }
 
 // errLeft ends a loop whose client left: weir reads on for the usage of a
