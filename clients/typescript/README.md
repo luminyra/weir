@@ -34,6 +34,8 @@ You can inject `fetch` for testing.
 HTTP failures throw `HttpError` with `status`, `code`, `message`, `details`
 and `retryAfter`. Pass an optional `AbortSignal` last to cancel a request.
 Fetch and abort errors propagate directly. Writes are never retried automatically.
+A request takes at most 30 seconds, plus the wait of a long poll. Set `timeoutMs` for
+another limit, or 0 for none but your signal.
 
 ## Pagination and spending
 
@@ -41,3 +43,11 @@ Use `for await (const page of weir.keyPages({ limit: 20 }, signal))` to fetch ke
 `spending()` fetches usage and personal budgets concurrently, preserving monetary strings.
 Filters apply only to usage. The signed-in identity determines application scope.
 Paginated end-user reports require a trusted backend.
+
+## Contract
+
+[clients/openapi.json](../openapi.json) describes the user API, and a Go test compares it
+with the handlers. `npm run generate` writes the methods and types and the HTTP code of all three
+clients from it. Names that differ between the languages are in [clients/rpc.json](../rpc.json).
+The [generator](tool/generate.mjs) is the same in every service. Change it in
+[luminyra/.github](https://github.com/luminyra/.github/tree/main/clients) and run `sync.sh` there.

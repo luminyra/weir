@@ -49,7 +49,19 @@ suspend fun example(endpoint: String, token: suspend () -> String?, cursor: Stri
 
 Use `next` as the next `after` cursor until empty. Read `keyOptions()` before creation and display the issued secret only once. Never pass that secret as the session token. Cross-user usage reports belong on a trusted backend.
 
-Coroutine cancellation cancels the underlying HTTP call. Catch `HttpError` for service failures and inspect `status`, `code` and `retryAfter`. Other network failures can throw `IOException`. Avoid logging tokens, response details or request bodies. The SDK disables redirects and automatic connection retries.
+Coroutine cancellation cancels the underlying HTTP call. Catch `HttpError` for service failures and inspect `status`, `code` and `retryAfter`. Other network failures can throw `IOException`. Avoid logging tokens, response details or request bodies. The SDK disables redirects and automatic connection retries. A request takes at most 30 seconds, plus the wait of a long poll. An `OkHttpClient` with a call timeout of its own keeps it.
+
+## Contract
+
+The [WeirApi](src/main/kotlin/dev/luminyra/weir/WeirApi.kt) and models are generated from the [contract](../openapi.json), which a Go test compares with the handlers. After editing it, regenerate from the repository root. One [generator](../typescript/tool/generate.mjs) writes all three clients.
+
+```sh
+cd clients/typescript
+npm ci
+npm run generate
+```
+
+Gradle uses the checked-in sources directly and does not require Node.js.
 
 ## Tests
 

@@ -34,7 +34,7 @@ test('Weir uses the self-service prefix, pagination and decimal cost strings', a
 test('rejects service keys and reports HTTP errors', async () => {
   const options = { baseUrl: 'https://gateway.test',
     fetch: async () => Response.json({ code: 'DENIED' }, { status: 403 }) }
-  for (const accessToken of ['sk_example', 'ward_sk_example', 'till_sk_example', 'parley_sk_example']) {
+  for (const accessToken of ['sk_example', 'ward_sk_example', 'till_sk_example', 'parley_sk_example', 'berth_enroll_example', 'my-app_enroll_example']) {
     await assert.rejects(new WeirClient({ ...options, accessToken }).me(), TypeError)
   }
   await assert.rejects(new WeirClient({ ...options, accessToken: 'user' }).me(),

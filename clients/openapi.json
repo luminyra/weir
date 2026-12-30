@@ -1,0 +1,328 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Luminyra Weir for signed-in users",
+    "version": "1",
+    "description": "Ward self-service only. The base URL precedes /weir."
+  },
+  "x-handlers": ["internal/port/admin"],
+  "paths": {
+    "/weir/v1/me": {
+      "get": {
+        "operationId": "me",
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Me"}}}}
+        }
+      },
+      "patch": {
+        "operationId": "updateMe",
+        "requestBody": {
+          "x-name": "profile",
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Profile"}}}
+        },
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Member"}}}}
+        }
+      }
+    },
+    "/weir/v1/me/keys": {
+      "get": {
+        "operationId": "keys",
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "style": "form",
+            "explode": true,
+            "schema": {"$ref": "#/components/schemas/KeyQuery"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Keys"}}}}
+        }
+      },
+      "post": {
+        "operationId": "createKey",
+        "description": "Show the key to its owner once. Never log or cache the response.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/KeyRequest"}}}},
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreatedKey"}}}
+          }
+        }
+      }
+    },
+    "/weir/v1/me/key-options": {
+      "get": {
+        "operationId": "keyOptions",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/KeyOptions"}}}
+          }
+        }
+      }
+    },
+    "/weir/v1/me/keys/{id}": {
+      "delete": {
+        "operationId": "revokeKey",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Key"}}}}
+        }
+      }
+    },
+    "/weir/v1/me/usage": {
+      "get": {
+        "operationId": "usage",
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "style": "form",
+            "explode": true,
+            "schema": {"$ref": "#/components/schemas/UsageQuery"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Usage"}}}}
+        }
+      }
+    },
+    "/weir/v1/me/budgets": {
+      "get": {
+        "operationId": "budgets",
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Budgets"}}}}
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Member": {
+        "x-go": "github.com/luminyra/weir/internal/domain/access.Member",
+        "type": "object",
+        "required": ["id", "name", "role", "created_at", "updated_at"],
+        "properties": {
+          "id": {"type": "string"},
+          "name": {"type": "string"},
+          "email": {"type": "string"},
+          "avatar": {"type": "string"},
+          "role": {"type": "string"},
+          "disabled": {"type": "boolean"},
+          "max_concurrency": {"type": "integer"},
+          "ward_app_id": {"type": "string"},
+          "ward_user_id": {"type": "string"},
+          "created_at": {"type": "string"},
+          "updated_at": {"type": "string"}
+        }
+      },
+      "Key": {
+        "x-go": "github.com/luminyra/weir/internal/domain/access.Key",
+        "type": "object",
+        "required": ["application_id", "id", "member_id", "created_at"],
+        "properties": {
+          "application_id": {"type": "string"},
+          "deny_all": {"type": "boolean"},
+          "disabled": {"type": "boolean"},
+          "id": {"type": "string"},
+          "name": {"type": "string"},
+          "member_id": {"type": "string"},
+          "project_id": {"type": "string"},
+          "admin": {"type": "boolean"},
+          "end_users": {"type": "boolean"},
+          "allowed": {"type": "array", "items": {"type": "string"}},
+          "rpm": {"type": "integer"},
+          "tpm": {"type": "integer"},
+          "max_concurrency": {"type": "integer"},
+          "expires_at": {"type": "string"},
+          "revoked_at": {"type": "string"},
+          "last_used_at": {"type": "string"},
+          "created_at": {"type": "string"}
+        }
+      },
+      "Identity": {
+        "x-go": "github.com/luminyra/weir/internal/domain/access.Identity",
+        "type": "object",
+        "required": ["issuer", "app_id", "user_id"],
+        "properties": {
+          "issuer": {"type": "string"},
+          "app_id": {"type": "string"},
+          "user_id": {"type": "string"},
+          "email": {"type": "string"},
+          "name": {"type": "string"},
+          "roles": {"type": "array", "items": {"type": "string"}},
+          "organization_id": {"type": "string"},
+          "organization_roles": {"type": "array", "items": {"type": "string"}}
+        }
+      },
+      "UsageRow": {
+        "x-go": "github.com/luminyra/weir/internal/application/reports.UsageRow",
+        "type": "object",
+        "required": [
+          "group",
+          "requests",
+          "errors",
+          "input_tokens",
+          "cache_read_tokens",
+          "cache_write_tokens",
+          "output_tokens",
+          "audio_tokens",
+          "audio_seconds",
+          "characters",
+          "image_tokens",
+          "output_images",
+          "web_search_calls",
+          "cost",
+          "estimated_cost",
+          "unknown_requests",
+          "ttft_p50_ms",
+          "duration_p50_ms",
+          "duration_p95_ms"
+        ],
+        "properties": {
+          "group": {"type": "string"},
+          "name": {"type": "string"},
+          "split": {"type": "string"},
+          "split_name": {"type": "string"},
+          "requests": {"type": "integer"},
+          "errors": {"type": "integer"},
+          "input_tokens": {"type": "integer"},
+          "cache_read_tokens": {"type": "integer"},
+          "cache_write_tokens": {"type": "integer"},
+          "output_tokens": {"type": "integer"},
+          "audio_tokens": {"type": "integer"},
+          "audio_seconds": {"type": "integer"},
+          "characters": {"type": "integer"},
+          "image_tokens": {"type": "integer"},
+          "output_images": {"type": "integer"},
+          "web_search_calls": {"type": "integer"},
+          "cost": {"type": "string"},
+          "estimated_cost": {"type": "string"},
+          "unknown_requests": {"type": "integer"},
+          "ttft_p50_ms": {"type": "integer"},
+          "duration_p50_ms": {"type": "integer"},
+          "duration_p95_ms": {"type": "integer"}
+        }
+      },
+      "KeyRequest": {
+        "x-go": "github.com/luminyra/weir/internal/port/admin.ownKeyRequest",
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string"},
+          "application": {"type": "string"},
+          "project": {"type": "string"},
+          "allowed": {"type": "array", "items": {"type": "string"}},
+          "rpm": {"type": "integer"},
+          "tpm": {"type": "integer"},
+          "expires_at": {"type": "string"}
+        }
+      },
+      "UsageQuery": {
+        "type": "object",
+        "properties": {
+          "from": {"type": "string"},
+          "to": {"type": "string"},
+          "by": {"type": "string"},
+          "split": {"type": "string"},
+          "application": {"type": "string", "deprecated": true, "description": "Personal usage is scoped by the signed-in identity."},
+          "project": {"type": "string"},
+          "session": {"type": "string"},
+          "end_user": {"type": "string", "deprecated": true, "description": "Per-end-user reports require a trusted backend."},
+          "after": {"type": "string", "deprecated": true, "description": "Personal usage does not paginate."},
+          "limit": {"type": "integer", "deprecated": true, "description": "Personal usage does not paginate."}
+        }
+      },
+      "Budget": {
+        "x-go": "github.com/luminyra/weir/internal/application/budgets.View",
+        "type": "object",
+        "required": ["subject", "limits"],
+        "properties": {
+          "subject": {"type": "string"},
+          "name": {"type": "string"},
+          "limits": {"type": "array", "items": {"$ref": "#/components/schemas/Limit"}},
+          "updated_at": {"type": "string"}
+        }
+      },
+      "Limit": {
+        "x-go": "github.com/luminyra/weir/internal/application/budgets.LimitView",
+        "type": "object",
+        "required": ["window", "max"],
+        "properties": {
+          "window": {"type": "string"},
+          "max": {"type": "string"},
+          "spent": {"type": "string"},
+          "reserved": {"type": "string"}
+        }
+      },
+      "Profile": {
+        "x-go": "github.com/luminyra/weir/internal/application/members.Profile",
+        "type": "object",
+        "properties": {
+          "name": {"type": "string"},
+          "email": {"type": "string"},
+          "avatar": {"type": "string"}
+        }
+      },
+      "Me": {
+        "type": "object",
+        "required": ["member", "ward"],
+        "properties": {
+          "member": {"$ref": "#/components/schemas/Member"},
+          "ward": {"$ref": "#/components/schemas/Identity"}
+        }
+      },
+      "Keys": {
+        "type": "object",
+        "required": ["keys"],
+        "properties": {
+          "keys": {"type": "array", "items": {"$ref": "#/components/schemas/Key"}},
+          "next": {"type": "string"}
+        }
+      },
+      "KeyOptions": {
+        "type": "object",
+        "required": ["models", "default_rpm", "default_tpm"],
+        "properties": {
+          "models": {"type": "array", "items": {"type": "string"}},
+          "default_rpm": {"type": "integer"},
+          "default_tpm": {"type": "integer"}
+        }
+      },
+      "CreatedKey": {
+        "type": "object",
+        "required": ["key", "record"],
+        "properties": {
+          "key": {"type": "string"},
+          "record": {"$ref": "#/components/schemas/Key"}
+        }
+      },
+      "Usage": {
+        "x-go": "github.com/luminyra/weir/internal/application/reports.Summary",
+        "type": "object",
+        "required": ["from", "to", "rows", "total_cost", "total_requests"],
+        "properties": {
+          "from": {"type": "string"},
+          "to": {"type": "string"},
+          "rows": {"type": "array", "items": {"$ref": "#/components/schemas/UsageRow"}},
+          "total_cost": {"type": "string"},
+          "total_requests": {"type": "integer"},
+          "next": {"type": "string"}
+        },
+        "x-omitted": ["resource", "daily_limit"]
+      },
+      "Budgets": {
+        "type": "object",
+        "required": ["budgets"],
+        "properties": {
+          "budgets": {"type": "array", "items": {"$ref": "#/components/schemas/Budget"}}
+        }
+      },
+      "KeyQuery": {"type": "object", "properties": {"after": {"type": "string"}, "limit": {"type": "integer", "format": "int32"}}}
+    }
+  }
+}

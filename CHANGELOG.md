@@ -16,10 +16,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - An edit of a provider's connection or its pool proxy no longer reaches gateways, or takes the provider off them, before the next publication, and a rollback restores the published one. A credential goes only to an address its provider had together with it: one entered after an unpublished change of the address is left out on gateways until you publish.
 - A gateway whose reload fails keeps serving its last good configuration, reports `error` with the reason and tries again with backoff. It answered 503 to everything before.
+- clients: A request takes at most 30 seconds, in Swift 30 seconds without data, plus the wait of a long poll. TypeScript waited without a limit; set `timeoutMs` for another one.
+- clients: The clients are generated from `clients/openapi.json`, which a Go test compares with the handlers. Names and signatures stay.
 
 ### Fixed
 
 - One provider credential that does not decrypt no longer keeps every provider from loading. weir leaves it out, reports it and keeps the stored value. When none decrypts, loading still fails.
+- clients: Kotlin refuses an enrollment key with a service prefix, such as `berth_enroll_`, as TypeScript and Swift do.
 
 ## [0.40.0] - 2026-12-30
 

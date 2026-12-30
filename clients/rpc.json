@@ -1,0 +1,18 @@
+{
+  "client": "Weir",
+  "targets": ["typescript", "swift", "kotlin"],
+  "api": "base",
+  "types": {"swift": {"UsageRow.audio_seconds": "Double"}},
+  "flat": {"kotlin": ["keys"]},
+  "names": {
+    "kotlin": {
+      "Me": "WeirAccount",
+      "CreatedKey": "WeirIssuedKey",
+      "Limit": "WeirBudgetLimit",
+      "UsageQuery.application": null,
+      "UsageQuery.end_user": null,
+      "UsageQuery.after": null,
+      "UsageQuery.limit": null
+    }
+  }
+}
