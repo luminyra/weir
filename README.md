@@ -21,6 +21,10 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/weir/cover-v4.webp" alt="Water spills over a stone weir as a red leaf floats downstream." width="640"></p>
 
+**Client SDKs** · [TypeScript](clients/typescript) · [Swift](clients/apple) · [Kotlin](clients/android)
+
+Use these clients for personal keys, usage and budgets. For inference, point the provider SDK at the gateway. See the [Go SDK](sdk) for backend metering.
+
 ## Status
 
 weir keeps its state in PostgreSQL, one schema per gateway. See [application grants](#applications-and-model-grants) to set up who may call which models.
