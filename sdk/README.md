@@ -1,6 +1,6 @@
 # weir/sdk
 
-What a Go backend uses to charge its users for the model calls they make through [weir](https://github.com/luminyra/weir), without weir's server.
+Go clients for [weir](https://github.com/luminyra/weir) usage reports, member self-service, [administration](admin/README.md) and charging for model calls.
 
 ```sh
 go get github.com/luminyra/weir/sdk
@@ -15,6 +15,10 @@ import weir "github.com/luminyra/weir/sdk"
 
 | To | Use |
 |---|---|
+| Report usage for the linked application | `New(ClientConfig)`, `Client.Usage` |
+| Break down usage by end user or resource | `NewEndUsers(ClientConfig)`, `EndUserClient.Usage` |
+| Manage a member's profile and keys, read usage and budgets | `NewMember(ClientConfig)`, `MemberClient` |
+| Manage providers, routes, models, projects, keys and budgets | [`admin.New(weir.ClientConfig)`](admin/README.md), `admin.Client` |
 | Make model calls whose cost can be found | `NewTrace`, `WithTrace`, `Transport` |
 | Read what they cost | `New(ClientConfig)`, `Client.Costs` |
 | Check at startup that weir tells the app its costs | `Client.Check` |
@@ -22,7 +26,71 @@ import weir "github.com/luminyra/weir/sdk"
 
 It does not call models: use the vendors' own SDKs. It requires [toll](https://github.com/luminyra/toll), for exact amounts of money, and the standard library. `meter` is a module of its own, since it requires till's SDK, and neither till nor weir requires it.
 
-## What weir needs
+## Credentials and usage reports
+
+Use a separate `TokenSource` for each identity. Its `Token(context.Context) (string, error)` returns the raw credential without a Bearer prefix. Keep machine credentials and keys that can read other users' data on the backend.
+
+| Constructor | Credential | Scope |
+|---|---|---|
+| `New` | A ward machine with only `weir.usage.read` | The application linked to that ward app |
+| `NewEndUsers` | The application's own weir key with `end_users` | Requests naming an end user, across the application's keys |
+| `NewMember` | A ward user's access token or a personal weir key | The current member. Creating a key requires a ward session |
+| [`admin.New`](admin/README.md) | A Weir administrator key owned by an administrator, or a Ward administrator session accepted by Weir | Instance-wide management. Use only in trusted backend processes |
+
+```go
+const gateway = "https://models.example.com"
+app, err := weir.New(weir.ClientConfig{URL: gateway, Tokens: machine})
+if err != nil {
+    return err
+}
+report, err := app.Usage(ctx, weir.UsageQuery{By: "day", Split: "model"})
+if err != nil {
+    return err
+}
+users, err := weir.NewEndUsers(weir.ClientConfig{URL: gateway, Tokens: appKey})
+if err != nil {
+    return err
+}
+q := weir.EndUserUsageQuery{From: report.From, To: report.To, Limit: 50}
+for {
+    page, err := users.Usage(ctx, q)
+    if err != nil {
+        return err
+    }
+    // Process page.Rows here.
+    if page.Next == "" {
+        break
+    }
+    q.After = page.Next
+}
+```
+
+The default period is the last 30 days. `TotalRequests` and `TotalCost` cover **one page**. Keep the period and filters fixed across pages. Only grouping by `end_user` supports pagination. For a single resource set both `EndUser` and `Resource`. The SDK checks that weir confirms the resource even on an empty page. `DailyLimit` is zero without a daily resource cap.
+
+Rows include token and media counts, latency percentiles and costs in `toll.Amount`. `EstimatedCost` is part of `Cost`. `UnknownRequests` counts calls whose price is unknown. Use `Costs` below to settle charges.
+
+## Member self-service
+
+```go
+member, err := weir.NewMember(weir.ClientConfig{URL: gateway, Tokens: user})
+if err != nil {
+    return err
+}
+identity, err := member.Me(ctx)
+if err != nil {
+    return err
+}
+// Read identity.Member and either identity.Ward or identity.Key and identity.Application.
+keys, err := member.ListKeys(ctx, 50, "")
+```
+
+- `UpdateMe` applies only non-nil fields of `ProfilePatch`. Pass a pointer to an empty string to clear an email or avatar. Ward may control the name and email.
+- `KeyOptions` gives the default application's models and rate defaults. `CreateKey` returns the plaintext secret once in `IssuedKey.Key`. Never log it. If the reply is lost, check `ListKeys` and revoke any unwanted key by its public ID with `RevokeKey` before trying again. Pass `keys.Next` to `ListKeys` for the next page when nonempty.
+- `Usage` accepts a `MemberUsageQuery` with optional project and session filters. `Budgets` returns spending limits. Nil `Spent` and `Reserved` mean enforcement is off.
+
+All clients use HTTPS by default and refuse redirects. The default timeout is eight seconds including token lookup. Reads get up to three attempts on `ErrUnavailable`. Writes are sent once. `ErrArgument` marks local input errors and `ErrUnexpected` covers malformed replies. Use `errors.As` with `*weir.Error` for HTTP refusals.
+
+## What charging needs
 
 - The application has `durable_usage`, so that a call's usage is stored before its answer ends: `weir admin apps update editor durable_usage=true`. Without it weir may lose the record of a call, which then looks like none.
 - The application is linked to a ward app, and the backend has a machine there with the role `weir.usage.read` and nothing else. The `MachineTokens` of [ward/sdk](https://github.com/luminyra/ward/tree/main/sdk#machines) are a `TokenSource`.
