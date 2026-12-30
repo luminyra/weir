@@ -19,15 +19,18 @@ import (
 
 // Keys runs the API key use cases of applications. Each change is a writ
 // command in a file of its own (issue_key.go, update_key.go, ...): admins
-// issue, change and delete any key, and every member issues and revokes
-// their own. A key, its workspace revision and its audit entry commit in
-// one transaction.
+// issue, change and delete any key, every member revokes their own, and those
+// of SelfServiceApps issue their own. A key, its workspace revision and its
+// audit entry commit in one transaction.
 type Keys struct {
 	DefaultRPM int
 	// DefaultTPM caps the tokens per minute of a key a member makes for
 	// themselves; zero caps none.
 	DefaultTPM int
-	Repository KeyRepository
+	// SelfServiceApps are the ward apps whose members make keys for
+	// themselves; admins do so from any app.
+	SelfServiceApps []string
+	Repository      KeyRepository
 	// Directory resolves the members and projects a request names.
 	Directory Directory
 	// Cache is the key cache to clear after a change; nil when there is
@@ -56,7 +59,8 @@ type Keys struct {
 func (c *Keys) commands() *Keys {
 	c.once.Do(func() {
 		admin := changes.Layers(c.Layers, c.Changes.Commit(), true)
-		// Every member may issue and revoke their own keys.
+		// Every member may revoke their own keys, and those of SelfServiceApps
+		// issue them, which IssueOwnKey checks.
 		own := changes.Layers(c.Layers, c.Changes.Commit(), false)
 		c.cmd.issue = writ.NewCommand("apps.IssueKey", issueKey{c}, admin...)
 		c.cmd.issueOwn = writ.NewCommand("apps.IssueOwnKey", issueOwnKey{c}, own...)

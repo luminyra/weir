@@ -222,6 +222,17 @@ func TestOwnKeys(t *testing.T) {
 	s := &keyStore{keys: map[string]access.Key{}, members: []access.Member{admin, ann, local}, projects: []access.Project{acme, other}}
 	keys := &Keys{Repository: keyRepo{s}, Directory: s, Cache: s, Prefix: "weir", Ward: true, Changes: &changes.Service{Store: &audits{}}}
 
+	// weir pays for what the keys use, so members make none unless their app
+	// is named.
+	for _, list := range [][]string{nil, {""}, {"customers"}} {
+		keys.SelfServiceApps = list
+		for _, m := range []access.Member{ann, local} {
+			if _, _, err := keys.IssueOwn(ctx, access.Actor{Member: m.ID}, m, "", Issue{Name: "laptop"}); !errors.Is(err, ErrNoSelfService) || len(s.keys) != 0 {
+				t.Errorf("self service of %q for %s: %v", list, m.Name, err)
+			}
+		}
+	}
+	keys.SelfServiceApps = []string{"tools"}
 	if _, _, err := keys.Issue(ctx, adm, Issue{Member: "local"}); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("key of a local member in ward mode: %v", err)
 	}
@@ -311,10 +322,10 @@ func TestKeyDisabledAndMoves(t *testing.T) {
 func TestKeyCommands(t *testing.T) {
 	ctx := t.Context()
 	root := access.Member{ID: uuid.NewV7(), Name: "root", Role: access.RoleAdmin}
-	alice := access.Member{ID: uuid.NewV7(), Name: "alice", Role: access.RoleMember}
+	alice := access.Member{ID: uuid.NewV7(), Name: "alice", Role: access.RoleMember, WardAppID: "tools"}
 	s := &keyStore{keys: map[string]access.Key{}, members: []access.Member{root, alice}}
 	log := &audits{}
-	keys := &Keys{Repository: keyRepo{s}, Directory: s, Cache: s, Prefix: "weir", DefaultRPM: 60, Changes: &changes.Service{Store: log}}
+	keys := &Keys{SelfServiceApps: []string{"tools"}, Repository: keyRepo{s}, Directory: s, Cache: s, Prefix: "weir", DefaultRPM: 60, Changes: &changes.Service{Store: log}}
 	member := access.Actor{Member: alice.ID, Key: "own"}
 	now := time.Now()
 
@@ -366,9 +377,9 @@ func TestKeyCommands(t *testing.T) {
 // Only an admin makes a key an application's own.
 func TestApplicationsOwnKeys(t *testing.T) {
 	ctx := t.Context()
-	alice := access.Member{ID: uuid.NewV7(), Name: "alice", Role: access.RoleMember}
+	alice := access.Member{ID: uuid.NewV7(), Name: "alice", Role: access.RoleMember, WardAppID: "tools"}
 	s := &keyStore{keys: map[string]access.Key{}, members: []access.Member{alice}}
-	keys := &Keys{Repository: keyRepo{s}, Directory: s, Prefix: "weir", Changes: &changes.Service{Store: &audits{}}}
+	keys := &Keys{Repository: keyRepo{s}, Directory: s, Prefix: "weir", SelfServiceApps: []string{"tools"}, Changes: &changes.Service{Store: &audits{}}}
 	_, k, err := keys.Issue(ctx, adm, Issue{Member: "alice", EndUsers: true})
 	if err != nil || !k.EndUsers {
 		t.Fatalf("issued %+v %v", k, err)

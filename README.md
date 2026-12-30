@@ -96,7 +96,7 @@ bin/weir connect claude-code -undo               # puts back what it changed
 | `weir admin <resource> <command>` | manages weir over the admin API; `weir admin help` lists the resources |
 | `weir usage [-by model] [-from 2026-12-01] [-session ID] [-all]` | shows spending: your own, or everyone's with an admin key; `-by session` totals each client session, `-session` keeps one; audio tokens, seconds and characters appear when any group has speech, image tokens and images when any has images |
 | `weir usage -end-users [-by day] [-end-user ID]` | shows what your application's [end users](#end-users) used, with the application's own key: by end user in pages (`-limit`, `-after`), day or model; an admin key names the application, `-application editor -by end_user` |
-| `weir me [keys [create [data] \| revoke ID] \| budgets]` | shows who you are, your keys and budgets; with a ward token, makes and revokes your own keys |
+| `weir me [keys [create [data] \| revoke ID] \| budgets]` | shows who you are, your keys and budgets; with a ward token, makes your own keys, for admins and the members of `ward.self_service_apps`, and revokes them |
 | `weir connect claude-code\|codex [-undo]` | points a coding tool at weir |
 | `weir version` | prints the version |
 
@@ -162,11 +162,11 @@ All instances share PostgreSQL key RPM and TPM counters, caller and credential c
 
 ## Web console
 
-[Deck](https://github.com/luminyra/deck) serves the gateway pages at `#/weir` in English and Chinese. Set `WEIR_SERVER` in Deck to weir's service root and enable [Ward](#members-and-ward) on weir. For a shared operator app, include its ID in both `ward.apps` and `ward.admin_only_apps` so that only administrators get access. For a dedicated member app, set `WEIR_APP` on Deck to its ID.
+[Deck](https://github.com/luminyra/deck) serves the gateway pages at `#/weir` in English and Chinese. Set `WEIR_SERVER` in Deck to weir's service root and enable [Ward](#members-and-ward) on weir. For a shared operator app, include its ID in both `ward.apps` and `ward.admin_only_apps` so that only administrators get access. For a dedicated member app, set `WEIR_APP` on Deck to its ID, and name the app in `ward.self_service_apps` if its members make keys for themselves.
 
 Deck uses Ward access tokens. weir has no sign-in with a password and no sessions of its own: without ward, use an admin key with the CLI and the admin API. Keep using scoped keys for model API calls.
 
-Administrators see an overview of the last 7, 30 or 90 days with requests, cost, failures and median duration, what needs doing, a flow of requests from applications through routes to the providers that served them, and the busiest routes; usage by any dimension charted by day, with trends of failures, cost, latency and the cache and the recent requests; providers and their credential pools, quotas, traffic and test requests, routes with their live status and traffic, capacity and routing events, the built-in models and your prices, members, keys, applications, projects, budgets, content policies, MCP servers with their grants and calls, alert endpoints and the audit log. Members of an app open to non-administrators can see their own keys, budgets and usage at `#/weir/me` and make keys for themselves.
+Administrators see an overview of the last 7, 30 or 90 days with requests, cost, failures and median duration, what needs doing, a flow of requests from applications through routes to the providers that served them, and the busiest routes; usage by any dimension charted by day, with trends of failures, cost, latency and the cache and the recent requests; providers and their credential pools, quotas, traffic and test requests, routes with their live status and traffic, capacity and routing events, the built-in models and your prices, members, keys, applications, projects, budgets, content policies, MCP servers with their grants and calls, alert endpoints and the audit log. Members of an app open to non-administrators can see their own keys, budgets and usage at `#/weir/me`, and make keys for themselves when the app is one of `ward.self_service_apps`.
 
 Deck calls the [admin API](#admin-api) with the Ward token in the `Authorization` header. For direct cross-origin calls, add Deck's origin to `admin.cors_origins`. See [Deck deployment](https://github.com/luminyra/deck#deploy) for the same-origin proxy. API keys work with other clients of the admin API.
 
@@ -255,6 +255,7 @@ The file holds how weir runs; members, keys, providers, routes, model prices and
 | `ward.usage_roles` | `[weir.usage.read]` | ward app roles that only read the usage of [their own application](#usage-of-an-application) |
 | `ward.member_roles` | | ward app roles a user needs at all; empty lets every user of `ward.apps` in as a member |
 | `ward.admin_only_apps` | | those of `ward.apps` that let in nobody without one of `ward.admin_roles`, such as [an app that several services share](#an-app-shared-by-several-services) |
+| `ward.self_service_apps` | | those of `ward.apps` whose members make model keys for themselves, for what weir pays; empty leaves it to admins (see [Members and ward](#members-and-ward)) |
 | `ward.jwks_url` | `<issuer>/.well-known/jwks.json` | where ward's keys are read, such as ward's address inside the cluster when its public URL is not reachable from weir; a plain `http` URL whose host is not a loopback address needs `ward.jwks.allow_http` |
 | `ward.jwks`, `ward.leeway` | as in seal, `30s` | the cache of ward's keys (`ttl`, `min_refresh`, `max_stale`, `allow_http`), and the clock skew allowed |
 | `ward.address`, `ward.secret_keys`, `ward.insecure` | | ward's gRPC address (`host:port`, or `disc:///ward` with `discovery`) and the secret keys that only read, `rk_`, by app ID. weir does not start with a full key, `sk_`, which could give a user of the app any role, and `weir check` names the app that has one, or that has the key of another app. With the keys weir checks the ward apps that applications link to; `insecure` calls ward without TLS. The calls carry the trace, have a 5s deadline, retry idempotent methods and stop for a while when ward keeps failing |
@@ -1008,6 +1009,8 @@ An administrator can look up the linked application with `GET /weir/v1/admin/app
 
 ### Charging your users
 
+The model keys stay on your backend, which calls weir for its users. If they sign in at weir too, leave their ward app out of `ward.self_service_apps`: keys that they made for themselves would use models that nobody charges them for.
+
 An application that charges its users for what their requests cost needs every request accounted for. Usage is normally written about a second after a request, so a weir that is killed loses the last ones. Turn on `durable_usage` for the application to store it first:
 
 ```sh
@@ -1095,13 +1098,15 @@ weir runs in one of two ways.
 ```sh
 export WEIR_TOKEN=eyJ...                       # a ward access token of one of ward.apps
 bin/weir me                                    # your member, made on this first call
-bin/weir me keys create name=laptop            # an inference key for yourself, shown once
+bin/weir me keys create name=laptop            # an inference key for yourself, shown once; for admins and ward.self_service_apps
 bin/weir me keys revoke <id>
 ```
 
-Ordinary members can issue keys only for `default`. Their RPM may inherit the default or be lower, and so may their TPM; when `gateway.default_tpm` is unlimited they may set any. When the default is unlimited, self-service keys must inherit it. Administrators can choose other applications and rates. Each key ID has its own RPM and TPM counters in PostgreSQL, shared by all instances.
+**Who makes keys for themselves.** Admins do, and the members from the ward apps in `ward.self_service_apps`, which is empty by default; others get a 403, and an admin makes their keys. weir pays the providers for what such a key uses, and nobody is charged for it. Name an app there only when all of its users may spend that, such as your own staff, and never the app that your customers sign up to; give the application `default` only the models meant for them, and a [budget](#budgets). Keys that members made before keep working until they are revoked.
 
-Model calls keep using weir keys, which only the members of ward users get in this mode: a member makes and revokes their own keys under `/weir/v1/me/keys`, and an admin may issue them as before. Members are not made by hand, nor bootstrapped. A project with `ward_organization_id` stands for that ward organization: a key a member makes while their token acts for the organization goes to the project, and a member who is not an admin may name no other project.
+Those members can issue keys only for `default`. Their RPM may inherit the default or be lower, and so may their TPM; when `gateway.default_tpm` is unlimited they may set any. When the default is unlimited, self-service keys must inherit it. Administrators can choose other applications and rates. Each key ID has its own RPM and TPM counters in PostgreSQL, shared by all instances.
+
+Model calls keep using weir keys, which only the members of ward users get in this mode: a member revokes their own keys under `/weir/v1/me/keys`, and makes them there as above, and an admin may issue them as before. Members are not made by hand, nor bootstrapped. A project with `ward_organization_id` stands for that ward organization: a key a member makes while their token acts for the organization goes to the project, and a member who is not an admin may name no other project.
 
 ward tells weir of its users by webhook (`ward.webhook`) or over NATS JetStream (`ward.events`), or both: an event that arrives twice changes nothing the second time. Over NATS an event is retried until weir has applied it, and weir serves on while NATS is away or refuses it, subscribing again by itself. When ward disables or deletes a user, or a machine that became a member, weir disables the member and revokes every key of theirs in one transaction, with an audit entry, and every instance stops accepting them at once. An admin turns the member back on with `weir admin members update NAME disabled=false`; the revoked keys stay revoked. No event and no sign-in turns a member on: an event that comes late changes at most the email of a member who is on. weir remembers in `ward_deletions` whom ward deleted, with a member or without, so that an access token from before the deletion, while it lasts, makes no member and no key. No key is made for a member who is turned off, not by an admin either, nor moved to them.
 
@@ -1132,7 +1137,7 @@ Members and keys that existed before ward was configured keep working, and admin
 
 ### An app shared by several services
 
-When the operators of several services sign in through one ward app, name it in `ward.apps`, and in `ward.admin_only_apps` as well: otherwise everybody who can sign in to that app, such as an operator of another service, becomes a weir member and can make keys for model calls.
+When the operators of several services sign in through one ward app, name it in `ward.apps`, and in `ward.admin_only_apps` as well: otherwise everybody who can sign in to that app, such as an operator of another service, becomes a weir member.
 
 ```toml
 [ward]
@@ -1301,8 +1306,8 @@ Under `/weir/v1/`, JSON in and out, authenticated with a key like the model APIs
 | `/auth/methods` | GET, without a credential: how members sign in besides keys, `ward` (`issuer` and `client_id`, or null); `password` is always false |
 | `/weir/v1/me`, `/me/keys`, `/me/usage`, `/me/budgets` | GET: the caller's member, keys, usage and budgets; `/me/usage` takes `by`, `from`, `to` and `session` like `/admin/usage`; with a ward token, `/me` shows the ward identity, and keys and usage span every application |
 | `/me/end-users/usage` | GET `?by=end_user\|day\|model&split=&from=&to=&end_user=&resource=&limit=&after=`: what the end users of the caller's application used, for the application's own keys (see [End users](#end-users)) |
-| `/me/keys` POST | with a ward token: `{"name", "application", "project", "allowed", "rpm", "tpm", "expires_at"}` makes a key for the caller, never an admin key, and returns it once |
-| `/me/key-options` | GET: what a key the caller makes may have: `models`, the routes the default application grants, and `default_rpm` and `default_tpm`, zero for none |
+| `/me/keys` POST | with a ward token: `{"name", "application", "project", "allowed", "rpm", "tpm", "expires_at"}` makes a key for the caller, never an admin key, and returns it once; 403 for a member who is no admin and not from one of `ward.self_service_apps` |
+| `/me/key-options` | GET: what a key the caller makes may have: `models`, the routes the default application grants, none for one who may make no key, and `default_rpm` and `default_tpm`, zero for none |
 | `/me/keys/{id}` DELETE | revokes a key of the caller's and returns it |
 | `/admin/apps`, `/admin/members`, `/admin/projects`, `/admin/keys`, `/admin/providers`, `/admin/routes` | GET, POST; `/{id}` GET, PATCH, DELETE; `{id}` is an ID or a name |
 | `/app/costs/{trace_id}`, `/app/usage` | GET, with a role of `ward.usage_roles`: what the requests of a trace cost the [caller's application](#usage-of-an-application), and its usage by `by` and `split` (day, model, route, key, member, project or session), `from`, `to` and `session`; an admin adds `application` |

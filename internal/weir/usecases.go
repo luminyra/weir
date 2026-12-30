@@ -28,7 +28,7 @@ func registerUseCases(root *ioc.Container) {
 		cfg := c.Need[*config.Config]()
 		deps := compose.Deps{
 			DefaultRPM: cfg.Gateway.DefaultRPM,
-			DefaultTPM: cfg.Gateway.DefaultTPM,
+			DefaultTPM: cfg.Gateway.DefaultTPM, SelfServiceApps: cfg.Ward.SelfServiceApps,
 			Moderation: cfg.Safety.Moderation.Enabled,
 			MCP:        c.Need[mcpCatalog]().Catalog, MCPPrivate: cfg.MCP.AllowPrivateNetworks,
 			Store: c.Need[*persistence.Store](), Ward: cfg.Ward.Enabled(), Logger: c.Need[*slog.Logger](),

@@ -307,9 +307,9 @@ func TestWard(t *testing.T) {
 	if err := two.Validate(); err != nil || two.SignInApp() != "console" {
 		t.Errorf("console app: %q, %v", two.SignInApp(), err)
 	}
-	two.AdminOnlyApps = []string{"console"}
+	two.AdminOnlyApps, two.SelfServiceApps = []string{"console"}, []string{"tools"}
 	if err := two.Validate(); err != nil {
-		t.Errorf("admin-only app: %v", err)
+		t.Errorf("admin-only and self-service app: %v", err)
 	}
 	local := ok
 	local.Issuer = "http://127.0.0.1:8080"
@@ -357,19 +357,20 @@ func TestWard(t *testing.T) {
 		t.Errorf("standalone: %v", err)
 	}
 	for name, edit := range map[string]func(*Ward){
-		"no issuer":       func(w *Ward) { w.Issuer = "" },
-		"plain http":      func(w *Ward) { w.Issuer = "http://ward.example" },
-		"no apps":         func(w *Ward) { w.Apps = nil },
-		"jwks_url http":   func(w *Ward) { w.JWKSURL = "http://ward.internal/keys" },
-		"jwks_url scheme": func(w *Ward) { w.JWKSURL = "ftp://ward.internal/keys" },
-		"jwks_url host":   func(w *Ward) { w.JWKSURL = "https:///keys" },
-		"console app":     func(w *Ward) { w.ConsoleApp = "other" },
-		"admin-only app":  func(w *Ward) { w.AdminOnlyApps = []string{"tools", "other"} },
-		"no admin roles":  func(w *Ward) { w.AdminRoles = nil },
-		"negative leeway": func(w *Ward) { w.Leeway = -1 },
-		"address alone":   func(w *Ward) { w.Address = "ward:9090" },
-		"relative path":   func(w *Ward) { w.Webhook.Path = "hooks" },
-		"wildcard prefix": func(w *Ward) { w.Events.URL, w.Events.SubjectPrefix = "nats://x", "ward.*" },
+		"no issuer":        func(w *Ward) { w.Issuer = "" },
+		"plain http":       func(w *Ward) { w.Issuer = "http://ward.example" },
+		"no apps":          func(w *Ward) { w.Apps = nil },
+		"jwks_url http":    func(w *Ward) { w.JWKSURL = "http://ward.internal/keys" },
+		"jwks_url scheme":  func(w *Ward) { w.JWKSURL = "ftp://ward.internal/keys" },
+		"jwks_url host":    func(w *Ward) { w.JWKSURL = "https:///keys" },
+		"console app":      func(w *Ward) { w.ConsoleApp = "other" },
+		"admin-only app":   func(w *Ward) { w.AdminOnlyApps = []string{"tools", "other"} },
+		"self-service app": func(w *Ward) { w.SelfServiceApps = []string{"tools", "other"} },
+		"no admin roles":   func(w *Ward) { w.AdminRoles = nil },
+		"negative leeway":  func(w *Ward) { w.Leeway = -1 },
+		"address alone":    func(w *Ward) { w.Address = "ward:9090" },
+		"relative path":    func(w *Ward) { w.Webhook.Path = "hooks" },
+		"wildcard prefix":  func(w *Ward) { w.Events.URL, w.Events.SubjectPrefix = "nats://x", "ward.*" },
 	} {
 		w := ok
 		edit(&w)

@@ -47,6 +47,8 @@ type Deps struct {
 	Ward       bool
 	DefaultRPM int
 	DefaultTPM int
+	// SelfServiceApps are the ward apps whose members make keys for themselves.
+	SelfServiceApps []string
 	// Reload applies the database configuration in this process after a
 	// change; other processes reload on the notification.
 	Reload func(context.Context) error
@@ -117,7 +119,7 @@ func NewServices(d Deps) *Services {
 	s.Members = &members.Service{Repo: st, Changes: s.Changes, Prefix: gateway.KeyPrefix, Ward: d.Ward, Wards: d.WardUsers, Layers: layers}
 	s.AppCommands = &apps.Commands{Repository: st, Wards: d.Wards, Changes: s.Changes, Layers: layers}
 	s.AppQueries = apps.Queries{Reader: st}
-	s.Keys = &apps.Keys{DefaultRPM: d.DefaultRPM, DefaultTPM: d.DefaultTPM, Repository: st, Directory: s.Members, Prefix: gateway.KeyPrefix, Ward: d.Ward,
+	s.Keys = &apps.Keys{DefaultRPM: d.DefaultRPM, DefaultTPM: d.DefaultTPM, SelfServiceApps: d.SelfServiceApps, Repository: st, Directory: s.Members, Prefix: gateway.KeyPrefix, Ward: d.Ward,
 		Changes: s.Changes, Layers: layers}
 	s.Providers = &providers.Service{Repo: st, Endpoints: provider.Resolver{}, Alerts: sender, Changes: s.Changes, Clients: d.Clients, Layers: layers}
 	s.Routes = &routes.Service{Repo: st, Endpoints: provider.Resolver{}, Syncer: d.Syncer, Alerts: sender, Changes: s.Changes,

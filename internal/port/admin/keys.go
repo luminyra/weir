@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"time"
@@ -136,8 +137,9 @@ type ownKeyRequest struct {
 }
 
 // myKeyOptions says what a key the caller makes for themselves may have:
-// the routes the default application grants, and the highest rates.
-func (a *API) myKeyOptions(w http.ResponseWriter, r *http.Request, _ *inference.Principal) error {
+// the routes the default application grants, and the highest rates. One who may
+// make none has no routes.
+func (a *API) myKeyOptions(w http.ResponseWriter, r *http.Request, p *inference.Principal) error {
 	granted, err := a.svc.AppQueries.Get(r.Context(), app.DefaultID.String())
 	if err != nil {
 		return fail(err)
@@ -146,7 +148,7 @@ func (a *API) myKeyOptions(w http.ResponseWriter, r *http.Request, _ *inference.
 	if err != nil {
 		return fail(err)
 	}
-	models := slices.DeleteFunc(names, func(n string) bool { return !granted.Allows(n) })
+	models := slices.DeleteFunc(names, func(n string) bool { return !a.svc.Keys.MayIssueOwn(p.Member) || !granted.Allows(n) })
 	return reply(w, http.StatusOK, map[string]any{"models": models, "default_rpm": a.svc.Keys.DefaultRPM, "default_tpm": a.svc.Keys.DefaultTPM})
 }
 
@@ -161,6 +163,9 @@ func (a *API) createMyKey(w http.ResponseWriter, r *http.Request, p *inference.P
 	}
 	in := apps.Issue{Application: req.Application, Project: req.Project, Name: req.Name, Allowed: req.Allowed, RPM: req.RPM, TPM: req.TPM, ExpiresAt: req.ExpiresAt}
 	raw, k, err := a.svc.Keys.IssueOwn(r.Context(), actorOf(p), p.Member, p.Ward.OrganizationID, in)
+	if errors.Is(err, apps.ErrNoSelfService) {
+		return errs.Wrap(err, "make a key", trans.Status(trans.PermissionDenied), errs.Public.Attr("only an administrator makes keys here; ask one for a key"))
+	}
 	if err != nil {
 		return fail(err)
 	}

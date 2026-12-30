@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `gateway.hosted_tools` lists hosted tools that clients may use though weir has no price for them. Their requests are logged `unpriced`; keys under a budget limit and charging applications may not use them.
 - `service_tier` and Anthropic's `speed` are charged at the price's `service_tiers`, by what the provider says it served. The built-in prices of Claude Fable 5.2 and Opus 5.5 have fast mode.
+- `ward.self_service_apps` names those of `ward.apps` whose members make model keys for themselves.
 
 ### Changed
 
@@ -17,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Budgets reserve on the request as it goes upstream, after rewrite rules, times the answers asked for (`n`, `candidateCount`). A request without an output limit reserves the model's own instead of `gateway.default_max_tokens`, so holds of such requests are larger.
 - `web_search` `off` and `reject` also cover the vendors' own ways to ask for a search, such as `enable_search`, Zhipu's and Kimi's tools and Gemini's enterprise search.
 - Requests nested deeper than 200 levels get a 400.
+- **Only admins make keys for themselves by default.** Before, every user of `ward.apps` could, at weir's expense. To keep it for an app of your own staff, name it in `ward.self_service_apps`. Other members get a 403 from `POST /weir/v1/me/keys`, and no `models` from `/me/key-options`. Keys they made before keep working: revoke those that you do not want.
 
 ### Fixed
 

@@ -68,7 +68,7 @@ func TestWardMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, up := access.WardDisabled, false // what ward answers, and whether
-	services := compose.NewServices(compose.Deps{Store: st, Ward: true, WardUsers: users(func() (access.WardState, bool) { return state, up }), Logger: logger}).Bind(gw, nil)
+	services := compose.NewServices(compose.Deps{Store: st, Ward: true, SelfServiceApps: []string{"tools"}, WardUsers: users(func() (access.WardState, bool) { return state, up }), Logger: logger}).Bind(gw, nil)
 	issuer := "https://ward.test"
 	toks := tokens{
 		"boss.t.k":  {Issuer: issuer, AppID: "tools", UserID: "u-boss", Email: "boss@example.com", Name: "boss", Roles: []string{"weir.admin"}},
@@ -312,6 +312,16 @@ func TestWardMembers(t *testing.T) {
 		h.must(401, h.call(token, "GET", "/v1/models", ""))
 		h.must(401, h.call(token, "POST", "/v1/chat/completions", `{"model":"m","messages":[]}`))
 	}
+	// ops is no app whose members make keys for themselves; an admin does.
+	id.AdminOnlyApps = nil
+	if r := h.must(403, h.call("pete.t.k", "POST", "/weir/v1/me/keys", `{"name":"x"}`)); !strings.Contains(r.body, "only an administrator") {
+		t.Errorf("a member's own key: %s", r.body)
+	}
+	if r := h.must(200, h.call("pete.t.k", "GET", "/weir/v1/me/key-options", "")); !strings.Contains(r.body, `"models":[]`) {
+		t.Errorf("a member's key options: %s", r.body)
+	}
+	h.must(201, h.call("olga.t.k", "POST", "/weir/v1/me/keys", `{"name":"own"}`))
+	id.AdminOnlyApps = []string{"ops"}
 	// Once ward says that olga is no admin, her admin key is none either.
 	toks["olga.t.k"] = access.Identity{Issuer: issuer, AppID: "ops", UserID: "u-olga", Name: "olga"}
 	h.must(403, h.call("olga.t.k", "GET", "/weir/v1/me", ""))

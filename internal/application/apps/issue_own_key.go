@@ -3,6 +3,8 @@ package apps
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 
 	"github.com/luminyra/weir/internal/application/changes"
 	"github.com/luminyra/weir/internal/domain"
@@ -22,11 +24,23 @@ type IssueOwnKey struct {
 	Issue
 }
 
+// ErrNoSelfService reports a member who may not make keys for themselves.
+var ErrNoSelfService = fmt.Errorf("%w: the member's ward app is not one of ward.self_service_apps", domain.ErrInvalid)
+
+// MayIssueOwn reports whether m makes keys for themselves: an admin, or a member
+// from one of SelfServiceApps. weir pays for what the keys use.
+func (c *Keys) MayIssueOwn(m access.Member) bool {
+	return m.Role == access.RoleAdmin || m.WardAppID != "" && slices.Contains(c.SelfServiceApps, m.WardAppID)
+}
+
 type issueOwnKey struct{ c *Keys }
 
 func (h issueOwnKey) Handle(ctx context.Context, in IssueOwnKey) (Issued, error) {
 	c, m, issue := h.c, in.Member, in.Issue
 	issue.Member, issue.Admin, issue.EndUsers = m.ID.String(), false, false
+	if !c.MayIssueOwn(m) {
+		return Issued{}, ErrNoSelfService
+	}
 	if m.Role != access.RoleAdmin {
 		if issue.RPM < 0 || issue.RPM > c.DefaultRPM {
 			return Issued{}, domain.Invalid("rpm", "must not exceed the configured default")
