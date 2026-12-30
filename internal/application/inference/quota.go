@@ -373,7 +373,7 @@ func (p *QuotaPoller) read(ctx context.Context, name string, all bool) []upstrea
 			every = d
 		}
 		for _, c := range Credentials(up, routing.Target{}, upstream.Endpoint{}) {
-			if c.Cred != nil && c.Cred.Disabled && name == "" {
+			if c.Cred != nil && (c.Cred.Problem != "" || c.Cred.Disabled && name == "") {
 				continue
 			}
 			manual := c.Cred != nil && c.Cred.Balance != nil && p.o.Spend != nil

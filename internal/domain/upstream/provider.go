@@ -37,6 +37,9 @@ const EndpointDecisions = "decisions"
 const (
 	DisabledAuto  = "auto"
 	DisabledAdmin = "admin"
+	// DisabledProblem is a credential the gateway leaves out for its
+	// Problem. Only what the gateway serves from has it, not the database.
+	DisabledProblem = "problem"
 )
 
 // ProviderOptions are the options a provider may set.
@@ -184,12 +187,12 @@ func (p *Provider) Pool() []Credential {
 }
 
 // FirstSecret returns the secret of the provider's first enabled
-// credential, or of its first one, such as for the project of a Vertex AI
+// credential that has no problem, or of its first one, such as for the project of a Vertex AI
 // service account key.
 func (p *Provider) FirstSecret() string {
 	pool := p.Pool()
 	for _, c := range pool {
-		if !c.Disabled {
+		if !c.Disabled && c.Problem == "" {
 			return c.Secret
 		}
 	}
@@ -268,9 +271,13 @@ type Credential struct {
 	DisabledReason string     `json:"disabled_reason,omitempty"`
 	// DisabledBy is DisabledAuto when the upstream refused the secret,
 	// which the prober may undo, or DisabledAdmin.
-	DisabledBy string    `json:"disabled_by,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	DisabledBy string `json:"disabled_by,omitempty"`
+	// Problem says why weir cannot use the credential, whose Secret is then
+	// empty: the stored one does not decrypt, or a gateway's release may not
+	// send it. Read only; entering the secret again clears it.
+	Problem   string    `json:"problem,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Validate checks the credential's fields.
@@ -281,7 +288,7 @@ func (c *Credential) Validate() error {
 	if strings.ContainsAny(c.Label, "/|") {
 		return domain.Invalid("label", "must not contain / or |")
 	}
-	if c.Secret == "" {
+	if c.Secret == "" && c.Problem == "" {
 		return domain.Invalid("secret", "must not be empty")
 	}
 	if err := domain.ValidateConcurrency(c.MaxConcurrency); err != nil {

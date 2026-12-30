@@ -83,8 +83,11 @@ type Credential struct {
 	Disabled                bool       `json:"disabled"`
 	DisabledReason          string     `json:"disabled_reason"`
 	DisabledBy              string     `json:"disabled_by"`
-	CreatedAt               time.Time  `json:"created_at"`
-	UpdatedAt               time.Time  `json:"updated_at"`
+	// Problem says why weir cannot use the credential, such as a stored
+	// secret that does not decrypt. Entering the secret again clears it.
+	Problem   string    `json:"problem"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // CredentialChange includes a write-only secret. Never log the request.

@@ -1,7 +1,7 @@
 package weir
 
 import (
-	"fmt"
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
@@ -49,7 +49,7 @@ func (c *clients) get(proxy string) (*http.Client, error) {
 	if proxy != "" {
 		u, err := url.Parse(proxy)
 		if err != nil || u.Host == "" {
-			return nil, fmt.Errorf("proxy %q is not a URL", proxy)
+			return nil, errors.New("the proxy's address is not a URL") // which may hold its password
 		}
 		t.Proxy = http.ProxyURL(u)
 		// A local proxy can keep TCP open after its upstream tunnel stalls.

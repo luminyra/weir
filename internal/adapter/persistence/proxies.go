@@ -100,6 +100,17 @@ func (s *Store) UpdateProxy(ctx context.Context, p *upstream.Proxy) error {
 		}
 		if cur.Address() != p.Address() {
 			p.ResetHealth()
+			users, err := s.db.List[struct {
+				ID uuid.UUID `db:"id"`
+			}](ctx, "SELECT id FROM providers WHERE proxy_id=@id ORDER BY id", cask.Args{"id": p.ID})
+			if err != nil {
+				return err
+			}
+			for _, u := range users {
+				if err := s.leaveAddress(ctx, u.ID); err != nil {
+					return err
+				}
+			}
 		} else {
 			p.Check, p.Failures, p.DownSince = cur.Check, cur.Failures, cur.DownSince
 		}

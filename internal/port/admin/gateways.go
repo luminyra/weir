@@ -52,8 +52,11 @@ func (a *API) rollbackGateway(w http.ResponseWriter, r *http.Request, p *inferen
 
 func (a *API) releaseGateway(w http.ResponseWriter, r *http.Request, in gateways.ReleaseInput) error {
 	if _, err := a.svc.Gateways.Release.Handle(r.Context(), in); err != nil {
+		if old, ok := errors.AsType[*gateways.UnreadableError](err); ok {
+			return errs.Wrap(err, "conflict", trans.Status(trans.AlreadyExists), errs.Public.Attr(old.Error()))
+		}
 		if errors.Is(err, domain.ErrConflict) {
-			return errs.Wrap(err, "conflict", trans.Status(trans.AlreadyExists), errs.Public.Attr("gateway revision, draft or provider binding changed; refresh and review"))
+			return errs.Wrap(err, "conflict", trans.Status(trans.AlreadyExists), errs.Public.Attr("gateway revision, draft or provider changed; refresh and review"))
 		}
 		return fail(err)
 	}

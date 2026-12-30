@@ -132,8 +132,10 @@ func (p *Prober) Round(ctx context.Context) {
 		if !p.due(key, now) {
 			continue
 		}
-		cred, _ := chooseCredential(up.Pool, "")
-		err := p.probeProvider(ctx, st, up, cred)
+		cred, err := chooseCredential(up.Pool, "")
+		if err == nil {
+			err = p.probeProvider(ctx, st, up, cred)
+		}
 		p.g.o.Metrics.probe(ctx, up.Name, "provider", err == nil)
 		if err != nil {
 			p.failed(key, now)

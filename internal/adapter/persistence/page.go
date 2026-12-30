@@ -77,7 +77,7 @@ func (s *Store) ProvidersPage(ctx context.Context, q page.Query) (page.Page[upst
 	if err != nil {
 		return p, err
 	}
-	if p.Items, err = s.withCredentials(ctx, p.Items); err != nil {
+	if p.Items, err = s.withCredentials(ctx, p.Items, false); err != nil {
 		return p, err
 	}
 	return p, s.withProxies(ctx, p.Items)

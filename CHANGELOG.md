@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Gateway releases hold the connection of each provider (preset, endpoints, headers, options and proxy), sealed. Migration `0008_gateway_connections.sql` adds it. Publish once after upgrading: earlier releases hold none and work as before.
+- Gateway releases have a schema version. Publishing and rollback return 409 while an online gateway cannot read the release, so upgrade the gateways before publishing.
+- `GET /weir/v1/admin/gateways` has `reason` and `release_schema` for each node, and a credential has `problem` when weir cannot use it. `sdk/admin` has the same fields.
+
+### Changed
+
+- An edit of a provider's connection or its pool proxy no longer reaches gateways, or takes the provider off them, before the next publication, and a rollback restores the published one. A credential goes only to an address its provider had together with it: one entered after an unpublished change of the address is left out on gateways until you publish.
+- A gateway whose reload fails keeps serving its last good configuration, reports `error` with the reason and tries again with backoff. It answered 503 to everything before.
+
+### Fixed
+
+- One provider credential that does not decrypt no longer keeps every provider from loading. weir leaves it out, reports it and keeps the stored value. When none decrypts, loading still fails.
+
 ## [0.40.0] - 2026-12-30
 
 Released as `v0.40.0`.

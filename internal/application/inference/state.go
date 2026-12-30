@@ -60,9 +60,9 @@ type State struct {
 type Clients func(proxy string) (*http.Client, error)
 
 // Build makes a snapshot of d, resolving providers' endpoints with r. A
-// provider whose endpoints do not resolve and a target that names no
-// provider are left out and reported in Problems; they do not fail the
-// build.
+// provider whose endpoints do not resolve, a credential with a problem and a
+// target that names no provider are left out and reported in Problems; they
+// do not fail the build.
 func Build(d Data, r Resolver, clients Clients) *State {
 	s := &State{accounts: d.Accounts,
 		upstreams: map[string]*Upstream{},
@@ -104,8 +104,18 @@ func Build(d Data, r Resolver, clients Clients) *State {
 			s.Problems = append(s.Problems, fmt.Sprintf("provider %s: proxy: %v", p.Name, err))
 			continue
 		}
+		pool := slices.Clone(p.Pool())
+		for i, c := range pool {
+			if c.Problem == "" {
+				continue
+			}
+			// It stays in the pool, switched off: a provider whose pool is
+			// empty takes requests without a credential.
+			s.Problems = append(s.Problems, fmt.Sprintf("provider %s: credential %s is not used: %s", p.Name, c.Label, c.Problem))
+			pool[i].Disabled, pool[i].DisabledReason, pool[i].DisabledBy = true, c.Problem, upstream.DisabledProblem
+		}
 		p.NoProbe = p.NoProbe || p.Preset == upstream.PresetCodex || p.Preset == upstream.PresetGrok || upstream.BrowserLinked(p.Preset)
-		s.upstreams[strings.ToLower(p.Name)] = &Upstream{Provider: p, Endpoints: endpoints, Client: client, Pool: p.Pool()}
+		s.upstreams[strings.ToLower(p.Name)] = &Upstream{Provider: p, Endpoints: endpoints, Client: client, Pool: pool}
 	}
 	all := map[string]*routing.Route{}
 	for i := range d.Routes {

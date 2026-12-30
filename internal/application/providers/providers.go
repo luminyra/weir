@@ -227,7 +227,7 @@ func (s *Service) replaceCredential(ctx context.Context, p *upstream.Provider) e
 		p.Credentials = nil
 	case len(p.Credentials) == 1:
 		c := &p.Credentials[0]
-		c.Secret = secret
+		c.Secret, c.Problem = secret, ""
 		if c.Disabled && c.DisabledBy == upstream.DisabledAuto {
 			// A new secret is worth trying.
 			c.Disabled, c.DisabledReason, c.DisabledBy = false, "", ""

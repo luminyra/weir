@@ -55,8 +55,7 @@ type runtime struct {
 
 	catalogAt time.Time // when the loaded catalog was synced
 
-	mu        sync.Mutex // serializes reloads
-	lastError string
+	mu sync.Mutex // serializes reloads
 }
 
 // loadPrices reads the price lists of the configuration into prices.
@@ -130,30 +129,36 @@ func (a *runtime) data(ctx context.Context) (inference.Data, error) {
 	if d.Safety, err = a.store.SafetyPolicies(ctx); err != nil {
 		return d, err
 	}
-	a.prices.SetModels(d.Models)
-	a.loadCatalog(ctx)
 	return d, nil
 }
 
-// reload applies the database configuration.
-func (a *runtime) reload(ctx context.Context) error {
+// reload applies the database configuration. When it fails, the previous
+// configuration serves on.
+func (a *runtime) reload(ctx context.Context) (err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	defer a.gw.ForgetKeys()
 	if a.node != nil {
-		defer func() { a.node.failed.Store(a.lastError != "") }()
+		lapses := a.node.lapses.Load()
+		defer func() {
+			if err != nil {
+				a.node.failed(err)
+			}
+			a.node.checked.Store(lapses)
+		}()
 	}
 	d, err := a.data(ctx)
 	if err != nil {
-		a.lastError = err.Error()
 		a.logger.ErrorContext(ctx, "configuration not reloaded; the previous one stays", slog.Any("error", err))
 		return err
 	}
 	if err := a.loadMCP(ctx); err != nil {
-		a.lastError = err.Error()
 		a.logger.ErrorContext(ctx, "MCP servers not reloaded; the previous ones stay", slog.Any("error", err))
 		return err
 	}
+	// Nothing fails from here on, so that a failed reload changes nothing.
+	a.prices.SetModels(d.Models)
+	a.loadCatalog(ctx)
 	cools, err := a.store.Cooldowns(ctx)
 	if err != nil {
 		a.logger.WarnContext(ctx, "cannot read shared cooldowns", slog.Any("error", err))
@@ -167,10 +172,8 @@ func (a *runtime) reload(ctx context.Context) error {
 	a.router.ApplyCooldowns(cools...)
 	a.router.ApplyQuotas(quotas...)
 	if a.node != nil {
-		a.node.revision.Store(a.pendingRevision)
-		a.node.degraded.Store(len(st.Problems) > 0)
+		a.node.loaded(a.pendingRevision, st.Problems)
 	}
-	a.lastError = ""
 	a.report(ctx, st)
 	return nil
 }
@@ -214,6 +217,12 @@ func (a *runtime) report(ctx context.Context, st *inference.State) {
 func (a *runtime) refresh(ctx context.Context) {
 	ctx, span := a.tracer.Start(ctx, "config.reload", trace.WithNewRoot())
 	defer span.End()
+	if a.node != nil {
+		// A reload that hangs would keep the next ones waiting.
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, 30*time.Second)
+		defer stop()
+	}
 	if err := a.reload(ctx); err != nil {
 		span.SetStatus(codes.Error, err.Error())
 	}

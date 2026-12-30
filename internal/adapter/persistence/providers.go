@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"fmt"
 	"time"
 	"uuid"
 
@@ -103,8 +104,11 @@ func toJSONPtr[T any](v *T) *cask.JSON[T] {
 	return &cask.JSON[T]{V: *v}
 }
 
-// withCredentials adds their credentials, decrypted, to providers.
-func (s *Store) withCredentials(ctx context.Context, list []upstream.Provider) ([]upstream.Provider, error) {
+// withCredentials adds their credentials, decrypted, to providers. One that
+// does not decrypt has a Problem and keeps none of the others from serving.
+// With all, list is every provider, and it fails when no credential
+// decrypts: then the keys are wrong, not a credential.
+func (s *Store) withCredentials(ctx context.Context, list []upstream.Provider, all bool) ([]upstream.Provider, error) {
 	if len(list) == 0 {
 		return list, nil
 	}
@@ -118,12 +122,16 @@ func (s *Store) withCredentials(ctx context.Context, list []upstream.Provider) (
 		return nil, err
 	}
 	byProvider := map[uuid.UUID][]upstream.Credential{}
+	var unopened []error
 	for _, po := range rows {
 		c, err := s.credentialDomain(po)
 		if err != nil {
-			return nil, err
+			unopened = append(unopened, err)
 		}
 		byProvider[c.ProviderID] = append(byProvider[c.ProviderID], c)
+	}
+	if all && len(unopened) > 0 && len(unopened) == len(rows) {
+		return nil, fmt.Errorf("none of the %d provider credentials decrypts: %w", len(rows), unopened[0])
 	}
 	for i := range list {
 		list[i].Credentials = byProvider[list[i].ID]
@@ -137,7 +145,7 @@ func (s *Store) Providers(ctx context.Context) ([]upstream.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	list, err := s.withCredentials(ctx, mapRows(rows, providerPO.domain))
+	list, err := s.withCredentials(ctx, mapRows(rows, providerPO.domain), true)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +184,7 @@ func (s *Store) Provider(ctx context.Context, id uuid.UUID) (upstream.Provider, 
 	if err != nil {
 		return upstream.Provider{}, mapErr(err)
 	}
-	list, err := s.withCredentials(ctx, []upstream.Provider{po.domain()})
+	list, err := s.withCredentials(ctx, []upstream.Provider{po.domain()}, false)
 	if err != nil {
 		return upstream.Provider{}, err
 	}
@@ -244,8 +252,13 @@ func (s *Store) UpdateProvider(ctx context.Context, p *upstream.Provider) error 
 	}
 	p.UpdatedAt = s.stamp()
 	po := providerRow(p)
-	return mapErr(s.providers.Update(ctx, &po, &po.Name, &po.Preset, &po.Endpoints, &po.Headers,
-		&po.Options, &po.Proxy, &po.ProxyID, &po.Disabled, &po.DisabledReason, &po.DisabledBy, &po.NoProbe, &po.Quota, &po.Rewrite, &po.WebSearch, &po.Models, &po.UpdatedAt))
+	return s.Tx(ctx, func(ctx context.Context) error {
+		if err := s.leaveAddress(ctx, p.ID); err != nil {
+			return err
+		}
+		return mapErr(s.providers.Update(ctx, &po, &po.Name, &po.Preset, &po.Endpoints, &po.Headers,
+			&po.Options, &po.Proxy, &po.ProxyID, &po.Disabled, &po.DisabledReason, &po.DisabledBy, &po.NoProbe, &po.Quota, &po.Rewrite, &po.WebSearch, &po.Models, &po.UpdatedAt))
+	})
 }
 
 // DisableProvider turns a provider off with a reason, unless it is off.

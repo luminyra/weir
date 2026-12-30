@@ -112,7 +112,7 @@ func (ch *CredentialChange) apply(c *upstream.Credential, actor access.Actor) {
 		c.Label = *ch.Label
 	}
 	if ch.Secret != nil {
-		c.Secret = *ch.Secret
+		c.Secret, c.Problem = *ch.Secret, ""
 		if c.Disabled && c.DisabledBy == upstream.DisabledAuto && ch.Disabled == nil {
 			// A new secret is worth trying.
 			c.Disabled, c.DisabledReason, c.DisabledBy = false, "", ""

@@ -100,7 +100,7 @@ func registerService(c *ioc.Container) {
 				}
 				id = host + "@" + cfg.Listen
 			}
-			a.node = &gatewayNode{id: id, owner: string(c.Need[instance]()), version: c.Need[Options]().Version}
+			a.node = &gatewayNode{id: id, owner: string(c.Need[instance]()), version: c.Need[Options]().Version, retry: make(chan struct{}, 1)}
 		}
 		metrics, err := gateway.NewMetrics(ins.MeterProvider())
 		if err != nil {
@@ -198,7 +198,7 @@ func registerService(c *ioc.Container) {
 			lifecycle.Check("gateway", a.node.ready)
 			lifecycle.Add(srv.Hook("gateway-owner", nil, func(ctx context.Context) error {
 				return a.store.LeaveGateway(ctx, a.node.id, a.node.owner)
-			}), srv.Worker("gateway-heartbeat", a.heartbeat))
+			}), srv.Worker("gateway-heartbeat", a.heartbeat), srv.Worker("gateway-follow", a.follow))
 		}
 		lifecycle.Add(srv.Worker("usage", c.Need[*persistence.UsageWriter]().Run))
 		lifecycle.Add(srv.Worker("usage-ledger", c.Need[*persistence.UsageLedger]().Run))

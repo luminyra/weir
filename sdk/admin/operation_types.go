@@ -118,6 +118,10 @@ type Node struct {
 	Requests     int64     `json:"requests"`
 	SeenAt       time.Time `json:"seen_at"`
 	Error        bool      `json:"error"`
+	// Reason says why Error is set.
+	Reason string `json:"reason"`
+	// ReleaseSchema is the newest release schema the node reads.
+	ReleaseSchema int `json:"release_schema"`
 }
 
 type Release struct {

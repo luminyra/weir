@@ -78,18 +78,25 @@ func (g *Gateway) Probe(ctx context.Context, p upstream.Provider, credential, di
 }
 
 // chooseCredential returns the credential of pool with an ID or label,
-// or with ref empty the first enabled one, or nil for an empty pool.
+// or with ref empty the first enabled one, or nil for an empty pool. It
+// fails for one with a problem, whose secret there is none of to send.
 func chooseCredential(pool []upstream.Credential, ref string) (*upstream.Credential, error) {
+	usable := func(c *upstream.Credential) (*upstream.Credential, error) {
+		if c.Problem != "" {
+			return nil, domain.Invalid("credential", c.Label+": "+c.Problem)
+		}
+		return c, nil
+	}
 	for i, c := range pool {
-		if ref == "" && !c.Disabled || ref != "" && (c.ID.String() == ref || strings.EqualFold(c.Label, ref)) {
-			return &pool[i], nil
+		if ref == "" && !c.Disabled && c.Problem == "" || ref != "" && (c.ID.String() == ref || strings.EqualFold(c.Label, ref)) {
+			return usable(&pool[i])
 		}
 	}
 	switch {
 	case ref != "":
 		return nil, domain.Invalid("credential", "the provider has no credential "+ref)
 	case len(pool) > 0:
-		return &pool[0], nil
+		return usable(&pool[0])
 	}
 	return nil, nil
 }

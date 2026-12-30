@@ -3,6 +3,7 @@ package persistence
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 	"uuid"
 
@@ -31,18 +32,23 @@ type credentialPO struct {
 	UpdatedAt      time.Time                     `db:"updated_at"`
 }
 
+// credentialDomain opens a credential's secret. One that does not open comes
+// with the error, and without its secret but with a Problem, for the lists
+// that keep it.
 func (s *Store) credentialDomain(po credentialPO) (upstream.Credential, error) {
+	problem := ""
 	secret, err := s.keys.OpenString(po.Secret, po.ID.String())
 	if err != nil {
-		return upstream.Credential{}, errors.Join(errors.New("credential "+po.Label+" of provider "+po.ProviderID.String()+" does not decrypt; check secrets.key"), err)
+		problem = "the stored secret does not decrypt; check secrets.key or enter the secret again"
+		err = errors.Join(errors.New("credential "+po.Label+" of provider "+po.ProviderID.String()+" does not decrypt; check secrets.key"), err)
 	}
 	return upstream.Credential{
 		ID: po.ID, ProviderID: po.ProviderID, Label: po.Label, Secret: secret, Weight: po.Weight, MaxConcurrency: po.MaxConcurrency,
 		MinIntervalMillis: po.MinInterval, SearchMinIntervalMillis: po.SearchInterval,
 		PriceRate: po.PriceRate, SpendCap: jsonPtr(po.SpendCap), Balance: jsonPtr(po.Balance),
 		Disabled: po.Disabled, DisabledReason: po.DisabledReason, DisabledBy: po.DisabledBy,
-		CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
-	}, nil
+		Problem: problem, CreatedAt: po.CreatedAt, UpdatedAt: po.UpdatedAt,
+	}, err
 }
 
 func (s *Store) credentialRow(c *upstream.Credential) credentialPO {
@@ -55,7 +61,8 @@ func (s *Store) credentialRow(c *upstream.Credential) credentialPO {
 	}
 }
 
-// Credentials lists a provider's credentials, oldest first.
+// Credentials lists a provider's credentials, oldest first, those that do
+// not decrypt with their Problem.
 func (s *Store) Credentials(ctx context.Context, provider uuid.UUID) ([]upstream.Credential, error) {
 	rows, err := s.db.List[credentialPO](ctx, "SELECT * FROM provider_credentials WHERE provider_id = @id ORDER BY created_at, id",
 		cask.Args{"id": provider})
@@ -64,10 +71,7 @@ func (s *Store) Credentials(ctx context.Context, provider uuid.UUID) ([]upstream
 	}
 	out := make([]upstream.Credential, 0, len(rows))
 	for _, po := range rows {
-		c, err := s.credentialDomain(po)
-		if err != nil {
-			return nil, err
-		}
+		c, _ := s.credentialDomain(po) // its Problem says so
 		out = append(out, c)
 	}
 	return out, nil
@@ -85,6 +89,7 @@ func (s *Store) Credential(ctx context.Context, id uuid.UUID) (upstream.Credenti
 // CreateCredential inserts c into its provider's pool, setting its ID and
 // times.
 func (s *Store) CreateCredential(ctx context.Context, c *upstream.Credential) error {
+	c.Problem = ""
 	if err := c.Validate(); err != nil {
 		return err
 	}
@@ -99,19 +104,32 @@ func (s *Store) CreateCredential(ctx context.Context, c *upstream.Credential) er
 	return mapErr(err)
 }
 
-// UpdateCredential writes c, sealing its secret again.
+// UpdateCredential writes c. It writes the secret only when it changed, as
+// credential_addresses knows a secret by its sealed form. A credential with a
+// Problem has none, and keeps the stored one that weir cannot open.
 func (s *Store) UpdateCredential(ctx context.Context, c *upstream.Credential) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
 	c.UpdatedAt = s.stamp()
 	po := s.credentialRow(c)
-	if _, linked := upstream.ParseOAuthGrant(c.Secret); linked {
-		return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Weight, &po.MaxConcurrency, &po.MinInterval, &po.SearchInterval, &po.PriceRate, &po.SpendCap, &po.Balance, &po.Disabled,
-			&po.DisabledReason, &po.DisabledBy, &po.UpdatedAt))
-	}
-	return mapErr(s.credentials.Update(ctx, &po, &po.Label, &po.Secret, &po.Weight, &po.MaxConcurrency, &po.MinInterval, &po.SearchInterval, &po.PriceRate, &po.SpendCap, &po.Balance, &po.Disabled,
-		&po.DisabledReason, &po.DisabledBy, &po.UpdatedAt))
+	return s.Tx(ctx, func(ctx context.Context) error {
+		if err := s.credentials.Update(ctx, &po, &po.Label, &po.Weight, &po.MaxConcurrency, &po.MinInterval, &po.SearchInterval, &po.PriceRate, &po.SpendCap, &po.Balance, &po.Disabled,
+			&po.DisabledReason, &po.DisabledBy, &po.UpdatedAt); err != nil {
+			return mapErr(err)
+		}
+		if _, linked := upstream.ParseOAuthGrant(c.Secret); linked || c.Problem != "" {
+			return nil
+		}
+		stored, err := s.credentials.Get(ctx, c.ID)
+		if err != nil {
+			return mapErr(err)
+		}
+		if old, err := s.credentialDomain(stored); err == nil && old.Secret == c.Secret {
+			return nil
+		}
+		return mapErr(s.credentials.Update(ctx, &po, &po.Secret))
+	})
 }
 
 // DeleteCredential deletes a credential.
@@ -138,29 +156,46 @@ func (s *Store) EnableCredential(ctx context.Context, id uuid.UUID) (bool, error
 }
 
 // ResealCredentials seals again the secrets sealed with an old key and
-// reports how many it changed.
+// reports how many it changed. It leaves a provider credential that does not
+// open as it is, unless none opens: then the keys are wrong.
 func (s *Store) ResealCredentials(ctx context.Context) (int, error) {
 	rows, err := s.db.List[credentialPO](ctx, "SELECT * FROM provider_credentials")
 	if err != nil {
 		return 0, err
 	}
 	n := 0
+	var unopened []error
 	for _, po := range rows {
 		if !s.keys.StaleString(po.Secret) {
 			continue
 		}
 		c, err := s.credentialDomain(po)
 		if err != nil {
-			return n, err
+			unopened = append(unopened, err)
+			continue
 		}
-		changed, err := s.credentials.UpdateWhere(ctx, cask.Args{"id": po.ID, "secret": po.Secret},
-			cask.Args{"secret": s.keys.SealString(c.Secret, po.ID.String())})
+		sealed := s.keys.SealString(c.Secret, po.ID.String())
+		var changed int64
+		err = s.Tx(ctx, func(ctx context.Context) error {
+			var err error
+			changed, err = s.credentials.UpdateWhere(ctx, cask.Args{"id": po.ID, "secret": po.Secret}, cask.Args{"secret": sealed})
+			if err != nil || changed == 0 {
+				return err
+			}
+			return s.carryAddresses(ctx, po.ID, po.Secret, sealed)
+		})
 		if err != nil {
 			return n, err
 		}
 		n += int(changed)
 	}
-	for _, reseal := range []func(context.Context) (int, error){s.resealProxies, s.resealMCPServers} {
+	if len(unopened) > 0 && len(unopened) == len(rows) {
+		return n, unopened[0]
+	}
+	for _, err := range unopened {
+		slog.WarnContext(ctx, "credential not sealed with the current key", slog.Any("error", err))
+	}
+	for _, reseal := range []func(context.Context) (int, error){s.resealProxies, s.resealMCPServers, s.resealReleases} {
 		m, err := reseal(ctx)
 		n += m
 		if err != nil {

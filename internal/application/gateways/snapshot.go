@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
-	"net/url"
+	"fmt"
 	"slices"
 	"strings"
 	"uuid"
@@ -15,9 +15,26 @@ import (
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
+// Schema is the newest snapshot schema this weir reads, and the one it
+// publishes. Raise it with any change that an older gateway cannot read: a
+// snapshot with a member it does not know fails there. Schema 1 has no
+// version and no [Connections].
+const Schema = 2
+
+// UnreadableError reports online gateways that cannot read a release.
+type UnreadableError struct {
+	Schema int
+	Nodes  []string
+}
+
+func (e *UnreadableError) Error() string {
+	return fmt.Sprintf("gateways %s cannot read release schema %d; upgrade or stop them first", strings.Join(e.Nodes, ", "), e.Schema)
+}
+
 // Snapshot versions forwarding rules. Never persist the live provider record,
 // even with credentials omitted: URLs and headers can also contain secrets.
 type Snapshot struct {
+	Schema    int             `json:"schema,omitzero"`
 	Routes    []routing.Route `json:"routes"`
 	Providers []Provider      `json:"providers"`
 }
@@ -29,6 +46,25 @@ type Provider struct {
 	Rewrite   []rewrite.Rule      `json:"rewrite,omitempty"`
 	Models    []string            `json:"models,omitempty"`
 	WebSearch *upstream.WebSearch `json:"web_search,omitempty"`
+}
+
+// Decode reads a stored snapshot. It checks the schema first, so that a newer
+// one is named as such and not by the first member that is unknown here.
+func Decode(raw []byte) (Snapshot, error) {
+	var head struct {
+		Schema int `json:"schema"`
+	}
+	if err := json.Unmarshal(raw, &head); err != nil {
+		return Snapshot{}, err
+	}
+	if head.Schema > Schema {
+		return Snapshot{}, domain.Violation(fmt.Sprintf("its schema %d is newer than %d, the newest this weir reads; upgrade this weir", head.Schema, Schema))
+	}
+	var snap Snapshot
+	if err := json.Unmarshal(raw, &snap, json.RejectUnknownMembers(true)); err != nil {
+		return Snapshot{}, err
+	}
+	return snap, snap.Validate()
 }
 
 type Changes struct {
@@ -46,20 +82,15 @@ func digest(v any) (string, error) {
 }
 
 func binding(p upstream.Provider) (string, error) {
-	var destination string
-	if p.ProxyAddress != "" {
-		u, err := url.Parse(p.ProxyAddress)
-		if err != nil {
-			return "", domain.Invalid("proxy", "invalid address")
-		}
-		u.User = nil
-		destination = u.String()
+	pool, err := destination(p.ProxyAddress)
+	if err != nil {
+		return "", err
 	}
-	return digest([]any{p.Preset, p.Endpoints, p.Headers, p.Options, p.Proxy, p.ProxyID, destination})
+	return digest([]any{p.Preset, p.Endpoints, p.Headers, p.Options, p.Proxy, p.ProxyID, pool})
 }
 
 func NewSnapshot(routes []routing.Route, providers []upstream.Provider) (Snapshot, error) {
-	snap := Snapshot{Routes: routes}
+	snap := Snapshot{Schema: Schema, Routes: routes}
 	for _, p := range providers {
 		b, err := binding(p)
 		if err != nil {
@@ -70,6 +101,8 @@ func NewSnapshot(routes []routing.Route, providers []upstream.Provider) (Snapsho
 	return snap, nil
 }
 
+// Draft digests what an operator reviews. A provider's Binding stands for
+// its connection.
 func (s Snapshot) Draft() (string, error) { return digest(s) }
 
 func (s Snapshot) Validate() error {
@@ -135,26 +168,41 @@ func (s Snapshot) Changes(previous Snapshot) (Changes, error) {
 	return Changes{routes, providers}, err
 }
 
-// Resolve overlays only versioned fields on the live credential pool. A
-// provider deleted, recreated or redirected since publication cannot forward
-// with the old snapshot. Reject rollback rather than publish a partial target.
-func (s Snapshot) Resolve(live []upstream.Provider, rollback bool) ([]upstream.Provider, error) {
-	byID := make(map[uuid.UUID]upstream.Provider, len(live))
-	for _, p := range live {
+// Resolve overlays what the release holds, its connections included, on the
+// live providers, which keep their credentials and whether they are off. A
+// provider deleted or recreated since publication is left out. So is one of a
+// release without its connection that was redirected since. A rollback fails
+// with [domain.ErrConflict] instead of publishing a target that is left out
+// or has no credential for the address it goes back to.
+func (s Snapshot) Resolve(live Live, connections Connections, rollback bool) ([]upstream.Provider, error) {
+	byID := make(map[uuid.UUID]upstream.Provider, len(live.Providers))
+	for _, p := range live.Providers {
 		byID[p.ID] = p
 	}
 	providers := make([]upstream.Provider, 0, len(s.Providers))
 	for _, v := range s.Providers {
 		p, ok := byID[v.ID]
-		b, err := binding(p)
-		if err != nil {
-			return nil, err
+		stranded := false
+		if c, published := connections[v.ID.String()]; ok && published {
+			var err error
+			if stranded, err = c.apply(&p, live); err != nil {
+				return nil, err
+			}
+		} else if ok {
+			b, err := binding(p)
+			if err != nil {
+				return nil, err
+			}
+			ok = b == v.Binding
 		}
-		if !ok || b != v.Binding || (p.ProxyID != nil && p.ProxyAddress == "") {
+		if !ok || (p.ProxyID != nil && p.ProxyAddress == "") {
 			if rollback {
 				return nil, domain.ErrConflict
 			}
 			continue
+		}
+		if stranded && rollback {
+			return nil, domain.ErrConflict
 		}
 		p.Name, p.Rewrite, p.Models, p.WebSearch = v.Name, v.Rewrite, v.Models, v.WebSearch
 		providers = append(providers, p)

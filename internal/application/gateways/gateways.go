@@ -39,7 +39,12 @@ type Node struct {
 	Inflight     int64     `json:"inflight" db:"inflight"`
 	Requests     int64     `json:"requests" db:"requests"`
 	SeenAt       time.Time `json:"seen_at" db:"seen_at"`
-	Error        bool      `json:"error" db:"error"`
+	// Error says that the node is degraded, and Reason why: it serves an
+	// older configuration than the database's, or leaves part of it out.
+	Error  bool   `json:"error" db:"error"`
+	Reason string `json:"reason,omitempty" db:"reason"`
+	// ReleaseSchema is the newest release schema the node reads.
+	ReleaseSchema int `json:"release_schema" db:"release_schema"`
 }
 
 type Repository interface {

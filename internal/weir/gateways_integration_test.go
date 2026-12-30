@@ -32,7 +32,7 @@ import (
 func TestGatewayPlanes(t *testing.T) {
 	dsn := dbtest.URL(t)
 	key := safe.GenerateKey()
-	env := map[string]string{"WEIR_DATABASE_URL": dsn, "WEIR_SECRETS_KEY": key, "WEIR_LISTEN": "127.0.0.1:0", "WEIR_INTERNAL_ADDRESS": "127.0.0.1:0", "WEIR_RELOAD_INTERVAL": "1h", "WEIR_PROBE_DISABLED": "true", "WEIR_QUOTA_DISABLED": "true", "WEIR_CATALOG_DISABLED": "true"}
+	env := map[string]string{"WEIR_DATABASE_URL": dsn, "WEIR_SECRETS_KEY": key, "WEIR_LISTEN": "127.0.0.1:0", "WEIR_INTERNAL_ADDRESS": "127.0.0.1:0", "WEIR_RELOAD_INTERVAL": "1h", "WEIR_PROBE_DISABLED": "true", "WEIR_QUOTA_DISABLED": "true", "WEIR_CATALOG_DISABLED": "true", "WEIR_MCP_ENABLED": "true"}
 	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
 	start := func(mode string) (string, string) {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -122,7 +122,7 @@ func TestGatewayPlanes(t *testing.T) {
 	if first.Revision != 0 {
 		t.Fatal(first)
 	}
-	type hit struct{ model, auth string }
+	type hit struct{ model, auth, path string }
 	hits := make(chan hit, 10)
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
@@ -131,7 +131,7 @@ func TestGatewayPlanes(t *testing.T) {
 		if err := json.UnmarshalRead(r.Body, &input); err != nil {
 			t.Error(err)
 		}
-		hits <- hit{input.Model, r.Header.Get("Authorization")}
+		hits <- hit{input.Model, r.Header.Get("Authorization"), r.URL.Path}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"id":"c","object":"chat.completion","created":1,"model":"up-model","choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}`)
 	}))
@@ -153,11 +153,13 @@ func TestGatewayPlanes(t *testing.T) {
 		})
 		return node
 	}
+	base := "/v1"
 	infer := func(model, credential string) {
+		t.Helper()
 		request(200, "POST", gw+"/v1/chat/completions", `{"model":"chat","max_tokens":1,"messages":[{"role":"user","content":"ping"}]}`)
 		select {
 		case got := <-hits:
-			if got != (hit{model, "Bearer " + credential}) {
+			if got != (hit{model, "Bearer " + credential, base + "/chat/completions"}) {
 				t.Fatalf("wrong upstream: %v", got)
 			}
 		default:
@@ -196,12 +198,140 @@ func TestGatewayPlanes(t *testing.T) {
 	drain(false)
 	request(200, "GET", internal+"/readyz", "")
 	infer("up-model", "sk-2")
-	request(200, "PATCH", public+admin+"providers/good", fmt.Sprintf(`{"endpoints":{"openai":%q}}`, good.URL+"/other"))
-	request(409, "POST", public+path+"/rollback", `{"revision":3,"source":2}`)
-	eventually(t, "incompatible endpoint fenced", func() bool { return get().Nodes[0].Error })
-	if status, _ := call(t, adminKey, "POST", gw+"/v1/chat/completions", `{"model":"chat","messages":[{"role":"user","content":"ping"}]}`); status == 200 || len(hits) != 0 {
-		t.Fatal("sent request to unpublished endpoint")
+	// An edit of a provider stays a draft: gateways use the endpoint that was
+	// published, and a rollback can go back to it.
+	request(200, "PATCH", public+admin+"providers/good", fmt.Sprintf(`{"endpoints":{"openai":%q},"headers":{"X-Note":"header-secret"}}`, good.URL+"/other"))
+	request(200, "POST", public+path+"/rollback", `{"revision":3,"source":2}`)
+	if n := wait(4, false); n.Error {
+		t.Fatalf("degraded by a draft: %+v", n)
 	}
+	infer("other", "sk-2")
+	// A secret entered for the new endpoint goes to no other.
+	request(200, "PATCH", public+admin+"providers/good", `{"credential":"sk-3"}`)
+	eventually(t, "the credential to be withheld", func() bool {
+		n := get().Nodes[0]
+		return n.Error && strings.Contains(n.Reason, "unpublished address")
+	})
+	if status, _ := call(t, adminKey, "POST", gw+"/v1/chat/completions", `{"model":"chat","messages":[{"role":"user","content":"ping"}]}`); status == 200 || len(hits) != 0 {
+		t.Fatal("sent a credential to an address it was not entered for")
+	}
+	request(409, "POST", public+path+"/rollback", `{"revision":4,"source":2}`)
+	publish(200, get())
+	if n := wait(5, false); n.Error {
+		t.Fatalf("degraded after publishing: %+v", n)
+	}
+	base = "/other"
+	infer("other", "sk-3")
+	var snapshot, connections string
+	if err := db.Pool().QueryRowContext(t.Context(), "SELECT convert_from(snapshot,'UTF8'),connections FROM gateway_releases WHERE revision=5").Scan(&snapshot, &connections); err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"header-secret", good.URL, "sk-3"} {
+		if strings.Contains(snapshot, secret) || strings.Contains(connections, secret) || strings.Contains(request(200, "GET", public+path, ""), secret) {
+			t.Errorf("%q is stored or shown plain", secret)
+		}
+	}
+
+	// A failed reload keeps the last good configuration serving, though not
+	// revoked keys, and is tried again without another notification.
+	guestKey, rec, _ := seal.GenerateAPIKey(gateway.KeyPrefix)
+	guest := access.Key{ID: rec.ID, Hash: rec.Hash, MemberID: root.ID}
+	if err := st.CreateKey(t.Context(), &guest); err != nil {
+		t.Fatal(err)
+	}
+	if status, reply := call(t, guestKey, "GET", gw+"/v1/models", ""); status != 200 {
+		t.Fatal(status, reply)
+	}
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := db.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("ALTER TABLE mcp_grants RENAME TO mcp_grants_away")
+	if err := st.Notify(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the node to report the failed reload", func() bool {
+		n := get().Nodes[0]
+		return n.Error && n.Online && n.Revision == 5 && strings.Contains(n.Reason, "not reloaded")
+	})
+	infer("other", "sk-3")
+	request(200, "GET", internal+"/readyz", "")
+	now := time.Now()
+	guest.RevokedAt = &now
+	if err := st.UpdateKey(t.Context(), &guest); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := call(t, guestKey, "GET", gw+"/v1/models", ""); status != 401 {
+		t.Fatalf("revoked key on a degraded node: %d", status)
+	}
+	exec("ALTER TABLE mcp_grants_away RENAME TO mcp_grants")
+	eventually(t, "the reload to be tried again", func() bool { return !get().Nodes[0].Error })
+
+	// A node that cannot renew its lease closes. It reopens with the lease,
+	// even when what it may have missed cannot be read.
+	ready := func(want int) {
+		t.Helper()
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			if status, _ := call(t, "", "GET", internal+"/readyz", ""); status == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("readiness never became %d", want)
+			}
+		}
+	}
+	exec("ALTER TABLE mcp_grants RENAME TO mcp_grants_away")
+	hold, err := db.Pool().BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Rollback()
+	if _, err := hold.ExecContext(t.Context(), "LOCK TABLE gateway_nodes IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	ready(503)
+	request(503, "GET", gw+"/v1/models", "")
+	if err := hold.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	ready(200)
+	infer("other", "sk-3")
+	eventually(t, "the reopened node to say that it is degraded", func() bool {
+		return strings.Contains(get().Nodes[0].Reason, "not reloaded")
+	})
+	exec("ALTER TABLE mcp_grants_away RENAME TO mcp_grants")
+	if err := st.Notify(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the node to catch up", func() bool { return !get().Nodes[0].Error })
+
+	// A node that reports no schema reads the first alone.
+	exec("INSERT INTO gateway_nodes(id,owner,version,revision,applied_drain,inflight,requests,error) VALUES('old-1',gen_random_uuid(),'old',0,false,0,0,false)")
+	if reply := request(409, "POST", public+path+"/publish", fmt.Sprintf(`{"revision":5,"draft":%q}`, get().Draft)); !strings.Contains(reply, "old-1") {
+		t.Fatal(reply)
+	}
+	exec("DELETE FROM gateway_nodes WHERE id='old-1'")
+	// A release of a newer weir leaves the last good one serving.
+	exec(`INSERT INTO gateway_releases(revision,source,routes,providers,snapshot) VALUES(6,0,0,0,convert_to('{"schema":99,"later":1}','UTF8'))`)
+	if err := st.Notify(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the node to report the newer schema", func() bool {
+		var reason string
+		var revision int64
+		if err := db.Pool().QueryRowContext(t.Context(), "SELECT reason,revision FROM gateway_nodes").Scan(&reason, &revision); err != nil {
+			t.Fatal(err)
+		}
+		return revision == 5 && strings.Contains(reason, "schema 99 is newer")
+	})
+	infer("other", "sk-3")
+	if reply := request(400, "GET", public+path, ""); !strings.Contains(reply, "schema 99 is newer") {
+		t.Error(reply)
+	}
+	exec("DELETE FROM gateway_releases WHERE revision=6")
+	eventually(t, "the node to recover", func() bool { return !get().Nodes[0].Error })
 	audit := request(200, "GET", public+admin+"audit?limit=100", "")
 	for _, action := range []string{"publish", "rollback", "drain", "resume"} {
 		if !strings.Contains(audit, `"action":"`+action+`"`) {
@@ -226,7 +356,7 @@ func TestGatewayLease(t *testing.T) {
 	if err := persistence.MigrateAll(ctx, db, store); err != nil {
 		t.Fatal(err)
 	}
-	node := gateways.Node{ID: "edge-1", Version: "test"}
+	node := gateways.Node{ID: "edge-1", Version: "test", ReleaseSchema: gateways.Schema}
 	a, b := uuid.NewV7().String(), uuid.NewV7().String()
 	beat := func(owner string, want bool, conflict bool) {
 		t.Helper()

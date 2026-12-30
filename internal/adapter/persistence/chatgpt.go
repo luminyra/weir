@@ -100,8 +100,12 @@ func (s *Store) oauthToken(ctx context.Context, id uuid.UUID, preset string, mat
 		if err != nil {
 			return err
 		}
+		old := current.Secret
 		current.Secret = s.keys.SealString(string(encoded), id.String())
-		return mapErr(s.credentials.Update(ctx, &current, &current.Secret))
+		if err := s.credentials.Update(ctx, &current, &current.Secret); err != nil {
+			return mapErr(err)
+		}
+		return s.carryAddresses(ctx, id, old, current.Secret)
 	})
 	if err != nil && refreshed {
 		// The upstream may have rotated the refresh token, which is now
