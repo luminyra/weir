@@ -48,6 +48,7 @@ func lingerEnv(t *testing.T, timeout time.Duration, limit int, handle func(http.
 
 // A provider that was never sent the request bills nothing for it.
 func TestNothingSentCostsNothing(t *testing.T) {
+	t.Parallel()
 	silent, err := net.Listen("tcp", "127.0.0.1:0") // accepts, and never shakes hands
 	if err != nil {
 		t.Fatal(err)
@@ -113,6 +114,7 @@ func thinks(d time.Duration) func(http.ResponseWriter, *http.Request, []byte) {
 // A client that leaves pays for what the provider did unseen, as long as
 // the provider tells in time.
 func TestAnswersAreReadOnForTheirUsage(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct {
 		durable      bool
 		linger, last time.Duration
@@ -128,6 +130,7 @@ func TestAnswersAreReadOnForTheirUsage(t *testing.T) {
 		"too slow, whole": {true, 100 * time.Millisecond, 10 * time.Second, chatBody, usage.CostEstimated, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			e := lingerEnv(t, tt.linger, 0, thinks(tt.last))
 			e.keys.durable = tt.durable
 			began := time.Now()
@@ -146,6 +149,7 @@ func TestAnswersAreReadOnForTheirUsage(t *testing.T) {
 // A provider that breaks off while weir reads on alone is asked nothing
 // more, and what it sent is estimated.
 func TestNoFailoverForAClientThatLeft(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	e := lingerEnv(t, 5*time.Second, 0, func(http.ResponseWriter, *http.Request, []byte) {
 		calls.Add(1)
@@ -161,6 +165,7 @@ func TestNoFailoverForAClientThatLeft(t *testing.T) {
 // Leaving frees nothing sooner than staying: the answers read on are
 // limited for an application, and keep the slots of their caller.
 func TestReadingOnIsLimited(t *testing.T) {
+	t.Parallel()
 	slots := &callerSlots{}
 	e := lingerEnv(t, 2*time.Second, 2, thinks(time.Minute), func(o *Options) { o.CallerSlots = slots })
 	k := e.keyRec

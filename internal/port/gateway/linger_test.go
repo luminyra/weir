@@ -198,6 +198,7 @@ func claudeThought(bytes int) string {
 // time it was seen to, and nothing for a request that waited, was told not
 // to reason or was writing.
 func TestUnseenReasoningIsGuessed(t *testing.T) {
+	t.Parallel()
 	const (
 		openAI, claude, responses, gemini = "/v1/chat/completions", "/v1/messages", "/v1/responses", "/v1beta/models/chat:streamGenerateContent?alt=sse"
 
@@ -288,6 +289,7 @@ func playing(t *testing.T, preset string, pieces []piece, configure ...func(*Opt
 
 // Only an application that charges for its usage has reasoning guessed.
 func TestAnotherAppsReasoningIsNotGuessed(t *testing.T) {
+	t.Parallel()
 	e := playing(t, "", []piece{{0, chatOpens}})
 	e.keys.durable = false
 	e.leave("/v1/chat/completions", asked("u", true), "never", 1200*time.Millisecond)
@@ -298,6 +300,7 @@ func TestAnotherAppsReasoningIsNotGuessed(t *testing.T) {
 
 // One guess has a limit of its own, whatever limit the model has.
 func TestGuessIsLimited(t *testing.T) {
+	t.Parallel()
 	e := playing(t, "", []piece{{0, chatOpens}}, func(o *Options) { o.UnseenLimit = 60 })
 	e.leave("/v1/chat/completions", asked("u", true), "never", 1200*time.Millisecond)
 	if rec := e.recorded(1); rec.OutputTokens != 60 {
@@ -308,10 +311,12 @@ func TestGuessIsLimited(t *testing.T) {
 // The guess goes by the speed the target was measured to write at, which
 // counts no reasoning done before its first word.
 func TestGuessGoesByTheMeasuredSpeed(t *testing.T) {
+	t.Parallel()
 	const end = `data: {"id":"c1","model":"up-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n" +
 		`data: {"id":"c1","model":"up-model","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":%d,"total_tokens":5030,"completion_tokens_details":{"reasoning_tokens":%d}}}` + "\n\ndata: [DONE]\n\n"
 	for name, hidden := range map[string]int{"nothing hidden": 0, "reasoning hidden": 5000} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			whole := append([]piece{{0, chatOpens}}, repeat(10, 50*time.Millisecond, fmt.Sprintf(chunk, "word"))...)
 			whole = append(whole, piece{0, fmt.Sprintf(end, 200+hidden, hidden)})
 			var calls atomic.Int32

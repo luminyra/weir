@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -439,12 +438,20 @@ func TestDecisionsUsage(t *testing.T) {
 func TestProbeDecisions(t *testing.T) {
 	up := newFake(t, decisionsUpstream)
 	chat := newFake(t, openAIUpstream)
-	p := newProvider("o", "openai", map[string]string{"decisions": up.srv.URL + "/v1", "openai": chat.srv.URL + "/v1"})
+	responses := newFake(t, responsesSearchUpstream)
+	p := newProvider("o", "openai", map[string]string{
+		"decisions": up.srv.URL + "/v1",
+		"openai":    chat.srv.URL + "/v1",
+		"responses": responses.srv.URL + "/v1",
+	})
 	e := newEnv(t, []upstream.Provider{p}, []routing.Route{newRoute("decide", routing.StrategyPriority, target("o", "gpt-6-luna", 0, 0))})
 	// Testing every endpoint leaves the decisions endpoint out.
 	res, err := e.gw.Probe(t.Context(), p, "", "", "up-model", nil)
-	if err != nil || slices.ContainsFunc(res, func(r ProbeResult) bool { return r.Dialect == "decisions" }) {
+	if err != nil || len(res) != 2 || !res[0].OK || !res[1].OK || res[0].Dialect != "openai" || res[1].Dialect != "responses" {
 		t.Fatalf("all endpoints: %+v %v", res, err)
+	}
+	if chat.calls.Load() != 1 || responses.calls.Load() != 1 || up.calls.Load() != 0 {
+		t.Fatalf("probe calls: chat %d, responses %d, decisions %d", chat.calls.Load(), responses.calls.Load(), up.calls.Load())
 	}
 	res, err = e.gw.Probe(t.Context(), p, "", "decisions", "gpt-6-luna", nil)
 	if err != nil || len(res) != 1 || !res[0].OK || !strings.HasSuffix(res[0].URL, "/decisions") || res[0].Output == "" {

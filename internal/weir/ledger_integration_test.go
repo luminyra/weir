@@ -37,8 +37,10 @@ func TestLedgerSlowsOnlyItsApplication(t *testing.T) {
 		t.Fatal(err)
 	}
 	dsn, secret := dbtest.URL(t), safe.GenerateKey()
+	// Use only the fixture prices. A scheduled catalog sync would contact
+	// external services during the lock test and compete for shutdown time.
 	env := map[string]string{"WEIR_DATABASE_URL": dsn, "WEIR_SECRETS_KEY": secret, "WEIR_LISTEN": "127.0.0.1:0", "WEIR_INTERNAL_DISABLED": "true",
-		"WEIR_PRICING_CATALOG_FILE": prices, "WEIR_LIFECYCLE_SHUTDOWN_TIMEOUT": "10s"}
+		"WEIR_PRICING_CATALOG_FILE": prices, "WEIR_CATALOG_DISABLED": "true", "WEIR_LIFECYCLE_SHUTDOWN_TIMEOUT": "10s"}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	log, started, done := &syncBuffer{}, make(chan string, 1), make(chan error, 1)
@@ -156,6 +158,8 @@ func TestLedgerSlowsOnlyItsApplication(t *testing.T) {
 		code, _ := call(t, charging, "POST", base+"/v1/chat/completions", ask)
 		return code == 200
 	})
+	// As in TestServe, release unused connections before stopping the listener.
+	http.DefaultClient.CloseIdleConnections()
 	cancel()
 	if err := <-done; err != nil || strings.Contains(log.String(), "panic") {
 		t.Errorf("weir stopped: %v", err)
