@@ -12,7 +12,7 @@ import (
 type Tally struct {
 	Usage
 	// Received counts the bytes of text, reasoning and tool arguments the
-	// provider sent.
+	// provider sent, those of further choices and custom tools included.
 	Received int
 	// Thinking says that the provider reasoned, and ThinkingShown that it
 	// sent text of that, a summary or the whole.
@@ -82,7 +82,7 @@ func (t Tally) Written() int64 { return int64(t.Received-t.thought+3) / 4 }
 
 // TallyOf is the tally of a whole answer.
 func TallyOf(r *Answer) Tally {
-	t := Tally{Usage: r.Usage, Ended: true}
+	t := Tally{Usage: r.Usage, Ended: true, Received: r.Unseen}
 	for _, p := range r.Parts {
 		t.Received += len(p.Text)
 		t.think(p.Kind, p.Text)
@@ -122,15 +122,17 @@ type tallied struct {
 }
 
 func (d tallied) NewStreamDecoder() loom.StreamDecoder {
-	return tallyDecoder{d.Dialect.NewStreamDecoder(), d.t}
+	return &tallyDecoder{StreamDecoder: d.Dialect.NewStreamDecoder(), t: d.t}
 }
 
 type tallyDecoder struct {
 	loom.StreamDecoder
 	t *Tally
+	// unseen is how much of the output without events t counts.
+	unseen int
 }
 
-func (d tallyDecoder) count(emit func(loom.Event) error) func(loom.Event) error {
+func (d *tallyDecoder) count(emit func(loom.Event) error) func(loom.Event) error {
 	return func(e loom.Event) error {
 		now := time.Now()
 		d.t.begin(now)
@@ -160,10 +162,18 @@ func (d tallyDecoder) count(emit func(loom.Event) error) func(loom.Event) error 
 	}
 }
 
-func (d tallyDecoder) Decode(e sse.Event, emit func(loom.Event) error) error {
-	return d.StreamDecoder.Decode(e, d.count(emit))
+func (d *tallyDecoder) Decode(e sse.Event, emit func(loom.Event) error) error {
+	err := d.StreamDecoder.Decode(e, d.count(emit))
+	if u, ok := d.StreamDecoder.(loom.UnseenCounter); ok && u.Unseen() > d.unseen {
+		now := time.Now()
+		d.t.begin(now)
+		d.t.speak(now)
+		d.t.Received += u.Unseen() - d.unseen
+		d.unseen = u.Unseen()
+	}
+	return err
 }
 
-func (d tallyDecoder) Close(emit func(loom.Event) error) error {
+func (d *tallyDecoder) Close(emit func(loom.Event) error) error {
 	return d.StreamDecoder.Close(d.count(emit))
 }

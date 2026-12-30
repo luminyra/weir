@@ -139,6 +139,10 @@ type Answer = loom.Response
 // Decode reads a whole response body of a dialect.
 func Decode(body []byte, from Dialect) (*Answer, error) { return from.DecodeResponse(body) }
 
+// Unfinished reports a response of the Responses API that the provider has
+// only accepted, to write it in the background.
+func Unfinished(r *Answer) bool { return r.RawStop == "queued" || r.RawStop == "in_progress" }
+
 // Encode renders a whole response in the client's dialect, naming the
 // model the client asked for.
 func Encode(r *Answer, to Dialect, clientModel string) ([]byte, error) {
