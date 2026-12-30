@@ -51,11 +51,13 @@ test: ## Run the unit tests of every module
 	@set -e; for dir in $(SDK_MODULES); do (cd "$$dir" && $(GO) test -count=1 ./...); done
 	cd $(SDK_TESTS) && GOWORK=off $(GO) test -count=1 ./...
 
+# Both SDK clients exercise the shared internal transport across package boundaries.
 sdk-cover: ## Test the SDK modules with the race detector and check their coverage
 	@set -eu; tmp=$$(mktemp -d); trap 'rm -r "$$tmp"' EXIT; \
 	for dir in $(SDK_MODULES); do \
-		(cd "$$dir"; $(GO) test -race -shuffle=on -count=1 -coverprofile="$$tmp/cover" ./...; \
-		$(GO) tool cover -func="$$tmp/cover" | awk -v dir="$$dir" -v min="$(SDK_COVER_MIN)" '/^total:/ { print dir " coverage: " $$NF " (minimum " min "%)"; found = 1; pass = $$NF+0 >= min } END { exit !(found && pass) }'); \
+		(cd "$$dir"; $(GO) test -race -shuffle=on -count=1 -coverpkg=./... -coverprofile="$$tmp/cover" ./...; \
+		$(GO) tool cover -func="$$tmp/cover" > "$$tmp/report"; \
+		awk -v dir="$$dir" -v min="$(SDK_COVER_MIN)" '/^total:/ { print dir " coverage: " $$NF " (minimum " min "%)"; found = 1; pass = $$NF+0 >= min } END { exit !(found && pass) }' "$$tmp/report"); \
 	done
 	cd $(SDK_TESTS) && GOWORK=off $(GO) test -race -count=1 ./...
 
