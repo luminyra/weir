@@ -27,7 +27,7 @@ func TestCostsAsTheSDKReadsThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const file = "../../../sdk/testdata/costs.json"
+	const file = "../../../sdk/go/testdata/costs.json"
 	if want, err := os.ReadFile(file); err != nil || string(got)+"\n" != string(want) {
 		t.Errorf("%s is not what weir answers, %v:\n%s", file, err, got)
 	}

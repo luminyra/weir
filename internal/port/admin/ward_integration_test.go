@@ -241,7 +241,7 @@ func TestWardMembers(t *testing.T) {
 		t.Errorf("usage: %s", sum.body)
 	}
 	// weir/sdk reads both answers, and its tests the same files.
-	none, err := os.ReadFile("../../../sdk/testdata/no_record.json")
+	none, err := os.ReadFile("../../../sdk/go/testdata/no_record.json")
 	if got := h.must(404, h.call("bill.t.k", "GET", "/weir/v1/app/costs/"+others, "")); err != nil || got.body != string(none) {
 		t.Errorf("no record: %s, want %s, %v", got.body, none, err)
 	}

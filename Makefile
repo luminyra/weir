@@ -8,8 +8,8 @@ COUNT ?= 10
 # The modules beside weir's own: the SDK, the meter it gives till/sdk/usage,
 # and a test of the SDK under the model vendors' SDKs. ../go.work lists the
 # first two; the last requires the SDK beside it and is not released.
-SDK_MODULES := sdk sdk/meter
-SDK_TESTS := sdk/integration
+SDK_MODULES := sdk/go sdk/go/meter
+SDK_TESTS := sdk/go/integration
 
 # Inside the Luminyra workspace, build against the local libraries in
 # ../go.work; a standalone checkout uses the versions in go.mod.

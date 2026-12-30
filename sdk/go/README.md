@@ -22,7 +22,7 @@ import weir "github.com/luminyra/weir/sdk"
 | Make model calls whose cost can be found | `NewTrace`, `WithTrace`, `Transport` |
 | Read what they cost | `New(ClientConfig)`, `Client.Costs` |
 | Check at startup that weir tells the app its costs | `Client.Check` |
-| Charge customers' credit in till | [`meter`](meter) with [`till/sdk/usage`](https://github.com/luminyra/till/tree/main/sdk#charging-for-usage) |
+| Charge customers' credit in till | [`meter`](meter) with [`till/sdk/usage`](https://github.com/luminyra/till/tree/main/sdk/go#charging-for-usage) |
 
 It does not call models: use the vendors' own SDKs. It requires [toll](https://github.com/luminyra/toll), for exact amounts of money, and the standard library. `meter` is a module of its own, since it requires till's SDK, and neither till nor weir requires it.
 
@@ -93,7 +93,7 @@ All clients use HTTPS by default and refuse redirects. The default timeout is ei
 ## What charging needs
 
 - The application has `durable_usage`, so that a call's usage is stored before its answer ends: `weir admin apps update editor durable_usage=true`. Without it weir may lose the record of a call, which then looks like none.
-- The application is linked to a ward app, and the backend has a machine there with the role `weir.usage.read` and nothing else. The `MachineTokens` of [ward/sdk](https://github.com/luminyra/ward/tree/main/sdk#machines) are a `TokenSource`.
+- The application is linked to a ward app, and the backend has a machine there with the role `weir.usage.read` and nothing else. The `MachineTokens` of [ward/sdk](https://github.com/luminyra/ward/tree/main/sdk/go#machines) are a `TokenSource`.
 - The keys that the calls are made with are of that same application. Otherwise their costs are not found.
 - Its version is that which this SDK came with, or later. `Client.Check` fails with `ErrUnexpected` on an older one.
 

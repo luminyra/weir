@@ -7,7 +7,7 @@ Manage the signed-in member’s profile, keys, budgets and usage under `/weir/v1
 This standalone Kotlin/JVM library uses JDK 17 and Kotlin 2.5.0. Add the build in `settings.gradle.kts`, adjusting the path to your checkout.
 
 ```kotlin
-includeBuild("../weir/clients/android") { name = "luminyra-weir" }
+includeBuild("../weir/sdk/kotlin") { name = "luminyra-weir" }
 ```
 
 In the application module's `build.gradle.kts`, use the local dependency with Maven Central enabled.
@@ -53,10 +53,10 @@ Coroutine cancellation cancels the underlying HTTP call. Catch `HttpError` for s
 
 ## Contract
 
-The [WeirApi](src/main/kotlin/dev/luminyra/weir/WeirApi.kt) and models are generated from the [contract](../openapi.json), which a Go test compares with the handlers. After editing it, regenerate from the repository root. One [generator](../typescript/tool/generate.mjs) writes all three clients.
+The [WeirApi](src/main/kotlin/dev/luminyra/weir/WeirApi.kt) and models are generated from the [contract](../../clients/openapi.json), which a Go test compares with the handlers. After editing it, regenerate from the repository root. One [generator](../typescript/tool/generate.mjs) writes all three clients.
 
 ```sh
-cd clients/typescript
+cd sdk/typescript
 npm ci
 npm run generate
 ```
@@ -65,7 +65,7 @@ Gradle uses the checked-in sources directly and does not require Node.js.
 
 ## Tests
 
-From the Luminyra workspace root run `tug dev run -C weir/clients/android -- gradle test`. Tests use a simulated transport and require no credentials.
+From the Luminyra workspace root run `tug dev run -C weir/sdk/kotlin -- gradle test`. Tests use a simulated transport and require no credentials.
 
 ## Pagination and spending
 

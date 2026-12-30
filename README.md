@@ -21,9 +21,9 @@ A model gateway for a team, assembled from the [Luminyra](https://github.com/lum
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/weir/cover-v4.webp" alt="Water spills over a stone weir as a red leaf floats downstream." width="640"></p>
 
-**Client SDKs** · [TypeScript](clients/typescript) · [Swift](clients/apple) · [Kotlin](clients/android)
+**Client SDKs** · [TypeScript](sdk/typescript) · [Swift](sdk/swift) · [Kotlin](sdk/kotlin)
 
-Use these clients for personal keys, usage and budgets. For inference, point the provider SDK at the gateway. See the [Go SDK](sdk) for backend metering.
+Use these clients for personal keys, usage and budgets. For inference, point the provider SDK at the gateway. See the [Go SDK](sdk/go) for backend metering.
 
 ## Status
 
@@ -1029,7 +1029,7 @@ It costs each request two short transactions, on connections of their own: while
 
 ### Charging with the Go SDK
 
-A Go backend needs to write none of that. [`github.com/luminyra/weir/sdk`](sdk), package `weir`, gives each call a trace of its own and reads what it cost, and [`weir/sdk/meter`](sdk/meter), a module of its own, makes it the meter of till's [`usage`](https://github.com/luminyra/till/tree/main/sdk#charging-for-usage), which holds a customer's credit and takes what was used. Models are called with the vendors' own SDKs:
+A Go backend needs to write none of that. [`github.com/luminyra/weir/sdk`](sdk/go), package `weir`, gives each call a trace of its own and reads what it cost, and [`weir/sdk/meter`](sdk/go/meter), a module of its own, makes it the meter of till's [`usage`](https://github.com/luminyra/till/tree/main/sdk/go#charging-for-usage), which holds a customer's credit and takes what was used. Models are called with the vendors' own SDKs:
 
 ```go
 costs, err := weir.New(weir.ClientConfig{URL: "https://models.example.com", Tokens: machine}) // ward.NewMachineTokens
@@ -1048,7 +1048,7 @@ c.Ref = trace.ID()
 charges.Done(ctx, c)
 ```
 
-It needs `durable_usage`, and a machine at ward with the role `weir.usage.read` (see [Usage of an application](#usage-of-an-application)). See the [SDK](sdk/README.md) for its errors and for charging without till, and [quay's chain example](https://github.com/luminyra/quay/tree/main/examples/chain) for a whole app.
+It needs `durable_usage`, and a machine at ward with the role `weir.usage.read` (see [Usage of an application](#usage-of-an-application)). See the [SDK](sdk/go/README.md) for its errors and for charging without till, and [quay's chain example](https://github.com/luminyra/quay/tree/main/examples/chain) for a whole app.
 
 ### Usage of an application
 
@@ -1115,7 +1115,7 @@ So, **after ward was restored from an old backup** and `-yes` turned off members
 3. `readmit` each. Those whom ward really deleted, and those whom it has disabled, are refused.
 4. They, or an admin, make new keys.
 
-**Deletions that weir missed**, as when ward could not reach its webhook for three days or weir is newer than the deletion, `weir user delete APP -config weir.toml` finds. It asks ward about every member of the app who is not turned off or still has a key that works, with the app's read-only key in `ward.secret_keys`, which goes with `ward.address`, and lists those whom ward deleted; with `-yes` it does what the event would have done, also while weir serves. IDs after the app limit it to those. It asks ward's HTTP side beside `ward.jwks_url`, when that ends with `/.well-known/jwks.json`, else at `ward.issuer`. bell, till, coffer and mast share [the rules](https://github.com/luminyra/ward/tree/main/sdk#users-deleted-unheard): whoever ward gives no clear answer about is left alone, and **do not use `-yes` after ward was restored from a backup** before you compared the lines. It ends with 0 when all was listed or turned off, 1 when somebody was left unsettled, and 2 for a mistake in the arguments or the configuration.
+**Deletions that weir missed**, as when ward could not reach its webhook for three days or weir is newer than the deletion, `weir user delete APP -config weir.toml` finds. It asks ward about every member of the app who is not turned off or still has a key that works, with the app's read-only key in `ward.secret_keys`, which goes with `ward.address`, and lists those whom ward deleted; with `-yes` it does what the event would have done, also while weir serves. IDs after the app limit it to those. It asks ward's HTTP side beside `ward.jwks_url`, when that ends with `/.well-known/jwks.json`, else at `ward.issuer`. bell, till, coffer and mast share [the rules](https://github.com/luminyra/ward/tree/main/sdk/go#users-deleted-unheard): whoever ward gives no clear answer about is left alone, and **do not use `-yes` after ward was restored from a backup** before you compared the lines. It ends with 0 when all was listed or turned off, 1 when somebody was left unsettled, and 2 for a mistake in the arguments or the configuration.
 
 **Deck** uses OpenID Connect with PKCE and the Ward app configured for weir in Deck. The app needs Deck's address as a redirect URI and a post-logout redirect URI, and its origin among the allowed origins.
 
@@ -1457,9 +1457,9 @@ make sdk-cover     # the SDK's modules, also under OpenAI's and Anthropic's SDKs
 make check         # formatting, tidiness, vet and coverage of every module, integration tests included
 ```
 
-The repository holds three modules that are released: weir itself, with `vX.Y.Z` tags, [`sdk`](sdk), with `sdk/vX.Y.Z`, and [`sdk/meter`](sdk/meter), with `sdk/meter/vX.Y.Z`. `sdk/meter` requires `sdk` by version, so release `sdk` first. `sdk/integration` holds tests alone and is never released.
+The repository holds three modules that are released: weir itself, with `vX.Y.Z` tags, [`sdk`](sdk/go), with `sdk/vX.Y.Z`, and [`sdk/meter`](sdk/go/meter), with `sdk/meter/vX.Y.Z`. `sdk/meter` requires `sdk` by version, so release `sdk` first. `sdk/go/integration` holds tests alone and is never released.
 
-weir needs Go 1.27 and builds against the other Luminyra modules through the workspace's `go.work`, which the Makefile finds by itself; it has to list `./weir`, `./weir/sdk` and `./weir/sdk/meter`, but not `./weir/sdk/integration`, whose `go.mod` names the SDK beside it. A standalone checkout, such as CI, uses the versions in each `go.mod`; `GOWORK=off make check` does the same.
+weir needs Go 1.27 and builds against the other Luminyra modules through the workspace's `go.work`, which the Makefile finds by itself; it has to list `./weir`, `./weir/sdk/go` and `./weir/sdk/go/meter`, but not `./weir/sdk/go/integration`, whose `go.mod` names the SDK beside it. A standalone checkout, such as CI, uses the versions in each `go.mod`; `GOWORK=off make check` does the same.
 
 For live reloading, use [Deck's development server](https://github.com/luminyra/deck#develop) with `WEIR_SERVER=http://127.0.0.1:8080 pnpm dev` and weir configured at `/api/weir/` in Deck's `public/config.json`.
 
