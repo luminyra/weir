@@ -5,7 +5,7 @@ GO ?= go
 COVER_MIN ?= 87
 SDK_COVER_MIN ?= 95
 COUNT ?= 10
-# The modules beside weir's own: the SDK, the meter it gives till/sdk/usage,
+# The modules beside weir's own: the SDK, the meter it gives till/sdk/go/usage,
 # and a test of the SDK under the model vendors' SDKs. ../go.work lists the
 # first two; the last requires the SDK beside it and is not released.
 SDK_MODULES := sdk/go sdk/go/meter

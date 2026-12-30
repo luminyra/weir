@@ -24,8 +24,8 @@ import (
 	"github.com/luminyra/seal/workload"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/toll/budget"
-	wardsdk "github.com/luminyra/ward/sdk"
-	"github.com/luminyra/ward/sdk/apps"
+	wardsdk "github.com/luminyra/ward/sdk/go"
+	"github.com/luminyra/ward/sdk/go/apps"
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 

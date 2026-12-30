@@ -16,8 +16,8 @@ import (
 	machinev1 "github.com/luminyra/ward/api/gen/go/ward/machine/v1"
 	userv1 "github.com/luminyra/ward/api/gen/go/ward/user/v1"
 	"github.com/luminyra/ward/event"
-	wardsdk "github.com/luminyra/ward/sdk"
-	"github.com/luminyra/ward/sdk/apps"
+	wardsdk "github.com/luminyra/ward/sdk/go"
+	"github.com/luminyra/ward/sdk/go/apps"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
