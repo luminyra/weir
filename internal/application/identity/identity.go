@@ -66,6 +66,9 @@ type Repository interface {
 // Directory asks ward about its users and machines. The ward adapter's
 // *Directory implements it.
 type Directory interface {
+	// ConfirmKey fails unless ward says that the key weir asks with about an app
+	// is that app's. With another app's, ward answers with the roles there.
+	ConfirmKey(ctx context.Context, appID string) error
 	// Standing fails when ward did not say.
 	Standing(ctx context.Context, appID, userID string) (access.WardStanding, error)
 }
@@ -315,13 +318,20 @@ const maxSilent = 5
 // UserChanged does it. One that ward does not have is no admin either, and stays
 // a member all the same: a ward that runs on old data does not have them, and
 // DeleteUsers is for those that it deleted. Nothing changes for one of whom ward
-// says nothing.
+// says nothing, nor for those of an app whose key ward does not confirm.
 func (s *Service) Check(ctx context.Context, d Directory, apps []string) error {
 	var errs []error
 	for _, app := range apps {
 		members, err := s.Repository.WardAdminsAndMachines(ctx, app)
 		if err != nil {
 			return errors.Join(append(errs, err)...)
+		}
+		if len(members) == 0 {
+			continue
+		}
+		if err := d.ConfirmKey(ctx, app); err != nil {
+			errs = append(errs, fmt.Errorf("the members of the ward app %q stay as they are: %w", app, err))
+			continue
 		}
 		silent, gone := 0, 0
 		for _, m := range members {

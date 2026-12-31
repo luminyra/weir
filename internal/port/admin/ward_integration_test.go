@@ -57,6 +57,8 @@ func (f users) UserState(context.Context, string, string) (access.WardState, err
 // standing is a ward that says the same of everybody.
 type standing access.WardStanding
 
+func (standing) ConfirmKey(context.Context, string) error { return nil }
+
 func (s standing) Standing(context.Context, string, string) (access.WardStanding, error) {
 	return access.WardStanding(s), nil
 }

@@ -215,6 +215,12 @@ func TestDirectory(t *testing.T) {
 	if err := d.VerifyApp(ctx, "https://ward.test", "down"); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("down: %v", err)
 	}
+	if err := d.ConfirmKey(ctx, "good"); err != nil {
+		t.Errorf("the key of good: %v", err)
+	}
+	if err := d.ConfirmKey(ctx, "odd"); !errors.Is(err, ErrUnknownApp) {
+		t.Errorf("the key of another app: %v", err)
+	}
 	for _, c := range []struct {
 		app, user string
 		state     access.WardState

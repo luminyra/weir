@@ -410,8 +410,17 @@ func TestFormerAdmin(t *testing.T) {
 
 // standings is a ward that says nothing of those whom it does not name.
 type standings struct {
+	// wrong is an app whose key is another's.
+	wrong string
 	says  map[string]access.WardStanding
 	asked int
+}
+
+func (d *standings) ConfirmKey(_ context.Context, app string) error {
+	if app == d.wrong {
+		return errors.New("not this app's key")
+	}
+	return nil
 }
 
 func (d *standings) Standing(_ context.Context, app, user string) (access.WardStanding, error) {
@@ -471,6 +480,32 @@ func TestCheck(t *testing.T) {
 	}
 	if m := repo.find("app", "machine_on"); !m.Disabled || !slices.Equal(revoked, []string{"key of still", "key of machine_on"}) {
 		t.Errorf("the owner's machine: %+v, revoked %v", m, revoked)
+	}
+}
+
+// With the key of another app ward would answer with the roles there: nobody is
+// asked about, and nobody changes.
+func TestCheckNeedsTheAppsKey(t *testing.T) {
+	repo := &fakeRepo{}
+	s := &Service{Repository: repo, AdminRoles: []string{"weir.admin"}}
+	other := identity("ann", "weir.admin")
+	other.AppID = "other"
+	for _, id := range []access.Identity{identity("eve", "weir.admin"), other} {
+		if _, err := s.SignIn(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := &standings{wrong: "app", says: map[string]access.WardStanding{
+		"app/eve": {State: access.WardActive}, "other/ann": {State: access.WardActive},
+	}}
+	if err := s.Check(t.Context(), d, []string{"app", "other", "empty"}); err == nil || !strings.Contains(err.Error(), `"app"`) || d.asked != 1 {
+		t.Errorf("%v, asked %d times", err, d.asked)
+	}
+	if m := repo.find("app", "eve"); m.Role != access.RoleAdmin {
+		t.Errorf("the app of the wrong key: %+v", m)
+	}
+	if m := repo.find("other", "ann"); m.Role == access.RoleAdmin {
+		t.Errorf("the other app: %+v", m)
 	}
 }
 

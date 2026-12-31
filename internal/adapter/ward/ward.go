@@ -131,6 +131,11 @@ func (d *Directory) VerifyApp(ctx context.Context, issuer, appID string) error {
 	return nil
 }
 
+// ConfirmKey is VerifyApp for an app of the ward that weir trusts.
+func (d *Directory) ConfirmKey(ctx context.Context, appID string) error {
+	return d.VerifyApp(ctx, d.issuer, appID)
+}
+
 // UserState returns what ward says of a user or a machine of the app appID. A
 // machine is no better than its owner, without whom ward gives it no token. Only
 // ward's own answer counts: any other is an error matching ErrUnavailable, or

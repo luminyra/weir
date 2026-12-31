@@ -11,7 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `gateway.hosted_tools` lists hosted tools that clients may use though weir has no price for them. Their requests are logged `unpriced`; keys under a budget limit and charging applications may not use them.
 - `service_tier` and Anthropic's `speed` are charged at the price's `service_tiers`, by what the provider says it served. The built-in prices of Claude Fable 5.2 and Opus 5.5 have fast mode.
 - `ward.self_service_apps` names those of `ward.apps` whose members make model keys for themselves.
-- weir asks ward every `ward.check_interval`, 5 minutes by default, about the admins and the machines among its members. It takes the admin right from those who have none of `ward.admin_roles` any more, for their admin keys too, and turns off those whom ward has disabled. It needs `ward.address` and the key of each app in `ward.secret_keys`, and weir warns at the start about an app without one. See [Members and ward](README.md#members-and-ward).
+- weir asks ward every `ward.check_interval`, 5 minutes by default, about the admins and the machines among its members. It takes the admin right from those who have none of `ward.admin_roles` any more, for their admin keys too, and turns off those whom ward has disabled. It needs `ward.address` and the key of each app in `ward.secret_keys`, and weir warns at the start about an app without one. It changes nobody of an app whose key ward does not confirm as that app's. See [Members and ward](README.md#members-and-ward).
 
 ### Changed
 
