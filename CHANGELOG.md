@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.43.0, sdk/go 0.2.0] - 2027-01-01
+
+Released as `v0.43.0` and `sdk/go/v0.2.0`.
+
 ### Added
 
 - `GET /weir/v1/admin/usage/recent` takes `project`, `from` and `to`, as does `RecentUsage` of the Go admin client.
