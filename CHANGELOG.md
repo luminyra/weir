@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [sdk/typescript 0.1.1] - 2026-12-31
+
+Released as `sdk/typescript/v0.1.1`.
+
+### Added
+
+- clients: The TypeScript client is on npm: `npm install @luminyra/weir`.
+
 ## [0.42.0, sdk/go/meter 0.1.0] - 2026-12-31
 
 Released as `v0.42.0` and `sdk/go/meter/v0.1.0`.
