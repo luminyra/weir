@@ -23,7 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- Searches of Gemini, of OpenAI's search models and of vendors' own search members are counted and priced.
+- Searches of Gemini, of OpenAI's search models, which search for every request, and of vendors' own search members are counted and priced.
 - An answer that a provider has only queued or deferred has an unknown cost and keeps its reservation, instead of settling as an empty one.
 - The estimate for an interrupted answer counts the input of custom tools and the choices beyond the first.
 - Usage of other models or tools that a provider reports beside the answer's marks the request `unpriced`.

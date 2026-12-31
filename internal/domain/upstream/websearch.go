@@ -80,6 +80,14 @@ var SearchAdapters = map[string]string{
 	SearchDeepSeek: DialectOpenAI, SearchGemini: DialectGemini, SearchPerplexity: DialectOpenAI, SearchMistral: DialectOpenAI,
 }
 
+// AlwaysSearches reports OpenAI's search models of Chat Completions, such as
+// gpt-5-search-api and gpt-4o-search-preview, by their name: they search the web
+// for every request, also for one that does not ask to.
+func AlwaysSearches(model string) bool {
+	m := strings.ToLower(model)
+	return strings.Contains(m, "gpt-") && (strings.Contains(m, "-search-api") || strings.Contains(m, "-search-preview"))
+}
+
 // WebSearch is how a provider serves requests that ask to search the web.
 type WebSearch struct {
 	// Mode is WebSearchNative, WebSearchOff or WebSearchReject; empty is

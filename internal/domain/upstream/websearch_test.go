@@ -74,3 +74,14 @@ func TestResolveWebSearch(t *testing.T) {
 		t.Errorf("no endpoint at all: %q", why)
 	}
 }
+
+func TestAlwaysSearches(t *testing.T) {
+	for model, want := range map[string]bool{
+		"gpt-5-search-api": true, "gpt-5-search-api-2025-10-14": true, "gpt-4o-mini-search-preview": true, "openai/GPT-4o-search-preview": true,
+		"gpt-5": false, "text-search-ada-doc-001": false, "my-search-api": false,
+	} {
+		if AlwaysSearches(model) != want {
+			t.Errorf("%s: %t", model, !want)
+		}
+	}
+}

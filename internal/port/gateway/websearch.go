@@ -356,8 +356,15 @@ func (sr *searchRelay) native(w http.ResponseWriter, a *lane.Attempt, s *attempt
 	return out.Close(sr.guard.report(s.ctx, rep))
 }
 
-// searched counts the search of an answer of OpenAI's search models, which
-// search for every request and do not say so.
+// searchModel reports a target that searches for every request, asked to or not,
+// and does not say so.
+func searchModel(c inference.Candidate) bool {
+	return c.Endpoint.Dialect == upstream.DialectOpenAI && upstream.AlwaysSearches(c.Target.Model)
+}
+
+// searched counts the search of an answer to a request with OpenAI's
+// web_search_options, which only its search models take, under whatever name the
+// provider has them.
 func (sr *searchRelay) searched(s *attemptState) {
 	if sr.pl.ad.Name == upstream.SearchOpenAI && s.usage != (translate.Usage{}) {
 		s.usage.WebSearches = max(s.usage.WebSearches, 1)
@@ -609,7 +616,8 @@ func requestBody(r *http.Request) ([]byte, error) {
 	return io.ReadAll(b)
 }
 
-// searchEstimate is how many searches a budget reserves for a request.
+// searchEstimate is how many searches a budget reserves for a request that asks
+// to search.
 func searchEstimate(ask *websearch.Ask) int {
 	switch {
 	case ask == nil:

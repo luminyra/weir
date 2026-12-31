@@ -294,7 +294,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 		cands: cands, strategy: rt.Strategy, seed: stuck.seed, prefer: prefer, input: input, maxOutput: info.MaxTokens, reasoning: asksToReason(body),
 		ownAccount: m.ownLogin || m.linked,
 		estimate: func(c inference.Candidate, price toll.Price, found bool, d demand) toll.Amount {
-			return inference.Estimate(price, found, usage.Tokens{Input: int64(input), Output: g.outputLimit(c, d, input), WebSearches: int64(searchEstimate(ask))}, d.tier)
+			searches := searchEstimate(ask)
+			if searchModel(c) {
+				searches = max(searches, 1)
+			}
+			return inference.Estimate(price, found, usage.Tokens{Input: int64(input), Output: g.outputLimit(c, d, input), WebSearches: int64(searches)}, d.tier)
 		},
 		errorDialect: func(cand inference.Candidate) translate.Dialect {
 			if pl := plans.of(cand); pl != nil && pl.ad != nil {
@@ -311,11 +315,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 			return m.request(ctx, g, gen, cand, rw)
 		},
 	}
-	if searchEstimate(ask) > 0 {
-		x.narrow = func(cand inference.Candidate) bool {
-			pl := plans.of(cand)
-			return pl == nil || pl.route.Mode != upstream.WebSearchOff
-		}
+	x.narrow = func(cand inference.Candidate) bool {
+		pl := plans.of(cand)
+		return searchModel(cand) || ask != nil && (pl == nil || pl.route.Mode != upstream.WebSearchOff)
 	}
 	x.body = func(cand inference.Candidate) ([]byte, error) {
 		upD := translate.For(cand.Endpoint.Dialect, cand.Endpoint.Compat)

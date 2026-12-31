@@ -740,6 +740,9 @@ func (x *exchange) bill(s *attemptState) {
 		rec.CostStatus = rec.CostStatus.Worse(usage.CostUnknown)
 		return
 	}
+	if x.op == upstream.OpGenerate && searchModel(s.cand) && u != (translate.Usage{}) {
+		u.WebSearches = max(u.WebSearches, 1)
+	}
 	rec.InputTokens += u.Input
 	rec.CacheReadTokens += u.CacheRead
 	rec.CacheWrite5m += u.CacheWrite5m

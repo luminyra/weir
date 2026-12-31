@@ -175,8 +175,11 @@ func (r *Router) Unpriced(t time.Time) []UnpricedTarget {
 }
 
 // searches reports whether a target takes any request to search the web, in
-// whichever API, and passes it on.
+// whichever API, and passes it on, or searches unasked.
 func searches(up *Upstream, rt *routing.Route, model string) bool {
+	if _, chat := up.Endpoints[upstream.DialectOpenAI]; chat && upstream.AlwaysSearches(model) {
+		return true
+	}
 	for _, client := range []string{upstream.DialectOpenAI, upstream.DialectResponses, upstream.DialectAnthropic, upstream.DialectGemini} {
 		for _, extension := range []bool{false, true} {
 			r, why := upstream.ResolveWebSearch(&up.Provider, up.Endpoints, client, model, rt.WebSearch, false, extension)

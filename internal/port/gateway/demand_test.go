@@ -557,6 +557,42 @@ func TestSearchModelsCountTheirSearch(t *testing.T) {
 	}
 }
 
+// They search also when a request does not ask to; other models of the same
+// provider do not.
+func TestSearchModelsSearchUnasked(t *testing.T) {
+	up := newFake(t, nil)
+	p := newProvider("oai", "openai", map[string]string{"openai": up.srv.URL + "/v1"})
+	p.WebSearch = &upstream.WebSearch{Adapter: upstream.SearchOpenAI}
+	var tracker *budget.Tracker
+	e := newEnv(t, []upstream.Provider{p}, []routing.Route{
+		newRoute("web", routing.StrategyPriority, target("oai", "gpt-5-search-api", 0, 0)),
+		newRoute("chat", routing.StrategyPriority, target("oai", "up-model", 0, 0)),
+	}, withBudget(t, &tracker))
+	rates := map[toll.Meter]toll.Rate{toll.InputTokens: 3 * toll.DollarPerMillion, toll.OutputTokens: 15 * toll.DollarPerMillion, toll.WebSearchCalls: 10_000 * toll.DollarPerMillion}
+	e.prices.SetModels([]routing.Model{{Name: "gpt-5-search-api", Price: &toll.Price{Rates: rates}}, {Name: "up-model", Price: &toll.Price{Rates: rates}}})
+	sub := e.dailyBudget(100 * toll.Dollar)
+	var held toll.Amount
+	up.handle = func(w http.ResponseWriter, r *http.Request, body []byte) {
+		s, _ := tracker.Spent(r.Context(), sub, budget.Day)
+		held = s.Reserved
+		openAIUpstream(w, r, body)
+	}
+	for _, tc := range []struct {
+		model, stream string
+		searches      int64
+	}{{"web", "false", 1}, {"web", "true", 1}, {"chat", "false", 0}} {
+		if r := e.post(chatPath, `{"model":"`+tc.model+`","stream":`+tc.stream+`,"max_tokens":10,"messages":[{"role":"user","content":"q"}]}`); r.status != 200 {
+			t.Fatalf("%d %s", r.status, r.body)
+		}
+		if rec := e.rec.last(t); rec.WebSearchCalls != tc.searches || rec.Cost != toll.Amount(tc.searches)*10_000_000+105_000 {
+			t.Errorf("%s, stream %s: searches %d cost %v", tc.model, tc.stream, rec.WebSearchCalls, rec.Cost)
+		}
+		if (held >= 10_000_000) != (tc.searches > 0) {
+			t.Errorf("%s, stream %s: held %v", tc.model, tc.stream, held)
+		}
+	}
+}
+
 // Mistral's dearer search is one too, whether the client or the provider's
 // options choose it.
 func TestMistralPremiumSearch(t *testing.T) {
