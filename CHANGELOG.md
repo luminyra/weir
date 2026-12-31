@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- A credential's `balance` starts counting again from the moment of the change when it is sent with a later `since`, for a top-up to the same amount.
+
 ### Fixed
 
 - A price or limit set for `preset/model` is charged and applied for that preset's providers. It was kept and shown but never used. If you have such settings, check them before upgrading: requests are charged by them from then on.

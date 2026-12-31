@@ -109,6 +109,9 @@ type BalanceInput struct {
 	Amount   string `json:"amount"`
 	Currency string `json:"currency"`
 	Low      string `json:"low"`
+	// Since, when later than the balance's present one, starts the count
+	// again from the moment of the change though the amount is the same.
+	Since time.Time `json:"since,omitzero"`
 }
 
 type SpendCap struct {

@@ -688,3 +688,40 @@ func TestProxyPassword(t *testing.T) {
 		t.Errorf("created with the mask: %v", err)
 	}
 }
+
+// A balance set again to the same amount goes on counting, unless the change
+// asks for a later start.
+func TestBalanceRestarts(t *testing.T) {
+	s, _ := newService()
+	ctx := t.Context()
+	start := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	now := start
+	s.Now = func() time.Time { return now }
+	if _, err := s.Create(ctx, root, upstream.Provider{Name: "p", Preset: "openai", Credential: "sk"}); err != nil {
+		t.Fatal(err)
+	}
+	set := func(balance string) time.Time {
+		t.Helper()
+		var ch CredentialChange
+		if err := json.Unmarshal([]byte(`{"balance":`+balance+`}`), &ch); err != nil {
+			t.Fatal(err)
+		}
+		c, err := s.UpdateCredential(ctx, root, "p", upstream.DefaultCredential, ch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Balance.Since
+	}
+	if got := set(`{"amount":"100"}`); !got.Equal(start) {
+		t.Fatalf("set at %v", got)
+	}
+	now = start.Add(48 * time.Hour)
+	for _, same := range []string{`{"amount":"100","low":"10"}`, `{"amount":"100","since":"2026-12-01T08:00:00Z"}`} {
+		if got := set(same); !got.Equal(start) {
+			t.Errorf("%s: counts from %v", same, got)
+		}
+	}
+	if got := set(`{"amount":"100","since":"2026-12-01T08:00:01Z"}`); !got.Equal(now) {
+		t.Errorf("a top-up to the same amount counts from %v", got)
+	}
+}

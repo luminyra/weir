@@ -33,7 +33,8 @@ type Balance struct {
 	// provider.balance_low, a decimal string; empty sends none.
 	Low string `json:"low,omitempty"`
 	// Since is when the amount was set; weir sets it whenever the amount
-	// or the currency changes.
+	// or the currency changes. A change that names a later time than the
+	// one kept starts again as well, from the moment of the change.
 	Since time.Time `json:"since"`
 }
 
@@ -64,11 +65,12 @@ func (b *Balance) Validate() error {
 	return nil
 }
 
-// Stamp sets Since to now when b is new or its amount or currency
-// differ from prev's, and keeps prev's otherwise, so that changing only
-// the low mark does not restart the count.
+// Stamp sets Since to now when b is new, when its amount or currency
+// differ from prev's or when it asks for a later start than prev's, as
+// after a top-up to the same amount. It keeps prev's otherwise, so that
+// changing only the low mark does not restart the count.
 func (b *Balance) Stamp(prev *Balance, now time.Time) {
-	if prev != nil && !prev.Since.IsZero() && prev.Amount == b.Amount && prev.Currency == b.Currency {
+	if prev != nil && !prev.Since.IsZero() && prev.Amount == b.Amount && prev.Currency == b.Currency && !b.Since.After(prev.Since) {
 		b.Since = prev.Since
 		return
 	}
