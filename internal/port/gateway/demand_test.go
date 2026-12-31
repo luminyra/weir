@@ -426,6 +426,49 @@ func TestBudgetsLimitTheOutput(t *testing.T) {
 	}
 }
 
+// A rule that caps the output limit caps the one weir asks for as well, by
+// either name of the member, and the hold is of that one.
+func TestCapsApplyToTheLimitOfABudget(t *testing.T) {
+	up := newFake(t, nil)
+	var tracker *budget.Tracker
+	e := demandEnv(t, up, withBudget(t, &tracker))
+	e.data.Models = []routing.Model{{Name: "up-model", ContextWindow: 1 << 20, MaxOutputTokens: 1 << 20}}
+	sub := e.dailyBudget(20 * toll.Dollar)
+	var held toll.Amount
+	up.handle = func(w http.ResponseWriter, r *http.Request, body []byte) {
+		s, _ := tracker.Spent(r.Context(), sub, budget.Day)
+		held = s.Reserved
+		answering(w, r, body)
+	}
+	for _, tc := range []struct {
+		path, members, member string
+		most                  float64
+		at                    []any
+		want                  any
+		held                  toll.Amount
+	}{
+		{chatPath, ``, "max_tokens", 8192, []any{"max_tokens"}, 8192.0, 8192},
+		{chatPath, ``, "max_completion_tokens", 8192, []any{"max_tokens"}, 8192.0, 8192},
+		{chatPath, ``, "max_tokens", 50_000, []any{"max_tokens"}, 32_768.0, 32_768},
+		{chatPath, `"max_tokens":50000`, "max_tokens", 8192, []any{"max_tokens"}, 8192.0, 8192},
+		{chatPath, ``, "max_tokens", 0, []any{"max_tokens"}, nil, 996_000},
+		{respPath, ``, "max_output_tokens", 8192, []any{"max_output_tokens"}, 8192.0, 8192},
+		{geminiPath, ``, "generationConfig.maxOutputTokens", 8192, []any{"generationConfig", "maxOutputTokens"}, 8192.0, 8192},
+		{geminiPath, `"generation_config":{}`, "generationConfig.maxOutputTokens", 8192, []any{"generation_config", "maxOutputTokens"}, 8192.0, 8192},
+	} {
+		e.data.Routes[0].Rewrite = []rewrite.Rule{{Cap: map[string]float64{tc.member: tc.most}}}
+		e.apply()
+		if r := e.post(tc.path, with(tc.path, tc.members)); r.status != 200 {
+			t.Errorf("%s %s: %d %s", tc.path, tc.member, r.status, r.body)
+			continue
+		}
+		_, body := up.request()
+		if got, want := dig(body, tc.at...), tc.held*15_000; got != tc.want || held < want || held > want+5_000_000 {
+			t.Errorf("%s %s %v: sent %s, held %v, want %v", tc.path, tc.member, tc.most, jsonText(body), held, want)
+		}
+	}
+}
+
 func TestLimitMember(t *testing.T) {
 	for _, tc := range []struct {
 		dialect string

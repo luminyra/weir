@@ -228,6 +228,19 @@ func (p Plan) Removes(path string) bool {
 	})
 }
 
+// Cap returns the least that the rules cap a member at whose path is one that
+// names reports.
+func (p Plan) Cap(names func(path string) bool) (least float64, ok bool) {
+	for _, r := range p.rules {
+		for path, limit := range r.Cap {
+			if names(path) && (!ok || limit < least) {
+				least, ok = limit, true
+			}
+		}
+	}
+	return least, ok
+}
+
 // Header is a header to set, or with an empty value to remove.
 type Header struct{ Name, Value string }
 

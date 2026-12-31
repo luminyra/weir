@@ -351,8 +351,8 @@ func (x *exchange) budgeted() bool {
 // that weir asks for where the upstream needs one, when the model can write
 // more: the budgets would otherwise hold a price that few answers come near, and
 // refuse the request for it. The limit goes upstream, so that the answer costs no
-// more than they hold. A caller's own account takes none, and a rewrite rule that
-// sets or removes the member decides.
+// more than they hold. A caller's own account takes none, a rewrite rule that sets
+// or removes the member decides, and one that caps it caps this limit too.
 func (x *exchange) limitOutput(c inference.Candidate, plan rewrite.Plan, d *demand, body []byte) []byte {
 	if x.limitAt == nil || x.ownAccount || !x.budgeted() || d.limit > 0 || d.oddLimit {
 		return body
@@ -370,6 +370,12 @@ func (x *exchange) limitOutput(c inference.Candidate, plan rewrite.Plan, d *dema
 	if plan.Sets(top) || plan.Removes(at) {
 		return body
 	}
+	if most, ok := plan.Cap(func(path string) bool { return sameLimit(path, at) }); ok {
+		if most < 1 {
+			return body // no limit to ask for
+		}
+		limit = min(limit, int64(min(most, math.MaxInt32)))
+	}
 	set := false
 	out, err := rewrite.Edit(body, at, true, func(jsontext.Value, bool) (jsontext.Value, rewrite.Op) {
 		set = true
@@ -380,6 +386,13 @@ func (x *exchange) limitOutput(c inference.Candidate, plan rewrite.Plan, d *dema
 	}
 	d.limit = limit
 	return out
+}
+
+// sameLimit reports two paths that name one output limit: in either spelling of
+// Gemini's names, and by the older or the newer name in Chat Completions.
+func sameLimit(a, b string) bool {
+	name := func(path string) string { return strings.Replace(fold(path), "maxcompletiontokens", "maxtokens", 1) }
+	return name(a) == name(b)
 }
 
 // limitMember is where a request in a dialect takes its output limit.

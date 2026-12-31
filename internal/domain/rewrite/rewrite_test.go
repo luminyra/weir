@@ -111,6 +111,16 @@ func TestRuleJSON(t *testing.T) {
 	}
 }
 
+func TestPlanCap(t *testing.T) {
+	p := For(false, "openai", "m", []Rule{{Cap: map[string]float64{"a": 5, "b": 1}}, {Cap: map[string]float64{"a": 3}}, {Models: []string{"x"}, Cap: map[string]float64{"a": 1}}},
+		[]Rule{{Cap: map[string]float64{"a": 4}}})
+	for path, want := range map[string]float64{"a": 3, "b": 1, "c": 0} {
+		if got, ok := p.Cap(func(n string) bool { return n == path }); got != want || ok != (want > 0) {
+			t.Errorf("%s: %v, %t", path, got, ok)
+		}
+	}
+}
+
 func TestPlanNamesMembers(t *testing.T) {
 	p := For(false, "openai", "m", []Rule{{Set: map[string]jsontext.Value{"a": jsontext.Value(`1`)}}, {Remove: []string{"b", "c.d"}}})
 	for path, want := range map[string]bool{"a": false, "b": true, "b.x": true, "bx": false, "c": false, "c.d": true} {
