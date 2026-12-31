@@ -1,8 +1,11 @@
 package upstream
 
 import (
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/luminyra/weir/internal/domain"
 )
 
 func TestProxyObserve(t *testing.T) {
@@ -53,5 +56,39 @@ func TestProxyObserve(t *testing.T) {
 	p.ResetHealth()
 	if p.State() != ProxyUnknown || p.Failures != 0 {
 		t.Fatalf("reset left %q, %d failures", p.State(), p.Failures)
+	}
+}
+
+func TestMaskProxy(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                                "",
+		"http://proxy:3128":               "http://proxy:3128",
+		"http://user@proxy:3128":          "http://user@proxy:3128",
+		"socks5://user:p%40ss@proxy:1080": "socks5://user:***@proxy:1080",
+		"http://user:a@b:c@proxy:3128/":   "http://user:***@proxy:3128/",
+		"http://:secret@[::1]:3128":       "http://:***@[::1]:3128",
+	} {
+		masked := MaskProxy(in)
+		if masked != want {
+			t.Errorf("%q: masked %q, want %q", in, masked, want)
+		}
+		if got, err := UnmaskProxy(masked, in); err != nil || got != in {
+			t.Errorf("%q: came back as %q %v", in, got, err)
+		}
+	}
+	const stored = "socks5://user:secret@proxy:1080"
+	for _, s := range []string{"", "http://other:1", "socks5://user:new@proxy:1080", "socks5://proxy:1080"} {
+		if got, err := UnmaskProxy(s, stored); err != nil || got != s {
+			t.Errorf("%q: %q %v", s, got, err)
+		}
+	}
+	// The password goes to nowhere and nobody else.
+	for _, s := range []string{"socks5://user:***@evil:1080", "socks5://admin:***@proxy:1080", "http://user:***@proxy:1080", "socks5://user:***@proxy:1081"} {
+		if got, err := UnmaskProxy(s, stored); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("%q: %q %v", s, got, err)
+		}
+	}
+	if _, err := UnmaskProxy("http://user:***@proxy:1", ""); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("nothing stored: %v", err)
 	}
 }

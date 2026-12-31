@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - A price or limit set for `preset/model` is charged and applied for that preset's providers. It was kept and shown but never used. If you have such settings, check them before upgrading: requests are charged by them from then on.
+- The admin API no longer returns the password in a provider's own `proxy`; it shows `***`. An update that sends the masked URL back keeps the password.
 
 ## [sdk/typescript 0.1.1] - 2026-12-31
 

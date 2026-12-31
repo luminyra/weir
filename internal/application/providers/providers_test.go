@@ -653,3 +653,38 @@ func TestAlertsAfterCommit(t *testing.T) {
 		t.Errorf("credential %v, events %v", err, w.events)
 	}
 }
+
+// The password in a provider's own proxy is written and never read: an
+// update that sends the URL back as it was shown keeps it.
+func TestProxyPassword(t *testing.T) {
+	s, w := newService()
+	ctx := t.Context()
+	const secret, shown = "socks5://user:secret@proxy:1080", "socks5://user:***@proxy:1080"
+	v, err := s.Create(ctx, root, upstream.Provider{Name: "p", Preset: "openai", Proxy: secret})
+	if err != nil || v.Proxy != shown || w.providers[v.ID].Proxy != secret {
+		t.Fatalf("create %q, stored %q, %v", v.Proxy, w.providers[v.ID].Proxy, err)
+	}
+	if got, err := s.Get(ctx, "p"); err != nil || got.Proxy != shown {
+		t.Errorf("get %q %v", got.Proxy, err)
+	}
+	if list, err := s.List(ctx, page.Query{}); err != nil || list.Items[0].Proxy != shown {
+		t.Errorf("list %+v %v", list, err)
+	}
+	for _, body := range []string{`{"no_probe":true}`, `{"proxy":"` + shown + `","proxy_id":null}`} {
+		if v, err = s.Update(ctx, root, "p", patch(body)); err != nil || v.Proxy != shown || w.providers[v.ID].Proxy != secret {
+			t.Errorf("%s: %q, stored %q, %v", body, v.Proxy, w.providers[v.ID].Proxy, err)
+		}
+	}
+	if _, err := s.Update(ctx, root, "p", patch(`{"proxy":"socks5://user:***@elsewhere:1080"}`)); !errors.Is(err, domain.ErrInvalid) || w.providers[v.ID].Proxy != secret {
+		t.Errorf("another address: %v, stored %q", err, w.providers[v.ID].Proxy)
+	}
+	if v, err = s.Update(ctx, root, "p", patch(`{"proxy":"socks5://user:new@elsewhere:1080"}`)); err != nil || w.providers[v.ID].Proxy != "socks5://user:new@elsewhere:1080" {
+		t.Errorf("a new password: stored %q, %v", w.providers[v.ID].Proxy, err)
+	}
+	if v, err = s.Update(ctx, root, "p", patch(`{"proxy":""}`)); err != nil || v.Proxy != "" || w.providers[v.ID].Proxy != "" {
+		t.Errorf("removed: %q %v", w.providers[v.ID].Proxy, err)
+	}
+	if _, err := s.Create(ctx, root, upstream.Provider{Name: "copy", Preset: "openai", Proxy: shown}); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("created with the mask: %v", err)
+	}
+}

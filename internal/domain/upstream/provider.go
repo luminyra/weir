@@ -80,8 +80,9 @@ type Provider struct {
 	// OpenAI. See ProviderOptions.
 	Options map[string]string `json:"options,omitempty"`
 	// Proxy is a proxy URL for this provider; empty uses the
-	// environment's. ProxyID names a proxy of the pool instead; the two
-	// are not set together.
+	// environment's. The admin API shows its password as [ProxyMask].
+	// ProxyID names a proxy of the pool instead; the two are not set
+	// together.
 	Proxy   string     `json:"proxy,omitempty"`
 	ProxyID *uuid.UUID `json:"proxy_id,omitempty"`
 	// ProxyAddress is the address of the pool proxy ProxyID names, with

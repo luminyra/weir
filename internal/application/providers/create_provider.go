@@ -49,6 +49,9 @@ func (h createProvider) Handle(ctx context.Context, in CreateProvider) (upstream
 			c.Balance = &b
 		}
 	}
+	if _, err := upstream.UnmaskProxy(p.Proxy, ""); err != nil {
+		return upstream.Provider{}, err
+	}
 	if err := h.s.check(&p); err != nil {
 		return upstream.Provider{}, err
 	}

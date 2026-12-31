@@ -169,3 +169,53 @@ func ValidateProxyURL(s string) error {
 	}
 	return nil
 }
+
+// ProxyMask stands for the password of a provider's own proxy URL where the
+// admin API shows it.
+const ProxyMask = "***"
+
+// MaskProxy returns a proxy URL with its password, if it has one, masked.
+func MaskProxy(s string) string {
+	head, password, tail := cutPassword(s)
+	if password == "" {
+		return s
+	}
+	return head + ProxyMask + tail
+}
+
+// UnmaskProxy returns the proxy URL s with the password of the stored one
+// where s has it masked, as someone who read the URL sends it back. The
+// stored password goes to no other address or user than its own.
+func UnmaskProxy(s, stored string) (string, error) {
+	head, password, tail := cutPassword(s)
+	if password != ProxyMask {
+		return s, nil
+	}
+	if oldHead, old, oldTail := cutPassword(stored); old != "" && head == oldHead && tail == oldTail {
+		return stored, nil
+	}
+	return "", domain.Invalid("proxy", "enter the password again, as the address or user changed")
+}
+
+// cutPassword cuts a URL around the password in it, which is empty when it
+// has none.
+func cutPassword(s string) (head, password, tail string) {
+	start := strings.Index(s, "://")
+	if start < 0 {
+		return s, "", ""
+	}
+	start += len("://")
+	end := len(s)
+	if i := strings.IndexAny(s[start:], "/?#"); i >= 0 {
+		end = start + i
+	}
+	at := strings.LastIndexByte(s[start:end], '@')
+	if at < 0 {
+		return s, "", ""
+	}
+	colon := strings.IndexByte(s[start:start+at], ':')
+	if colon < 0 {
+		return s, "", ""
+	}
+	return s[:start+colon+1], s[start+colon+1 : start+at], s[start+at:]
+}

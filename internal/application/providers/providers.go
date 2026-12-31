@@ -121,6 +121,7 @@ type View struct {
 func (s *Service) view(p upstream.Provider) View {
 	v := View{Provider: p, HasCredential: len(p.Pool()) > 0}
 	v.Credential = ""
+	v.Proxy = upstream.MaskProxy(p.Proxy)
 	v.Credentials = s.shownAll(p.Credentials)
 	if eps, err := s.Endpoints.Endpoints(&p); err == nil {
 		v.ResolvedEndpoints = eps

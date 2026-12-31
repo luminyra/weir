@@ -11,7 +11,8 @@ import (
 
 // UpdateProvider applies Patch to the provider Ref names, by ID or name.
 // Maps the patch sets are replaced, not merged; its credential, when
-// set, replaces the secret of the provider's only credential. A rename
+// set, replaces the secret of the provider's only credential. A proxy
+// whose password is masked, as the API shows it, keeps the password. A rename
 // moves the route targets that name the provider along. The patch may be
 // applied more than once.
 type UpdateProvider struct {
@@ -68,7 +69,7 @@ func (h updateProvider) Handle(ctx context.Context, in UpdateProvider) (updated[
 		p.Models = nil
 	}
 	id, created, wasDisabled, disabledBy, oldName := p.ID, p.CreatedAt, p.Disabled, p.DisabledBy, p.Name
-	oldPreset := p.Preset
+	oldPreset, oldProxy := p.Preset, p.Proxy
 	if err := in.Patch.Apply(&p); err != nil {
 		return none, err
 	}
@@ -93,6 +94,11 @@ func (h updateProvider) Handle(ctx context.Context, in UpdateProvider) (updated[
 	}
 	if present["proxy"] && !present["proxy_id"] && p.Proxy != "" {
 		p.ProxyID = nil
+	}
+	if present["proxy"] {
+		if p.Proxy, err = upstream.UnmaskProxy(p.Proxy, oldProxy); err != nil {
+			return none, err
+		}
 	}
 	if err := s.check(&p); err != nil {
 		return none, err
