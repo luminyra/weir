@@ -11,6 +11,7 @@ import (
 	"testing"
 	"uuid"
 
+	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/upstream"
 )
 
@@ -133,4 +134,53 @@ func mustJSON(t *testing.T, g upstream.OAuthGrant) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+// The browser of the member opens the address: only an https one will do.
+func TestDeviceAddress(t *testing.T) {
+	for _, body := range []string{
+		`"verification_uri":"https://accounts.x.ai/device","verification_uri_complete":"javascript:alert(1)"`,
+		`"verification_uri":"http://accounts.x.ai/device"`,
+	} {
+		client := &http.Client{Transport: transport(func(*http.Request) (*http.Response, error) {
+			return respond(200, `{"device_code":"D","user_code":"X",`+body+`,"expires_in":600}`), nil
+		})}
+		var f Flow
+		if d, err := f.Begin(t.Context(), client, uuid.NewV4(), uuid.NewV4()); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("%s: %+v %v", body, d, err)
+		}
+	}
+}
+
+// A sign-in outlives questions that xAI does not answer.
+func TestDeviceFlowSurvivesOutages(t *testing.T) {
+	asked := 0
+	client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/oauth2/device/code" {
+			return respond(200, `{"device_code":"D","user_code":"X","verification_uri":"https://accounts.x.ai/device","expires_in":600}`), nil
+		}
+		asked++
+		switch asked {
+		case 1, 3:
+			return nil, errors.New("connection reset")
+		case 2:
+			return respond(200, `{"token_endpoint":"https://auth.x.ai/oauth2/token"}`), nil
+		case 4:
+			return respond(502, `bad gateway`), nil
+		}
+		return respond(200, `{"access_token":"`+jwt(`{"sub":"u1"}`)+`","refresh_token":"R1"}`), nil
+	})}
+	var f Flow
+	owner, provider := uuid.NewV4(), uuid.NewV4()
+	if _, err := f.Begin(t.Context(), client, owner, provider); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if _, err := f.Complete(t.Context(), client, owner, provider); !errors.Is(err, upstream.ErrAuthorizationPending) {
+			t.Fatalf("question %d: %v", i, err)
+		}
+	}
+	if g, err := f.Complete(t.Context(), client, owner, provider); err != nil || g.Subject != "u1" {
+		t.Errorf("%+v %v", g, err)
+	}
 }
