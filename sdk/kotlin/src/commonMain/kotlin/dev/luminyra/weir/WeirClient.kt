@@ -1,15 +1,15 @@
 package dev.luminyra.weir
 
+import io.ktor.client.HttpClient
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import okhttp3.OkHttpClient
 
 class WeirClient(
     baseUrl: String,
     accessToken: suspend () -> String?,
-    httpClient: OkHttpClient = OkHttpClient(),
+    httpClient: HttpClient = defaultHttpClient(),
 ) : WeirApi(baseUrl, accessToken, httpClient) {
     /** Return false from visit to stop fetching key metadata. */
     suspend fun visitKeyPages(after: String? = null, limit: Int? = null, visit: suspend (WeirKeys) -> Boolean) {

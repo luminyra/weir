@@ -2,17 +2,9 @@ package dev.luminyra.weir
 
 import kotlin.test.*
 import kotlinx.coroutines.runBlocking
-import okhttp3.*
-import okhttp3.ResponseBody.Companion.toResponseBody
 
 class ClientTest {
     private val base = "https://api.test/gateway"
-    private fun mock(handler: (Request) -> Response) = OkHttpClient.Builder()
-        .addInterceptor { handler(it.request()) }.build()
-
-    private fun Request.reply(json: String = "{}", status: Int = 200) = Response.Builder()
-        .request(this).protocol(Protocol.HTTP_1_1).code(status).message("test")
-        .body(json.toResponseBody()).build()
 
     @Test fun rejectServiceCredentialsBeforeTransport() = runBlocking {
         val client = mock { error("Unexpected transport call") }
@@ -24,8 +16,7 @@ class ClientTest {
 
     @Test fun readErrorDetailsAndBackoff() = runBlocking {
         val client = mock {
-            it.reply("""{"message":"slow","details":[{"reason":"LIMIT"}]}""", 429)
-                .newBuilder().header("Retry-After", "10").build()
+            Reply("""{"message":"slow","details":[{"reason":"LIMIT"}]}""", 429, "Retry-After" to "10")
         }
         val http = ServiceHttp(base, { "user" }, client)
         val error = assertFailsWith<HttpError> { http.request<Unit>("GET", "/test") }
@@ -35,14 +26,14 @@ class ClientTest {
     }
 
     @Test fun selfServicePaginationAndOnceOnlyKey() = runBlocking {
-        val requests = mutableListOf<Request>()
+        val requests = mutableListOf<Sent>()
         val client = WeirClient(base, { "user" }, mock {
             requests += it
-            if (it.method == "GET") it.reply("""{"keys":[],"next":"next"}""")
-            else it.reply("""{"key":"private","record":{"id":"k","application_id":"a","member_id":"m","created_at":"t"}}""")
+            if (it.method == "GET") Reply("""{"keys":[],"next":"next"}""")
+            else Reply("""{"key":"private","record":{"id":"k","application_id":"a","member_id":"m","created_at":"t"}}""")
         })
         assertEquals("next", client.keys("a+b", 10).next)
-        assertEquals("a+b", requests.first().url.queryParameter("after"))
+        assertEquals("a+b", requests.first().url.parameters["after"])
         assertEquals("/gateway/weir/v1/me/keys", requests.first().url.encodedPath)
         val key = client.createKey(WeirKeyRequest("device"))
         assertEquals("private", key.key)
@@ -51,10 +42,10 @@ class ClientTest {
 
     @Test fun keyCursorAndSpending() = runBlocking {
         val client = WeirClient(base, { "user" }, mock {
-            when (it.url.pathSegments.last()) {
-                "keys" -> it.reply("""{"keys":[],"next":"same"}""")
-                "usage" -> it.reply("""{"from":"a","to":"b","rows":[],"total_cost":"0.000000001","total_requests":1}""")
-                "budgets" -> it.reply("""{"budgets":[]}""")
+            when (it.url.rawSegments.last()) {
+                "keys" -> Reply("""{"keys":[],"next":"same"}""")
+                "usage" -> Reply("""{"from":"a","to":"b","rows":[],"total_cost":"0.000000001","total_requests":1}""")
+                "budgets" -> Reply("""{"budgets":[]}""")
                 else -> error("Unexpected request")
             }
         })
