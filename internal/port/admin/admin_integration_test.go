@@ -782,6 +782,19 @@ func TestBudgetsAndUsage(t *testing.T) {
 	}
 	h.must(201, h.call(h.admin, "POST", "/weir/v1/admin/projects", `{"name":"p"}`))
 	h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage?by=project&project=p", ""))
+	project := uuid.MustParse(str(h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/projects/p", "")).v, "id"))
+	today, tomorrow := now.Format("2006-01-02"), now.AddDate(0, 0, 1).Format("2006-01-02")
+	if err := h.st.InsertUsage(ctx, []persistence.Usage{{ID: uuid.NewV7(), CreatedAt: now, MemberID: &h.root.ID, ProjectID: &project, KeyID: "x", Session: "of-p", Status: 200}}); err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range map[string]int{"project=p": 1, "project=p&from=" + today + "&to=" + tomorrow: 1, "project=p&to=" + today: 0, "from=" + tomorrow: 0, "from=" + today: 3} {
+		r = h.must(200, h.call(h.admin, "GET", "/weir/v1/admin/usage/recent?"+query, ""))
+		if n := len(list(r.v, "requests")); n != want {
+			t.Errorf("recent of %s: %d requests, want %d", query, n, want)
+		}
+	}
+	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/usage/recent?project=nope", ""))
+	h.must(400, h.call(h.admin, "GET", "/weir/v1/admin/usage/recent?from=yesterday", ""))
 	h.must(404, h.call(h.admin, "GET", "/weir/v1/admin/usage?project=nope", ""))
 	r = h.must(200, h.call(key, "GET", "/weir/v1/me/usage", ""))
 	if rows := list(r.v, "rows"); len(rows) != 1 || r.v["total_cost"] != "0.000001" {

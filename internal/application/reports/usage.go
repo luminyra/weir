@@ -131,12 +131,15 @@ type UsageRow struct {
 // UsageFilter selects usage records; its zero value selects all.
 type UsageFilter struct {
 	Application *uuid.UUID
-	// Member keeps one member's records.
-	Member *uuid.UUID
+	// Member keeps one member's records, and Project one project's.
+	Member  *uuid.UUID
+	Project *uuid.UUID
 	// Session keeps one client session's records.
 	Session string
 	// EndUser keeps the records of one end user of Application.
 	EndUser string
 	// TraceID keeps the record of one trace.
 	TraceID string
+	// From is included, To is not; a zero time is no bound.
+	From, To time.Time
 }

@@ -58,8 +58,9 @@ func (c *Client) Usage(ctx context.Context, q UsageQuery) (weir.UsageSummary, er
 
 func (c *Client) RecentUsage(ctx context.Context, q RecentUsageQuery) (Page[UsageRecord], error) {
 	p := query(path("usage", "recent"), q.PageQuery, url.Values{
-		"member": {q.Member}, "application": {q.Application}, "session": {q.Session},
-		"end_user": {q.EndUser}, "trace_id": {q.TraceID},
+		"from": {timestamp(q.From)}, "to": {timestamp(q.To)},
+		"member": {q.Member}, "application": {q.Application}, "project": {q.Project},
+		"session": {q.Session}, "end_user": {q.EndUser}, "trace_id": {q.TraceID},
 	})
 	return page[UsageRecord](ctx, c, http.MethodGet, p, "requests", nil)
 }

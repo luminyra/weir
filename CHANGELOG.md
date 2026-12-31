@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `GET /weir/v1/admin/usage/recent` takes `project`, `from` and `to`, as does `RecentUsage` of the Go admin client.
 - A credential's `balance` starts counting again from the moment of the change when it is sent with a later `since`, for a top-up to the same amount.
 
 ### Fixed

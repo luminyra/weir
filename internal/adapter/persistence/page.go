@@ -127,10 +127,13 @@ func (s *Store) UsagePage(ctx context.Context, f reports.UsageFilter, q page.Que
 	filter := struct {
 		MemberID      *uuid.UUID `db:"member_id"`
 		ApplicationID *uuid.UUID `db:"application_id"`
+		ProjectID     *uuid.UUID `db:"project_id"`
 		Session       *string    `db:"session"`
 		EndUser       *string    `db:"end_user"`
 		TraceID       *string    `db:"trace_id"`
-	}{MemberID: f.Member, ApplicationID: f.Application}
+		From          *time.Time `db:"created_at,gte"`
+		To            *time.Time `db:"created_at,lt"`
+	}{MemberID: f.Member, ApplicationID: f.Application, ProjectID: f.Project}
 	if f.Session != "" {
 		filter.Session = &f.Session
 	}
@@ -139,6 +142,12 @@ func (s *Store) UsagePage(ctx context.Context, f reports.UsageFilter, q page.Que
 	}
 	if f.TraceID != "" {
 		filter.TraceID = &f.TraceID
+	}
+	if !f.From.IsZero() {
+		filter.From = new(f.From.UTC())
+	}
+	if !f.To.IsZero() {
+		filter.To = new(f.To.UTC())
 	}
 	return findPage(ctx, s.usage, filter, "-created_at", q, plain(usagePO.domain))
 }

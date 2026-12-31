@@ -140,7 +140,8 @@ type UsageQuery struct {
 
 type RecentUsageQuery struct {
 	PageQuery
-	Member, Application, Session, EndUser, TraceID string
+	From, To                                                time.Time
+	Member, Application, Project, Session, EndUser, TraceID string
 }
 
 type AuditQuery struct {

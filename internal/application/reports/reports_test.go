@@ -197,6 +197,13 @@ func TestRecentAuditStatus(t *testing.T) {
 	if _, err := s.Recent(ctx, RecentRequest{Application: "x"}, page.Query{}); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("unknown application %v", err)
 	}
+	if _, err := s.Recent(ctx, RecentRequest{Project: "x"}, page.Query{}); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("unknown project %v", err)
+	}
+	from, to := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	if _, err := s.Recent(ctx, RecentRequest{Project: "search", From: from, To: to}, page.Query{}); err != nil || *w.filter.Project != w.project.ID || w.filter.From != from || w.filter.To != to {
+		t.Errorf("recent of a project and a day %+v %v", w.filter, err)
+	}
 	if log, err := s.Audit(ctx, AuditRequest{}, page.Query{}); err != nil || len(log.Items) != 1 || w.audit != (AuditFilter{}) {
 		t.Errorf("audit %+v %+v %v", log, w.audit, err)
 	}

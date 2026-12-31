@@ -48,7 +48,13 @@ func (a *API) recentUsage(w http.ResponseWriter, r *http.Request, _ *inference.P
 		return err
 	}
 	v := r.URL.Query()
-	req := reports.RecentRequest{Member: v.Get("member"), Application: v.Get("application"), Session: v.Get("session"), EndUser: v.Get("end_user"), TraceID: v.Get("trace_id")}
+	req := reports.RecentRequest{Member: v.Get("member"), Application: v.Get("application"), Project: v.Get("project"), Session: v.Get("session"), EndUser: v.Get("end_user"), TraceID: v.Get("trace_id")}
+	if req.From, err = timeParam(r, "from", req.From); err != nil {
+		return err
+	}
+	if req.To, err = timeParam(r, "to", req.To); err != nil {
+		return err
+	}
 	list, err := a.svc.Reports.Recent(r.Context(), req, q)
 	if err != nil {
 		return fail(err)

@@ -203,15 +203,18 @@ func (s *Service) name(rows []UsageRow, by GroupBy, field func(*UsageRow) (strin
 type RecentRequest struct {
 	Member      string
 	Application string
+	Project     string
 	Session     string
 	// EndUser is the ID of an end user of Application.
 	EndUser string
 	TraceID string
+	// From and To bound when the request came, From included.
+	From, To time.Time
 }
 
 // Recent lists the requests req selects, newest first.
 func (s *Service) Recent(ctx context.Context, req RecentRequest, q page.Query) (page.Page[usage.Record], error) {
-	f := UsageFilter{Session: req.Session, EndUser: req.EndUser, TraceID: req.TraceID}
+	f := UsageFilter{Session: req.Session, EndUser: req.EndUser, TraceID: req.TraceID, From: req.From, To: req.To}
 	if req.EndUser != "" {
 		if req.Application == "" {
 			return page.Page[usage.Record]{}, domain.Invalid("application", "name the application whose end user you ask for: their IDs are its own")
@@ -233,6 +236,13 @@ func (s *Service) Recent(ctx context.Context, req RecentRequest, q page.Query) (
 			return page.Page[usage.Record]{}, err
 		}
 		f.Application = &a.ID
+	}
+	if req.Project != "" {
+		p, err := s.Directory.Project(ctx, req.Project)
+		if err != nil {
+			return page.Page[usage.Record]{}, err
+		}
+		f.Project = &p.ID
 	}
 	return s.Repo.UsagePage(ctx, f, q)
 }
