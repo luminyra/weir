@@ -151,12 +151,14 @@ func TestAnswersAreReadOnForTheirUsage(t *testing.T) {
 func TestNoFailoverForAClientThatLeft(t *testing.T) {
 	t.Parallel()
 	var calls atomic.Int32
+	asked := make(chan struct{}, 8)
 	e := lingerEnv(t, 5*time.Second, 0, func(http.ResponseWriter, *http.Request, []byte) {
 		calls.Add(1)
+		asked <- struct{}{}
 		time.Sleep(400 * time.Millisecond)
 		panic(http.ErrAbortHandler)
 	})
-	e.leave("/v1/chat/completions", fmt.Sprintf(chatBody, "chat"), "word", 100*time.Millisecond)
+	e.leaveAsked("/v1/chat/completions", fmt.Sprintf(chatBody, "chat"), asked)
 	if rec := e.recorded(1); rec.CostStatus != usage.CostEstimated || rec.InputTokens == 0 || rec.Status != 499 || calls.Load() != 1 {
 		t.Errorf("after %d calls: %+v", calls.Load(), rec)
 	}
@@ -416,7 +418,9 @@ func TestUsageOpensBeforeACredentialIsHeld(t *testing.T) {
 // Weir reads a search loop's call under way to its end, and starts none
 // for a client that left.
 func TestSearchLoopEndsWithItsClient(t *testing.T) {
+	asked := make(chan struct{}, 8)
 	up := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		asked <- struct{}{}
 		time.Sleep(300 * time.Millisecond)
 		writeBody(w, 200, kimiCall)
 	})
@@ -425,12 +429,12 @@ func TestSearchLoopEndsWithItsClient(t *testing.T) {
 			o.Ledger, o.LingerTimeout = recorderLedger{o.Recorder}, 5*time.Second
 		})
 	e.keys.durable = true
-	e.leave("/v1/chat/completions", searchChat, "word", 100*time.Millisecond)
+	e.leave("/v1/chat/completions", searchChat, "word", 5*time.Second)
 	if rec := e.recorded(1); rec.ErrorKind != "unpriced" || up.calls.Load() != 0 {
 		t.Fatalf("no price for searches: %+v", rec)
 	}
 	searchPrice(e)
-	e.leave("/v1/chat/completions", searchChat, "word", 100*time.Millisecond)
+	e.leaveAsked("/v1/chat/completions", searchChat, asked)
 	if rec := e.recorded(2); up.calls.Load() != 1 || rec.InputTokens != 100000 || rec.OutputTokens != 2000 || rec.CostStatus != usage.CostExact || rec.Status != 499 {
 		t.Errorf("after %d calls: %+v", up.calls.Load(), rec)
 	}

@@ -38,9 +38,29 @@ func halfway(breaks bool) func(http.ResponseWriter, *http.Request, []byte) {
 // until, or after wait when it does not.
 func (e *env) leave(path, body, until string, wait time.Duration) {
 	e.t.Helper()
-	ctx, cancel := context.WithCancel(e.t.Context())
+	ctx, cancel := context.WithTimeout(e.t.Context(), wait)
 	defer cancel()
-	time.AfterFunc(wait, cancel)
+	e.leaveWith(ctx, cancel, path, body, until)
+}
+
+// leaveAsked is leave by a client that goes once the provider was asked,
+// which takes a busy machine longer than any wait worth having.
+func (e *env) leaveAsked(path, body string, asked <-chan struct{}) {
+	e.t.Helper()
+	ctx, cancel := context.WithTimeout(e.t.Context(), 10*time.Second)
+	defer cancel()
+	go func() {
+		select {
+		case <-asked:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	e.leaveWith(ctx, cancel, path, body, "never")
+}
+
+func (e *env) leaveWith(ctx context.Context, cancel context.CancelFunc, path, body, until string) {
+	e.t.Helper()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, e.srv.URL+path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+e.key)
 	if resp, err := http.DefaultClient.Do(req); err == nil {
@@ -144,8 +164,9 @@ func TestEstimatesWithoutUsage(t *testing.T) {
 	if rec := e.recorded(1); rec.CostStatus != usage.CostEstimated || rec.OutputTokens != 100 || rec.InputTokens == 0 {
 		t.Errorf("no usage %+v", rec)
 	}
-	e = openAIEnv(t, func(_ http.ResponseWriter, r *http.Request, _ []byte) { <-r.Context().Done() })
-	e.leave("/v1/chat/completions", fmt.Sprintf(chatBody, "chat"), "word", 200*time.Millisecond)
+	asked := make(chan struct{}, 1)
+	e = openAIEnv(t, func(_ http.ResponseWriter, r *http.Request, _ []byte) { asked <- struct{}{}; <-r.Context().Done() })
+	e.leaveAsked("/v1/chat/completions", fmt.Sprintf(chatBody, "chat"), asked)
 	if rec := e.recorded(1); rec.CostStatus != usage.CostEstimated || rec.OutputTokens != 0 || rec.Cost == 0 || rec.Status != 499 {
 		t.Errorf("left before the answer %+v", rec)
 	}
