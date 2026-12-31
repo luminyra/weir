@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -169,15 +170,19 @@ func (p *Prices) Lookup(model, preset string, at time.Time) (toll.Price, bool) {
 }
 
 // Find is Lookup that names the source of the price, one of the
-// routes.Price* names.
+// routes.Price* names. Of the prices kept in the database, one named
+// "<preset>/<model>" wins over the one of the model anywhere.
 func (p *Prices) Find(model, preset string, at time.Time) (toll.Price, string, bool) {
-	if price, ok := (*p.overrides.Load())[strings.ToLower(model)]; ok {
-		return price, routes.PriceCustom, true
-	}
 	names, own := []string{model}, []string(nil)
 	if preset != "" {
 		own = []string{preset + "/" + model}
 		names = append(names, own[0])
+	}
+	overrides := *p.overrides.Load()
+	for _, name := range slices.Backward(names) {
+		if price, ok := overrides[strings.ToLower(name)]; ok {
+			return price, routes.PriceCustom, true
+		}
 	}
 	for _, src := range []struct {
 		name  string

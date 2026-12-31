@@ -162,3 +162,34 @@ func TestPresets(t *testing.T) {
 		t.Error("bad preset price accepted")
 	}
 }
+
+// A price kept for "<preset>/<model>" is that preset's alone, and wins there
+// over the one of the model.
+func TestPresetOverride(t *testing.T) {
+	p := New()
+	now := time.Now()
+	usd := func(r toll.Rate) *toll.Price { pr := rates(r, r); return &pr }
+	if err := p.SetPresets([]routes.PresetModel{{Preset: "openai", Model: "gpt-x", Price: usd(toll.DollarPerMillion)}}); err != nil {
+		t.Fatal(err)
+	}
+	own := routing.Model{Name: "OpenAI/GPT-x", Price: usd(5 * toll.DollarPerMillion)}
+	for _, tc := range []struct {
+		models        []routing.Model
+		model, preset string
+		want          toll.Rate
+		source        string
+	}{
+		{[]routing.Model{own}, "gpt-x", "openai", 5 * toll.DollarPerMillion, routes.PriceCustom},
+		{[]routing.Model{own}, "gpt-x", "azure-openai", toll.DollarPerMillion, routes.PricePreset},
+		{[]routing.Model{own, {Name: "gpt-x", Price: usd(7 * toll.DollarPerMillion)}}, "gpt-x", "openai", 5 * toll.DollarPerMillion, routes.PriceCustom},
+		{[]routing.Model{own, {Name: "gpt-x", Price: usd(7 * toll.DollarPerMillion)}}, "gpt-x", "relay", 7 * toll.DollarPerMillion, routes.PriceCustom},
+		{[]routing.Model{{Name: "openai/gpt-x"}, {Name: "gpt-x", Price: usd(7 * toll.DollarPerMillion)}}, "gpt-x", "openai", 7 * toll.DollarPerMillion, routes.PriceCustom},
+		// A relay's own model name may hold a slash.
+		{[]routing.Model{own}, "openai/gpt-x", "openrouter", 5 * toll.DollarPerMillion, routes.PriceCustom},
+	} {
+		p.SetModels(tc.models)
+		if price, src, ok := p.Find(tc.model, tc.preset, now); !ok || src != tc.source || price.Rates[toll.InputTokens] != tc.want {
+			t.Errorf("%s at %s: %v %s %v", tc.model, tc.preset, price.Rates, src, ok)
+		}
+	}
+}

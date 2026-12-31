@@ -5,12 +5,18 @@ import (
 )
 
 // Limits sets each candidate's context window and output limit, the
-// admin's model settings, then the synced catalog, zero when unknown, and
+// admin's settings of the model at the provider's preset, those of the model
+// anywhere, then the synced catalog, zero when unknown, and
 // whether the catalog knows its model to reason or not to.
 func (r *Router) Limits(st *State, cands []Candidate) {
 	for i := range cands {
 		c := &cands[i]
 		m, _ := st.Model(c.Target.Model)
+		if c.Up != nil && c.Up.Preset != "" {
+			own, _ := st.Model(c.Up.Preset + "/" + c.Target.Model)
+			m.ContextWindow = cmp.Or(own.ContextWindow, m.ContextWindow)
+			m.MaxOutputTokens = cmp.Or(own.MaxOutputTokens, m.MaxOutputTokens)
+		}
 		c.Window, c.Output = m.ContextWindow, m.MaxOutputTokens
 		if r.o.Catalog != nil {
 			if info, ok := r.o.Catalog.Lookup(c.Target.Model); ok {
