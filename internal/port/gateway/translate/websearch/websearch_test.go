@@ -301,6 +301,11 @@ func TestStrip(t *testing.T) {
 		{"gemini", `{"tools":[{"google_search":{},"codeExecution":{}},{"enterpriseWebSearch":{}}]}`, `{"tools":[{"codeExecution":{}}]}`},
 		{"openai", `{"messages":[],"enable_search":true,"search_parameters":{"mode":"on"},"force_search_enhancement":true}`, `{"messages":[]}`},
 		{"openai", `{"tools":[{"type":"web_search","web_search":{}},{"type":"function","function":{"name":"f"}}],"tool_choice":"auto"}`, `{"tool_choice":"auto","tools":[{"type":"function","function":{"name":"f"}}]}`},
+		{"gemini", `{"tools":{"google_search":{},"codeExecution":{}}}`, `{"tools":[{"codeExecution":{}}]}`},
+		{"responses", `{"input":[{"type":"additional_tools","tools":[{"type":"web_search"}]},{"role":"user","content":"q"}]}`, `{"input":[{"role":"user","content":"q"}]}`},
+		{"responses", `{"input":[{"type":"tool_search_output","tools":[{"type":"web_search"},{"type":"function","name":"f"}]}]}`, `{"input":[{"type":"tool_search_output","tools":[{"type":"function","name":"f"}]}]}`},
+		{"responses", `{"tools":[{"type":"namespace","name":"n","tools":[{"type":"web_search"},{"type":"function","name":"f"}]}],"tool_choice":{"type":"web_search"}}`, `{"tools":[{"type":"namespace","name":"n","tools":[{"type":"function","name":"f"}]}]}`},
+		{"responses", `{"tools":[{"type":"namespace","name":"n","tools":[{"type":"web_search"}]}],"tool_choice":"required"}`, `{}`},
 	} {
 		got, err := Strip([]byte(tc.in), tc.wire)
 		if err != nil || string(got) != tc.want {

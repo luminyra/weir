@@ -401,7 +401,7 @@ func Members(data []byte) (Object, error) {
 // them: a value is valid only during its call. It does nothing for another
 // JSON value.
 func Each(data []byte, f func(name string, v jsontext.Value)) error {
-	dec := jsontext.NewDecoder(bytes.NewReader(data))
+	dec := jsontext.NewDecoder(bytes.NewBuffer(data)) // which it reads in place
 	if dec.PeekKind() != '{' {
 		return dec.SkipValue()
 	}

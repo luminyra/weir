@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -16,6 +17,7 @@ import (
 	"github.com/luminyra/weir/internal/application/inference"
 	"github.com/luminyra/weir/internal/domain/rewrite"
 	"github.com/luminyra/weir/internal/domain/upstream"
+	"github.com/luminyra/weir/internal/port/gateway/translate/tools"
 )
 
 // unpricedFeature is the error kind of a request refused for a feature that
@@ -67,12 +69,12 @@ var read = append([]string{"model", "stream", "n", "max_tokens", "max_completion
 // whose calls weir counts and prices, by dialect and without the date of
 // their version. A client runs most of them itself.
 var freeTools = map[string][]string{
-	upstream.DialectOpenAI: {"", "function", "custom", "web_search", "web_search_preview"},
+	upstream.DialectOpenAI: {"", "function", "custom", "web_search", "web_search_preview", "web_search_premium"},
 	upstream.DialectResponses: {"function", "custom", "local_shell", "apply_patch", "computer", "computer_use", "computer_use_preview",
 		"mcp", "tool_search", "programmatic_tool_calling", "web_search", "web_search_preview"},
 	upstream.DialectAnthropic: {"", "custom", "bash", "text_editor", "computer", "memory", "web_search", "web_fetch",
 		"tool_search_tool_regex", "tool_search_tool_bm25", "mcp_toolset"},
-	upstream.DialectGemini: {"functiondeclarations", "googlesearch", "urlcontext", "codeexecution", "computeruse"},
+	upstream.DialectGemini: {"functiondeclarations", "googlesearch", "urlcontext", "codeexecution", "computeruse", "mcpservers"},
 }
 
 // readDemand reads what a body of an upstream dialect asks for.
@@ -138,23 +140,13 @@ func (d *demand) member(dialect, name string, v jsontext.Value) {
 	case "background":
 		d.background = true
 		add(extra{what: "background", never: true})
-	case "tools":
-		d.tools(dialect, name, v)
-	case "input":
-		// Items may bring more tools along.
-		if dialect == upstream.DialectResponses && v.Kind() == '[' {
-			var items []struct {
-				Tools jsontext.Value `json:"tools"`
-			}
-			if json.Unmarshal(v, &items) == nil {
-				for _, it := range items {
-					d.tools(dialect, name, it.Tools)
-				}
-			}
+	case "tools", "input":
+		for _, t := range tools.Find(dialect, name, v, func(t *tools.Tool) bool { return !freeTool(dialect, t) }) {
+			add(extra{tool: cmp.Or(t.Kind(), "unnamed"), models: t.Models})
 		}
 	default:
 		if slices.Contains(routed, name) {
-			add(extra{what: name, models: modelsIn(v)})
+			add(extra{what: name, models: tools.Models(v)})
 			return
 		}
 		if i := slices.IndexFunc(read, func(r string) bool { return strings.EqualFold(r, name) }); i >= 0 && !slices.Contains(read, name) {
@@ -175,46 +167,16 @@ func (d *demand) at(name, tier string, add func(extra)) {
 	}
 }
 
-// tools reads the hosted tools among a request's tools.
-func (d *demand) tools(dialect, member string, v jsontext.Value) {
-	if v.Kind() != '[' {
-		return
+// freeTool reports a tool that costs no more than its tokens, or whose calls
+// weir counts and prices.
+func freeTool(dialect string, t *tools.Tool) bool {
+	switch t.Kind() {
+	case "shell":
+		return dialect == upstream.DialectResponses && t.Environment == "local"
+	case "builtin_function":
+		return dialect == upstream.DialectOpenAI && t.Function == "$web_search"
 	}
-	var tools []struct {
-		Type        jsontext.Value `json:"type"`
-		Model       jsontext.Value `json:"model"`
-		Tools       jsontext.Value `json:"tools"`
-		Environment jsontext.Value `json:"environment"`
-		Function    jsontext.Value `json:"function"`
-	}
-	if json.Unmarshal(v, &tools) != nil {
-		return // no API takes it
-	}
-	for _, t := range tools {
-		typ := toolType(str(t.Type))
-		free := slices.Contains(freeTools[dialect], typ)
-		var in struct {
-			Type jsontext.Value `json:"type"`
-			Name jsontext.Value `json:"name"`
-		}
-		switch typ {
-		case "namespace":
-			if dialect == upstream.DialectResponses {
-				d.tools(dialect, member, t.Tools)
-				continue
-			}
-		case "shell":
-			_ = json.Unmarshal(t.Environment, &in)
-			free = dialect == upstream.DialectResponses && str(in.Type) == "local"
-		case "builtin_function":
-			_ = json.Unmarshal(t.Function, &in)
-			free = dialect == upstream.DialectOpenAI && str(in.Name) == "$web_search"
-		}
-		models := modelsIn(t.Model)
-		if !free {
-			d.extras = append(d.extras, extra{member: member, tool: cmp.Or(typ, "unnamed"), models: models})
-		}
-	}
+	return slices.Contains(freeTools[dialect], t.Kind())
 }
 
 // gemini reads one member of a Gemini request, whose names the API takes in
@@ -241,11 +203,11 @@ func (d *demand) gemini(name string, v jsontext.Value) {
 			}
 		})
 	case "tools":
-		tools := []jsontext.Value{v} // a single one stands for a list
+		list := []jsontext.Value{v} // a single one stands for a list
 		if v.Kind() == '[' {
-			tools, _ = elements(v)
+			list, _ = elements(v)
 		}
-		for _, t := range tools {
+		for _, t := range list {
 			_ = rewrite.Each(t, func(tool string, v jsontext.Value) {
 				if !unset(v) && !slices.Contains(freeTools[upstream.DialectGemini], fold(tool)) {
 					add(extra{tool: tool})
@@ -266,8 +228,9 @@ func unset(v jsontext.Value) bool {
 	case '"':
 		return str(v) == ""
 	case '[':
-		items, err := elements(v)
-		return err == nil && len(items) == 0
+		dec := jsontext.NewDecoder(bytes.NewBuffer(v))
+		_, err := dec.ReadToken()
+		return err == nil && dec.PeekKind() == ']'
 	}
 	return false
 }
@@ -292,41 +255,6 @@ func count(v jsontext.Value) int64 {
 		return 0
 	}
 	return int64(min(math.Ceil(n), math.MaxInt32))
-}
-
-// toolType is a tool's type without the date of its version, as in
-// web_search_20250305 and web_search_2025_08_26.
-func toolType(typ string) string {
-	for {
-		i := strings.LastIndexByte(typ, '_')
-		if i < 0 || i == len(typ)-1 || strings.Trim(typ[i+1:], "0123456789") != "" {
-			return typ
-		}
-		typ = typ[:i]
-	}
-}
-
-// modelsIn reads the models a value names: a name, a list of names, or
-// objects with a model.
-func modelsIn(v jsontext.Value) []string {
-	switch v.Kind() {
-	case '"':
-		return []string{str(v)}
-	case '{':
-		var o struct {
-			Model jsontext.Value `json:"model"`
-		}
-		_ = json.Unmarshal(v, &o)
-		return modelsIn(o.Model)
-	case '[':
-		items, _ := elements(v)
-		var out []string
-		for _, it := range items {
-			out = append(out, modelsIn(it)...)
-		}
-		return out
-	}
-	return nil
 }
 
 // errRefused is why a target cannot take a request, for the client to read.
@@ -401,8 +329,12 @@ func (d demand) tierMembers() []string {
 // not.
 func (x *exchange) toolAllowed(tool string) bool {
 	return slices.ContainsFunc(x.g.o.HostedTools, func(t string) bool { return fold(t) == fold(tool) }) &&
-		!x.call.Durable(x.g.o.Ledger) &&
-		(x.g.o.Budget == nil || !slices.ContainsFunc(x.call.Budgets, func(b budget.Budget) bool { return len(b.Limits) > 0 }))
+		!x.call.Durable(x.g.o.Ledger) && !x.budgeted()
+}
+
+// budgeted reports a request that a budget may refuse.
+func (x *exchange) budgeted() bool {
+	return x.g.o.Budget != nil && slices.ContainsFunc(x.call.Budgets, func(b budget.Budget) bool { return len(b.Limits) > 0 })
 }
 
 // outputLimit is the most tokens the answers to a request may have together:

@@ -25,6 +25,7 @@ import (
 	"github.com/luminyra/loom"
 
 	"github.com/luminyra/weir/internal/domain/rewrite"
+	"github.com/luminyra/weir/internal/port/gateway/translate/tools"
 )
 
 // Member is the extension member of a request that asks weir to search,
@@ -195,12 +196,17 @@ var vendorMembers = []string{"enable_search", "search_parameters", "web_search",
 func asks(body []byte, dialect string) (standard, vendor bool) {
 	_ = rewrite.Each(body, func(name string, v jsontext.Value) {
 		switch {
-		case name == "tools":
-			for _, t := range array(v) {
-				s, o := searchToolOf(t, dialect)
-				standard, vendor = standard || s, vendor || o
+		case name == "tools" && dialect == "gemini":
+			for _, t := range list(v) {
+				_ = rewrite.Each(t, func(name string, _ jsontext.Value) {
+					s, o := geminiSearchTool(name)
+					standard, vendor = standard || s, vendor || o
+				})
 			}
 		case dialect == "gemini":
+		case name == "tools" || name == "input":
+			found := len(tools.Find(dialect, name, v, isSearch(dialect))) > 0
+			standard, vendor = standard || found && dialect != "openai", vendor || found && dialect == "openai"
 		case name == "web_search_options" && dialect == "openai":
 			standard = standard || v.Kind() != 'n'
 		case name == "web_search_options" || slices.Contains(vendorMembers, name):
@@ -227,44 +233,31 @@ func turnsOn(v jsontext.Value) bool {
 	return true
 }
 
-// array returns the elements of a JSON array, or none of another value.
-func array(v jsontext.Value) []jsontext.Value {
+// list returns the elements of a JSON array. The Gemini API takes a single
+// object for a list of one.
+func list(v jsontext.Value) []jsontext.Value {
 	var out []jsontext.Value
-	if v.Kind() == '[' {
+	switch v.Kind() {
+	case '[':
 		_ = json.Unmarshal(v, &out)
+	case '{':
+		out = append(out, v)
 	}
 	return out
 }
 
-// searchToolOf reports a tool of a dialect that searches the web, the
-// standard one or a vendor's.
-func searchToolOf(tool jsontext.Value, dialect string) (standard, vendor bool) {
-	if dialect == "gemini" {
-		_ = rewrite.Each(tool, func(name string, v jsontext.Value) {
-			s, o := geminiSearchTool(name)
-			standard, vendor = standard || s, vendor || o
-		})
-		return standard, vendor
+// isSearch reports the tools of a dialect that search the web: the standard
+// one, or in Chat Completions, which has none, a vendor's.
+func isSearch(dialect string) func(*tools.Tool) bool {
+	return func(t *tools.Tool) bool {
+		switch dialect {
+		case "responses":
+			return isResponsesSearch(t.Type)
+		case "anthropic":
+			return isAnthropicSearch(t.Type)
+		}
+		return strings.HasPrefix(t.Type, "web_search") || t.Function == kimiBuiltin
 	}
-	var t struct {
-		Type     jsontext.Value `json:"type"`
-		Function jsontext.Value `json:"function"`
-	}
-	var fn struct {
-		Name jsontext.Value `json:"name"`
-	}
-	_ = json.Unmarshal(tool, &t)
-	_ = json.Unmarshal(t.Function, &fn)
-	var typ, name string
-	_ = json.Unmarshal(t.Type, &typ)
-	_ = json.Unmarshal(fn.Name, &name)
-	switch dialect {
-	case "responses":
-		return isResponsesSearch(typ), false
-	case "anthropic":
-		return isAnthropicSearch(typ), false
-	}
-	return false, strings.HasPrefix(typ, "web_search") || name == kimiBuiltin
 }
 
 // geminiSearchTool reports a member of a Gemini tool that searches the web:
@@ -287,7 +280,8 @@ func isResponsesSearch(t string) bool {
 func isAnthropicSearch(t string) bool { return strings.HasPrefix(t, "web_search_") }
 
 // Strip removes a request's search from an upstream body of dialect
-// wire: the search tools, a tool choice that names one, Chat Completions'
+// wire: the search tools, wherever a request may bring them, a tool choice that
+// names one, Chat Completions'
 // web_search_options and the vendors' switches. It serves a provider whose
 // web search is off.
 func Strip(body []byte, wire string) ([]byte, error) {
@@ -301,35 +295,43 @@ func Strip(body []byte, wire string) ([]byte, error) {
 			delete(o, name)
 		}
 	}
-	var kept []jsontext.Value
 	names := map[string]bool{"web_search": true, kimiBuiltin: true} // what a tool choice may call the search
-	tools := array(o["tools"])
-	for _, t := range tools {
-		if s, v := searchToolOf(t, wire); !s && !v {
-			kept = append(kept, t)
-			continue
-		}
-		if wire == "gemini" {
+	had := list(o["tools"])
+	var kept []jsontext.Value
+	cut := wire == "gemini"
+	if wire == "gemini" {
+		for _, t := range had {
 			// The tool may hold others beside.
 			var m map[string]jsontext.Value
 			_ = json.Unmarshal(t, &m)
+			n := len(m)
 			for name := range m {
 				if s, v := geminiSearchTool(name); s || v {
 					delete(m, name)
 				}
 			}
-			if len(m) > 0 {
-				b, _ := json.Marshal(m, json.Deterministic(true))
-				kept = append(kept, b)
+			if len(m) < n {
+				if len(m) == 0 {
+					continue
+				}
+				t, _ = json.Marshal(m, json.Deterministic(true))
+			}
+			kept = append(kept, t)
+		}
+	} else {
+		for _, name := range []string{"tools", "input"} {
+			if v, ok := tools.Cut(wire, name, o[name], isSearch(wire)); ok {
+				o[name], cut = v, true
 			}
 		}
+		kept = list(o["tools"])
 	}
 	switch {
-	case len(tools) == 0 && wire != "responses":
+	case len(had) == 0 && wire != "responses":
 	case len(kept) == 0:
 		delete(o, "tools")
 		delete(o, "tool_choice")
-	case len(kept) < len(tools) || wire == "gemini":
+	case cut:
 		o.set("tools", kept)
 		var choice struct {
 			Type     string `json:"type"`

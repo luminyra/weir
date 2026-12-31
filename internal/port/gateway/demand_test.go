@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -96,6 +97,7 @@ func TestUnpricedFeaturesAreRefused(t *testing.T) {
 		{respPath, `"tools":[{"type":"namespace","name":"n","tools":[{"type":"image_generation"}]}]`, "image_generation"},
 		{respPath, `"input":[{"type":"additional_tools","role":"developer","tools":[{"type":"image_generation"}]}]`, "image_generation"},
 		{respPath, `"tools":[{"\u0074ype":"image\u005fgeneration"}]`, "image_generation"},
+		{respPath, `"input":[{"type":"mcp_list_tools","server_label":"s","tools":[{"name":"f"}]},{"type":"tool_search_output","tools":[{"type":"code_interpreter"}]}]`, "code_interpreter"},
 		{respPath, `"background":true`, "background"},
 		{chatPath, `"tools":[{"type":"code_interpreter"}]`, "code_interpreter"},
 		{chatPath, `"models":["other"]`, "other"},
@@ -150,8 +152,10 @@ func TestOrdinaryRequestsPass(t *testing.T) {
 		{chatPath, `"service_tier":"flex","models":null,"plugins":[],"background":false`},
 		{respPath, `"background":false,"tools":[{"type":"function","name":"f"},{"type":"custom","name":"apply"},{"type":"local_shell"},{"type":"shell","environment":{"type":"local"}},{"type":"mcp","server_label":"s","server_url":"https://example.com"},{"type":"namespace","name":"n","tools":[{"type":"function","name":"g"}]}]`},
 		{respPath, `"input":[{"role":"user","content":"hi"}]`},
+		// An earlier answer's list of an MCP server's tools, which have no type.
+		{respPath, `"tools":[{"type":"mcp","server_label":"s","server_url":"https://example.com"}],"input":[{"role":"user","content":"hi"},{"type":"mcp_list_tools","id":"mcpl_1","server_label":"s","tools":[{"name":"roll","description":"d","input_schema":{"type":"object"},"annotations":null}]},{"role":"user","content":"again"}]`},
 		{msgPath, `"service_tier":"auto","speed":"standard","tools":[{"name":"f","input_schema":{"type":"object"}},{"type":"bash_20250124","name":"bash"},{"type":"text_editor_20250728","name":"e"},{"type":"memory_20250818","name":"memory"},{"type":"web_fetch_20250910","name":"web_fetch"}]`},
-		{geminiPath, `"tools":[{"functionDeclarations":[{"name":"f"}]},{"codeExecution":{}},{"url_context":{}}]`},
+		{geminiPath, `"tools":[{"functionDeclarations":[{"name":"f"}]},{"codeExecution":{}},{"url_context":{}},{"mcpServers":[{"name":"s","streamableHttpTransport":{"url":"https://example.com"}}]}]`},
 	} {
 		n := up.calls.Load()
 		r := e.post(tc.path, with(tc.path, tc.members))
@@ -338,6 +342,32 @@ func TestBackgroundAnswerKeepsTheHold(t *testing.T) {
 	}
 }
 
+// What nests is read once, however deep: a level more costs no copy of what is
+// below it.
+func TestNestedValuesAreNotCopied(t *testing.T) {
+	const levels = 190
+	blob := strings.Repeat("Aa0b", 1<<20/4)
+	for name, body := range map[string]string{
+		"models":     `{"models":` + strings.Repeat("[", levels) + `"` + blob + `"` + strings.Repeat("]", levels) + `}`,
+		"model":      `{"models":` + strings.Repeat(`{"model":`, levels) + `"` + blob + `"` + strings.Repeat("}", levels) + `}`,
+		"namespaces": `{"tools":[` + strings.Repeat(`{"type":"namespace","tools":[`, levels/2) + `{"type":"function","name":"` + blob + `"}` + strings.Repeat("]}", levels/2) + `]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := []byte(body)
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			if _, err := readDemand(upstream.DialectResponses, data); err != nil {
+				t.Fatal(err)
+			}
+			runtime.ReadMemStats(&after)
+			// A name is copied once.
+			if got := after.TotalAlloc - before.TotalAlloc; got > uint64(4*len(data)) {
+				t.Errorf("%d bytes for a body of %d", got, len(data))
+			}
+		})
+	}
+}
+
 // Usage that no price covers marks the request unpriced.
 func TestOtherCallsAreUnpriced(t *testing.T) {
 	up := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
@@ -433,6 +463,8 @@ func TestVendorSearchFollowsTheMode(t *testing.T) {
 		{respPath, `"tools":[{"type":"web\u005fsearch"}]`, "tools"},
 		{geminiPath, `"tools":[{"google\u0053earch":{}}]`, "tools"},
 		{geminiPath, `"tools":[{"enterpriseWebSearch":{}}]`, "tools"},
+		{geminiPath, `"tools":{"googleSearch":{}}`, "tools"},
+		{respPath, `"tools":[{"type":"namespace","name":"n","tools":[{"type":"web_search"}]}]`, "tools"},
 	}
 	for _, mode := range []string{upstream.WebSearchReject, upstream.WebSearchOff} {
 		up := newFake(t, answering)
@@ -451,6 +483,16 @@ func TestVendorSearchFollowsTheMode(t *testing.T) {
 			if _, body := up.request(); r.status != 200 || body[a.sent] != nil {
 				t.Errorf("off %s: %d, sent %s", a.members, r.status, jsonText(body))
 			}
+		}
+		// So do the items of input that load tools.
+		n := up.calls.Load()
+		r := e.post(respPath, with(respPath, `"input":[{"type":"additional_tools","role":"developer","tools":[{"type":"web_search"}]},{"role":"user","content":"hi"}]`))
+		if mode == upstream.WebSearchReject {
+			if r.status != 400 || up.calls.Load() != n {
+				t.Errorf("reject an item: %d %s", r.status, r.body)
+			}
+		} else if _, body := up.request(); r.status != 200 || strings.Contains(jsonText(body), "web_search") {
+			t.Errorf("off, an item: %d, sent %s", r.status, jsonText(body))
 		}
 		// Neither a mention nor a switch that is off asks to search.
 		for _, members := range []string{`"enable_search":false`, `"user":"web_search google_search"`, `"search_parameters":{"mode":"off"}`} {
@@ -490,6 +532,35 @@ func TestSearchModelsCountTheirSearch(t *testing.T) {
 		}
 		if rec := e.rec.last(t); rec.WebSearchCalls != 1 || rec.Cost != 10_105_000 {
 			t.Errorf("stream %s: searches %d cost %v", stream, rec.WebSearchCalls, rec.Cost)
+		}
+	}
+}
+
+// Mistral's dearer search is one too, whether the client or the provider's
+// options choose it.
+func TestMistralPremiumSearch(t *testing.T) {
+	up := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		writeBody(w, 200, `{"object":"conversation.response","conversation_id":"c","outputs":[{"type":"tool.execution","name":"web_search_premium","arguments":"{}"},{"type":"message.output","content":[{"type":"text","text":"hi"}]}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`)
+	})
+	p := newProvider("p", "mistral", map[string]string{"openai": up.srv.URL + "/v1"})
+	for _, tc := range []struct {
+		options map[string]jsontext.Value
+		member  string
+	}{
+		{nil, `"weir_web_search":{"strategy":"premium"},"tools":[{"type":"function","function":{"name":"f"}}]`},
+		{map[string]jsontext.Value{"tool": jsontext.Value(`"web_search_premium"`)}, `"weir_web_search":{}`},
+	} {
+		p.WebSearch = &upstream.WebSearch{Mode: upstream.WebSearchNative, Adapter: upstream.SearchMistral, Options: tc.options}
+		e := newEnv(t, []upstream.Provider{p}, []routing.Route{newRoute("m", routing.StrategyPriority, target("p", "up-model", 0, 0))})
+		if r := e.post(chatPath, with(chatPath, tc.member)); r.status != 200 {
+			t.Errorf("%s: %d %s", tc.member, r.status, r.body)
+			continue
+		}
+		if _, body := up.request(); jsonText(body["tools"]) != `[{"type":"web_search_premium"}]` {
+			t.Errorf("sent %s", jsonText(body))
+		}
+		if rec := e.rec.last(t); rec.WebSearchCalls != 1 {
+			t.Errorf("searches %d", rec.WebSearchCalls)
 		}
 	}
 }
