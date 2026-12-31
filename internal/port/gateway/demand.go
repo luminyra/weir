@@ -18,6 +18,7 @@ import (
 	"github.com/luminyra/weir/internal/domain/rewrite"
 	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/port/gateway/translate/tools"
+	"github.com/luminyra/weir/internal/port/gateway/translate/websearch"
 )
 
 // unpricedFeature is the error kind of a request refused for a feature that
@@ -32,6 +33,10 @@ type demand struct {
 	// answers is how many answers it asks for, at least one, and limit the
 	// most tokens of each, zero when it does not say.
 	answers, limit int64
+	// total is the max_completion_tokens among them, and apart says that limit
+	// leaves out reasoning, which the model may write beside it.
+	total int64
+	apart bool
 	// oddLimit says that it sets a limit weir does not read as one, such as -1.
 	oddLimit bool
 	// background asks for an answer that is written after the response.
@@ -122,6 +127,9 @@ func (d *demand) member(dialect, name string, v jsontext.Value) {
 	case "max_tokens", "max_completion_tokens":
 		if dialect == upstream.DialectOpenAI || name == "max_tokens" && dialect == upstream.DialectAnthropic {
 			d.limited(v)
+			if name == "max_completion_tokens" {
+				d.total = max(d.total, count(v))
+			}
 		}
 	case "max_output_tokens":
 		if dialect == upstream.DialectResponses {
@@ -286,6 +294,9 @@ func (x *exchange) demand(c inference.Candidate, plan rewrite.Plan, sent, body [
 	if err != nil {
 		return d, err
 	}
+	if x.limits != nil {
+		x.limits(c).read(&d, c, func() bool { return x.reasoning == reasoningOn || asksToReason(body) == reasoningOn })
+	}
 	unlisted := found && !inference.TierPriced(price, d.tier)
 	if len(d.extras) == 0 && !unlisted {
 		return d, nil
@@ -351,17 +362,27 @@ func (x *exchange) budgeted() bool {
 // that weir asks for where the upstream needs one, when the model can write
 // more: the budgets would otherwise hold a price that few answers come near, and
 // refuse the request for it. The limit goes upstream, so that the answer costs no
-// more than they hold. A caller's own account takes none, a rewrite rule that sets
-// or removes the member decides, and one that caps it caps this limit too.
+// more than they hold: it covers the reasoning, and without a member that does
+// there is none. A caller's own account takes none, a rewrite rule that sets or
+// removes the member decides, and one that caps it caps this limit too.
 func (x *exchange) limitOutput(c inference.Candidate, plan rewrite.Plan, d *demand, body []byte) []byte {
-	if x.limitAt == nil || x.ownAccount || !x.budgeted() || d.limit > 0 || d.oddLimit {
+	if x.limits == nil || x.ownAccount || !x.budgeted() || d.limit > 0 || d.oddLimit {
 		return body
 	}
 	limit := int64(x.g.maxTokens(c, 0, x.input))
 	if limit >= x.g.outputLimit(c, demand{}, x.input) {
 		return body
 	}
-	at := x.limitAt(c)
+	limits := x.limits(c)
+	at := limits.at
+	if d.apart {
+		if at = limits.whole; at == "" {
+			return body
+		}
+		if limits.most > 0 {
+			limit = min(limit, limits.most)
+		}
+	}
 	top, rest, _ := strings.Cut(at, ".")
 	if top == "generationConfig" && slices.Contains(d.members, "generation_config") {
 		top = "generation_config" // the API takes either name, not both
@@ -384,7 +405,7 @@ func (x *exchange) limitOutput(c inference.Candidate, plan rewrite.Plan, d *dema
 	if err != nil || !set {
 		return body
 	}
-	d.limit = limit
+	d.limit, d.apart = limit, false
 	return out
 }
 
@@ -393,6 +414,52 @@ func (x *exchange) limitOutput(c inference.Candidate, plan rewrite.Plan, d *dema
 func sameLimit(a, b string) bool {
 	name := func(path string) string { return strings.Replace(fold(path), "maxcompletiontokens", "maxtokens", 1) }
 	return name(a) == name(b)
+}
+
+// outputLimits is how a target's request limits its output.
+type outputLimits struct {
+	// at is the path of the member that does.
+	at string
+	// apart says that max_tokens leaves out the reasoning of a model there. The
+	// path of a member that covers it is whole, empty when there is none, and
+	// most the largest value that one takes, zero when only the model limits it.
+	apart bool
+	whole string
+	most  int64
+}
+
+// limitsOf returns how requests to c, through a search adapter if there is one,
+// limit their output.
+func limitsOf(c inference.Candidate, ad *websearch.Adapter) outputLimits {
+	dialect, preset, l := c.Endpoint.Dialect, c.Up.Preset, outputLimits{}
+	if ad != nil {
+		dialect, l.at = ad.Wire, ad.LimitAt(c.Target.Model)
+		if ad.Name == upstream.SearchDashScope {
+			preset = upstream.PresetBailian // whose native API it is
+		}
+	}
+	if l.at == "" {
+		l.at = limitMember(dialect, c.Endpoint.Compat)
+	}
+	l.apart = upstream.LimitsAnswer(preset, dialect, c.Target.Model)
+	if l.apart && dialect == upstream.DialectOpenAI {
+		if most, ok := upstream.TotalLimit(preset, c.Target.Model); ok {
+			l.whole, l.most = strings.Replace(l.at, "max_tokens", "max_completion_tokens", 1), int64(most)
+		}
+	}
+	return l
+}
+
+// read settles what the limits of a request to c cover; asks reports one that
+// asks the model to reason. The catalog tells the models that do not, but is not
+// relied on for those new enough to take a limit of the whole output.
+func (l outputLimits) read(d *demand, c inference.Candidate, asks func() bool) {
+	if d.apart = l.apart && (l.whole != "" || !c.Plain || asks()); !d.apart {
+		return
+	}
+	if l.whole != "" && d.total > 0 {
+		d.limit, d.apart = d.total, false
+	}
 }
 
 // limitMember is where a request in a dialect takes its output limit.
@@ -409,11 +476,12 @@ func limitMember(dialect string, compat bool) string {
 }
 
 // outputLimit is the most tokens the answers to a request may have together:
-// its limit for each or, when it sets none, all that the model can write.
+// its limit for each or, when it sets none that covers the reasoning, all that the
+// model can write.
 func (g *Gateway) outputLimit(c inference.Candidate, d demand, input int) int64 {
 	limit := d.limit
-	if limit == 0 {
-		limit = int64(inference.MaxTokens(c, 0, input, g.o.DefaultMaxTokens, math.MaxInt32))
+	if limit == 0 || d.apart {
+		limit = max(limit, int64(inference.MaxTokens(c, 0, input, g.o.DefaultMaxTokens, math.MaxInt32)))
 	}
 	return max(d.answers, 1) * limit
 }

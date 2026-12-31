@@ -23,6 +23,8 @@ type Candidate struct {
 	Window, Output int
 	// Reasons says that the model is known to reason.
 	Reasons bool
+	// Plain says that the model is known not to reason.
+	Plain bool
 	// path holds, from the route the client asked for down, the member
 	// of each route that leads to the target: a nested route, then
 	// perhaps another, and last the target itself.

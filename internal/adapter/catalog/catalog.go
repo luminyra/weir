@@ -36,7 +36,8 @@ type Info = routes.ModelInfo
 
 // ParseModelsDev reads models.dev's api.json: providers by ID, each with
 // its models by ID. A model several providers list under one ID takes the
-// first provider's metadata, in ID order, and lists them all.
+// first provider's metadata, in ID order, and lists them all. It reasons when
+// any of them says so.
 func ParseModelsDev(data []byte) (map[string]Info, error) {
 	var doc map[string]struct {
 		Models map[string]struct {
@@ -67,8 +68,9 @@ func ParseModelsDev(data []byte) (map[string]Info, error) {
 			if info, ok := out[key]; ok {
 				if info.Providers[len(info.Providers)-1] != pid {
 					info.Providers = append(info.Providers, pid)
-					out[key] = info
 				}
+				info.Reasoning = info.Reasoning || m.Reasoning
+				out[key] = info
 				continue
 			}
 			out[key] = Info{

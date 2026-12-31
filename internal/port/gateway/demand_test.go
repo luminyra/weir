@@ -16,11 +16,13 @@ import (
 	"github.com/luminyra/toll/budget"
 
 	"github.com/luminyra/weir/internal/application/inference"
+	"github.com/luminyra/weir/internal/application/routes"
 	"github.com/luminyra/weir/internal/domain/rewrite"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/spend"
 	"github.com/luminyra/weir/internal/domain/upstream"
 	"github.com/luminyra/weir/internal/domain/usage"
+	"github.com/luminyra/weir/internal/port/gateway/translate/websearch"
 )
 
 // answering answers in the dialect of the request's path.
@@ -423,6 +425,100 @@ func TestBudgetsLimitTheOutput(t *testing.T) {
 	e.apply()
 	if body := send(chatPath, ``, 200); body["max_tokens"] != 40_000.0 || held < 40_000*out {
 		t.Errorf("a rule's default: sent %s, held %v", jsonText(body), held)
+	}
+}
+
+// plainModels is a catalog whose models do not reason.
+type plainModels struct{}
+
+func (plainModels) Lookup(string) (routes.ModelInfo, bool) { return routes.ModelInfo{}, true }
+
+// Some vendors' max_tokens leaves out the reasoning. Under a budget weir limits
+// the whole output with max_completion_tokens where the model takes that, and
+// otherwise holds all that it can write, also for a client's max_tokens.
+func TestBudgetsHoldTheReasoning(t *testing.T) {
+	const most, out = 262_144, 15_000 // the model's output limit, and the price of a token
+	unknown := func(*inference.RouterOptions) {}
+	plain := func(o *inference.RouterOptions) { o.Catalog = plainModels{} }
+	const ark, qwen, old, sf = "doubao-seed-2-1-pro-260915", "qwen3.7-plus", "qwen-plus", "deepseek-ai/DeepSeek-V4"
+	for _, tc := range []struct {
+		preset, model string
+		catalog       func(*inference.RouterOptions)
+		path, members string
+		sent          string // the limits that go upstream
+		held          int
+	}{
+		{"volcengine", ark, unknown, chatPath, ``, `{"max_completion_tokens":32768}`, 32_768},
+		{"volcengine", ark, plain, chatPath, `"n":2`, `{"max_completion_tokens":32768}`, 2 * 32_768},
+		{"volcengine", ark, plain, chatPath, `"max_tokens":1000`, `{"max_tokens":1000}`, most},
+		{"volcengine", ark, unknown, chatPath, `"max_completion_tokens":1000`, `{"max_completion_tokens":1000}`, 1000},
+		{"volcengine", ark, unknown, chatPath, `"max_tokens":300000`, `{"max_tokens":300000}`, 300_000},
+		{"volcengine", "doubao-seed-2-2-turbo-261215", unknown, chatPath, `"max_tokens":1000`, `{"max_tokens":1000}`, 1000},
+		{"volcengine", "ep-20260101-abcde", unknown, chatPath, ``, `{}`, most},
+		{"bailian", qwen, unknown, chatPath, ``, `{"max_completion_tokens":32768}`, 32_768},
+		{"bailian", qwen, unknown, chatPath, `"max_tokens":1000,"max_completion_tokens":500`, `{"max_completion_tokens":500,"max_tokens":1000}`, 500},
+		{"bailian", qwen, unknown, msgPath, ``, `{"max_tokens":10}`, most},
+		{"bailian", old, unknown, chatPath, ``, `{}`, most},
+		{"bailian", old, plain, chatPath, ``, `{"max_tokens":32768}`, 32_768},
+		{"siliconflow", sf, unknown, chatPath, ``, `{}`, most},
+		{"siliconflow", sf, unknown, chatPath, `"max_completion_tokens":1000`, `{"max_completion_tokens":1000}`, most},
+		{"siliconflow", sf, plain, chatPath, `"max_tokens":1000`, `{"max_tokens":1000}`, 1000},
+		{"siliconflow", sf, plain, chatPath, `"max_tokens":1000,"enable_thinking":true`, `{"max_tokens":1000}`, most},
+		{"deepseek", "deepseek-v4-pro", unknown, chatPath, ``, `{"max_tokens":32768}`, 32_768},
+	} {
+		up := newFake(t, nil)
+		var tracker *budget.Tracker
+		p := newProvider("p", tc.preset, map[string]string{"openai": up.srv.URL + "/v1"})
+		if tc.path == msgPath {
+			p.Endpoints["anthropic"] = up.srv.URL
+		}
+		e := newRoutedEnv(t, []upstream.Provider{p}, []routing.Route{newRoute("m", routing.StrategyPriority, target("p", tc.model, 0, 0))}, tc.catalog, withBudget(t, &tracker))
+		model := routing.Model{Name: tc.model, ContextWindow: 1 << 20, MaxOutputTokens: most, Price: &toll.Price{Rates: map[toll.Meter]toll.Rate{
+			toll.InputTokens: 3 * toll.DollarPerMillion, toll.OutputTokens: 15 * toll.DollarPerMillion}}}
+		e.prices.SetModels([]routing.Model{model})
+		e.data.Models = []routing.Model{model}
+		e.apply()
+		sub := e.dailyBudget(10 * toll.Dollar)
+		var held toll.Amount
+		up.handle = func(w http.ResponseWriter, r *http.Request, body []byte) {
+			s, _ := tracker.Spent(r.Context(), sub, budget.Day)
+			held = s.Reserved
+			answering(w, r, body)
+		}
+		name := tc.preset + " " + tc.model + " " + tc.members
+		if r := e.post(tc.path, with(tc.path, tc.members)); r.status != 200 {
+			t.Errorf("%s: %d %s", name, r.status, r.body)
+			continue
+		}
+		_, body := up.request()
+		limits := map[string]any{}
+		for _, m := range []string{"max_tokens", "max_completion_tokens"} {
+			if v, ok := body[m]; ok {
+				limits[m] = v
+			}
+		}
+		if want := toll.Amount(tc.held) * out; jsonText(limits) != tc.sent || held < want || held > want+300_000 {
+			t.Errorf("%s: sent %s, held %v, want %s, %v", name, jsonText(limits), held, tc.sent, want)
+		}
+	}
+}
+
+// The search API of DashScope takes the limit among its parameters.
+func TestLimitsOfASearch(t *testing.T) {
+	c := inference.Candidate{Up: &inference.Upstream{}, Target: routing.Target{Model: "qwen3.7-plus"}, Endpoint: upstream.Endpoint{Dialect: upstream.DialectOpenAI, Compat: true}}
+	for _, tc := range []struct {
+		adapter, model string
+		want           outputLimits
+	}{
+		{upstream.SearchDashScope, "qwen3.7-plus", outputLimits{at: "parameters.max_tokens", apart: true, whole: "parameters.max_completion_tokens"}},
+		{upstream.SearchDashScope, "qwen-plus", outputLimits{at: "parameters.max_tokens", apart: true}},
+		{upstream.SearchArk, "doubao-seed-2-1-pro-260915", outputLimits{at: "max_output_tokens"}},
+	} {
+		ad, _ := websearch.Lookup(tc.adapter)
+		c.Target.Model = tc.model
+		if got := limitsOf(c, ad); got != tc.want {
+			t.Errorf("%s %s: %+v", tc.adapter, tc.model, got)
+		}
 	}
 }
 

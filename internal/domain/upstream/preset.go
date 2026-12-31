@@ -6,7 +6,11 @@ const (
 	// PresetCompatible is any OpenAI-compatible server, whose endpoint
 	// the provider names.
 	PresetCompatible = "openai-compatible"
-	CodexBase        = "https://chatgpt.com/backend-api/codex"
+	// The vendors whose max_tokens may leave out reasoning, see [LimitsAnswer].
+	PresetVolcengine  = "volcengine"
+	PresetBailian     = "bailian"
+	PresetSiliconFlow = "siliconflow"
+	CodexBase         = "https://chatgpt.com/backend-api/codex"
 )
 
 // Auth is how a credential is sent to an anthropic endpoint.

@@ -36,8 +36,9 @@ func TestParseModelsDev(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := info["claude-x"]
-	// amazon-bedrock sorts first, so its metadata wins.
-	if c.Name != "Claude X on Bedrock" || c.Context != 100000 || strings.Join(c.Providers, ",") != "amazon-bedrock,anthropic" {
+	// amazon-bedrock sorts first, so its metadata wins, but the model reasons
+	// when any provider says so.
+	if c.Name != "Claude X on Bedrock" || c.Context != 100000 || strings.Join(c.Providers, ",") != "amazon-bedrock,anthropic" || !c.Reasoning {
 		t.Errorf("claude-x %+v", c)
 	}
 	if g := info["gpt-y"]; g.Context != 400000 || g.Output != 128000 || g.Providers[0] != "openai" {

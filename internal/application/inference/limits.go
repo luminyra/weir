@@ -6,7 +6,7 @@ import (
 
 // Limits sets each candidate's context window and output limit, the
 // admin's model settings, then the synced catalog, zero when unknown, and
-// whether the catalog knows its model to reason.
+// whether the catalog knows its model to reason or not to.
 func (r *Router) Limits(st *State, cands []Candidate) {
 	for i := range cands {
 		c := &cands[i]
@@ -16,7 +16,7 @@ func (r *Router) Limits(st *State, cands []Candidate) {
 			if info, ok := r.o.Catalog.Lookup(c.Target.Model); ok {
 				c.Window = cmp.Or(c.Window, info.Context)
 				c.Output = cmp.Or(c.Output, info.Output)
-				c.Reasons = info.Reasoning
+				c.Reasons, c.Plain = info.Reasoning, !info.Reasoning
 			}
 		}
 	}
