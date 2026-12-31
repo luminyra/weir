@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.42.0, sdk/go/meter 0.1.0] - 2026-12-31
+
+Released as `v0.42.0` and `sdk/go/meter/v0.1.0`.
+
 ### Added
 
 - `gateway.hosted_tools` lists hosted tools that clients may use though weir has no price for them. Their requests are logged `unpriced`; keys under a budget limit and charging applications may not use them.
@@ -34,6 +38,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The CLI's tables and messages show control characters escaped, as `\x1b`, and never send them to the terminal. `-o json` is as before.
 - An admin whom ward no longer lets in, or only to read usage, loses the admin right for their admin keys as well, whichever of `ward.apps` they sign in from. Before, only an app of `ward.admin_only_apps` did this.
 - When ward disables or deletes a user, the machines they own that are members of weir are turned off too, with their keys. Migration `0009_ward_owners.sql` keeps the owner. That of a machine that is a member already comes with its next call or the next check.
+
+### Dependencies
+
+- Requires `loom v0.8.0`, `lane v0.8.0` and `tick v0.4.2`. The module `sdk/go/meter` replaces `sdk/meter`.
 
 ## [sdk/kotlin 0.2.0] - 2026-12-31
 
