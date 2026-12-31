@@ -421,7 +421,7 @@ type Gateway struct {
 	MaxBodyBytes       int64         `toml:"max_body_bytes" env:"MAX_BODY_BYTES" default:"33554432" usage:"largest request body"`
 	MaxAttempts        int           `toml:"max_attempts" env:"MAX_ATTEMPTS" default:"3" usage:"most targets one request tries"`
 	DefaultMaxTokens   int           `toml:"default_max_tokens" env:"DEFAULT_MAX_TOKENS" default:"8192" usage:"output limit when a request sets none and the model's is unknown, which budgets then reserve"`
-	MaxOutputTokens    int           `toml:"max_output_tokens" env:"MAX_OUTPUT_TOKENS" default:"32768" usage:"most output tokens weir asks for when a request sets none and the upstream needs a limit"`
+	MaxOutputTokens    int           `toml:"max_output_tokens" env:"MAX_OUTPUT_TOKENS" default:"32768" usage:"most output tokens weir asks for when a request sets none and the upstream needs a limit or a budget applies"`
 	DefaultRPM         int           `toml:"default_rpm" env:"DEFAULT_RPM" usage:"requests per minute per key when the key sets none; zero for no limit"`
 	DefaultTPM         int           `toml:"default_tpm" env:"DEFAULT_TPM" usage:"tokens per minute per key (uncached input, cache writes and output) when the key sets none; zero for no limit"`
 	AutoCache          bool          `toml:"auto_cache" env:"AUTO_CACHE" default:"true" usage:"mark prompt cache breakpoints on Anthropic requests that have none; rewrite rules can turn it off per route, provider or model"`

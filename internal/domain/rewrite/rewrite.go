@@ -220,6 +220,14 @@ func (p Plan) Sets(member string) bool {
 	return slices.ContainsFunc(p.rules, func(r *Rule) bool { _, ok := r.Set[member]; return ok })
 }
 
+// Removes reports whether a rule takes out the member at a path, or one that
+// holds it.
+func (p Plan) Removes(path string) bool {
+	return slices.ContainsFunc(p.rules, func(r *Rule) bool {
+		return slices.ContainsFunc(r.Remove, func(m string) bool { return m == path || strings.HasPrefix(path, m+".") })
+	})
+}
+
 // Header is a header to set, or with an empty value to remove.
 type Header struct{ Name, Value string }
 

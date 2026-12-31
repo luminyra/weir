@@ -300,6 +300,16 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, c clientAPI, m *
 			}
 			return inference.Estimate(price, found, usage.Tokens{Input: int64(input), Output: g.outputLimit(c, d, input), WebSearches: int64(searches)}, d.tier)
 		},
+		limitAt: func(cand inference.Candidate) string {
+			dialect := cand.Endpoint.Dialect
+			if pl := plans.of(cand); pl != nil && pl.ad != nil {
+				if at := pl.ad.LimitAt(cand.Target.Model); at != "" {
+					return at
+				}
+				dialect = pl.ad.Wire
+			}
+			return limitMember(dialect, cand.Endpoint.Compat)
+		},
 		errorDialect: func(cand inference.Candidate) translate.Dialect {
 			if pl := plans.of(cand); pl != nil && pl.ad != nil {
 				return translate.For(pl.ad.Wire, cand.Endpoint.Compat)

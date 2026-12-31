@@ -46,7 +46,7 @@ func Fitting(cands []Candidate, input, output int) ([]Candidate, int) {
 // MaxTokens is the output limit to ask a candidate for: the request's own,
 // or else the model's known output limit, capped at maxOutput and at the
 // room the input leaves in the context window, or else fallback. Only
-// upstreams that require a limit use it.
+// upstreams that require a limit, and requests under a budget, use it.
 func MaxTokens(c Candidate, requested, input, fallback, maxOutput int) int {
 	if requested > 0 {
 		return requested

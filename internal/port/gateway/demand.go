@@ -32,6 +32,8 @@ type demand struct {
 	// answers is how many answers it asks for, at least one, and limit the
 	// most tokens of each, zero when it does not say.
 	answers, limit int64
+	// oddLimit says that it sets a limit weir does not read as one, such as -1.
+	oddLimit bool
 	// background asks for an answer that is written after the response.
 	background bool
 
@@ -119,11 +121,11 @@ func (d *demand) member(dialect, name string, v jsontext.Value) {
 		}
 	case "max_tokens", "max_completion_tokens":
 		if dialect == upstream.DialectOpenAI || name == "max_tokens" && dialect == upstream.DialectAnthropic {
-			d.limit = max(d.limit, count(v))
+			d.limited(v)
 		}
 	case "max_output_tokens":
 		if dialect == upstream.DialectResponses {
-			d.limit = max(d.limit, count(v))
+			d.limited(v)
 		}
 	case "service_tier":
 		// Anthropic's only chooses whether to use capacity paid for in
@@ -167,6 +169,12 @@ func (d *demand) at(name, tier string, add func(extra)) {
 	}
 }
 
+// limited reads an output limit.
+func (d *demand) limited(v jsontext.Value) {
+	n := count(v)
+	d.limit, d.oddLimit = max(d.limit, n), d.oddLimit || n == 0
+}
+
 // freeTool reports a tool that costs no more than its tokens, or whose calls
 // weir counts and prices.
 func freeTool(dialect string, t *tools.Tool) bool {
@@ -199,7 +207,9 @@ func (d *demand) gemini(name string, v jsontext.Value) {
 			case "candidatecount":
 				d.answers = max(d.answers, count(v))
 			case "maxoutputtokens":
-				d.limit = max(d.limit, count(v))
+				if !unset(v) {
+					d.limited(v)
+				}
 			}
 		})
 	case "tools":
@@ -335,6 +345,54 @@ func (x *exchange) toolAllowed(tool string) bool {
 // budgeted reports a request that a budget may refuse.
 func (x *exchange) budgeted() bool {
 	return x.g.o.Budget != nil && slices.ContainsFunc(x.call.Budgets, func(b budget.Budget) bool { return len(b.Limits) > 0 })
+}
+
+// limitOutput gives a request under a budget that sets no output limit the one
+// that weir asks for where the upstream needs one, when the model can write
+// more: the budgets would otherwise hold a price that few answers come near, and
+// refuse the request for it. The limit goes upstream, so that the answer costs no
+// more than they hold. A caller's own account takes none, and a rewrite rule that
+// sets or removes the member decides.
+func (x *exchange) limitOutput(c inference.Candidate, plan rewrite.Plan, d *demand, body []byte) []byte {
+	if x.limitAt == nil || x.ownAccount || !x.budgeted() || d.limit > 0 || d.oddLimit {
+		return body
+	}
+	limit := int64(x.g.maxTokens(c, 0, x.input))
+	if limit >= x.g.outputLimit(c, demand{}, x.input) {
+		return body
+	}
+	at := x.limitAt(c)
+	top, rest, _ := strings.Cut(at, ".")
+	if top == "generationConfig" && slices.Contains(d.members, "generation_config") {
+		top = "generation_config" // the API takes either name, not both
+		at = top + "." + rest
+	}
+	if plan.Sets(top) || plan.Removes(at) {
+		return body
+	}
+	set := false
+	out, err := rewrite.Edit(body, at, true, func(jsontext.Value, bool) (jsontext.Value, rewrite.Op) {
+		set = true
+		return jsontext.Value(strconv.FormatInt(limit, 10)), rewrite.Write
+	})
+	if err != nil || !set {
+		return body
+	}
+	d.limit = limit
+	return out
+}
+
+// limitMember is where a request in a dialect takes its output limit.
+func limitMember(dialect string, compat bool) string {
+	switch {
+	case dialect == upstream.DialectResponses:
+		return "max_output_tokens"
+	case dialect == upstream.DialectGemini:
+		return "generationConfig.maxOutputTokens"
+	case dialect == upstream.DialectOpenAI && !compat:
+		return "max_completion_tokens"
+	}
+	return "max_tokens"
 }
 
 // outputLimit is the most tokens the answers to a request may have together:

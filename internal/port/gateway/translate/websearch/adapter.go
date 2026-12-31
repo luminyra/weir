@@ -100,6 +100,20 @@ func (ad *Adapter) Streams(opts map[string]jsontext.Value) bool {
 // Header returns the request headers the vendor needs.
 func (ad *Adapter) Header() map[string]string { return ad.header }
 
+// LimitAt is the path of the member that limits the output in a prepared body,
+// or "" where Wire's dialect has it.
+func (ad *Adapter) LimitAt(model string) string {
+	switch {
+	case ad.Name == upstream.SearchDashScope:
+		return "parameters.max_tokens"
+	case ad.Name == upstream.SearchMistral:
+		return "completion_args.max_tokens"
+	case ad.Name == upstream.SearchQianfan, ad.Name == upstream.SearchSpark && sparkMaaS(model):
+		return "max_completion_tokens"
+	}
+	return ""
+}
+
 // Prepare edits an upstream body of dialect Wire so that it searches as
 // the vendor does: it adds or completes the search tool or parameters
 // with the request's options, then opts, the provider's own. A buffered

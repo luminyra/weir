@@ -73,6 +73,9 @@ type exchange struct {
 	body func(c inference.Candidate) ([]byte, error)
 	// errorDialect is the dialect of a target's errors.
 	errorDialect func(c inference.Candidate) translate.Dialect
+	// limitAt, when set, is the path of the member that limits the output in
+	// a target's request.
+	limitAt func(c inference.Candidate) string
 	// send, when set, builds the upstream request of a target from its
 	// rewritten body, instead of sending the body as JSON.
 	send func(ctx context.Context, c inference.Candidate, rw rewritten) (*http.Request, error)
@@ -397,6 +400,7 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 			skipped(x.span, cand, unpricedFeature)
 			continue
 		}
+		rw.body = x.limitOutput(cand, plan, &want, rw.body)
 		if g.o.Budget != nil && x.call.Reserved() {
 			// A failover to a dearer target must fit the budgets as well.
 			estimate := inference.Rated(x.estimate(cand, price, found, want), cand.Cred)

@@ -110,3 +110,12 @@ func TestRuleJSON(t *testing.T) {
 		t.Fatalf("%s, %v", out, err)
 	}
 }
+
+func TestPlanNamesMembers(t *testing.T) {
+	p := For(false, "openai", "m", []Rule{{Set: map[string]jsontext.Value{"a": jsontext.Value(`1`)}}, {Remove: []string{"b", "c.d"}}})
+	for path, want := range map[string]bool{"a": false, "b": true, "b.x": true, "bx": false, "c": false, "c.d": true} {
+		if p.Removes(path) != want || p.Sets(path) != (path == "a") {
+			t.Errorf("%s: removes %t, sets %t", path, p.Removes(path), p.Sets(path))
+		}
+	}
+}

@@ -129,7 +129,7 @@ type Options struct {
 	DefaultMaxTokens int
 	// MaxOutputTokens caps the output limit weir asks for on a request's
 	// behalf: a model's known output limit, when the request sets none
-	// and the upstream requires one. Zero means 32768.
+	// and the upstream requires one or a budget applies. Zero means 32768.
 	MaxOutputTokens int
 	// HostedTools are the types of hosted tools that clients may use though
 	// weir cannot price them, such as image_generation. A key under a

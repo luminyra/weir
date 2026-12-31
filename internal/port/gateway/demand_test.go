@@ -363,6 +363,84 @@ func TestDeferredAnswerKeepsTheHold(t *testing.T) {
 	}
 }
 
+// A request that sets no output limit gets one under a budget when the model
+// can write more than weir asks for, and the hold is of that one.
+func TestBudgetsLimitTheOutput(t *testing.T) {
+	up := newFake(t, nil)
+	var tracker *budget.Tracker
+	e := demandEnv(t, up, withBudget(t, &tracker), func(o *Options) { o.MaxOutputTokens = 30_000 })
+	e.data.Models = []routing.Model{{Name: "up-model", ContextWindow: 1 << 20, MaxOutputTokens: 1 << 20}}
+	e.apply()
+	var sub string
+	var held toll.Amount
+	up.handle = func(w http.ResponseWriter, r *http.Request, body []byte) {
+		s, _ := tracker.Spent(r.Context(), sub, budget.Day)
+		held = s.Reserved
+		answering(w, r, body)
+	}
+	send := func(path, members string, status int) map[string]any {
+		t.Helper()
+		held = 0
+		if r := e.post(path, with(path, members)); r.status != status {
+			t.Fatalf("%s %s: %d %s", path, members, r.status, r.body)
+		}
+		_, body := up.request()
+		return body
+	}
+	if body := send(chatPath, ``, 200); body["max_tokens"] != nil {
+		t.Errorf("without a budget: sent %s", jsonText(body))
+	}
+	const out = 15_000 // of an output token; the model could write for 15.7 dollars
+	sub = e.dailyBudget(10 * toll.Dollar)
+	for _, tc := range []struct {
+		path, members string
+		at            []any
+		answers       toll.Amount
+	}{
+		{chatPath, ``, []any{"max_tokens"}, 1},
+		{chatPath, `"max_tokens":null,"n":2`, []any{"max_tokens"}, 2},
+		{respPath, ``, []any{"max_output_tokens"}, 1},
+		{geminiPath, ``, []any{"generationConfig", "maxOutputTokens"}, 1},
+		{geminiPath, `"generation_config":{"candidate_count":2}`, []any{"generation_config", "maxOutputTokens"}, 2},
+	} {
+		body := send(tc.path, tc.members, 200)
+		want := tc.answers * 30_000 * out
+		if got := dig(body, tc.at...); got != 30_000.0 || held < want || held > want+300_000 {
+			t.Errorf("%s %s: sent %s, held %v, want %v", tc.path, tc.members, jsonText(body), held, want)
+		}
+	}
+	// The client's own stands, and what weir cannot read as a limit is not
+	// taken for one: the hold is of all that the model can write.
+	if body := send(chatPath, `"max_tokens":50000`, 200); body["max_tokens"] != 50_000.0 || held < 50_000*out {
+		t.Errorf("the client's: sent %s, held %v", jsonText(body), held)
+	}
+	send(chatPath, `"max_completion_tokens":-1`, 429)
+	// So does what a rewrite rule says of the member.
+	e.data.Routes[0].Rewrite = []rewrite.Rule{{Remove: []string{"max_tokens"}}}
+	e.apply()
+	send(chatPath, ``, 429)
+	e.data.Routes[0].Rewrite = []rewrite.Rule{{Default: map[string]jsontext.Value{"max_tokens": jsontext.Value(`40000`)}}}
+	e.apply()
+	if body := send(chatPath, ``, 200); body["max_tokens"] != 40_000.0 || held < 40_000*out {
+		t.Errorf("a rule's default: sent %s, held %v", jsonText(body), held)
+	}
+}
+
+func TestLimitMember(t *testing.T) {
+	for _, tc := range []struct {
+		dialect string
+		compat  bool
+		want    string
+	}{
+		{upstream.DialectOpenAI, false, "max_completion_tokens"}, {upstream.DialectOpenAI, true, "max_tokens"},
+		{upstream.DialectAnthropic, false, "max_tokens"}, {upstream.DialectResponses, true, "max_output_tokens"},
+	} {
+		if got := limitMember(tc.dialect, tc.compat); got != tc.want {
+			t.Errorf("%s %t: %s", tc.dialect, tc.compat, got)
+		}
+	}
+}
+
 // What nests is read once, however deep: a level more costs no copy of what is
 // below it.
 func TestNestedValuesAreNotCopied(t *testing.T) {
@@ -594,7 +672,8 @@ func TestSearchModelsSearchUnasked(t *testing.T) {
 }
 
 // Mistral's dearer search is one too, whether the client or the provider's
-// options choose it.
+// options choose it. The limit of a request that sets none goes where the
+// Conversations API takes it.
 func TestMistralPremiumSearch(t *testing.T) {
 	up := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 		writeBody(w, 200, `{"object":"conversation.response","conversation_id":"c","outputs":[{"type":"tool.execution","name":"web_search_premium","arguments":"{}"},{"type":"message.output","content":[{"type":"text","text":"hi"}]}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`)
@@ -608,12 +687,16 @@ func TestMistralPremiumSearch(t *testing.T) {
 		{map[string]jsontext.Value{"tool": jsontext.Value(`"web_search_premium"`)}, `"weir_web_search":{}`},
 	} {
 		p.WebSearch = &upstream.WebSearch{Mode: upstream.WebSearchNative, Adapter: upstream.SearchMistral, Options: tc.options}
-		e := newEnv(t, []upstream.Provider{p}, []routing.Route{newRoute("m", routing.StrategyPriority, target("p", "up-model", 0, 0))})
+		var tracker *budget.Tracker
+		e := newEnv(t, []upstream.Provider{p}, []routing.Route{newRoute("m", routing.StrategyPriority, target("p", "up-model", 0, 0))}, withBudget(t, &tracker))
+		searchPrice(e)
+		e.data.Models = []routing.Model{{Name: "up-model", ContextWindow: 1 << 20, MaxOutputTokens: 1 << 20}}
+		e.dailyBudget(10 * toll.Dollar)
 		if r := e.post(chatPath, with(chatPath, tc.member)); r.status != 200 {
 			t.Errorf("%s: %d %s", tc.member, r.status, r.body)
 			continue
 		}
-		if _, body := up.request(); jsonText(body["tools"]) != `[{"type":"web_search_premium"}]` {
+		if _, body := up.request(); jsonText(body["tools"]) != `[{"type":"web_search_premium"}]` || dig(body, "completion_args", "max_tokens") != 32768.0 {
 			t.Errorf("sent %s", jsonText(body))
 		}
 		if rec := e.rec.last(t); rec.WebSearchCalls != 1 {
