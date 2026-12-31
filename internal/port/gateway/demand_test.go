@@ -99,6 +99,8 @@ func TestUnpricedFeaturesAreRefused(t *testing.T) {
 		{respPath, `"tools":[{"\u0074ype":"image\u005fgeneration"}]`, "image_generation"},
 		{respPath, `"input":[{"type":"mcp_list_tools","server_label":"s","tools":[{"name":"f"}]},{"type":"tool_search_output","tools":[{"type":"code_interpreter"}]}]`, "code_interpreter"},
 		{respPath, `"background":true`, "background"},
+		{chatPath, `"deferred":true`, "deferred"},
+		{chatPath, `"Deferred":true`, "Deferred"},
 		{chatPath, `"tools":[{"type":"code_interpreter"}]`, "code_interpreter"},
 		{chatPath, `"models":["other"]`, "other"},
 		{chatPath, `"route":"fallback"`, "route"},
@@ -154,6 +156,7 @@ func TestOrdinaryRequestsPass(t *testing.T) {
 		{respPath, `"input":[{"role":"user","content":"hi"}]`},
 		// An earlier answer's list of an MCP server's tools, which have no type.
 		{respPath, `"tools":[{"type":"mcp","server_label":"s","server_url":"https://example.com"}],"input":[{"role":"user","content":"hi"},{"type":"mcp_list_tools","id":"mcpl_1","server_label":"s","tools":[{"name":"roll","description":"d","input_schema":{"type":"object"},"annotations":null}]},{"role":"user","content":"again"}]`},
+		{chatPath, `"deferred":false`},
 		{msgPath, `"service_tier":"auto","speed":"standard","tools":[{"name":"f","input_schema":{"type":"object"}},{"type":"bash_20250124","name":"bash"},{"type":"text_editor_20250728","name":"e"},{"type":"memory_20250818","name":"memory"},{"type":"web_fetch_20250910","name":"web_fetch"}]`},
 		{geminiPath, `"tools":[{"functionDeclarations":[{"name":"f"}]},{"codeExecution":{}},{"url_context":{}},{"mcpServers":[{"name":"s","streamableHttpTransport":{"url":"https://example.com"}}]}]`},
 	} {
@@ -332,6 +335,24 @@ func TestBackgroundAnswerKeepsTheHold(t *testing.T) {
 	e.data.Routes[0].Rewrite = []rewrite.Rule{{Set: map[string]jsontext.Value{"background": jsontext.Value(`true`)}}}
 	sub := e.dailyBudget(100 * toll.Dollar)
 	if r := e.post(respPath, with(respPath, `"max_output_tokens":100`)); r.status != 200 || dig(r.json, "status") != "queued" {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	if rec := e.rec.last(t); rec.CostStatus != usage.CostUnknown || rec.Cost != 0 {
+		t.Errorf("record %+v", rec)
+	}
+	if s, err := tracker.Spent(t.Context(), sub, budget.Day); err != nil || s.Reserved < 1_500_000 && s.Spent < 1_500_000 {
+		t.Errorf("spent %+v %v", s, err)
+	}
+}
+
+// xAI answers a deferred request with an ID alone, also in Chat Completions.
+func TestDeferredAnswerKeepsTheHold(t *testing.T) {
+	up := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) { writeBody(w, 200, `{"request_id":"abc"}`) })
+	var tracker *budget.Tracker
+	e := demandEnv(t, up, withBudget(t, &tracker))
+	e.data.Routes[0].Rewrite = []rewrite.Rule{{Set: map[string]jsontext.Value{"deferred": jsontext.Value(`true`)}}}
+	sub := e.dailyBudget(100 * toll.Dollar)
+	if r := e.post(chatPath, with(chatPath, `"max_tokens":100`)); r.status != 200 || dig(r.json, "request_id") != "abc" {
 		t.Fatalf("%d %s", r.status, r.body)
 	}
 	if rec := e.rec.last(t); rec.CostStatus != usage.CostUnknown || rec.Cost != 0 {

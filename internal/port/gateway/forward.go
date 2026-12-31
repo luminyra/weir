@@ -683,7 +683,7 @@ func (s *attemptState) answered(data []byte, from translate.Dialect, usage trans
 		return
 	}
 	if r, err := translate.Decode(data, from); err == nil {
-		if translate.Unfinished(r) {
+		if translate.Unfinished(r) || translate.Deferred(data, from) {
 			s.unfinished, s.errorKind = true, "background"
 			return
 		}

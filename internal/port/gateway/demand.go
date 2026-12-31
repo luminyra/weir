@@ -62,7 +62,7 @@ var routed = []string{"models", "fallbacks", "context_window_fallbacks", "conten
 // read are the members weir reads. A server that ignores the case of names
 // would take one written otherwise, which weir does not see.
 var read = append([]string{"model", "stream", "n", "max_tokens", "max_completion_tokens", "max_output_tokens", "service_tier", "speed",
-	"inference_geo", "background", "tools", "input", "web_search_options", "enable_search", "search_parameters", "web_search", "enable_enhancement",
+	"inference_geo", "background", "deferred", "tools", "input", "web_search_options", "enable_search", "search_parameters", "web_search", "enable_enhancement",
 	"force_search_enhancement"}, routed...)
 
 // freeTools are the types of tools that cost no more than their tokens, or
@@ -137,9 +137,9 @@ func (d *demand) member(dialect, name string, v jsontext.Value) {
 		if geo := str(v); geo != "global" && geo != "not_available" {
 			add(extra{what: "inference_geo"})
 		}
-	case "background":
+	case "background", "deferred": // OpenAI's name for it, and xAI's in Chat Completions
 		d.background = true
-		add(extra{what: "background", never: true})
+		add(extra{what: name, never: true})
 	case "tools", "input":
 		for _, t := range tools.Find(dialect, name, v, func(t *tools.Tool) bool { return !freeTool(dialect, t) }) {
 			add(extra{tool: cmp.Or(t.Kind(), "unnamed"), models: t.Models})

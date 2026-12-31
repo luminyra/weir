@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- A request that asks for a feature weir cannot price is refused with a 400 and the error kind `unpriced_feature`: hosted tools billed apart from tokens, members that choose other models or providers (`models`, `fallbacks`, `provider`, `plugins` and the like), a dearer service tier or speed the price does not list, `inference_geo` and `background`. A rewrite rule may still set them, and requests on a caller's own Codex, ChatGPT or Claude account keep all but `background`. A model that such a member names must be one the key may use.
+- A request that asks for a feature weir cannot price is refused with a 400 and the error kind `unpriced_feature`: hosted tools billed apart from tokens, members that choose other models or providers (`models`, `fallbacks`, `provider`, `plugins` and the like), a dearer service tier or speed the price does not list, `inference_geo`, `background` and xAI's `deferred`. A rewrite rule may still set them, and requests on a caller's own Codex, ChatGPT or Claude account keep all but the last two. A model that such a member names must be one the key may use.
 - Budgets reserve on the request as it goes upstream, after rewrite rules, times the answers asked for (`n`, `candidateCount`). A request without an output limit reserves the model's own instead of `gateway.default_max_tokens`, so holds of such requests are larger.
 - `web_search` `off` and `reject` also cover the vendors' own ways to ask for a search, such as `enable_search`, Zhipu's and Kimi's tools and Gemini's enterprise search, and search tools in a namespace or an item of `input` in the Responses API.
 - Requests nested deeper than 200 levels get a 400.
@@ -24,7 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Searches of Gemini, of OpenAI's search models and of vendors' own search members are counted and priced.
-- An answer that a provider has only queued has an unknown cost and keeps its reservation, instead of settling as an empty one.
+- An answer that a provider has only queued or deferred has an unknown cost and keeps its reservation, instead of settling as an empty one.
 - The estimate for an interrupted answer counts the input of custom tools and the choices beyond the first.
 - Usage of other models or tools that a provider reports beside the answer's marks the request `unpriced`.
 - Reading a request takes time in proportion to its size, and its web search is looked at only after the key's rate limits.

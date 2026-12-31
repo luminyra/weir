@@ -5,6 +5,8 @@ package translate
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io"
 
@@ -142,6 +144,22 @@ func Decode(body []byte, from Dialect) (*Answer, error) { return from.DecodeResp
 // Unfinished reports a response of the Responses API that the provider has
 // only accepted, to write it in the background.
 func Unfinished(r *Answer) bool { return r.RawStop == "queued" || r.RawStop == "in_progress" }
+
+// Deferred reports a body of Chat Completions with nothing but an ID to ask for
+// the answer with once the provider has written it, as xAI gives for a request
+// with deferred.
+func Deferred(body []byte, from Dialect) bool {
+	if from.Name() != upstream.DialectOpenAI {
+		return false
+	}
+	var r struct {
+		ID      string         `json:"request_id"`
+		Choices jsontext.Value `json:"choices"`
+		Error   jsontext.Value `json:"error"`
+		Code    jsontext.Value `json:"code"`
+	}
+	return json.Unmarshal(body, &r) == nil && r.ID != "" && r.Choices == nil && r.Error == nil && r.Code == nil
+}
 
 // Encode renders a whole response in the client's dialect, naming the
 // model the client asked for.

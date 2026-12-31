@@ -1235,9 +1235,9 @@ Some features cost more than the tokens of the model, or have another model answ
 | members that choose other models, providers or plugins: `models`, `fallbacks`, `route`, `preset`, `plugins`, `provider` and the like | a rewrite rule sets the member |
 | a `service_tier` or `speed` that costs more and that the model's price does not list | the price gets a `service_tiers` entry |
 | Anthropic's `inference_geo` other than `global` | a rewrite rule sets it; weir then charges the standard price |
-| `background`, whose answer is written after the response | a rewrite rule sets it; the cost is then `unknown` and the budgets keep the reservation until it expires |
+| `background`, and xAI's `deferred` in Chat Completions, whose answer is written after the response | a rewrite rule sets it; the cost is then `unknown` and the budgets keep the reservation until it expires |
 
-A model that a tool or member names must also be one the key may use. Functions, custom tools, web search, MCP servers and the tools a client runs itself, such as `bash`, `apply_patch` and `computer`, pass as they came, and so do Gemini's code execution and Anthropic's web fetch, which cost their tokens only. What a rewrite rule sets is the admin's choice and passes. A caller's own subscription, through the Codex login or a linked ChatGPT or Claude account, keeps all of these but `background`.
+A model that a tool or member names must also be one the key may use. Functions, custom tools, web search, MCP servers and the tools a client runs itself, such as `bash`, `apply_patch` and `computer`, pass as they came, and so do Gemini's code execution and Anthropic's web fetch, which cost their tokens only. What a rewrite rule sets is the admin's choice and passes. A caller's own subscription, through the Codex login or a linked ChatGPT or Claude account, keeps all of these but `background` and `deferred`.
 
 ### Cost status
 
