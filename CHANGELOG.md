@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.44.0] - 2027-01-02
+
+Released as `v0.44.0`.
+
 ### Added
 
 - `transcription` routes work with Alibaba Cloud Bailian: for a provider of the preset `bailian`, `POST /v1/audio/transcriptions` is translated to DashScope's speech recognition and its answer back, for `qwen-audio-4-asr`, `qwen-audio-3.1-asr-flash` and the other Qwen-Audio-ASR models. Before, they got the 404 of its compatible mode. It answers `json` and `text`; other formats, `stream=true`, files over about 7.5 MiB and recordings over 5 minutes are refused, or go to the route's other targets. See [Speech](README.md#speech).
