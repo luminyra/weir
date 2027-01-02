@@ -159,6 +159,35 @@ func TestURL(t *testing.T) {
 	}
 }
 
+// Bailian transcribes with DashScope's own API, on the host of whichever
+// endpoint the provider has, and does not translate audio.
+func TestDashScopeTranscription(t *testing.T) {
+	const path = "/api/v1/services/aigc/multimodal-generation/generation"
+	for _, tc := range []struct{ preset, base, transcribe, translate string }{
+		{"bailian", "", "https://dashscope.aliyuncs.com" + path, ""},
+		{"bailian", "https://ws.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/", "https://ws.cn-beijing.maas.aliyuncs.com" + path, ""},
+		{"bailian", "https://ws.cn-beijing.maas.aliyuncs.com/api/v1", "https://ws.cn-beijing.maas.aliyuncs.com" + path, ""},
+		// An OpenAI-compatible relay in Bailian's place serves OpenAI's paths.
+		{"bailian", "https://relay/v1", "https://relay/v1/audio/transcriptions", "https://relay/v1/audio/translations"},
+		{"openai", "", "https://api.openai.com/v1/audio/transcriptions", "https://api.openai.com/v1/audio/translations"},
+	} {
+		p := &upstream.Provider{Name: "p", Preset: tc.preset}
+		if tc.base != "" {
+			p.Endpoints = map[string]string{"openai": tc.base}
+		}
+		eps, err := Endpoints(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := URL(eps["openai"], OpTranscribe, "m", false); got != tc.transcribe {
+			t.Errorf("%s %s transcribes at %s", tc.preset, tc.base, got)
+		}
+		if got := URL(eps["openai"], OpTranslate, "m", false); got != tc.translate {
+			t.Errorf("%s %s translates at %s", tc.preset, tc.base, got)
+		}
+	}
+}
+
 func TestAuthorize(t *testing.T) {
 	for _, tc := range []struct {
 		e          Endpoint

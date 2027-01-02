@@ -29,7 +29,8 @@ import (
 )
 
 // audioAPI is one of OpenAI's audio APIs, which weir passes through to
-// the providers' OpenAI endpoints.
+// the providers' OpenAI endpoints, or translates for a vendor with an API
+// of its own.
 type audioAPI struct {
 	// name is the client API in the usage record.
 	name string
@@ -94,6 +95,7 @@ func (g *Gateway) beginAudio(w http.ResponseWriter, r *http.Request, api audioAP
 // /v1/audio/translations: a multipart upload of an audio file, routed
 // like a generation and passed through to OpenAI-compatible providers,
 // with the answer, or the stream of transcript events, as they send it.
+// For Bailian it translates the request and the answer, see dashscope.go.
 func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		begin := time.Now()
@@ -134,7 +136,7 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 		if !ok || !policies.checkFields(ctx, w, d, up.fields) {
 			return
 		}
-		length, known := uploadDuration(up.files[0])
+		format, length, known := uploadDuration(up.files[0])
 		if !known {
 			g.o.Logger.DebugContext(ctx, "audio duration unknown; estimated from its size", slog.Int64("bytes", up.files[0].size))
 		}
@@ -153,10 +155,32 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 			errorDialect: func(inference.Candidate) translate.Dialect { return errorDialect },
 		}
 		if f := up.value("response_format"); !stream && f != "" && !strings.HasSuffix(f, "json") {
-			x.narrow = func(inference.Candidate) bool { return true } // a text answer has no room for tokens
+			// A text answer has no room for tokens, unless weir writes it.
+			x.narrow = func(c inference.Candidate) bool { return !ownTranscription(c) }
+		}
+		var answerAs string // the response_format of a translated answer
+		x.shape = func(cand inference.Candidate, body []byte) ([]byte, error) {
+			if !ownTranscription(cand) {
+				return body, nil
+			}
+			if known && length.Round(time.Second) > maxDashScopeAudio {
+				return nil, &errUnfit{translate.KindTooLarge, "the recording is longer than the 5 minutes this model takes"}
+			}
+			var err error
+			body, answerAs, err = dashScopeRequest(up.files[0], format, body)
+			return body, err
+		}
+		x.fault = func(cand inference.Candidate, status int, body []byte) (int, []byte) {
+			if !ownTranscription(cand) {
+				return status, body
+			}
+			return dashScopeError(status, body)
 		}
 		x.body = func(cand inference.Candidate) ([]byte, error) { return up.fieldsJSON(cand.Target.Model), nil }
 		x.send = func(ctx context.Context, cand inference.Candidate, rw rewritten) (*http.Request, error) {
+			if ownTranscription(cand) {
+				return g.request(ctx, r, cand, api.op, rw.body, false, rw.headers)
+			}
 			body, err := up.body(rw.body)
 			if err != nil {
 				return nil, err
@@ -165,7 +189,7 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 		}
 		x.relay = func(w http.ResponseWriter, a *lane.Attempt, s *attemptState) error {
 			var spent speechUsage
-			if isEventStream(a.Response.Header) {
+			if isEventStream(a.Response.Header) && !ownTranscription(s.cand) {
 				events := &sseUsage{}
 				err := g.relayRaw(w, a, s, &eventLines{max: maxEventLine, each: events.event})
 				spent = events.usage
@@ -176,9 +200,19 @@ func (g *Gateway) transcribe(api audioAPI) http.HandlerFunc {
 			if err != nil {
 				return err
 			}
-			spent = transcriptionUsage(data)
+			header := a.Response.Header
+			if ownTranscription(s.cand) {
+				var contentType string
+				if data, contentType, spent, err = dashScopeAnswer(data, answerAs); err != nil {
+					s.broke = "upstream_response"
+					return err
+				}
+				header = http.Header{"Content-Type": {contentType}}
+			} else {
+				spent = transcriptionUsage(data)
+			}
 			s.usage, s.audio, s.estimated = spent.tokens(), &spent, !spent.reported && !known && spent.seconds == 0
-			copyRawHeaders(w.Header(), a.Response.Header)
+			copyRawHeaders(w.Header(), header)
 			s.status = a.Response.StatusCode
 			w.WriteHeader(a.Response.StatusCode)
 			_, err = w.Write(data)
@@ -336,15 +370,17 @@ func billedPCMRate(requested int) int {
 	return requested
 }
 
-// uploadDuration measures how long an upload plays from its container,
-// or estimates it from its size at voiceBytesPerSecond. Since the client
-// writes the container, a measured duration is at least what the upload's
-// size plays at the highest bitrate of its kind (see leastDuration).
-func uploadDuration(up *uploadFile) (time.Duration, bool) {
-	if f, d, err := audio.Duration(up.open()); err == nil {
-		return max(d, leastDuration(f, up.size)), true
+// uploadDuration names an upload's container, empty when it is unknown,
+// and measures how long it plays, or estimates it from its size at
+// voiceBytesPerSecond. Since the client writes the container, a measured
+// duration is at least what the upload's size plays at the highest bitrate
+// of its kind (see leastDuration).
+func uploadDuration(up *uploadFile) (audio.Format, time.Duration, bool) {
+	f, d, err := audio.Duration(up.open())
+	if err == nil {
+		return f, max(d, leastDuration(f, up.size)), true
 	}
-	return time.Duration(up.size) * time.Second / voiceBytesPerSecond, false
+	return f, time.Duration(up.size) * time.Second / voiceBytesPerSecond, false
 }
 
 // leastDuration is the shortest that size bytes of a format can play: at

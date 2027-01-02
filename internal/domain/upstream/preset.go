@@ -52,4 +52,7 @@ type Preset struct {
 	// endpoint: "generations", "edits" (a multipart form) and
 	// "edits-json".
 	Images []string `toml:"images" json:"images,omitempty"`
+	// Transcription names the vendor's own speech recognition API, such
+	// as "dashscope", where its openai endpoint lacks OpenAI's.
+	Transcription string `toml:"transcription" json:"transcription,omitempty"`
 }

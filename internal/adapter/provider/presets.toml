@@ -13,6 +13,10 @@
 # "generations" (/images/generations), "edits" (/images/edits with a
 # multipart form) and "edits-json" (/images/edits with a JSON body).
 #
+# transcription: the vendor's own speech recognition API, where its openai
+# endpoint has no /audio/transcriptions: "dashscope". Such an endpoint does
+# not translate audio.
+#
 # web_search: the adapter of each endpoint dialect that searches the web
 # natively (see the README's Web search section). A provider's own
 # web_search.adapter overrides it.
@@ -93,6 +97,8 @@ auth = "both"
 endpoints.openai = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 # Edits go to the generations endpoint too, with an image member.
 images = ["generations"]
+# The compatible mode answers 404 on /audio/transcriptions.
+transcription = "dashscope"
 endpoints.anthropic = "https://dashscope.aliyuncs.com/apps/anthropic"
 web_search.openai = "dashscope"
 passthrough = ["enable_thinking", "thinking_budget"]

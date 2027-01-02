@@ -18,7 +18,7 @@ const (
 	// OpRerank is /rerank, at a rerank endpoint.
 	OpRerank
 	// OpTranscribe is OpenAI's /audio/transcriptions, at an openai
-	// endpoint.
+	// endpoint, or the API its Transcription names.
 	OpTranscribe
 	// OpTranslate is OpenAI's /audio/translations, at an openai endpoint.
 	OpTranslate
@@ -42,6 +42,34 @@ const (
 	ImageEdits       = "edits"
 	ImageEditsJSON   = "edits-json"
 )
+
+// TranscribeDashScope names DashScope's own speech recognition, which
+// Bailian offers instead of OpenAI's audio APIs: a JSON request to its
+// multimodal-generation API with the audio in base64.
+const TranscribeDashScope = "dashscope"
+
+// DashScopeURL returns the URL of a native DashScope generation API, such
+// as "multimodal-generation", on the host of a provider's base URL.
+func DashScopeURL(base, api string) string {
+	host, _ := dashScopeHost(base)
+	return host + "/api/v1/services/aigc/" + api + "/generation"
+}
+
+// IsDashScope reports whether a base URL has the path of DashScope's
+// compatible mode or native API, rather than one of another server.
+func IsDashScope(base string) bool {
+	_, ok := dashScopeHost(base)
+	return ok
+}
+
+func dashScopeHost(base string) (string, bool) {
+	for _, path := range []string{"/compatible-mode/", "/api/v1"} {
+		if host, _, ok := strings.Cut(base, path); ok {
+			return host, true
+		}
+	}
+	return base, false
+}
 
 // imageOps are the image API each operation needs, and its path under an
 // OpenAI base.
@@ -101,6 +129,10 @@ type Endpoint struct {
 	// Images names the image APIs an openai endpoint offers:
 	// ImageGenerations, ImageEdits and ImageEditsJSON.
 	Images []string
+	// Transcription names the vendor's own API that an openai endpoint
+	// transcribes with, from the preset: TranscribeDashScope. Empty is
+	// OpenAI's /audio/transcriptions.
+	Transcription string
 }
 
 // Serves reports whether the endpoint can serve a model. Vertex AI serves

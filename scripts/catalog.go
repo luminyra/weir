@@ -53,7 +53,7 @@ type pick struct {
 	// kind is the route kind where the catalogs do not tell it.
 	kind string
 	// only takes the price from fix alone: the catalogs do not tell image
-	// tokens from text tokens.
+	// tokens from text tokens, or do not list the model.
 	only bool
 	// free marks a model the vendor does not charge for; other models
 	// whose rates are all zero stay unpriced.
@@ -179,6 +179,8 @@ var vendors = []vendor{
 			"service_tiers": {"batch": {"factor": "0.5"}}}`},
 		{id: "qwen3.8-flash", route: "qwen-flash"},
 		{id: "qwen4-35b-a3b"},
+		{id: "qwen-audio-4-asr", kind: "transcription", only: true, fix: `{"rates":{"audio_seconds":"200"}}`},
+		{id: "qwen-audio-3.1-asr-flash", kind: "transcription", only: true, fix: `{"rates":{"input_tokens":"0.8","audio_input_tokens":"0.8","output_tokens":"2.7"}}`},
 	}},
 	{preset: "volcengine", md: "volcengine", currency: "CNY", source: "https://www.volcengine.com/docs/82379/1544106", models: []pick{
 		{id: "doubao-seed-2-2-turbo-261215", route: "doubao-seed-turbo", fix: `{"rates":{"audio_input_tokens":"45"}}`},
@@ -374,7 +376,7 @@ func main() {
 			case strings.Contains(pk.id, "gpt-") && !pk.only:
 				longWrite(m.Price, 2.5)
 			}
-			if !hasMD && !hasLL {
+			if !hasMD && !hasLL && !pk.only {
 				log.Printf("%s/%s: in neither catalog", v.preset, pk.id)
 				missing++
 			} else if m.Price == nil {

@@ -417,7 +417,7 @@ The console's provider test sends a one-question decision to a `decisions` endpo
 
 ### Speech
 
-A `transcription` route serves `POST /v1/audio/transcriptions` and `POST /v1/audio/translations`; a `speech` route serves `POST /v1/audio/speech`. Their providers need an `openai` endpoint: weir sends the request to its `/audio/transcriptions`, `/audio/translations` or `/audio/speech` (the `/v1/audio/...` or deployment URLs on Azure OpenAI) with the target's model, and returns the provider's answer, or its last error, as the provider sent it.
+A `transcription` route serves `POST /v1/audio/transcriptions` and `POST /v1/audio/translations`; a `speech` route serves `POST /v1/audio/speech`. Their providers need an `openai` endpoint: weir sends the request to its `/audio/transcriptions`, `/audio/translations` or `/audio/speech` (the `/v1/audio/...` or deployment URLs on Azure OpenAI) with the target's model, and returns the provider's answer, or its last error, as the provider sent it. Bailian has an API of its own, which weir translates to, see [below](#speech-recognition-on-bailian).
 
 ```sh
 weir admin routes create -data '{"name":"stt","kind":"transcription","targets":[{"provider":"openai","model":"gpt-4o-mini-transcribe"},{"provider":"groq","model":"whisper-large-v3-turbo"}]}'
@@ -440,7 +440,30 @@ Seconds are rounded to the nearest second, and to one for any shorter audio, as 
 
 Price a speech model by one of these: `audio_seconds` for Whisper (`toll.PerMinute` turns $0.006 a minute into a rate), `input_characters` for `tts-1`, or tokens for the GPT models, as LiteLLM's catalog does (`input_cost_per_second`, `input_cost_per_character`, `input_cost_per_audio_token`, `output_cost_per_audio_token`). Since a request is metered by tokens or by duration, never both, a price may carry both kinds of rate: a GPT transcription model with a per-second rate is priced even when it answers in `text`, which reports no tokens. A request whose meters have no rate is logged `unpriced`; the characters and seconds of speech count as one, priced when either is. Budgets reserve a generous estimate: the measured duration at 25 audio tokens and 10 text tokens a second for a transcription, and for speech its characters at two a second.
 
-Speech goes only to OpenAI-compatible endpoints. OpenAI, Azure OpenAI, Groq, Mistral (transcription) and SiliconFlow serve these paths; set `endpoints.openai` for another provider. Gemini's audio, which takes audio in a generation request and returns speech as base64 PCM, and the Realtime APIs are not supported, nor are Vertex AI and Bedrock.
+Speech goes only to OpenAI-compatible endpoints, and transcriptions to Bailian's as well. OpenAI, Azure OpenAI, Groq, Mistral (transcription) and SiliconFlow serve these paths; set `endpoints.openai` for another provider. Gemini's audio, which takes audio in a generation request and returns speech as base64 PCM, and the Realtime APIs are not supported, nor are Vertex AI and Bedrock.
+
+#### Speech recognition on Bailian
+
+Alibaba Cloud Bailian has no `/audio/transcriptions`. For a provider of the preset `bailian`, weir turns a transcription into a request to [DashScope's Qwen-Audio-ASR API](https://help.aliyun.com/zh/model-studio/qwen-audio-asr-http-api) and its answer into OpenAI's, so clients call `POST /v1/audio/transcriptions` as for any other provider:
+
+```sh
+weir admin providers create name=bailian preset=bailian credential="$DASHSCOPE_API_KEY"
+weir admin routes create -data '{"name":"stt","kind":"transcription","targets":[{"provider":"bailian","model":"qwen-audio-4-asr","priority":1},{"provider":"bailian","model":"qwen-audio-3.1-asr-flash"}]}'
+```
+
+The request goes to `/api/v1/services/aigc/multimodal-generation/generation` on the host of the provider's `openai` endpoint. To use a workspace's own host, set `endpoints.openai` to `https://WORKSPACE_ID.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`. An `openai` endpoint whose path is neither `/compatible-mode/...` nor `/api/v1` is taken for an OpenAI-compatible relay and gets OpenAI's request.
+
+| OpenAI's field | At Bailian |
+| --- | --- |
+| `file` | the audio in base64. Its format is read from the file itself, or else from its name or content type |
+| `language` | `language_hints`, when Bailian knows the language |
+| `prompt` | a message of context before the audio, of which Bailian reads 400 characters |
+| `response_format` | `json`, the default, or `text` |
+| others, such as `temperature` | left out |
+
+Rewrite rules see OpenAI's fields, before the translation. A target of Bailian cannot take another `response_format`, `stream=true` or a file in an unknown format (400), nor a file over about 7.5 MiB, as the request with its base64 may have 10 MiB, or a recording over 5 minutes (413). weir then tries the route's other targets and answers with that status when none is left. Bailian has no translations: `/v1/audio/translations` skips its targets. Its errors come in OpenAI's shape, an account in arrears as a 402.
+
+`audio_seconds` in the usage log is the `usage.duration` Bailian reports. `qwen-audio-4-asr` is charged by it, and `qwen-audio-3.1-asr-flash` by its tokens, `audio_input_tokens` and `output_tokens`; both have built-in prices, those of the Beijing region.
 
 ### Images
 
@@ -904,7 +927,7 @@ When every credential of every target is cooling down for a rate limit, weir ans
 One instance at a time tests what is out of service and brings it back:
 
 - a credential weir turned off because the provider refused it is tested with its models list, which costs nothing, or, where an endpoint has none (Vertex AI, Bedrock) or it fails for another reason, with a 16-token request for a model a route sends it. When the test succeeds, weir turns the credential on in the database, sends `credential.recovered` and tells every instance through `NOTIFY`. A provider without credentials that weir turned off is tested the same way and sends `provider.recovered`;
-- a target cooling down for an overload, or a credential cooling down for a 402 or 403, is tested with a 16-token request; success ends the cooldown in every instance. A target of an `embedding` or `rerank` route is tested with a one-word embedding or a one-document rerank instead, a `transcription` target with half a second of silence as a WAV file, a `speech` target with "ok" in the voice `alloy`, and an `image` target with the models list alone. Rate limit cooldowns end when the provider said they would and are not tested.
+- a target cooling down for an overload, or a credential cooling down for a 402 or 403, is tested with a 16-token request; success ends the cooldown in every instance. A target of an `embedding` or `rerank` route is tested with a one-word embedding or a one-document rerank instead, a `transcription` target with half a second of silence as a WAV file, two seconds at Bailian, a `speech` target with "ok" in the voice `alloy`, and an `image` target with the models list alone. Rate limit cooldowns end when the provider said they would and are not tested.
 
 The first test comes `probe.min_backoff` after the provider or target went out, and the wait doubles after each failure up to `probe.max_backoff`. A provider or credential an admin turned off (`disabled_by: admin`) stays off, and `no_probe: true` keeps the prober away from a provider and its credentials altogether. The instance that probes holds a lease in PostgreSQL, renewed every `probe.interval` for three intervals; when it stops it lets the lease go, and when it dies another instance takes over once the lease expires, starting its backoffs afresh. Turning a provider on and ending a cooldown are idempotent, so a success alerts once even across a change of holder.
 

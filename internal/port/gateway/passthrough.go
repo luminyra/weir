@@ -120,6 +120,8 @@ func (g *Gateway) admitRoute(ctx context.Context, w http.ResponseWriter, r *http
 		switch op {
 		case upstream.OpDecide:
 			what = "decision"
+		case upstream.OpTranslate:
+			what = "translation"
 		case upstream.OpImageEdit:
 			what = "multipart image edit"
 		case upstream.OpImageEditJSON:

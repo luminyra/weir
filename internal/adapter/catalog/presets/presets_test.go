@@ -25,7 +25,7 @@ func TestBuiltIn(t *testing.T) {
 		if _, ok := provider.LookupPreset(m.Preset); !ok {
 			t.Errorf("%s/%s: no such provider preset", m.Preset, m.Model)
 		}
-		if m.Source == "" || m.Checked != f.Checked || m.Route == "" || m.Info.Context == 0 && m.Kind != "image" {
+		if m.Source == "" || m.Checked != f.Checked || m.Route == "" || m.Info.Context == 0 && m.Kind != "image" && m.Kind != "transcription" {
 			t.Errorf("%s/%s: incomplete %+v", m.Preset, m.Model, m)
 		}
 		if routesOf[m.Preset] == nil {

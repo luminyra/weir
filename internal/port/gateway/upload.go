@@ -205,6 +205,16 @@ func (u *upload) fieldsJSON(model string) []byte {
 	return obj.Encode()
 }
 
+// fieldText is the text a form field has for a JSON value: a string as it
+// is, any other value as its JSON.
+func fieldText(v jsontext.Value) string {
+	var s string
+	if v.Kind() == '"' && json.Unmarshal(v, &s) == nil {
+		return s
+	}
+	return string(v)
+}
+
 // formBody is a multipart body that sends an upload's files after its
 // text fields, read from the files as the request goes.
 type formBody struct {
@@ -230,13 +240,6 @@ func (u *upload) body(fields []byte) (*formBody, error) {
 	}
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
-	text := func(v jsontext.Value) string {
-		var s string
-		if v.Kind() == '"' && json.Unmarshal(v, &s) == nil {
-			return s
-		}
-		return string(v)
-	}
 	for _, m := range obj {
 		switch m.Value.Kind() {
 		case 'n':
@@ -247,12 +250,12 @@ func (u *upload) body(fields []byte) (*formBody, error) {
 				return nil, err
 			}
 			for _, it := range items {
-				if err := mw.WriteField(m.Name, text(it)); err != nil {
+				if err := mw.WriteField(m.Name, fieldText(it)); err != nil {
 					return nil, err
 				}
 			}
 		default:
-			if err := mw.WriteField(m.Name, text(m.Value)); err != nil {
+			if err := mw.WriteField(m.Name, fieldText(m.Value)); err != nil {
 				return nil, err
 			}
 		}

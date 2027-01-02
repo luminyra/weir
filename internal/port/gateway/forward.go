@@ -31,6 +31,15 @@ import (
 // with a budget refusal, before any upstream answered it.
 var errAnswered = errors.New("answered")
 
+// errUnfit is why a target's API cannot take a request, for the client to
+// read.
+type errUnfit struct {
+	kind translate.Kind
+	msg  string
+}
+
+func (e *errUnfit) Error() string { return e.msg }
+
 // exchange is what one request sends to its route's targets: lane runs the
 // attempts, and the exchange chooses each target, judges its answer and
 // relays it in the client's API.
@@ -71,6 +80,13 @@ type exchange struct {
 	// body is the request for a target, or an error: errAnswered when the
 	// client was answered, another when the target cannot take it.
 	body func(c inference.Candidate) ([]byte, error)
+	// shape, when set, turns the rewritten body for a target into the
+	// request of its own API, or fails, with an errUnfit to tell the client
+	// why, when that API cannot take it.
+	shape func(c inference.Candidate, body []byte) ([]byte, error)
+	// fault, when set, turns a target's error answer into one of its
+	// errorDialect, with the status that says what it means.
+	fault func(c inference.Candidate, status int, body []byte) (int, []byte)
 	// errorDialect is the dialect of a target's errors.
 	errorDialect func(c inference.Candidate) translate.Dialect
 	// limits, when set, says how a target's request limits its output.
@@ -385,6 +401,21 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 			g.o.Logger.WarnContext(ctx, "request cannot be rewritten for a target", slog.String("target", cand.TargetID()), slog.Any("error", err))
 			continue
 		}
+		if x.shape != nil {
+			if rw.body, err = x.shape(cand, rw.body); err != nil {
+				release()
+				if x.last == nil {
+					x.last = &failure{status: http.StatusBadRequest, kind: translate.KindInvalidRequest}
+					if unfit, ok := errors.AsType[*errUnfit](err); ok {
+						x.last = &failure{status: loom.StatusOf(unfit.kind), kind: unfit.kind, message: unfit.msg, reason: kindName(unfit.kind)}
+					}
+				}
+				x.recordRouting(cand, "skip", "untranslatable", 0)
+				skipped(x.span, cand, "untranslatable")
+				g.o.Logger.InfoContext(ctx, "request does not fit a target's API", slog.String("target", cand.TargetID()), slog.Any("error", err))
+				continue
+			}
+		}
 		// The budgets hold what the request as it is sent may cost.
 		want, err := x.demand(cand, plan, body, rw.body, price, found)
 		if err != nil {
@@ -392,7 +423,7 @@ func (x *exchange) next(ctx context.Context, n int) (*lane.Attempt, error) {
 			if x.last == nil {
 				x.last = &failure{status: http.StatusBadRequest, kind: translate.KindInvalidRequest}
 				if refused, ok := errors.AsType[*errRefused](err); ok {
-					x.last.message = refused.msg
+					x.last.message, x.last.reason = refused.msg, unpricedFeature
 				}
 			}
 			x.recordRouting(cand, "skip", unpricedFeature, 0)
@@ -523,6 +554,10 @@ func (x *exchange) judge(a *lane.Attempt) lane.Verdict {
 		return lane.Reject
 	}
 	res, errorBody := a.Response, a.ErrorBody
+	if x.fault != nil && res.StatusCode/100 != 2 {
+		status, body := x.fault(c, res.StatusCode, errorBody)
+		res, errorBody = &http.Response{StatusCode: status, Header: res.Header.Clone()}, body
+	}
 	if s.failed != nil && a.Kind != lane.Canceled {
 		// The body reported an error: it counts as if the status had too.
 		kind, _ := translate.Classify(0, s.failed, s.errorDialect)
@@ -829,6 +864,9 @@ func (g *Gateway) requestAt(ctx context.Context, client *http.Request, c inferen
 		req.Header.Set("Accept", "*/*") // audio, text or JSON
 	}
 	setHeaders(req.Header, extra)
+	if op == upstream.OpTranscribe && ownTranscription(c) {
+		req.Header.Set("X-DashScope-SSE", "disable") // weir reads a whole answer
+	}
 	if err := g.authorize(ctx, req, c, body); err != nil {
 		return nil, err
 	}

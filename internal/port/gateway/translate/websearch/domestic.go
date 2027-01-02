@@ -222,14 +222,7 @@ func dashScopeAPI(opts map[string]jsontext.Value) string {
 // dashScopeURL is the native generation URL of a DashScope endpoint,
 // which returns the sources that the compatible mode leaves out.
 func dashScopeURL(base string, opts map[string]jsontext.Value) string {
-	path := "/api/v1/services/aigc/" + dashScopeAPI(opts) + "/generation"
-	if before, _, ok := strings.Cut(base, "/compatible-mode/"); ok {
-		return before + path
-	}
-	if before, _, ok := strings.Cut(base, "/api/v1"); ok {
-		return before + path
-	}
-	return base + path
+	return upstream.DashScopeURL(base, dashScopeAPI(opts))
 }
 
 // dashScopeNative turns a Chat Completions body into DashScope's native

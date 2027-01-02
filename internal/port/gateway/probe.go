@@ -16,6 +16,7 @@ import (
 	"github.com/luminyra/weir/internal/domain"
 	"github.com/luminyra/weir/internal/domain/routing"
 	"github.com/luminyra/weir/internal/domain/upstream"
+	"github.com/luminyra/weir/internal/port/gateway/audio"
 	"github.com/luminyra/weir/internal/port/gateway/translate"
 )
 
@@ -139,7 +140,13 @@ func (g *Gateway) probeEndpoint(ctx context.Context, client *http.Client, p *ups
 	var err error
 	switch op {
 	case upstream.OpTranscribe:
-		form, err = probeUpload(model)
+		if ep.Transcription == upstream.TranscribeDashScope {
+			clip := probeUpload(2 * time.Second) // it may refuse less than one
+			body, _, err = dashScopeRequest(clip.files[0], audio.WAV, clip.fieldsJSON(model))
+			break
+		}
+		clip := probeUpload(time.Second / 2)
+		form, err = clip.body(clip.fieldsJSON(model))
 	case upstream.OpSpeech:
 		body, err = passBody(map[string]jsontext.Value{
 			"input": jsontext.Value(`"ok"`), "voice": jsontext.Value(`"alloy"`), "response_format": jsontext.Value(`"mp3"`),
@@ -197,6 +204,9 @@ func (g *Gateway) probeOne(ctx context.Context, client *http.Client, p *upstream
 		to = errorDialect
 	}
 	if resp.StatusCode/100 != 2 {
+		if op == upstream.OpTranscribe && ownTranscription(c) {
+			_, data = dashScopeError(resp.StatusCode, data)
+		}
 		_, msg := translate.Classify(resp.StatusCode, data, to)
 		return resp.StatusCode, "", truncate(msg, 500)
 	}
@@ -235,10 +245,11 @@ func (g *Gateway) probeImages(ctx context.Context, client *http.Client, p *upstr
 	return res
 }
 
-// probeUpload is the form that tests a transcription endpoint: half a
-// second of silence as a 16 kHz WAV file.
-func probeUpload(model string) (*formBody, error) {
-	const rate, samples = 16000, 8000
+// probeUpload is the upload that tests a transcription endpoint: silence
+// that plays for d, as a 16 kHz WAV file.
+func probeUpload(d time.Duration) *upload {
+	const rate = 16000
+	samples := int(d * rate / time.Second)
 	wav := make([]byte, 44+2*samples)
 	copy(wav, "RIFF")
 	binary.LittleEndian.PutUint32(wav[4:], uint32(36+2*samples))
@@ -251,7 +262,6 @@ func probeUpload(model string) (*formBody, error) {
 	binary.LittleEndian.PutUint16(wav[32:], 2)
 	binary.LittleEndian.PutUint16(wav[34:], 16)
 	copy(wav[36:], "data")
-	binary.LittleEndian.PutUint32(wav[40:], 2*samples)
-	u := &upload{fields: []formField{{"response_format", "json"}}, files: []*uploadFile{{field: "file", name: "probe.wav", contentType: "audio/wav", mem: wav, size: int64(len(wav))}}}
-	return u.body(u.fieldsJSON(model))
+	binary.LittleEndian.PutUint32(wav[40:], uint32(2*samples))
+	return &upload{fields: []formField{{"response_format", "json"}}, files: []*uploadFile{{field: "file", name: "probe.wav", contentType: "audio/wav", mem: wav, size: int64(len(wav))}}}
 }

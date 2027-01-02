@@ -143,6 +143,14 @@ func URL(e Endpoint, op Op, model string, stream bool) string {
 		case OpEmbed:
 			return e.Base + "/embeddings"
 		}
+		if e.Transcription == upstream.TranscribeDashScope {
+			switch op {
+			case OpTranscribe:
+				return upstream.DashScopeURL(e.Base, "multimodal-generation")
+			case OpTranslate:
+				return ""
+			}
+		}
 		if op.Audio() {
 			return e.Base + op.AudioPath()
 		}
@@ -379,11 +387,16 @@ func Endpoints(p *upstream.Provider) (map[string]Endpoint, error) {
 			problem = err
 			return
 		}
+		transcription := preset.Transcription
+		if transcription == upstream.TranscribeDashScope && (platform != "" || !upstream.IsDashScope(base)) {
+			transcription = "" // another server, such as an OpenAI-compatible relay
+		}
 		out[dialect] = Endpoint{
 			Dialect: dialect, Base: base, Auth: auth, Platform: platform,
 			Region: opts["region"], APIVersion: opts["api_version"],
 			Compat:    dialect == upstream.DialectOpenAI && p.Preset != "openai" && platform != upstream.PlatformAzure,
 			WebSearch: preset.WebSearch[dialect], Passthrough: preset.Passthrough, Images: images,
+			Transcription: transcription,
 		}
 	}
 	for d, base := range preset.Endpoints {

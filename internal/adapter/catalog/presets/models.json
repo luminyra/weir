@@ -2449,6 +2449,26 @@
               "output_tokens": "2.4"
             }
           }
+        },
+        {
+          "id": "qwen-audio-4-asr",
+          "kind": "transcription",
+          "price": {
+            "rates": {
+              "audio_seconds": "200"
+            }
+          }
+        },
+        {
+          "id": "qwen-audio-3.1-asr-flash",
+          "kind": "transcription",
+          "price": {
+            "rates": {
+              "audio_input_tokens": "0.8",
+              "input_tokens": "0.8",
+              "output_tokens": "2.7"
+            }
+          }
         }
       ]
     },

@@ -122,8 +122,8 @@ type failure struct {
 	dialect    translate.Dialect
 	kind       translate.Kind
 	// message says why weir did not send the request, when no upstream
-	// answered it.
-	message string
+	// answered it, and reason is the error kind the record then takes.
+	message, reason string
 	// retryAfter is the upstream's Retry-After header.
 	retryAfter string
 }
@@ -461,7 +461,7 @@ func (g *Gateway) giveUp(w http.ResponseWriter, d translate.Dialect, rec *usage.
 		}
 	case last != nil && last.message != "":
 		rec.Status = g.fail(w, d, last.kind, last.status, last.message, 0)
-		rec.ErrorKind = unpricedFeature
+		rec.ErrorKind = last.reason
 	case last != nil && last.status > 0:
 		rec.Status = g.fail(w, d, last.kind, last.status, "no provider of model "+strconvQuote(model)+" can take this request", 0)
 		rec.ErrorKind = kindName(last.kind)
